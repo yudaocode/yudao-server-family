@@ -17,7 +17,7 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from app.framework.common.exception import NOT_IMPLEMENTED, ServiceException
+from app.framework.common.exception import ServiceException
 from app.framework.db import POSTGRESQL
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
@@ -376,9 +376,9 @@ async def test_stale_editor_save_after_sync_like_java(env: Env, tables: Callable
     fresh_table, fresh_columns, _ = await editor()
     saved = await admin.call("PUT", "/infra/codegen/update", {"table": fresh_table, "columns": fresh_columns})
     assert saved["code"] == 0, saved
-    with pytest.raises(ServiceException) as caught:
-        await codegen.generation_codes(master_id)
-    assert error_code(caught) == NOT_IMPLEMENTED.code  # 主子表校验已通过，到首版未实现的主表模板
+    # 主子表校验通过后按 MASTER_NORMAL 生成：主表单之外另有子表单组件（模板与 Java 逐字节对照见单测 test_engine_master）
+    paths = [file.path for file in await codegen.generation_codes(master_id)]
+    assert any("/components/" in path and path.endswith("Form.vue") for path in paths), paths
 
 
 async def test_import_table_name_contract(env: Env, tables: Callable[..., Awaitable[str]]) -> None:

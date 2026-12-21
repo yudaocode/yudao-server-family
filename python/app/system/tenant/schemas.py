@@ -8,7 +8,7 @@ from sqlalchemy import RowMapping
 from app.framework.common.enums import STATUS_VALUES
 from app.framework.common.util.collection import parse_long_set_keep_null
 from app.framework.common.util.text import split_trim
-from app.framework.web.request import DateTime, Int32, Int64, Int64List, ReqModel, StringList
+from app.framework.web.request import DateTime, Int32, Int64, Int64List, NullableStringList, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, Length, NotEmpty, NotNull, Pattern, Size, assert_true
 
@@ -21,9 +21,9 @@ def read_websites(text: str | None) -> list[str] | None:
     return None if text is None else split_trim(text, ",")
 
 
-def write_websites(values: list[str]) -> str:
-    """StringListTypeHandler 写入：用 `,` 连接。"""
-    return ",".join(values)
+def write_websites(values: list[str | None]) -> str:
+    """StringListTypeHandler 写入：CollUtil.join 用 `,` 连接，null 成员写成文本 `null`。"""
+    return ",".join("null" if value is None else value for value in values)
 
 
 class TenantRespVO(RespModel):
@@ -58,14 +58,14 @@ class TenantRespVO(RespModel):
 
 
 class TenantSaveReqVO(ReqModel):
-    """管理后台 - 租户创建/修改 Request VO。websites 的 null 成员在绑定时按系统异常拒绝。"""
+    """管理后台 - 租户创建/修改 Request VO。websites 的 null 成员原位保留（写库为文本 null，不参与域名查重）。"""
 
     id: Annotated[int | None, Int64] = None
     name: Annotated[str | None, NotNull("租户名不能为空")] = None
     contact_name: Annotated[str | None, NotNull("联系人不能为空")] = None
     contact_mobile: str | None = None
     status: Annotated[int | None, Int32, NotNull("租户状态")] = None
-    websites: Annotated[list[str] | None, StringList] = None
+    websites: Annotated[list[str | None] | None, NullableStringList] = None
     package_id: Annotated[int | None, Int64, NotNull("租户套餐编号不能为空")] = None
     expire_time: Annotated[datetime | None, DateTime, NotNull("过期时间不能为空")] = None
     account_count: Annotated[int | None, Int32, NotNull("账号数量不能为空")] = None
@@ -84,7 +84,8 @@ class TenantSaveReqVO(ReqModel):
 
 
 class TenantPackageSaveReqVO(ReqModel):
-    """管理后台 - 租户套餐创建/修改 Request VO。menuIds 的 null 成员原样保留，由接口按系统异常拒绝。"""
+    """管理后台 - 租户套餐创建/修改 Request VO。menuIds 的 null 成员原样保留：照 Java JacksonTypeHandler 写成
+    `[null]`，传播到租户管理员角色的菜单授权时按 menu_id 非空失败（系统异常）。"""
 
     id: Annotated[int | None, Int64] = None
     name: Annotated[str | None, NotEmpty("套餐名不能为空")] = None
@@ -92,8 +93,8 @@ class TenantPackageSaveReqVO(ReqModel):
     remark: str | None = None
     menu_ids: Annotated[list[int | None] | None, Int64List, NotNull("关联的菜单编号不能为空")] = None
 
-    def menu_id_values(self) -> list[int]:
-        return [item for item in self.menu_ids or [] if item is not None]
+    def menu_id_values(self) -> list[int | None]:
+        return list(self.menu_ids or [])
 
 
 class TenantPackageRespVO(RespModel):

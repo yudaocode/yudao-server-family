@@ -38,8 +38,8 @@ def _ordered[T: int | None](values: Iterable[T]) -> list[T]:
     return sorted(unique, key=lambda value: _bucket(value, mask))
 
 
-def hash_set_order(values: Iterable[int]) -> list[int]:
-    """去重后按 Java `new HashSet<Long>()` 逐个 add 后的遍历顺序排列。"""
+def hash_set_order[T: int | None](values: Iterable[T]) -> list[T]:
+    """去重后按 Java `new HashSet<Long>()` 逐个 add 后的遍历顺序排列（null 成员在 0 号桶）。"""
     return _ordered(values)
 
 
@@ -61,14 +61,16 @@ def parse_long_set(text: str | None) -> list[int] | None:
 
 
 def parse_long_set_keep_null(text: str | None) -> list[int | None] | None:
-    """同 `parse_long_set`，但与 Java HashSet 一样保留 null 成员（只留一个，在 0 号桶）：用于历史数据里含 null 的
-    列（如 Java 写入的套餐 menu_ids），对外原样返回，写库时由调用方按 Java 的失败语义处理。"""
+    """同 `parse_long_set`，但与 Java HashSet 一样保留 null 成员（只留一个，在 0 号桶）：用于含 null 成员的列（如
+    套餐 menu_ids、角色 data_scope_dept_ids），对外原样返回；用到成员的地方按 Java 的结果处理（如部门数据权限遇到
+    null 拆箱失败，见 DeptDataPermission）。"""
     values = _json_array(text)
     if values is None:
         return None
     return _ordered(None if item is None else int(item) for item in values)
 
 
-def dump_long_set(values: Iterable[int]) -> str:
-    """写入 `Set<Long>` 的 JSON 列：按 HashSet 顺序去重，紧凑格式（与 Jackson 一致，如 `[1,2]`）。"""
-    return json.dumps(hash_set_order(values), separators=(",", ":"))
+def dump_long_set(values: Iterable[int | None]) -> str:
+    """写入 `Set<Long>` 的 JSON 列：按 HashSet 顺序去重，紧凑格式（与 Jackson 一致，如 `[1,2]`）。null 成员同 Java
+    JacksonTypeHandler 原样写成 `null`（HashSet 只留一个，在 0 号桶）。"""
+    return json.dumps(_ordered(values), separators=(",", ":"))

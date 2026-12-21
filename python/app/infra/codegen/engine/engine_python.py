@@ -1,6 +1,7 @@
 """生成 Python 后端代码时每个字段的类型与转换，代替 Java 的 DO、VO、Mapper 模板（取舍同 Go 参照 `engine_go.go`）。
 
-类型对应：Long → int（Int64）；Integer、Short、Byte → int（Int32）；Boolean → bool（库里 `Bit`）；LocalDateTime、Date
+类型对应：Long → int（Int64）；Integer → int（Int32）；Short、Byte → int（`Int16`、`Int8`，按 Jackson 与 Spring 的
+窄类型范围绑定，库里 `SmallInteger`，评审 R1-GLM-01）；Boolean → bool（库里 `Bit`）；LocalDateTime、Date
 → datetime（`DateTime`，库里 `LocalDateTime()`，响应为毫秒时间戳）；LocalDate → date（`LocalDate`，库里 `Date`，响应
 `[年,月,日]`）；LocalTime → time（`LocalTime`，库里 `Time`，响应 `[时,分(,秒(,纳秒))]`）；BigDecimal → 请求在绑定时
 按 Jackson 转成 Decimal（`JavaDecimal`，库里 `Numeric`），响应按 BigDecimal#toString 的数字文本；Double、Float →
@@ -128,8 +129,14 @@ def _name_type(name: str) -> int:
     return 1 if name[:1].isupper() else 2
 
 
+def _natural(text: str) -> tuple[str | int, ...]:
+    """ruff isort 的自然排序：数字段按数值比较（`Int8` 在 `Int16` 之前）。re.split 的结果总是文本、数字交替，
+    同一位置的类型一致。"""
+    return tuple(int(part) if part.isdecimal() else part for part in re.split(r"([0-9]+)", text))
+
+
 def from_import(module: str, names: Iterable[str]) -> str:
-    ordered = sorted(set(names), key=lambda name: (_name_type(name), name.lower(), name))
+    ordered = sorted(set(names), key=lambda name: (_name_type(name), _natural(name.lower()), name))
     line = f"from {module} import {', '.join(ordered)}"
     if len(line) <= LINE_LENGTH:
         return line
@@ -152,8 +159,12 @@ def import_section(*groups: dict[str, set[str]]) -> str:
 def _kind(java_type: str) -> str:
     if java_type == "Long":
         return "long"
-    if java_type in ("Integer", "Short", "Byte"):
+    if java_type == "Integer":
         return "int"
+    if java_type == "Short":
+        return "short"
+    if java_type == "Byte":
+        return "byte"
     if java_type == "Boolean":
         return "bool"
     if java_type in ("LocalDateTime", "Date"):
@@ -173,6 +184,9 @@ def _kind(java_type: str) -> str:
 _SCALARS = {
     "long": ("int | None", "Int64", "int | None", "BigInteger"),
     "int": ("int | None", "Int32", "int | None", "Integer"),
+    # Short、Byte 按 Jackson 的窄类型范围绑定（评审 R1-GLM-01），越界不进库
+    "short": ("int | None", "Int16", "int | None", "SmallInteger"),
+    "byte": ("int | None", "Int8", "int | None", "SmallInteger"),
     "bool": ("bool | None", "", "bool | None", "Bit()"),
     "time": ("datetime | None", "DateTime", "datetime | None", "LocalDateTime()"),
     "date": ("date | None", "LocalDate", "date | None", "Date"),
@@ -233,7 +247,8 @@ def base_column_name(c: GenColumn, db_type: str) -> str:
     return name if name in BASE_COLUMN_TYPES else ""
 
 
-def new_py_column(c: GenColumn, attr: str, base_name: str = "") -> PyColumn:
+def new_py_column(c: GenColumn, attr: str, base_name: str = "", *, validate: bool = True) -> PyColumn:
+    """validate 为 False 时请求不带 @NotNull、@NotEmpty（主子表的子表：Java 按 SubDO 绑定请求体，不做参数校验）。"""
     kind = _kind(c.java_type)
     alias = None if to_camel(attr) == c.java_field else c.java_field
     key = py_str(c.column_name)
@@ -258,7 +273,7 @@ def new_py_column(c: GenColumn, attr: str, base_name: str = "") -> PyColumn:
         if marker:
             meta.append(marker)
     # SaveReqVO：非空且非主键时，字符串与集合 @NotEmpty，其余 @NotNull
-    if not c.nullable and not c.primary_key:
+    if validate and not c.nullable and not c.primary_key:
         rule = "NotEmpty" if c.java_type == "String" or c.is_collection else "NotNull"
         meta.append(f"{rule}({py_str(c.column_comment + '不能为空')})")
     column.req_annotation = f"Annotated[{base}, {', '.join(meta)}]" if meta else base
@@ -274,6 +289,8 @@ def _query(c: GenColumn, column: PyColumn) -> None:
     value = f"req.{column.attr}"
     binders = {
         "int": ("int | None", "int32"),
+        "short": ("int | None", "int16"),
+        "byte": ("int | None", "int8"),
         "long": ("int | None", "int64"),
         "bool": ("bool | None", "boolean"),
         # 没有 @DateTimeFormat 的非区间条件：Spring 只认 ISO 写法
@@ -289,7 +306,7 @@ def _query(c: GenColumn, column: PyColumn) -> None:
         bind = f"binder.double({name}, {py_str('java.lang.Float')})"
     condition = c.list_operation_condition
     # 多选字段按元素查询：整数与布尔照常转换，其余按字符串（JSON 数组文本里的字符串元素）
-    if condition == "LIKE" or (c.is_collection and column.kind not in ("int", "long", "bool")):
+    if condition == "LIKE" or (c.is_collection and column.kind not in ("int", "short", "byte", "long", "bool")):
         query_type, bind = "str | None", f"binder.string({name})"
     column.query_type, column.query_bind = query_type, bind
     if c.is_collection:
@@ -319,7 +336,7 @@ def base_resp_type(base_name: str, kind: str = "bool") -> str:
     if base_name == "tenant_id":
         return "int"
     if base_name == "deleted":
-        return "int" if kind in ("int", "long") else "bool"
+        return "int" if kind in ("int", "short", "byte", "long") else "bool"
     return "str | None"
 
 
@@ -347,6 +364,43 @@ class PyContext:
     # 包路径各段在磁盘上的目录名（与 package 一致）
     module_dir: str = ""
     business_dir: str = ""
+    # 主子表的主表：各子表（按子表编号升序，生成在主表的包里），主表模板是否为 MASTER_NORMAL、MASTER_INNER（新增、修改
+    # 带上子表）或 MASTER_ERP（子表单独分页与增删改）
+    subs: list[PyContext] = field(default_factory=list)
+    master_merges: bool = False
+    master_erp: bool = False
+    # 主子表的子表（主表、单表上为默认值）：表名、表注释、models 里的表变量、接口路径（主表路径加子表的 strike case）、
+    # 是否一对多、关联字段在表映射里的 key 与请求参数名（Java 属性名）、主表 SaveReqVO 里的属性名与 JSON 名、一对一
+    # 时 ERP 新增的「已存在」错误码
+    table_name: str = ""
+    comment: str = ""
+    table_var: str = "table"
+    url: str = ""
+    segment: str = ""
+    many: bool = False
+    join_key: str = ""
+    join_param: str = ""
+    join_strike: str = ""
+    join_comment: str = ""
+    field_name: str = ""
+    field_attr: str = ""
+    field_alias: str | None = None
+    error_exists: str = ""
+
+    @property
+    def merges(self) -> bool:
+        """主表的新增、修改一并写子表（MASTER_NORMAL、MASTER_INNER 且有子表）。"""
+        return self.master_merges and bool(self.subs)
+
+    @property
+    def erp(self) -> bool:
+        """子表单独分页与增删改（MASTER_ERP 且有子表）。"""
+        return self.master_erp and bool(self.subs)
+
+    @property
+    def contexts(self) -> list[PyContext]:
+        """本表与各子表：同一个包里的文件按它们合并导入。"""
+        return [self, *self.subs]
 
     @property
     def has_tenant(self) -> bool:
@@ -397,14 +451,15 @@ class PyContext:
 
     @property
     def has_collection(self) -> bool:
-        return any(c.is_collection for c in self.model_columns)
+        """本表或子表有多选字段（models 里生成 encode_list、decode_list）。"""
+        return any(c.is_collection for py in self.contexts for c in py.model_columns)
 
     # ---------- 各文件的导入 ----------
 
     @property
     def models_imports(self) -> str:
-        column_types = [self.col(c).model_type for c in self.model_columns]
-        column_types += [BASE_COLUMN_TYPES[name] for name in self.base_columns]
+        column_types = [py.col(c).model_type for py in self.contexts for c in py.model_columns]
+        column_types += [BASE_COLUMN_TYPES[name] for py in self.contexts for name in py.base_columns]
         types = {text.partition("(")[0] for text in column_types}
         stdlib: dict[str, set[str]] = {}
         first: dict[str, set[str]] = {}
@@ -414,13 +469,13 @@ class PyContext:
         if self.has_collection:
             stdlib |= {"json": set(), "typing": {"Any"}}
         sqlalchemy = {"BigInteger", "Column", "MetaData", "Table"}
-        sqlalchemy |= types & {"Date", "Integer", "Numeric", "String", "Text", "Time"}
+        sqlalchemy |= types & {"Date", "Integer", "Numeric", "SmallInteger", "String", "Text", "Time"}
         return import_section(stdlib, {"sqlalchemy": sqlalchemy}, first)
 
     @property
     def schemas_imports(self) -> str:
-        save = [self.col(c).req_annotation for c in self.save_columns]
-        resp = [self.resp_type(c) for c in self.resp_columns]
+        save = [py.col(c).req_annotation for py in self.contexts for c in py.save_columns]
+        resp = [py.resp_type(c) for py in self.contexts for c in py.resp_columns]
         query = [self.col(c).query_type for c in self.page_columns]
         texts = save + resp + query
         stdlib: dict[str, set[str]] = {"dataclasses": {"dataclass"}, "typing": {"Annotated"}}
@@ -430,12 +485,17 @@ class PyContext:
         if any("Decimal" in text for text in texts):
             stdlib["decimal"] = {"Decimal"}
         third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}}
-        if self.pk_alias is not None or any("Field(" in text for text in save + resp):
+        aliases = [py.pk_alias for py in self.contexts]
+        if self.merges:
+            aliases += [sub.field_alias for sub in self.subs]
+        if any(alias is not None for alias in aliases) or any("Field(" in text for text in save + resp):
             third["pydantic"] = {"Field"}
         markers = {"Int64"} | {
             name
             for name in (
                 "DateTime",
+                "Int8",
+                "Int16",
                 "Int32",
                 "Int64List",
                 "JavaDecimal",
@@ -458,7 +518,10 @@ class PyContext:
         ranges: set[str] = {name for name in ("ClockRange", "DateRange", "TimeRange") if name in query}
         if ranges:
             first["app.framework.web.params"] = ranges
-        if any("decode_list(" in self.resp_value(c) for c in self.resp_columns):
+        if self.merges:
+            # 主表 SaveReqVO 里的子表字段（嵌套的 DO 或 DO 数组）由 router 逐层转换
+            first["app.framework.web.body"] = {"FieldType"}
+        if any("decode_list(" in py.resp_value(c) for py in self.contexts for c in py.resp_columns):
             first[self.package + ".models"] = {"decode_list"}
         return import_section(stdlib, third, first)
 
@@ -481,24 +544,24 @@ class PyContext:
         if "json_array_contains_if_present" in helpers:
             stdlib["json"] = set()
         sqlalchemy = {"ColumnElement", "RowMapping", "Select", "insert", "select", "update"}
-        if not self.has_deleted:
+        if not all(py.has_deleted for py in self.contexts):
             sqlalchemy.add("delete")
         if helpers:
             sqlalchemy.add("true")
         if "json_array_contains_if_present" in helpers:
             sqlalchemy |= {"not_", "or_"}
         db = {"audit_values", "first_mapping", "insert_returning_id", "paginate"}
-        db |= {"not_deleted"} if self.has_deleted else set()
+        db |= {"not_deleted"} if any(py.has_deleted for py in self.contexts) else set()
         db |= {
             name
             for name in ("eq_if_present", "like_if_present", "between_if_present")
             if self.uses(self.page_columns, name + "(")
         }
         first: dict[str, set[str]] = {
-            "app.framework.common.pojo": {"PageResult"},
+            "app.framework.common.pojo": {"PageResult", "PageParam"} if self.erp else {"PageResult"},
             "app.framework.db": db,
             "app.framework.tenant": {"TenantScope"},
-            self.package + ".models": {"table"},
+            self.package + ".models": {py.table_var for py in self.contexts},
             self.package + ".schemas": {self.klass + "PageReqVO"},
         }
         return import_section(stdlib, {"sqlalchemy": sqlalchemy, "sqlalchemy.ext.asyncio": {"AsyncSession"}}, first)
@@ -514,9 +577,17 @@ class PyContext:
             self.package + ".error_code": {self.error_not_exists},
             self.package + ".schemas": {self.klass + "PageReqVO", self.klass + "SaveReqVO"},
         }
-        if self.uses(self.save_columns, "encode_list(", "to_model"):
+        if self.merges or self.erp:
+            first[self.package + ".schemas"] |= {sub.klass + "SaveReqVO" for sub in self.subs}
+        if self.erp:
+            first["app.framework.common.pojo"] |= {"PageParam"}
+            first[self.package + ".error_code"] |= {sub.error_not_exists for sub in self.subs}
+            first[self.package + ".error_code"] |= {sub.error_exists for sub in self.subs if not sub.many}
+        if any(py.uses(py.save_columns, "encode_list(", "to_model") for py in self.contexts):
             first[self.package + ".models"] = {"encode_list"}
         stdlib: dict[str, set[str]] = {"collections.abc": {"Sequence"}, "typing": {"Any"}}
+        if self.merges:
+            stdlib["datetime"] = {"datetime"}
         third: dict[str, set[str]] = {"sqlalchemy": {"RowMapping"}, "sqlalchemy.ext.asyncio": {"AsyncSession"}}
         return import_section(stdlib, third, first)
 
@@ -534,8 +605,21 @@ class PyContext:
             self.package + ".schemas": {self.klass + name for name in ("PageReqVO", "RespVO", "SaveReqVO")},
             self.package + ".service": {self.klass + "Service"},
         }
+        stdlib: dict[str, set[str]] = {}
+        if self.merges:
+            # 主表的请求体带子表：按 Jackson 流式读取，子表字段逐层转换后再校验（见 router 的 _bind_save）
+            stdlib = {"datetime": {"tzinfo"}, "typing": {"Any"}}
+            body = {"RawMember", "decode_nested_object", "iter_object"}
+            if any(sub.many for sub in self.subs):
+                body.add("array_elements")
+            first["app.framework.web.body"] = body
+            first["app.framework.web.request"] = {"Params", "field_types", "read_json_body"}
+            first["app.framework.web.validation"] = {"validate"}
+        if self.merges or self.erp:
+            sub_vos = {sub.klass + name for sub in self.subs for name in ("RespVO", "SaveReqVO")}
+            first[self.package + ".schemas"] |= sub_vos
         third = {"starlette.requests": {"Request"}, "starlette.responses": {"Response"}}
-        return import_section({}, third, first)
+        return import_section(stdlib, third, first)
 
 
 def _public_attr(java_field: str) -> tuple[str, bool]:
@@ -588,11 +672,18 @@ def _attrs(columns: list[GenColumn]) -> list[str]:
 
 
 def new_py_context(ctx: GenContext) -> PyContext:
+    """单表、子表单独生成与主表的 Python 包信息；主子表的子表（ctx.master 不为空）生成在主表的包里：请求体按 Java 的
+    SubDO 绑定（各字段都可写、不做参数校验），响应为 SubDO 的全部字段，没有分页查询条件。"""
+    master = ctx.master.py if ctx.master is not None else None
+    sub = master is not None
     klass = upper_first(ctx.simple_class_name)
     if not klass[:1].isupper():
         klass = "X" + klass
-    module_dir = py_package_segment(ctx.table["module_name"], "module")
-    business_dir = py_package_segment(ctx.table["business_name"], ctx.simple_class_name_underline_case.lower())
+    if master is not None:
+        module_dir, business_dir = master.module_dir, master.business_dir
+    else:
+        module_dir = py_package_segment(ctx.table["module_name"], "module")
+        business_dir = py_package_segment(ctx.table["business_name"], ctx.simple_class_name_underline_case.lower())
     py = PyContext(
         package=f"app.{module_dir}.{business_dir}",
         module_dir=module_dir,
@@ -600,12 +691,12 @@ def new_py_context(ctx: GenContext) -> PyContext:
         klass=py_identifier(klass),
         method=py_identifier(ctx.simple_class_name_underline_case.lower()),
         error_not_exists=py_identifier(ctx.simple_class_name_underline_case.upper() + "_NOT_EXISTS"),
-        admin_scene=ctx.table["scene"] != SCENE_APP,
+        admin_scene=ctx.table["scene"] != SCENE_APP if master is None else master.admin_scene,
     )
     primary = ctx.primary_column
     for c, attr in zip(ctx.columns, _attrs(ctx.columns), strict=True):
         base_name = "" if c is primary else base_column_name(c, ctx.db_type)
-        py.columns[id(c)] = new_py_column(c, attr, base_name)
+        py.columns[id(c)] = new_py_column(c, attr, base_name, validate=not sub)
         if base_name:
             py.base_physical[base_name] = c.column_name
     py.base_columns = [name for name in BASE_COLUMNS if name in py.base_physical]
@@ -618,18 +709,96 @@ def new_py_context(ctx: GenContext) -> PyContext:
     for c in ctx.columns:
         column = py.col(c)
         if column.base or c is primary:
-            if c.list_operation_result:
+            if sub or c.list_operation_result:
                 py.resp_columns.append(c)
-            if c.list_operation:
+            if not sub and c.list_operation:
                 py.page_columns.append(c)
             continue
         if primary is None and (column.attr == "id" or c.column_name == "id"):
             continue  # 没有主键标记时表映射与 SaveReqVO 按 id 生成主键，同名的 id 列不再重复
         py.model_columns.append(c)
-        if c.create_operation or c.update_operation:
+        if sub or c.create_operation or c.update_operation:
             py.save_columns.append(c)
-        if c.list_operation_result:
+        if sub or c.list_operation_result:
             py.resp_columns.append(c)
-        if c.list_operation:
+        if not sub and c.list_operation:
             py.page_columns.append(c)
+    if sub:
+        _init_sub(ctx, py)
     return py
+
+
+def _init_sub(ctx: GenContext, py: PyContext) -> None:
+    """子表的表变量、接口路径与关联字段：关联字段写库与查询用它在表映射里的 key（主键为主键列，BaseDO 字段为
+    标准名）。"""
+    join = ctx.join_column
+    if join is None:  # GenContext 已校验
+        raise ValueError(f"子表 {ctx.table['table_name']} 的关联字段不存在")
+    py.table_name = ctx.table["table_name"]
+    py.comment = ctx.table["class_comment"]
+    py.table_var = py.method + "_table"
+    py.url = ctx.base_url
+    py.segment = "/" + ctx.simple_class_name_strike_case
+    py.many = ctx.many
+    py.join_key = py.pk_column if join is ctx.primary_column else (py.col(join).base_name or join.column_name)
+    py.join_param = join.java_field
+    py.join_strike = ctx.join_strike_case
+    py.join_comment = join.column_comment
+    py.field_name = ctx.field_name
+    py.error_exists = py_identifier(ctx.simple_class_name_underline_case.upper() + "_EXISTS")
+
+
+def _generated_names(py: PyContext, *, master: bool) -> list[str]:
+    """一张表在同一个包里生成的模块级名字与 Service 方法名（主表、子表各自的命名规则，见 templates/python）。"""
+    m = py.method
+    if master:
+        # router 里的接口函数与各模块的固定名字
+        fixed = (
+            "create update delete delete_list get page register API_ROUTES _TAG _PREFIX table metadata encode_list"
+            " decode_list _not_null _validate_exists _bind_save select_by_id select_page insert_row update_by_id"
+            " delete_by_ids _scope _audit _select _PK ne_if_present compare_if_present json_array_contains_if_present"
+        ).split()
+        own = [f"create_{m}", f"update_{m}", f"delete_{m}", f"get_{m}", f"delete_{m}_list", f"get_{m}_page"]
+        return [*own, *fixed, py.error_not_exists]
+    return [
+        py.error_not_exists,
+        py.error_exists,
+        *(f"{name}_{m}" for name in ("create", "update", "delete", "get", "_create", "_update")),
+        *(f"get_{m}_{name}" for name in ("page", "list_by_join", "by_join")),
+        f"delete_{m}_list",
+        f"_validate_{m}_exists",
+        *(f"select_{m}_{name}" for name in ("by_id", "list_by_join", "by_join", "page")),
+        f"insert_{m}_row",
+        f"update_{m}_by_id",
+        *(f"delete_{m}_{name}" for name in ("by_ids", "by_join_ids")),
+        *(f"_{m}_{name}" for name in ("scope", "audit", "select", "pk", "join", "values")),
+        f"_delete_{m}_where",
+        f"_bind_{m}_sub",
+        f"{m}_table",
+    ]
+
+
+def link_subs(py: PyContext, subs: list[PyContext], *, merges: bool, erp: bool) -> None:
+    """把子表挂到主表上：子表在主表 SaveReqVO 里的属性名（Java 属性名为子表类名首字母小写，一对多加 s）按普通字段的
+    规则取下划线写法，与主表的字段、主键和前面的子表重名时加下划线后缀，JSON 名由 alias 保持。子表类名或生成的函数名
+    与主表、其它子表重名时报错（ValueError），不生成互相覆盖的代码。"""
+    py.subs, py.master_merges, py.master_erp = subs, merges, erp
+    taken = {py.pk_attr, *(py.col(c).attr for c in py.save_columns)}
+    classes = {py.klass: py.table_name or "主表"}
+    names = dict.fromkeys(_generated_names(py, master=True), "主表")
+    for sub in subs:
+        if sub.klass in classes:
+            raise ValueError(
+                f"子表 {sub.table_name} 的类名 {sub.klass} 与 {classes[sub.klass]} 重复，无法生成 Python 代码"
+            )
+        classes[sub.klass] = sub.table_name
+        for name in _generated_names(sub, master=False):
+            if name in names:
+                raise ValueError(f"子表 {sub.table_name} 生成的名字 {name} 与 {names[name]} 重复，无法生成 Python 代码")
+            names[name] = sub.table_name
+        attr, _ = _public_attr(sub.field_name)
+        while attr in taken:
+            attr += "_"
+        taken.add(attr)
+        sub.field_attr = attr
+        sub.field_alias = None if to_camel(attr) == sub.field_name else sub.field_name

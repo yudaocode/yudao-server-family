@@ -1,12 +1,11 @@
-"""文件存储器（对应 Java FileClient 的各实现）与存储配置（FileClientConfig），见同包 clients、config。"""
+"""文件存储器（对应 Java FileClient 的各实现）与存储配置（FileClientConfig），见同包 clients、ftp、sftp、s3、config，
+按配置构造见 factory。"""
 
 from app.infra.file.client.clients import (
     DbClient,
     LocalClient,
     PresignNotSupportedError,
-    StorageNotSupportedError,
     format_file_url,
-    new_file_client,
 )
 from app.infra.file.client.config import (
     CLASS_PREFIX,
@@ -27,6 +26,10 @@ from app.infra.file.client.config import (
     parse_client_config,
     parse_stored_config,
 )
+from app.infra.file.client.factory import FileClientType, new_file_client
+from app.infra.file.client.ftp import FtpClient, FtpOperationError
+from app.infra.file.client.s3 import S3Client, S3ConfigError, S3Error
+from app.infra.file.client.sftp import SftpClient, SftpOperationError
 
 __all__ = [
     "CLASS_PREFIX",
@@ -35,9 +38,16 @@ __all__ = [
     "ConfigClass",
     "ConfigNumberFormatError",
     "DbClient",
+    "FileClientType",
+    "FtpClient",
+    "FtpOperationError",
     "LocalClient",
     "PresignNotSupportedError",
-    "StorageNotSupportedError",
+    "S3Client",
+    "S3ConfigError",
+    "S3Error",
+    "SftpClient",
+    "SftpOperationError",
     "StoredConfigError",
     "UnknownStorageError",
     "big_decimal_string",

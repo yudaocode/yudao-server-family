@@ -103,6 +103,18 @@
 
   <!-- 列表 -->
   <ContentWrap>
+<% if is_erp and subs %>
+    <el-table
+      row-key="<%= primary_java_field %>"
+      v-loading="loading"
+      :data="list"
+      :stripe="true"
+      :show-overflow-tooltip="true"
+      highlight-current-row
+      @current-change="handleCurrentChange"
+      @selection-change="handleRowCheckboxChange"
+    >
+<% else %>
     <el-table
         row-key="<%= primary_java_field %>"
         v-loading="loading"
@@ -111,7 +123,22 @@
         :show-overflow-tooltip="true"
         @selection-change="handleRowCheckboxChange"
     >
+<% endif %>
     <el-table-column type="selection" width="55" />
+<% if is_inner and subs %>
+      <!-- 子表的列表 -->
+      <el-table-column type="expand">
+        <template #default="scope">
+          <el-tabs model-value="<%= subs[0].class_name_var %>">
+<% for s in subs %>
+            <el-tab-pane label="<%= s.table.class_comment %>" name="<%= s.class_name_var %>">
+              <<%= s.simple_class_name %>List :<%= s.join_strike_case %>="scope.row.<%= primary_java_field %>" />
+            </el-tab-pane>
+<% endfor %>
+          </el-tabs>
+        </template>
+      </el-table-column>
+<% endif %>
       <% for column in columns %>
       <% if column.list_operation_result %>
         <% if column.java_type == "LocalDateTime" %>
@@ -165,6 +192,18 @@
 
   <!-- 表单弹窗：添加/修改 -->
   <<%= simple_class_name %>Form ref="formRef" @success="getList" />
+<% if is_erp and subs %>
+  <!-- 子表的列表 -->
+  <ContentWrap>
+    <el-tabs model-value="<%= subs[0].class_name_var %>">
+<% for s in subs %>
+      <el-tab-pane label="<%= s.table.class_comment %>" name="<%= s.class_name_var %>">
+        <<%= s.simple_class_name %>List :<%= s.join_strike_case %>="currentRow.<%= primary_java_field %>" />
+      </el-tab-pane>
+<% endfor %>
+    </el-tabs>
+  </ContentWrap>
+<% endif %>
 </template>
 
 <script setup lang="ts">
@@ -174,6 +213,11 @@ import { dateFormatter } from '@/utils/formatTime'
 import download from '@/utils/download'
 import { <%= simple_class_name %>Api, <%= simple_class_name %> } from '@/api/<%= table.module_name %>/<%= table.business_name %>'
 import <%= simple_class_name %>Form from './<%= simple_class_name %>Form.vue'
+<% if not is_normal %>
+<% for s in subs %>
+import <%= s.simple_class_name %>List from './components/<%= s.simple_class_name %>List.vue'
+<% endfor %>
+<% endif %>
 
 /** <%= table.class_comment %> 列表 */
 defineOptions({ name: '<%= table.class_name %>' })
@@ -238,6 +282,9 @@ const handleDelete = async (id: number) => {
     // 发起删除
     await <%= simple_class_name %>Api.delete<%= simple_class_name %>(id)
     message.success(t('common.delSuccess'))
+<% if is_erp %>
+    currentRow.value = {}
+<% endif %>
     // 刷新列表
     await getList()
   } catch {}
@@ -274,6 +321,14 @@ const handleExport = async () => {
     exportLoading.value = false
   }
 }
+<% if is_erp %>
+
+/** 选中行操作 */
+const currentRow = ref<Partial<<%= simple_class_name %>>>({}) // 选中行
+const handleCurrentChange = (row) => {
+  currentRow.value = row
+}
+<% endif %>
 
 /** 初始化 **/
 onMounted(() => {

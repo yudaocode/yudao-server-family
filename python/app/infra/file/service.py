@@ -1,5 +1,5 @@
-"""文件，对应 Java FileServiceImpl。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 没有事务）；LOCAL 的磁盘内容
-与记录跨资源，没有原子性（python/AGENTS.md 第 13 节）。"""
+"""文件，对应 Java FileServiceImpl。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 没有事务）；LOCAL、FTP、SFTP、
+S3 的内容与记录跨资源，没有原子性（python/AGENTS.md 第 13 节）。"""
 
 from __future__ import annotations
 
@@ -17,10 +17,10 @@ from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database
 from app.infra.enums import FILE_IS_EMPTY, FILE_NOT_EXISTS, FILE_PATH_INVALID, FILE_TYPE_NOT_ALLOWED
 from app.infra.file import filetype, repository
-from app.infra.file.client import DbClient, LocalClient, PresignNotSupportedError
-from app.infra.file.config_service import FileClientType, FileConfigService
+from app.infra.file.client import DbClient, FileClientType, PresignNotSupportedError, S3Client
+from app.infra.file.config_service import FileConfigService
 from app.infra.file.path import ext_name, get_name, is_directory_valid, validate_file_name, validate_path
-from app.infra.file.schemas import FileCreateReqVO
+from app.infra.file.schemas import FileCreateReqVO, FilePresignedUrlRespVO
 from app.infra.file.url import remove_url_query
 
 # FileServiceImpl.ALLOWED_FILE_TYPES：允许上传的文件类型（按内容与文件名识别的结果精确匹配）
@@ -190,8 +190,8 @@ class FileService:
 
         - DB 存储器：先在事务外读完内容，再在同一事务里插入内容与记录，任一失败都不留下内容行（Java 分两次提交，登记
           失败时内容行留在库里）；
-        - LOCAL：先把内容发布到存储目录，再登记记录。两者跨资源，没有原子性：登记失败时新内容留在磁盘上（同路径覆盖
-          时旧内容已被替换），与 Java 相同。
+        - LOCAL、FTP、SFTP、S3：先把内容写进存储器，再登记记录。两者跨资源，没有原子性：登记失败时新内容留在存储器里
+          （同路径覆盖时旧内容已被替换），与 Java 相同。S3 按识别出的类型写 Content-Type（S3FileClient#upload）。
         """
         path = str(values["path"])
         if isinstance(client, DbClient):
@@ -201,18 +201,26 @@ class FileService:
                 url = await client.insert(session, data, path, now, operator)
                 await repository.insert_file(session, {**values, "url": url}, now, operator)
             return url
-        url = await asyncio.to_thread(client.upload, content, path)
+        if isinstance(client, S3Client):
+            url = await client.upload(content, path, str(values["type"]))
+        else:
+            url = await asyncio.to_thread(client.upload, content, path)
         async with self._db.session() as session, session.begin():
             await repository.insert_file(session, {**values, "url": url}, self._db.now(), operator)
         return url
 
-    async def presign_put_url(self, name: str, directory: str | None) -> None:
-        """FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名地址。DB、LOCAL（以及 FTP、SFTP）不支持
-        预签名，按系统异常返回；S3 尚未实现。"""
-        generate_upload_path(name, directory, self._db.now())
+    async def presign_put_url(self, name: str, directory: str | None) -> FilePresignedUrlRespVO:
+        """FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名地址：上传地址是 PUT 预签名，访问地址是
+        presignGetUrl(path)（公开访问为拼接的地址，私有为 GET 预签名）。DB、LOCAL、FTP、SFTP 不支持预签名，按系统
+        异常返回。"""
+        path = generate_upload_path(name, directory, self._db.now())
         validate_file_type(name)
-        await self._configs.get_master_file_client()
-        raise PresignNotSupportedError
+        client = await self._configs.get_master_file_client()
+        if not isinstance(client, S3Client):
+            raise PresignNotSupportedError
+        return FilePresignedUrlRespVO(
+            config_id=client.config_id, upload_url=client.presign_put(path), url=client.presign_get(path), path=path
+        )
 
     async def create_file_record(self, operator: int | None, req: FileCreateReqVO) -> int:
         """FileServiceImpl#createFile(FileCreateReqVO)：前端直传后登记文件。路径与原文件名的类型必须一致且允许上传，
@@ -288,20 +296,23 @@ class FileService:
         ids: Sequence[int],
     ) -> None:
         """在一个事务里逻辑删除编号为 ids 的记录并删除 rows 的存储内容：DB 存储器的内容行同在事务里，一起提交或回滚；
-        其它存储器（LOCAL）的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚，已删的磁盘文件不
-        恢复，提交失败时磁盘文件已删而记录保留（跨资源，没有原子性）。"""
+        其它存储器（LOCAL、FTP、SFTP、S3）的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚，已删的
+        内容不恢复，提交失败时内容已删而记录保留（跨资源，没有原子性）。"""
         async with self._db.session() as session, session.begin():
             now = self._db.now()
             await repository.delete_files(session, ids, now, operator)
-            external: list[tuple[LocalClient, str]] = []
+            external: list[tuple[FileClientType, str]] = []
             for row in rows:
                 client = clients[row["config_id"]]
                 if isinstance(client, DbClient):
                     await client.delete(session, row["path"])
                 else:
                     external.append((client, row["path"]))
-            for local, path in external:
-                await asyncio.to_thread(local.delete, path)
+            for remote, path in external:
+                if isinstance(remote, S3Client):
+                    await remote.delete(path)
+                elif not isinstance(remote, DbClient):
+                    await asyncio.to_thread(remote.delete, path)
 
     async def open_file(self, config_id: int, path: str) -> BinaryIO | None:
         """FileServiceImpl#getFileStream：校验路径后打开该配置下的文件，不存在时为 None。"""
@@ -311,6 +322,8 @@ class FileService:
             async with self._db.session() as session:
                 data = await client.read(session, path)
             return io.BytesIO(data) if data is not None else None
+        if isinstance(client, S3Client):
+            return await client.open(path)
         return await asyncio.to_thread(client.open, path)
 
     async def get_file_by_config_and_path(self, config_id: int, path: str) -> RowMapping | None:

@@ -1,0 +1,208 @@
+<%# form_sub_erp.vue.vm（MASTER_ERP 子表的弹窗表单）：sub 是当前子表；关联字段行的空格同 form_sub_normal #%>
+<template>
+  <Dialog :title="dialogTitle" v-model="dialogVisible">
+    <el-form
+      ref="formRef"
+      :model="formData"
+      :rules="formRules"
+      label-width="100px"
+      v-loading="formLoading"
+    >
+<% for c in sub.columns %>
+<% if c.create_operation or c.update_operation %>
+<% if c.id == sub.join_column.id %>
+<%= " " -%>
+<% elif c.html_type == "input" and not c.primary_key %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <el-input v-model="formData.<%= c.java_field %>" placeholder="请输入<%= c.column_comment %>" />
+      </el-form-item>
+<% elif c.html_type == "imageUpload" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <UploadImg v-model="formData.<%= c.java_field %>" />
+      </el-form-item>
+<% elif c.html_type == "fileUpload" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <UploadFile v-model="formData.<%= c.java_field %>" />
+      </el-form-item>
+<% elif c.html_type == "editor" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <Editor v-model="formData.<%= c.java_field %>" height="150px" />
+      </el-form-item>
+<% elif c.html_type == "select" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <el-select v-model="formData.<%= c.java_field %>" placeholder="请选择<%= c.column_comment %>">
+<% if c.dict_type != "" %>
+          <el-option
+            v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+            :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+            :label="dict.label"
+            :value="dict.value"
+          />
+<% else %>
+          <el-option label="请选择字典生成" value="" />
+<% endif %>
+        </el-select>
+      </el-form-item>
+<% elif c.html_type == "checkbox" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <el-checkbox-group v-model="formData.<%= c.java_field %>">
+<% if c.dict_type != "" %>
+          <el-checkbox
+            v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+            :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+            :label="dict.label"
+            :value="dict.value"
+          />
+<% else %>
+          <el-checkbox label="请选择字典生成" />
+<% endif %>
+        </el-checkbox-group>
+      </el-form-item>
+<% elif c.html_type == "radio" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <el-radio-group v-model="formData.<%= c.java_field %>">
+<% if c.dict_type != "" %>
+          <el-radio
+            v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+            :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+            :value="dict.value"
+          >
+            {{ dict.label }}
+          </el-radio>
+<% else %>
+          <el-radio value="1">请选择字典生成</el-radio>
+<% endif %>
+        </el-radio-group>
+      </el-form-item>
+<% elif c.html_type == "datetime" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <el-date-picker
+          v-model="formData.<%= c.java_field %>"
+          type="date"
+          value-format="x"
+          placeholder="选择<%= c.column_comment %>"
+        />
+      </el-form-item>
+<% elif c.html_type == "textarea" %>
+      <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+        <el-input v-model="formData.<%= c.java_field %>" type="textarea" placeholder="请输入<%= c.column_comment %>" />
+      </el-form-item>
+<% endif %>
+<% endif %>
+<% endfor %>
+    </el-form>
+    <template #footer>
+      <el-button @click="submitForm" type="primary" :disabled="formLoading">确 定</el-button>
+      <el-button @click="dialogVisible = false">取 消</el-button>
+    </template>
+  </Dialog>
+</template>
+<script setup lang="ts">
+import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
+import { <%= simple_class_name %>Api, <%= sub.simple_class_name %> } from '@/api/<%= table.module_name %>/<%= table.business_name %>'
+
+const { t } = useI18n() // 国际化
+const message = useMessage() // 消息弹窗
+
+const dialogVisible = ref(false) // 弹窗的是否展示
+const dialogTitle = ref('') // 弹窗的标题
+const formLoading = ref(false) // 表单的加载中：1）修改时的数据加载；2）提交的按钮禁用
+const formType = ref('') // 表单的类型：create - 新增；update - 修改
+const formData = ref({
+<% for c in sub.columns %>
+<% if c.create_operation or c.update_operation %>
+<% if c.is_long_collection %>
+  <%= c.java_field %>: [] as string[],
+<% elif c.html_type == "checkbox" %>
+  <%= c.java_field %>: [],
+<% elif c.html_type == "fileUpload" %>
+  <%= c.java_field %>: '',
+<% else %>
+  <%= c.java_field %>: undefined,
+<% endif %>
+<% endif %>
+<% endfor %>
+})
+const formRules = reactive({
+<% for c in sub.columns %>
+<% if (c.create_operation or c.update_operation) and not c.nullable and not c.primary_key %>
+<% if c.is_collection %>
+  <%= c.java_field %>: [{ required: true, type: 'array', message: '<%= c.column_comment %>不能为空', trigger: 'change' }],
+<% else %>
+  <%= c.java_field %>: [{ required: true, message: '<%= c.column_comment %>不能为空', trigger: <% if c.html_type == "select" %>'change'<% else %>'blur'<% endif %> }],
+<% endif %>
+<% endif %>
+<% endfor %>
+})
+const formRef = ref() // 表单 Ref
+
+/** 打开弹窗 */
+const open = async (type: string, id?: number, <%= sub.join_column.java_field %>?: number) => {
+  dialogVisible.value = true
+  dialogTitle.value = t('action.' + type)
+  formType.value = type
+  resetForm()
+  formData.value.<%= sub.join_column.java_field %> = <%= sub.join_column.java_field %>  as any
+  // 修改时，设置数据
+  if (id) {
+    formLoading.value = true
+    try {
+      formData.value = await <%= simple_class_name %>Api.get<%= sub.simple_class_name %>(id)
+<% for c in sub.columns %>
+<% if c.is_collection_form_column %>
+<% if c.is_long_collection %>
+      formData.value.<%= c.java_field %> = (formData.value.<%= c.java_field %> ?? []).map(String) // 多选字段：历史数据可能为 null
+<% else %>
+      formData.value.<%= c.java_field %> = formData.value.<%= c.java_field %> ?? [] // 多选字段：历史数据可能为 null
+<% endif %>
+<% endif %>
+<% endfor %>
+    } finally {
+      formLoading.value = false
+    }
+  }
+}
+defineExpose({ open }) // 提供 open 方法，用于打开弹窗
+
+/** 提交表单 */
+const emit = defineEmits(['success']) // 定义 success 事件，用于操作成功后的回调
+const submitForm = async () => {
+  // 校验表单
+  await formRef.value.validate()
+  // 提交请求
+  formLoading.value = true
+  try {
+    const data = formData.value as unknown as <%= sub.simple_class_name %>
+    if (formType.value === 'create') {
+      await <%= simple_class_name %>Api.create<%= sub.simple_class_name %>(data)
+      message.success(t('common.createSuccess'))
+    } else {
+      await <%= simple_class_name %>Api.update<%= sub.simple_class_name %>(data)
+      message.success(t('common.updateSuccess'))
+    }
+    dialogVisible.value = false
+    // 发送操作成功的事件
+    emit('success')
+  } finally {
+    formLoading.value = false
+  }
+}
+
+/** 重置表单 */
+const resetForm = () => {
+  formData.value = {
+<% for c in sub.columns %>
+<% if c.create_operation or c.update_operation %>
+<% if c.html_type == "checkbox" %>
+    <%= c.java_field %>: [],
+<% elif c.html_type == "fileUpload" %>
+    <%= c.java_field %>: '',
+<% else %>
+    <%= c.java_field %>: undefined,
+<% endif %>
+<% endif %>
+<% endfor %>
+  }
+  formRef.value?.resetFields()
+}
+</script>

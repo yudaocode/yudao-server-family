@@ -29,6 +29,7 @@ from app.framework.db import Database, auto_id, like_if_present
 from app.framework.operatelog import Diff, OperateLogWriter, OperateRecord, OperateRequest, dispatch
 from app.framework.tenant import TenantScope
 from app.framework.web.params import LongList, TimeRange
+from app.framework.web.validation import all_violations
 from app.system.dept.service import DeptService
 from app.system.dict.service import DictService
 from app.system.enums import (
@@ -45,6 +46,8 @@ from app.system.enums import (
     USER_ADMIN_NOT_ALLOW_DISABLE,
     USER_COUNT_MAX,
     USER_EMAIL_EXISTS,
+    USER_IMPORT_INIT_PASSWORD,
+    USER_IMPORT_LIST_IS_EMPTY,
     USER_MOBILE_EXISTS,
     USER_NOT_EXISTS,
     USER_PASSWORD_FAILED,
@@ -57,7 +60,13 @@ from app.system.permission.service import PermissionService
 from app.system.post.service import PostService
 from app.system.tenant import repository as tenant_repository
 from app.system.user import repository
-from app.system.user.schemas import UserProfileUpdatePasswordReqVO, UserProfileUpdateReqVO, UserSaveReqVO
+from app.system.user.schemas import (
+    UserImportExcelVO,
+    UserImportRespVO,
+    UserProfileUpdatePasswordReqVO,
+    UserProfileUpdateReqVO,
+    UserSaveReqVO,
+)
 from app.system.user.service import AdminUserService
 
 logger = logging.getLogger(__name__)
@@ -70,6 +79,8 @@ PROFILE_IGNORE = DataScope.ignore("UserProfileController#getUserProfile @DataPer
 
 # AdminUserServiceImpl.USER_REGISTER_ENABLED_KEY
 REGISTER_ENABLED_KEY = "system.user.register-enabled"
+# AdminUserServiceImpl.USER_INIT_PASSWORD_KEY
+INIT_PASSWORD_KEY = "system.user.init-password"
 
 # 按参数键取参数值（ConfigApi#getConfigValueByKey），参数不存在时为 None；由装配方接到 infra 的参数配置
 ConfigValueLoader = Callable[[str], Awaitable[str | None]]
@@ -84,8 +95,9 @@ class TenantRequiredError(RuntimeError):
 
 
 def encode_password(raw: str) -> bytes:
-    """BCryptPasswordEncoder#encode（强度 10，$2a$ 前缀与 Spring 默认版本一致）。"""
-    return bcrypt.hashpw(raw.encode("utf-8"), bcrypt.gensalt(rounds=10, prefix=b"2a"))
+    """BCryptPasswordEncoder#encode：强度取 Java SecurityProperties#passwordEncoderLength 的默认值 4（9be291b8 的
+    application.yaml 没有覆盖，YudaoSecurityAutoConfiguration 按它构造编码器），$2a$ 前缀与 Spring 默认版本一致。"""
+    return bcrypt.hashpw(raw.encode("utf-8"), bcrypt.gensalt(rounds=4, prefix=b"2a"))
 
 
 async def encode_password_async(raw: str) -> str:
@@ -429,7 +441,7 @@ class UserAdminService:
             matched = await repository.scoped_lock(session, scope, data, user_id)
             await repository.scoped_update(session, scope, data, user_id, {"status": status}, self._db.now(), operator)
             if matched and disable:
-                tokens = await self._tokens.remove_admin_user_tokens(session, scope, [user_id])
+                tokens = await self._tokens.remove_admin_user_tokens(session, scope, [user_id], operator)
         await self._tokens.uncache_after_commit(tokens)
 
     async def delete_user(self, scope: TenantScope, data: DataScope, request: OperateRequest, user_id: int) -> None:
@@ -441,7 +453,7 @@ class UserAdminService:
             found = await self._validate_user_exists(session, scope, data, user_id)
             await self._validate_user_not_admin(session, scope, user_id, USER_ADMIN_NOT_ALLOW_DELETE)
             if await repository.scoped_delete(session, scope, data, user_id, self._db.now(), request.user_id):
-                tokens = await self._tokens.remove_admin_user_tokens(session, scope, [user_id])
+                tokens = await self._tokens.remove_admin_user_tokens(session, scope, [user_id], request.user_id)
             await self._permissions.process_user_deleted(session, scope, user_id)
             await self._posts.delete_user_posts(session, scope, user_id, None)
             nickname = found["nickname"]
@@ -474,11 +486,145 @@ class UserAdminService:
                 for user_id in sorted(set(ids.values))
                 if await repository.scoped_delete(session, scope, data, user_id, now, operator)
             ]
-            tokens = await self._tokens.remove_admin_user_tokens(session, scope, deleted)
+            tokens = await self._tokens.remove_admin_user_tokens(session, scope, deleted, operator)
             for user_id in ids.values:
                 await self._permissions.process_user_deleted(session, scope, user_id)
                 await self._posts.delete_user_posts(session, scope, user_id, None)
         await self._tokens.uncache_after_commit(tokens)
+
+    # ---------- 导入 ----------
+
+    async def import_user_list(
+        self,
+        scope: TenantScope,
+        data: DataScope,
+        operator: int | None,
+        rows: Sequence[UserImportExcelVO],
+        update_support: bool,
+    ) -> UserImportRespVO:
+        """AdminUserServiceImpl#importUserList（READ COMMITTED 事务）：逐行按 UserSaveReqVO 校验（密码取初始密码），
+        再校验手机、邮箱唯一与部门可用，不存在时插入、存在时按 updateSupport 更新非空字段；失败原因按用户名记录（校验
+        失败且用户名为空白时按「第 N 行」）。禁用的用户在事务内吊销令牌，提交后清缓存。没有操作日志，不检查租户账号
+        额度（Java 现状）。数据权限范围外已有同名账号时按「用户账号已经存在」记为失败，不插入重复账号（同 Go 参照）。
+
+        初始密码在事务之前读取（参数配置另取连接）：Java 在事务里读，READ COMMITTED 下读到的同样是当时已提交的值。"""
+        if not rows:
+            raise ServiceException.of(USER_IMPORT_LIST_IS_EMPTY)
+        if self._config_value is None:
+            raise RuntimeError("参数配置的取值未配置")
+        init_password = await self._config_value(INIT_PASSWORD_KEY)
+        if not init_password:
+            raise ServiceException.of(USER_IMPORT_INIT_PASSWORD)
+        resp = UserImportRespVO(create_usernames=[], update_usernames=[], failure_usernames={})
+        tokens: list[str] = []
+        async with self._db.session() as session, session.begin():
+            await session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            disabled: list[int] = []
+            for index, row in enumerate(rows, start=1):
+                await self._import_user(
+                    session, scope, data, operator, row, index, init_password, update_support, resp, disabled
+                )
+            if disabled:
+                tokens = await self._tokens.remove_admin_user_tokens(session, scope, disabled, operator)
+        await self._tokens.uncache_after_commit(tokens)
+        return resp
+
+    async def _import_user(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        data: DataScope,
+        operator: int | None,
+        row: UserImportExcelVO,
+        index: int,
+        init_password: str,
+        update_support: bool,
+        resp: UserImportRespVO,
+        disabled: list[int],
+    ) -> None:
+        """导入一行：业务校验失败记入 resp；写库等其它错误照常抛出（整个事务回滚）。"""
+        failures = resp.failure_usernames
+        # 2.1.1 校验字段是否符合要求（BeanUtils.toBean(importUser, UserSaveReqVO.class).setPassword(initPassword)）
+        req = UserSaveReqVO(
+            username=row.username,
+            nickname=row.nickname,
+            dept_id=row.dept_id,
+            email=row.email,
+            mobile=row.mobile,
+            sex=row.sex,
+            password=init_password,
+        )
+        violations = all_violations(req)
+        if violations:
+            key = f"第 {index} 行" if is_blank(row.username) else str(row.username)
+            failures[key] = ", ".join(violations)
+            return
+        assert row.username is not None  # 校验通过时非空白
+        username = row.username
+        # 2.1.2 手机、邮箱唯一与部门可用（Java 传入的 username、postIds 为 null）
+        try:
+            await self._validate_for_create_or_update(
+                session, scope, None, UserSaveReqVO(mobile=row.mobile, email=row.email, dept_id=row.dept_id)
+            )
+        except ServiceException as error:
+            failures[username] = error.msg
+            return
+        # 2.2.1 不存在时插入（selectByUsername 受数据权限约束）
+        existing = await repository.scoped_first(session, scope, data, users.c.username == username)
+        if existing is None:
+            if await repository.scoped_first(session, scope, VALIDATE_IGNORE, users.c.username == username) is not None:
+                failures[username] = USER_USERNAME_EXISTS.msg
+                return
+            values: dict[str, Any] = {
+                "username": username,
+                "password": await encode_password_async(init_password),
+                "post_ids": dump_long_set([]),
+            }
+            # BeanUtils.toBean 后 MyBatis-Plus 插入跳过 null 字段（取列默认值；昵称为 null 时违反 NOT NULL）
+            for column, value in (
+                ("nickname", row.nickname),
+                ("dept_id", row.dept_id),
+                ("email", row.email),
+                ("mobile", row.mobile),
+                ("sex", row.sex),
+                ("status", row.status),
+            ):
+                if value is not None:
+                    values[column] = value
+            await repository.insert_user(session, scope, values, self._db.now(), operator)
+            resp.create_usernames.append(username)
+            return
+        # 2.2.2 已存在且不支持更新
+        if not update_support:
+            failures[username] = USER_USERNAME_EXISTS.msg
+            return
+        # 2.2.3 管理员不能禁用
+        disable = row.status == STATUS_DISABLE
+        if disable:
+            try:
+                await self._validate_user_not_admin(session, scope, existing["id"], USER_ADMIN_NOT_ALLOW_DISABLE)
+            except ServiceException as error:
+                failures[username] = error.msg
+                return
+        # 2.2.4 更新非空字段；updateById 的返回值是匹配的行数（加锁查询判断是否匹配）
+        user_id = existing["id"]
+        matched = await repository.scoped_lock(session, scope, data, user_id)
+        updates: dict[str, Any] = {}
+        for column, value in (
+            ("username", row.username),
+            ("nickname", row.nickname),
+            ("dept_id", row.dept_id),
+            ("email", row.email),
+            ("mobile", row.mobile),
+            ("sex", row.sex),
+            ("status", row.status),
+        ):
+            if value is not None:
+                updates[column] = value
+        await repository.scoped_update(session, scope, data, user_id, updates, self._db.now(), operator)
+        if matched and disable and user_id not in disabled:
+            disabled.append(user_id)
+        resp.update_usernames.append(username)
 
     # ---------- 查询 ----------
 

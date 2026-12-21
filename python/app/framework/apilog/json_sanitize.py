@@ -13,10 +13,12 @@ from __future__ import annotations
 import codecs
 import decimal
 import math
+import re
 import sys
-import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass, field
+
+from app.framework.common.util.text import is_java_identifier_part
 
 _MAX_DEPTH = 1000
 _MAX_NUMBER_LEN = 1000
@@ -25,7 +27,20 @@ _MAX_STRING_LEN = 20_000_000
 _SPACES = " \t\n\r"
 _ESCAPES = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r"}
 _SIMPLE_ESCAPES = {'"': 0x22, "\\": 0x5C, "/": 0x2F, "b": 0x08, "f": 0x0C, "n": 0x0A, "r": 0x0D, "t": 0x09}
-_IDENTIFIER_CATEGORIES = frozenset({"Lu", "Ll", "Lt", "Lm", "Lo", "Nd", "Nl", "Mn", "Mc", "Pc", "Sc", "Cf"})
+# 字符串里不需要特殊处理的一段字符：引号、反斜杠与控制字符以外
+_PLAIN_RUN = re.compile(r'[^"\\\x00-\x1f]+')
+_ASTRAL = re.compile(r"[\U00010000-\U0010FFFF]")
+_QUOTE_SPECIAL = re.compile(r'["\\\x00-\x1f]')
+
+
+def _astral_count(text: str) -> int:
+    """BMP 以外的字符个数（每个在 Java 里多占一个 UTF-16 码元）。"""
+    return 0 if text.isascii() else len(_ASTRAL.findall(text))
+
+
+def _quote_char(match: re.Match[str]) -> str:
+    ch = match.group()
+    return _ESCAPES.get(ch) or f"\\u{ord(ch):04X}"
 
 
 def _replace_per_byte(error: UnicodeError) -> tuple[str, int]:
@@ -42,16 +57,7 @@ sys.setrecursionlimit(max(sys.getrecursionlimit(), 4 * _MAX_DEPTH + 200))
 def quote_json(text: str) -> str:
     """Jackson WriterBasedJsonGenerator 的字符串字面量（含引号）：只转义 "、\\ 与小于 0x20 的控制字符（\\b \\t \\n
     \\f \\r，其余 \\u00XX 大写十六进制），其它字符原样。"""
-    parts = ['"']
-    for ch in text:
-        if ch in _ESCAPES:
-            parts.append(_ESCAPES[ch])
-        elif ch < " ":
-            parts.append(f"\\u{ord(ch):04X}")
-        else:
-            parts.append(ch)
-    parts.append('"')
-    return "".join(parts)
+    return '"' + _QUOTE_SPECIAL.sub(_quote_char, text) + '"'
 
 
 def double_text(value: float) -> str:
@@ -114,14 +120,6 @@ class _Node:
     text: str = ""
     keys: list[str] = field(default_factory=list)
     items: list[_Node] = field(default_factory=list)
-
-
-def _identifier_part(ch: str) -> bool:
-    """Java Character#isJavaIdentifierPart（Unicode 分类近似 Java 的 Character 数据）。"""
-    code = ord(ch)
-    if ch in "$_" or code <= 0x08 or 0x0E <= code <= 0x1B or 0x7F <= code <= 0x9F:
-        return True
-    return unicodedata.category(ch) in _IDENTIFIER_CATEGORIES
 
 
 class _Parser:
@@ -230,17 +228,32 @@ class _Parser:
         end = self.pos + len(word)
         if self.src[self.pos : end] != word:
             raise _JsonError
-        if end < len(self.src) and _identifier_part(self.src[end]):
+        if end < len(self.src) and is_java_identifier_part(self.src[end]):
             raise _JsonError
         self.pos = end
         return _Node("raw", word)
 
     def string(self, limit: int) -> str:
+        """字符串字面量。普通字符成段用正则读取（几十 MiB 的请求体不能逐字符循环，否则阻塞事件循环）；转义得到的
+        UTF-16 码元攒在 units，遇到普通字符段时先按 utf16_text 配对。普通字符段来自 UTF-8 解码，不含代理项。
+        长度（UTF-16 码元数）一超过上限即失败：Jackson 在缓冲增长时校验，结果同样是解析失败。"""
         self.pos += 1
+        pieces: list[str] = []
         units: list[int] = []
         length = 0
         src = self.src
         while True:
+            run = _PLAIN_RUN.match(src, self.pos)
+            if run is not None and run.end() > self.pos:
+                text = run.group()
+                length += len(text) + _astral_count(text)
+                if length > limit:
+                    raise _JsonError
+                if units:
+                    pieces.append(utf16_text(units))
+                    units = []
+                pieces.append(text)
+                self.pos = run.end()
             if self.pos >= len(src):
                 raise _JsonError
             ch = src[self.pos]
@@ -248,13 +261,11 @@ class _Parser:
             if ch == '"':
                 if length > limit:
                     raise _JsonError
-                return utf16_text(units)
+                if units:
+                    pieces.append(utf16_text(units))
+                return "".join(pieces)
             if ch < " ":
                 raise _JsonError  # 未转义的控制字符
-            if ch != "\\":
-                units.append(ord(ch))
-                length += 2 if ord(ch) > 0xFFFF else 1
-                continue
             if self.pos >= len(src):
                 raise _JsonError
             escape = src[self.pos]

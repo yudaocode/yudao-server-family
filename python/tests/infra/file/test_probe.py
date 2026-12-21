@@ -90,7 +90,11 @@ def _probe(kind: str, value: str) -> str:
         return value.partition("/get/")[2]
     try:
         if kind == "parseDb":
-            return _config_json(parse_stored_config(value))
+            # 探针直接调 FileClientConfigTypeHandler#parse，样本里没有空白文本
+            # （空白由 AbstractJsonTypeHandler 先读成 null）
+            stored = parse_stored_config(value)
+            assert stored is not None
+            return _config_json(stored)
         if kind.startswith("toBean:"):
             config_class = class_of_storage(int(kind.removeprefix("toBean:")))
             assert config_class is not None

@@ -18,6 +18,21 @@ table = Table(
     Column(<%= py.base_column(name) %>),
 <% endfor %>
 )
+<% for sub in py.subs %>
+
+# <%= py_comment(sub.comment) %> DO（子表，关联字段 <%= py_comment(sub.join_param) %>）<% if sub.has_tenant %>：按租户隔离<% else %>：表没有 tenant_id 列，不按租户隔离<% endif %><% if not sub.has_deleted %>，没有 deleted 列（物理删除）<% endif %>
+<%= sub.table_var %> = Table(
+    <%= py_str(sub.table_name) %>,
+    metadata,
+    Column(<%= py_str(sub.pk_column) %>, BigInteger, primary_key=True),
+<% for column in sub.model_columns %>
+    Column(<%= py_str(column.column_name) %>, <%= sub.col(column).model_type %>),<%= line_comment(column.column_comment) %>
+<% endfor %>
+<% for name in sub.base_columns %>
+    Column(<%= sub.base_column(name) %>),
+<% endfor %>
+)
+<% endfor %>
 <% if py.has_collection %>
 
 

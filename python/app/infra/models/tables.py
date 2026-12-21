@@ -2,7 +2,7 @@
 
 忽略租户的表：infra_config（ConfigDO 标注 @TenantIgnore，参数配置全局共享，没有 tenant_id 列），
 infra_file_config、infra_file、infra_file_content（文件配置与文件，所有租户共用），infra_data_source_config（数据源配置），
-infra_codegen_table、infra_codegen_column（代码生成的表与字段定义），infra_job_log（定时任务日志）。
+infra_codegen_table、infra_codegen_column（代码生成的表与字段定义），infra_job（定时任务），infra_job_log（定时任务日志）。
 """
 
 from __future__ import annotations
@@ -194,6 +194,22 @@ codegen_column = Table(
     *_audit(),
 )
 
+# JobDO 标注 @TenantIgnore：没有 tenant_id 列。PostgreSQL 主键取 infra_job_seq（@KeySequence）
+job = Table(
+    "infra_job",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("name", String(32)),
+    Column("status", SmallInteger),
+    Column("handler_name", String(64)),
+    Column("handler_param", String(255)),
+    Column("cron_expression", String(32)),
+    Column("retry_count", Integer),
+    Column("retry_interval", Integer),
+    Column("monitor_timeout", Integer),
+    *_audit(),
+)
+
 # JobLogDO 标注 @TenantIgnore：没有 tenant_id 列。PostgreSQL 主键取 infra_job_log_seq（@KeySequence）
 job_log = Table(
     "infra_job_log",
@@ -221,6 +237,7 @@ ALL_TABLES = (
     data_source_config,
     codegen_table,
     codegen_column,
+    job,
     job_log,
 )
 

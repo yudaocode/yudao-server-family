@@ -13,10 +13,12 @@ import pytest
 from app.framework.common.exception import ServiceException
 from app.infra.file.client import (
     ConfigNumberFormatError,
+    StoredConfigError,
     UnknownStorageError,
     convert_int,
     convert_string,
     parse_client_config,
+    parse_stored_config,
 )
 from app.infra.file.service import generate_upload_path
 from app.infra.file.url import FileUrlParseError, remove_url_query
@@ -83,6 +85,14 @@ def test_parse_client_config_violations(storage: int, config: str, want: str | N
     with pytest.raises(ServiceException) as raised:
         parse_client_config(storage, raw)
     assert (raised.value.code, raised.value.msg) == (400, "请求参数不正确:" + want)
+
+
+def test_blank_stored_config_reads_as_null() -> None:
+    """AbstractJsonTypeHandler：NULL 与 Character#isWhitespace 意义上的空白读成 null；不换行空格照常解析（失败）。"""
+    for text in (None, "", " ", "\t\n", "\u3000\u2003"):
+        assert parse_stored_config(text) is None
+    with pytest.raises(StoredConfigError):
+        parse_stored_config("\u00a0")
 
 
 def test_unknown_storage_is_system_error() -> None:

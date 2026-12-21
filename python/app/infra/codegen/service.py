@@ -369,8 +369,9 @@ class CodegenService:
 
     async def generation_codes(self, table_id: int) -> list[GenFile]:
         """CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成
-        代码（engine.py）。数据源不存在时 Java 取 getUrl 空指针，按系统异常；首版不支持的前端与模板类型在这些校验之后
-        返回「功能未实现」。"""
+        代码（engine.py；主表模板时把各子表及其字段一并传入）。数据源不存在时 Java 取 getUrl 空指针，按系统异常；不支持
+        的前端与模板类型（树表、其它前端）在这些校验之后返回「功能未实现」。"""
+        sub_columns_list: list[list[RowMapping]] = []
         async with self._db.session() as session:
             table = await repository.select_table(session, table_id)
             if table is None:
@@ -387,13 +388,20 @@ class CodegenService:
                     sub_columns = await repository.select_columns(session, sub["id"])
                     if not any(column["id"] == sub["sub_join_column_id"] for column in sub_columns):
                         raise ServiceException.of(CODEGEN_SUB_COLUMN_NOT_EXISTS, sub["id"])
+                    sub_columns_list.append(sub_columns)
         config = await self._data_sources.get_data_source_config(table["data_source_config_id"])
         if config is None:
             raise DataSourceNotFoundError(f"数据源({table['data_source_config_id']}) 不存在，无法取数据库类型")
         if sub_tables:
             validate_master_symbols(table, columns, sub_tables)
         try:
-            return execute(db_type_of_url(config.url), dict(table), [dict(column) for column in columns])
+            return execute(
+                db_type_of_url(config.url),
+                dict(table),
+                [dict(column) for column in columns],
+                [dict(sub) for sub in sub_tables],
+                [[dict(column) for column in sub_columns] for sub_columns in sub_columns_list],
+            )
         except UnsupportedTemplateError:
             raise ServiceException.of(NOT_IMPLEMENTED) from None
 

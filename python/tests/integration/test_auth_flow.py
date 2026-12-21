@@ -83,7 +83,8 @@ async def test_login_permission_refresh_logout(env: Env) -> None:
         "WHERE tenant_id = :t ORDER BY id",
         t=tenant_id,
     )
-    assert rows == [(100, 0, user_id, "10.1.2.3", "", "")]
+    # 匿名登录：DefaultDBFieldHandler 没有当前用户，creator 写 NULL（公共 E2E test_login_audit_fields_and_ip_width）
+    assert rows == [(100, 0, user_id, "10.1.2.3", "", None)]
 
     info = (await env.client.get(INFO, headers=bearer(access, tenant_id))).json()
     assert info["code"] == 0

@@ -69,7 +69,8 @@ async def test_package_crud_and_validation(env: Env) -> None:
     assert await admin.call("POST", "/system/tenant-package/create", {"name": name, "status": 0, "menuIds": []}) == (
         error(1_002_016_003, "已经存在该名字的租户套餐")
     )
-    # 校验：名称、状态、菜单必填；null 成员按系统异常拒绝且不写库
+    # 校验：名称、状态、菜单必填；null 成员同 Java 的 Set<Long> 保留，原样存成 JSON [null]
+    # （公共 E2E test_package_null_menu）
     for body, message in (
         ({"name": "", "status": 0, "menuIds": []}, "套餐名不能为空"),
         ({"name": "x" + tag, "status": 2, "menuIds": []}, "状态必须是 [0, 1]"),
@@ -79,11 +80,13 @@ async def test_package_crud_and_validation(env: Env) -> None:
             400, "请求参数不正确:" + message
         )
     null_name = "空成员 " + tag
-    assert (
-        await admin.call("POST", "/system/tenant-package/create", {"name": null_name, "status": 0, "menuIds": [None]})
-        == SYSTEM_ERROR
+    null_package = await admin.created(
+        "/system/tenant-package/create", {"name": null_name, "status": 0, "menuIds": [None]}
     )
-    assert await env.sql("SELECT id FROM system_tenant_package WHERE name = :n", n=null_name) == []
+    assert await env.sql("SELECT menu_ids FROM system_tenant_package WHERE id = :i", i=null_package) == [("[null]",)]
+    got = await admin.call("GET", "/system/tenant-package/get", id=null_package)
+    assert got["data"]["menuIds"] == [None], got
+    assert await admin.call("DELETE", "/system/tenant-package/delete", id=null_package) == ok(True)
 
     page = await admin.call("GET", "/system/tenant-package/page", pageNo=1, pageSize=10, name=tag)
     assert [item["id"] for item in page["data"]["list"]] == [package_id]

@@ -122,9 +122,10 @@ class RoleService:
         operator: int | None,
         role_id: int,
         data_scope: int,
-        dept_ids: Sequence[int] | None,
+        dept_ids: Sequence[int | None] | None,
     ) -> None:
-        """RoleServiceImpl#updateRoleDataScope：dept_ids 为 None（JSON 显式 null）时不改该列。"""
+        """RoleServiceImpl#updateRoleDataScope：dept_ids 为 None（JSON 显式 null）时不改该列；成员里的 null 照 Java
+        JacksonTypeHandler 原样保存（读取时对外原样返回，按部门过滤时系统异常）。"""
         async with self._db.session() as session, session.begin():
             await self._validate_role_for_update(session, scope, role_id)
             values: dict[str, Any] = {"data_scope": data_scope}

@@ -88,6 +88,16 @@
     <% endif %>
 <% endfor %>
     </el-form>
+<% if merges_subs %>
+    <!-- 子表的表单 -->
+    <el-tabs v-model="subTabsName">
+<% for s in subs %>
+      <el-tab-pane label="<%= s.table.class_comment %>" name="<%= s.class_name_var %>">
+        <<%= s.simple_class_name %>Form ref="<%= s.class_name_var %>FormRef" :<%= s.join_strike_case %>="formData.<%= primary_java_field %>" />
+      </el-tab-pane>
+<% endfor %>
+    </el-tabs>
+<% endif %>
     <template #footer>
       <el-button @click="submitForm" type="primary" :disabled="formLoading">确 定</el-button>
       <el-button @click="dialogVisible = false">取 消</el-button>
@@ -97,6 +107,11 @@
 <script setup lang="ts">
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { <%= simple_class_name %>Api, <%= simple_class_name %> } from '@/api/<%= table.module_name %>/<%= table.business_name %>'
+<% if merges_subs %>
+<% for s in subs %>
+import <%= s.simple_class_name %>Form from './components/<%= s.simple_class_name %>Form.vue'
+<% endfor %>
+<% endif %>
 
 /** <%= table.class_comment %> 表单 */
 defineOptions({ name: '<%= simple_class_name %>Form' })
@@ -135,6 +150,14 @@ const formRules = reactive({
 <% endfor %>
 })
 const formRef = ref() // 表单 Ref
+<% if merges_subs and subs %>
+
+/** 子表的表单 */
+const subTabsName = ref('<%= subs[0].class_name_var %>')
+<% for s in subs %>
+const <%= s.class_name_var %>FormRef = ref()
+<% endfor %>
+<% endif %>
 
 /** 打开弹窗 */
 const open = async (type: string, id?: number) => {
@@ -168,10 +191,27 @@ const emit = defineEmits(['success']) // 定义 success 事件，用于操作成
 const submitForm = async () => {
   // 校验表单
   await formRef.value.validate()
+<% if merges_subs and subs %>
+  // 校验子表单
+<% for s in subs %>
+  try {
+    await <%= s.class_name_var %>FormRef.value.validate()
+  } catch (e) {
+    subTabsName.value = '<%= s.class_name_var %>'
+    return
+  }
+<% endfor %>
+<% endif %>
   // 提交请求
   formLoading.value = true
   try {
     const data = formData.value as unknown as <%= simple_class_name %>
+<% if merges_subs and subs %>
+    // 拼接子表的数据
+<% for s in subs %>
+    data.<%= s.field_name %> = <%= s.class_name_var %>FormRef.value.getData()
+<% endfor %>
+<% endif %>
     if (formType.value === 'create') {
       await <%= simple_class_name %>Api.create<%= simple_class_name %>(data)
       message.success(t('common.createSuccess'))

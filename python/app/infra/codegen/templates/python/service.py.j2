@@ -8,6 +8,23 @@ from __future__ import annotations
 def _not_null(values: dict[str, Any]) -> dict[str, Any]:
     """MyBatis-Plus 的 NOT_NULL 策略：null 字段不写（插入时取列默认值）。"""
     return {key: value for key, value in values.items() if value is not None}
+<% for sub in py.subs %>
+
+
+def _<%= sub.method %>_values(req: <%= sub.klass %>SaveReqVO) -> dict[str, Any]:
+    """<%= py_comment(sub.comment) %>要写的列（null 字段不写；子表新增不写请求里的编号，按自增生成）。"""
+<% if sub.save_columns %>
+    return _not_null(
+        {
+<% for column in sub.save_columns %>
+            <%= py_str(column.column_name) %>: <%= sub.col(column).to_model %>,
+<% endfor %>
+        }
+    )
+<% else %>
+    return {}
+<% endif %>
+<% endfor %>
 
 
 class <%= py.klass %>Service:
@@ -20,7 +37,7 @@ class <%= py.klass %>Service:
         operator: int | None,
         req: <%= py.klass %>SaveReqVO,
     ) -> int:
-        """创建<%= py_comment(table.class_comment) %>：请求里的编号为正数时照写。"""
+        """创建<%= py_comment(table.class_comment) %>：请求里的编号为正数时照写。<% if py.merges %>同一事务里插入子表。<% endif %>"""
 <% if py.save_columns %>
         values = _not_null(
             {
@@ -35,7 +52,16 @@ class <%= py.klass %>Service:
         if req.<%= py.pk_attr %> is not None and req.<%= py.pk_attr %> > 0:
             values[<%= py_str(py.pk_column) %>] = req.<%= py.pk_attr %>
         async with self._db.session() as session, session.begin():
+<% if py.merges %>
+            now = self._db.now()
+            row_id = await repository.insert_row(session, scope, values, now, operator)
+<% for sub in py.subs %>
+            await self._create_<%= sub.method %>(session, scope, operator, now, row_id, req.<%= sub.field_attr %>)
+<% endfor %>
+            return row_id
+<% else %>
             return await repository.insert_row(session, scope, values, self._db.now(), operator)
+<% endif %>
 
     async def update_<%= py.method %>(
         self,
@@ -43,7 +69,7 @@ class <%= py.klass %>Service:
         operator: int | None,
         req: <%= py.klass %>SaveReqVO,
     ) -> None:
-        """更新<%= py_comment(table.class_comment) %>：只写非 null 的字段。"""
+        """更新<%= py_comment(table.class_comment) %>：只写非 null 的字段。<% if py.merges %>同一事务里更新子表。<% endif %>"""
 <% if py.save_columns %>
         values = _not_null(
             {
@@ -57,7 +83,15 @@ class <%= py.klass %>Service:
 <% endif %>
         async with self._db.session() as session, session.begin():
             row_id = await self._validate_exists(session, scope, req.<%= py.pk_attr %>)
+<% if py.merges %>
+            now = self._db.now()
+            await repository.update_by_id(session, scope, row_id, values, now, operator)
+<% for sub in py.subs %>
+            await self._update_<%= sub.method %>(session, scope, operator, now, row_id, req.<%= sub.field_attr %>)
+<% endfor %>
+<% else %>
             await repository.update_by_id(session, scope, row_id, values, self._db.now(), operator)
+<% endif %>
 
     async def delete_<%= py.method %>(
         self,
@@ -65,10 +99,18 @@ class <%= py.klass %>Service:
         operator: int | None,
         row_id: int,
     ) -> None:
-        """删除<%= py_comment(table.class_comment) %>。"""
+        """删除<%= py_comment(table.class_comment) %>。<% if py.subs %>同一事务里删除各子表的关联数据。<% endif %>"""
         async with self._db.session() as session, session.begin():
             await self._validate_exists(session, scope, row_id)
+<% if py.subs %>
+            now = self._db.now()
+            await repository.delete_by_ids(session, scope, [row_id], now, operator)
+<% for sub in py.subs %>
+            await repository.delete_<%= sub.method %>_by_join_ids(session, scope, [row_id], now, operator)
+<% endfor %>
+<% else %>
             await repository.delete_by_ids(session, scope, [row_id], self._db.now(), operator)
+<% endif %>
 
     async def delete_<%= py.method %>_list(
         self,
@@ -76,9 +118,17 @@ class <%= py.klass %>Service:
         operator: int | None,
         ids: Sequence[int],
     ) -> None:
-        """批量删除<%= py_comment(table.class_comment) %>：不校验是否存在，空集合什么都不做。"""
+        """批量删除<%= py_comment(table.class_comment) %>：不校验是否存在，空集合什么都不做。<% if py.subs %>同一事务里删除各子表的关联数据。<% endif %>"""
         async with self._db.session() as session, session.begin():
+<% if py.subs %>
+            now = self._db.now()
+            await repository.delete_by_ids(session, scope, ids, now, operator)
+<% for sub in py.subs %>
+            await repository.delete_<%= sub.method %>_by_join_ids(session, scope, ids, now, operator)
+<% endfor %>
+<% else %>
             await repository.delete_by_ids(session, scope, ids, self._db.now(), operator)
+<% endif %>
 
     async def _validate_exists(self, session: AsyncSession, scope: TenantScope, row_id: int | None) -> int:
         if row_id is None or await repository.select_by_id(session, scope, row_id) is None:
@@ -102,3 +152,190 @@ class <%= py.klass %>Service:
         """获得<%= py_comment(table.class_comment) %>分页。"""
         async with self._db.session() as session:
             return await repository.select_page(session, scope, req)
+<% for sub in py.subs %>
+<% set m = sub.method %>
+<% set vo = sub.klass + "SaveReqVO" %>
+
+    # ==================== 子表（<%= py_comment(sub.comment) %>） ====================
+<% if py.erp %>
+
+    async def get_<%= m %>_page(
+        self,
+        scope: TenantScope,
+        page: PageParam,
+        join_id: int,
+    ) -> PageResult[RowMapping]:
+        """获得<%= py_comment(sub.comment) %>分页（按关联字段）。"""
+        async with self._db.session() as session:
+            return await repository.select_<%= m %>_page(session, scope, page, join_id)
+
+    async def create_<%= m %>(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        req: <%= vo %>,
+    ) -> int:
+        """创建<%= py_comment(sub.comment) %><% if not sub.many %>：一对一，关联的主表已有时报错<% endif %>。"""
+        values = _<%= m %>_values(req)
+        async with self._db.session() as session, session.begin():
+<% if not sub.many %>
+            join_id = values.get(<%= py_str(sub.join_key) %>)
+            if join_id is not None:  # 关联字段为 null 时 Java 按 `= NULL` 查不到
+                existing = await repository.select_<%= m %>_by_join(session, scope, join_id)
+                if existing is not None:
+                    raise ServiceException.of(<%= sub.error_exists %>)
+<% endif %>
+            return await repository.insert_<%= m %>_row(session, scope, values, self._db.now(), operator)
+
+    async def update_<%= m %>(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        req: <%= vo %>,
+    ) -> None:
+        """更新<%= py_comment(sub.comment) %>：只写非 null 的字段。"""
+        values = _<%= m %>_values(req)
+        async with self._db.session() as session, session.begin():
+            row_id = await self._validate_<%= m %>_exists(session, scope, req.<%= sub.pk_attr %>)
+            await repository.update_<%= m %>_by_id(session, scope, row_id, values, self._db.now(), operator)
+
+    async def delete_<%= m %>(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        row_id: int,
+    ) -> None:
+        """删除<%= py_comment(sub.comment) %>（同 Java，不校验是否存在）。"""
+        async with self._db.session() as session, session.begin():
+            await repository.delete_<%= m %>_by_ids(session, scope, [row_id], self._db.now(), operator)
+
+    async def delete_<%= m %>_list(
+        self,
+        scope: TenantScope,
+        operator: int | None,
+        ids: Sequence[int],
+    ) -> None:
+        """批量删除<%= py_comment(sub.comment) %>：不校验是否存在，空集合什么都不做。"""
+        async with self._db.session() as session, session.begin():
+            await repository.delete_<%= m %>_by_ids(session, scope, ids, self._db.now(), operator)
+
+    async def get_<%= m %>(
+        self,
+        scope: TenantScope,
+        row_id: int,
+    ) -> RowMapping | None:
+        """获得<%= py_comment(sub.comment) %>。"""
+        async with self._db.session() as session:
+            return await repository.select_<%= m %>_by_id(session, scope, row_id)
+
+    async def _validate_<%= m %>_exists(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        row_id: int | None,
+    ) -> int:
+        if row_id is None:
+            raise ServiceException.of(<%= sub.error_not_exists %>)
+        if await repository.select_<%= m %>_by_id(session, scope, row_id) is None:
+            raise ServiceException.of(<%= sub.error_not_exists %>)
+        return row_id
+<% elif sub.many %>
+
+    async def get_<%= m %>_list_by_join(
+        self,
+        scope: TenantScope,
+        join_id: int,
+    ) -> Sequence[RowMapping]:
+        """获得<%= py_comment(sub.comment) %>列表（按关联字段）。"""
+        async with self._db.session() as session:
+            return await repository.select_<%= m %>_list_by_join(session, scope, join_id)
+
+    async def _create_<%= m %>(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        operator: int | None,
+        now: datetime,
+        master_id: int,
+        items: list[<%= vo %>] | None,
+    ) -> None:
+        """插入<%= py_comment(sub.comment) %>：关联字段写主表编号（Java create…List，空列表不写）。"""
+        for item in items or []:
+            values = {**_<%= m %>_values(item), <%= py_str(sub.join_key) %>: master_id}
+            await repository.insert_<%= m %>_row(session, scope, values, now, operator)
+
+    async def _update_<%= m %>(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        operator: int | None,
+        now: datetime,
+        master_id: int,
+        items: list[<%= vo %>] | None,
+    ) -> None:
+        """更新<%= py_comment(sub.comment) %>：按编号与库里的列表比对，编号相同的修改，其余新增，库里多出的删除（Java
+        update…List 的 diffList）。请求没有该字段（null）时不改动子表（Java 此时空指针）。"""
+        if items is None:
+            return
+        rows = await repository.select_<%= m %>_list_by_join(session, scope, master_id)
+        old_ids = {int(row[<%= py_str(sub.pk_column) %>]) for row in rows}
+        kept: set[int] = set()
+        for item in items:
+            values = {**_<%= m %>_values(item), <%= py_str(sub.join_key) %>: master_id}
+            if item.<%= sub.pk_attr %> is not None and item.<%= sub.pk_attr %> in old_ids:
+                kept.add(item.<%= sub.pk_attr %>)
+                await repository.update_<%= m %>_by_id(session, scope, item.<%= sub.pk_attr %>, values, now, operator)
+            else:
+                await repository.insert_<%= m %>_row(session, scope, values, now, operator)
+        removed = [row_id for row_id in old_ids if row_id not in kept]
+        await repository.delete_<%= m %>_by_ids(session, scope, removed, now, operator)
+<% else %>
+
+    async def get_<%= m %>_by_join(
+        self,
+        scope: TenantScope,
+        join_id: int,
+    ) -> RowMapping | None:
+        """获得<%= py_comment(sub.comment) %>（按关联字段，一对一）。"""
+        async with self._db.session() as session:
+            return await repository.select_<%= m %>_by_join(session, scope, join_id)
+
+    async def _create_<%= m %>(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        operator: int | None,
+        now: datetime,
+        master_id: int,
+        item: <%= vo %> | None,
+    ) -> None:
+        """插入<%= py_comment(sub.comment) %>：关联字段写主表编号（为 null 时不写）。"""
+        if item is None:
+            return
+        values = {**_<%= m %>_values(item), <%= py_str(sub.join_key) %>: master_id}
+        await repository.insert_<%= m %>_row(session, scope, values, now, operator)
+
+    async def _update_<%= m %>(
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        operator: int | None,
+        now: datetime,
+        master_id: int,
+        item: <%= vo %> | None,
+    ) -> None:
+        """更新<%= py_comment(sub.comment) %>（Java insertOrUpdate）：带编号且库里存在时按编号修改，否则新增；为 null 时
+        不改动。"""
+        if item is None:
+            return
+        values = {**_<%= m %>_values(item), <%= py_str(sub.join_key) %>: master_id}
+        row_id = item.<%= sub.pk_attr %>
+        existing = None
+        if row_id is not None:
+            existing = await repository.select_<%= m %>_by_id(session, scope, row_id)
+        if row_id is not None and existing is not None:
+            await repository.update_<%= m %>_by_id(session, scope, row_id, values, now, operator)
+        else:
+            await repository.insert_<%= m %>_row(session, scope, values, now, operator)
+<% endif %>
+<% endfor %>

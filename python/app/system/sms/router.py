@@ -1,8 +1,7 @@
 """管理后台 - 短信渠道、短信模板、短信日志与渠道回调，对应 Java SmsChannelController、SmsTemplateController、
 SmsLogController、SmsCallbackController。
 
-精简列表另有 `simple-list` 别名，只要求登录。两个导出接口（`/system/sms-template/export-excel`、
-`/system/sms-log/export-excel`）等 Excel 库选定后实现（python/AGENTS.md 第 12 节）。
+精简列表另有 `simple-list` 别名，只要求登录。
 """
 
 from __future__ import annotations
@@ -14,6 +13,9 @@ from starlette.responses import Response
 
 from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException
+from app.framework.common.pojo import PageResult
+from app.framework.dict import DictApi, Dicts
+from app.framework.excel import EMPTY, Sheet, date_time, dict_cell, export_page, long, text, write
 from app.framework.security import AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, require_permission
 from app.framework.tenant import TenantScope
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
@@ -21,7 +23,18 @@ from app.framework.web.request import Params, bind_json, form_post_body, read_bo
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, operator, tenant_scope
-from app.system.enums import CHANNEL_ALIYUN, CHANNEL_HUAWEI, CHANNEL_QINIU, CHANNEL_TENCENT
+from app.system.enums import (
+    CHANNEL_ALIYUN,
+    CHANNEL_HUAWEI,
+    CHANNEL_QINIU,
+    CHANNEL_TENCENT,
+    DICT_TYPE_COMMON_STATUS,
+    DICT_TYPE_SMS_CHANNEL_CODE,
+    DICT_TYPE_SMS_RECEIVE_STATUS,
+    DICT_TYPE_SMS_SEND_STATUS,
+    DICT_TYPE_SMS_TEMPLATE_TYPE,
+    DICT_TYPE_USER_TYPE,
+)
 from app.system.sms.schemas import (
     SmsChannelRespVO,
     SmsChannelSaveReqVO,
@@ -40,10 +53,37 @@ CALLBACK_BODY_LIMIT = 2 * 1024 * 1024
 _BODY_MISSING = "请求参数类型错误: request body 缺失"
 
 
-def register(routes: RouteGroup, service: SmsService, users: AdminUserService) -> None:
+_SMS_LOG_HEADERS = (
+    "编号",
+    "短信渠道编号",
+    "短信渠道编码",
+    "模板编号",
+    "模板编码",
+    "短信类型",
+    "短信内容",
+    "短信参数",
+    "短信 API 的模板编号",
+    "手机号",
+    "用户编号",
+    "用户类型",
+    "发送状态",
+    "发送时间",
+    "短信 API 发送结果的编码",
+    "短信 API 发送失败的提示",
+    "短信 API 发送返回的唯一请求 ID",
+    "短信 API 发送返回的序号",
+    "接收状态",
+    "接收时间",
+    "API 接收结果的编码",
+    "API 接收结果的说明",
+    "创建时间",
+)
+
+
+def register(routes: RouteGroup, service: SmsService, users: AdminUserService, dicts: DictApi) -> None:
     _register_channel(routes, service)
-    _register_template(routes, service, users)
-    _register_log(routes, service)
+    _register_template(routes, service, users, dicts)
+    _register_log(routes, service, dicts)
     _register_callback(routes, service)
 
 
@@ -106,7 +146,7 @@ def _register_channel(routes: RouteGroup, service: SmsService) -> None:
         return await simple_list(request)
 
 
-def _register_template(routes: RouteGroup, service: SmsService, users: AdminUserService) -> None:
+def _register_template(routes: RouteGroup, service: SmsService, users: AdminUserService, dicts: DictApi) -> None:
     @routes.route("POST", "/system/sms-template/create", require_permission("system:sms-template:create"))
     async def create_sms_template(request: Request) -> Response:
         req = await bind_json(request, SmsTemplateSaveReqVO)
@@ -141,8 +181,8 @@ def _register_template(routes: RouteGroup, service: SmsService, users: AdminUser
         row = await service.get_sms_template(template_id)
         return success(SmsTemplateRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/sms-template/page", require_permission("system:sms-template:query"))
-    async def get_sms_template_page(request: Request) -> Response:
+    async def template_page(request: Request, export: bool) -> PageResult[SmsTemplateRespVO]:
+        """@Valid SmsTemplatePageReqVO，再判定权限；导出时不分页。"""
         binder = await QueryBinder.of(request)
         page = binder.page()
         template_type, status, code = binder.int32("type"), binder.int32("status"), binder.string("code")
@@ -151,7 +191,7 @@ def _register_template(routes: RouteGroup, service: SmsService, users: AdminUser
         binder.check()
         await authorize(request)
         result = await service.get_sms_template_page(
-            page,
+            export_page(page) if export else page,
             template_type=template_type,
             status=status,
             code=code,
@@ -160,7 +200,46 @@ def _register_template(routes: RouteGroup, service: SmsService, users: AdminUser
             channel_id=channel_id,
             create_time=create_time,
         )
-        return success(result.map(SmsTemplateRespVO.of).to_wire())
+        return result.map(SmsTemplateRespVO.of)
+
+    @routes.route("GET", "/system/sms-template/page", require_permission("system:sms-template:query"))
+    async def get_sms_template_page(request: Request) -> Response:
+        return success((await template_page(request, False)).to_wire())
+
+    @routes.route("GET", "/system/sms-template/export-excel", require_permission("system:sms-template:export"))
+    async def export_sms_template_excel(request: Request) -> Response:
+        """SmsTemplateController#exportSmsTemplateExcel：短信模板.xls，工作表「数据」。"""
+        result = await template_page(request, True)
+        lookup = Dicts(dicts)
+        sheet = Sheet(
+            "数据",
+            "编号",
+            "短信签名",
+            "开启状态",
+            "模板编码",
+            "模板名称",
+            "模板内容",
+            "备注",
+            "短信 API 的模板编号",
+            "短信渠道编号",
+            "短信渠道编码",
+            "创建时间",
+        )
+        for row in result.items:
+            sheet.add(
+                long(row.id),
+                await dict_cell(lookup, DICT_TYPE_SMS_TEMPLATE_TYPE, row.type),
+                await dict_cell(lookup, DICT_TYPE_COMMON_STATUS, row.status),
+                text(row.code),
+                text(row.name),
+                text(row.content),
+                text(row.remark),
+                text(row.api_template_id),
+                long(row.channel_id),
+                await dict_cell(lookup, DICT_TYPE_SMS_CHANNEL_CODE, row.channel_code),
+                date_time(row.create_time),
+            )
+        return await write("短信模板.xls", sheet)
 
     async def simple_list(request: Request) -> Response:
         rows = await service.get_sms_template_list_by_status(STATUS_ENABLE)
@@ -199,9 +278,9 @@ def _admin_mobile_lookup(users: AdminUserService, scope: TenantScope) -> UserMob
     return lookup
 
 
-def _register_log(routes: RouteGroup, service: SmsService) -> None:
-    @routes.route("GET", "/system/sms-log/page", require_permission("system:sms-log:query"))
-    async def get_sms_log_page(request: Request) -> Response:
+def _register_log(routes: RouteGroup, service: SmsService, dicts: DictApi) -> None:
+    async def log_page(request: Request, export: bool) -> PageResult[SmsLogRespVO]:
+        """@Valid SmsLogPageReqVO，再判定权限；导出时不分页。"""
         binder = await QueryBinder.of(request)
         page = binder.page()
         channel_id, template_id = binder.int64("channelId"), binder.int64("templateId")
@@ -211,7 +290,7 @@ def _register_log(routes: RouteGroup, service: SmsService) -> None:
         binder.check()
         await authorize(request)
         result = await service.get_sms_log_page(
-            page,
+            export_page(page) if export else page,
             channel_id=channel_id,
             template_id=template_id,
             mobile=mobile,
@@ -220,7 +299,47 @@ def _register_log(routes: RouteGroup, service: SmsService) -> None:
             receive_status=receive_status,
             receive_time=receive_time,
         )
-        return success(result.map(SmsLogRespVO.of).to_wire())
+        return result.map(SmsLogRespVO.of)
+
+    @routes.route("GET", "/system/sms-log/page", require_permission("system:sms-log:query"))
+    async def get_sms_log_page(request: Request) -> Response:
+        return success((await log_page(request, False)).to_wire())
+
+    @routes.route("GET", "/system/sms-log/export-excel", require_permission("system:sms-log:export"))
+    async def export_sms_log_excel(request: Request) -> Response:
+        """SmsLogController#exportSmsLogExcel：短信日志.xls，工作表「数据」。短信参数列是 JsonConvert
+        （JsonUtils#toJsonString，null 不写单元格）；验证码模板的验证码与分页一样遮蔽。"""
+        result = await log_page(request, True)
+        lookup = Dicts(dicts)
+        sheet = Sheet("数据", *_SMS_LOG_HEADERS)
+        for row in result.items:
+            params = row.template_params.text
+            sheet.add(
+                long(row.id),
+                long(row.channel_id),
+                text(row.channel_code),
+                long(row.template_id),
+                text(row.template_code),
+                await dict_cell(lookup, DICT_TYPE_SMS_TEMPLATE_TYPE, row.template_type),
+                text(row.template_content),
+                EMPTY if params == "null" else text(params),
+                text(row.api_template_id),
+                text(row.mobile),
+                long(row.user_id),
+                await dict_cell(lookup, DICT_TYPE_USER_TYPE, row.user_type),
+                await dict_cell(lookup, DICT_TYPE_SMS_SEND_STATUS, row.send_status),
+                date_time(row.send_time),
+                text(row.api_send_code),
+                text(row.api_send_msg),
+                text(row.api_request_id),
+                text(row.api_serial_no),
+                await dict_cell(lookup, DICT_TYPE_SMS_RECEIVE_STATUS, row.receive_status),
+                date_time(row.receive_time),
+                text(row.api_receive_code),
+                text(row.api_receive_msg),
+                date_time(row.create_time),
+            )
+        return await write("短信日志.xls", sheet)
 
     @routes.route("GET", "/system/sms-log/get", require_permission("system:sms-log:query"))
     async def get_sms_log(request: Request) -> Response:

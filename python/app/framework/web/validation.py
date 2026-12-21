@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
+from pydantic.alias_generators import to_camel
 
 from app.framework.common.exception import invalid_param
 from app.framework.common.util.text import trim_control, utf16_length
@@ -360,6 +361,25 @@ def first_violation(model: BaseModel) -> str | None:
             if message is not None and not method(model):
                 return str(message)
     return None
+
+
+def all_violations(model: BaseModel) -> list[str]:
+    """ValidationUtils#validate 抛出的 ConstraintViolationException 的各条违规「属性路径: 文案」：字段按声明顺序、
+    同一字段按约束顺序全部列出（Hibernate Validator 的顺序不固定，这里按声明顺序，同 Go 参照 `web.Violations`），
+    之后是 `@assert_true` 方法（属性名去掉 is 前缀）。属性名是 Java 的字段名（camelCase）。"""
+    parts: list[str] = []
+    for name, info in type(model).model_fields.items():
+        value = getattr(model, name)
+        for rule in rules_of(info.metadata):
+            message = rule.check(value)
+            if message is not None:
+                parts.append(f"{to_camel(name)}: {message}")
+    for klass in reversed(type(model).__mro__):
+        for attr, method in vars(klass).items():
+            message = getattr(method, _ASSERT_ATTR, None)
+            if message is not None and not method(model):
+                parts.append(f"{to_camel(attr.removeprefix('is_'))}: {message}")
+    return parts
 
 
 def validate(model: BaseModel) -> None:

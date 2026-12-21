@@ -230,8 +230,12 @@ class OAuth2TokenService:
                 raise invalid_refresh_token()
             if self._expired(locked["expires_time"]):
                 # Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）
-                removed = await self._remove_access_tokens_by_refresh_token(session, owned, refresh_token, None)
-                if await repository.delete_refresh_token(session, owned, refresh_token):
+                # 两处 deleteById 都填充审计列：updater 为请求的登录用户，匿名时为 NULL
+                now = self._db.now()
+                removed = await self._remove_access_tokens_by_refresh_token(
+                    session, owned, refresh_token, None, now, operator
+                )
+                if await repository.delete_refresh_tokens_by_ids(session, owned, [locked["id"]], now, operator):
                     removed.append(refresh_token)
             elif not active:
                 raise invalid_refresh_token()
@@ -274,7 +278,13 @@ class OAuth2TokenService:
         return _login_user_of(found)
 
     async def _remove_access_tokens_by_refresh_token(
-        self, session: AsyncSession, scope: TenantScope, refresh_token: str, current: AccessToken | None
+        self,
+        session: AsyncSession,
+        scope: TenantScope,
+        refresh_token: str,
+        current: AccessToken | None,
+        now: datetime,
+        operator: int | None,
     ) -> list[str]:
         """删除同一刷新令牌下的访问令牌（租户内），返回实际被本次删除的访问令牌值。
         锁序：先锁刷新令牌行，等并发的刷新签发提交并挡住之后的签发；再加锁读取该组访问令牌。"""
@@ -285,13 +295,18 @@ class OAuth2TokenService:
             tokens.append((current.id, current.access_token))
         removed: list[str] = []
         for token_id, value in tokens:
-            if await repository.delete_access_token_by_id(session, scope, token_id):
+            if await repository.delete_access_token_by_id(session, scope, token_id, now, operator):
                 removed.append(value)
         return removed
 
-    async def remove_access_token(self, scope: TenantScope, access_token: str) -> AccessToken | None:
+    async def remove_access_token(
+        self, scope: TenantScope, access_token: str, operator: int | None
+    ) -> AccessToken | None:
         """Java removeAccessToken：删除同一刷新令牌下的全部访问令牌和刷新令牌。只处理属于请求租户的令牌；令牌不存在、
-        不属于请求租户或已被并发删除时返回 None，调用方不记登出日志、不清缓存。"""
+        不属于请求租户或已被并发删除时返回 None，调用方不记登出日志、不清缓存。
+
+        访问令牌是 deleteById，填充 update_time 与 updater（operator 为请求的登录用户，匿名为 NULL）；刷新令牌是
+        deleteByRefreshToken（delete(Wrapper)），不填充。"""
         async with self._db.session() as session:
             row = await repository.select_access_token(session, GLOBAL_LOOKUP, access_token)
         if row is None:
@@ -306,7 +321,9 @@ class OAuth2TokenService:
         async with self._db.session() as session:
             transaction = await session.begin()
             try:
-                tokens = await self._remove_access_tokens_by_refresh_token(session, owned, found.refresh_token, found)
+                tokens = await self._remove_access_tokens_by_refresh_token(
+                    session, owned, found.refresh_token, found, self._db.now(), operator
+                )
                 refresh_deleted = await repository.delete_refresh_token(session, owned, found.refresh_token)
                 if not tokens and not refresh_deleted:
                     await transaction.rollback()
@@ -319,7 +336,7 @@ class OAuth2TokenService:
         return found
 
     async def remove_admin_user_tokens(
-        self, session: AsyncSession, scope: TenantScope, user_ids: Sequence[int]
+        self, session: AsyncSession, scope: TenantScope, user_ids: Sequence[int], operator: int | None
     ) -> list[str]:
         """OAuth2TokenServiceImpl#removeAdminUserTokens：在调用方事务里按租户删除这些管理员的授权码、访问令牌（按主键
         升序逐个删）与刷新令牌，返回提交后要清理缓存的令牌值（访问令牌、它的刷新令牌、刷新令牌，去重保序）。
@@ -328,9 +345,10 @@ class OAuth2TokenService:
         再删刷新令牌；这里与登出锁序一致先按主键锁刷新令牌，删除结果不变）。"""
         ids = list(dict.fromkeys(user_ids))
         tokens: dict[str, None] = {}
+        now = self._db.now()  # 授权码、访问令牌、刷新令牌的 deleteById、deleteByIds 都填充审计列
         for start in range(0, len(ids), REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE):
             batch = ids[start : start + REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE]
-            await repository.delete_codes_by_users(session, scope, batch, USER_TYPE_ADMIN)
+            await repository.delete_codes_by_users(session, scope, batch, USER_TYPE_ADMIN, now, operator)
             refresh_rows = await repository.select_refresh_tokens_by_users(session, scope, batch, USER_TYPE_ADMIN)
             if refresh_rows:
                 refresh_rows = await repository.lock_refresh_tokens_by_ids(
@@ -338,9 +356,11 @@ class OAuth2TokenService:
                 )
             access_rows = await repository.select_access_tokens_by_users(session, scope, batch, USER_TYPE_ADMIN)
             for row in access_rows:
-                await repository.delete_access_token_by_id(session, scope, row["id"])
+                await repository.delete_access_token_by_id(session, scope, row["id"], now, operator)
             if refresh_rows:
-                await repository.delete_refresh_tokens_by_ids(session, scope, [row["id"] for row in refresh_rows])
+                await repository.delete_refresh_tokens_by_ids(
+                    session, scope, [row["id"] for row in refresh_rows], now, operator
+                )
             for row in access_rows:
                 tokens.setdefault(row["access_token"], None)
             for row in access_rows:

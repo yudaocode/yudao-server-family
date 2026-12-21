@@ -128,3 +128,205 @@ async def delete_by_ids(
     # 表没有 deleted 列：物理删除
     await session.execute(delete(table).where(*_scope(scope), _PK.in_(list(ids))))
 <% endif %>
+<% for sub in py.subs %>
+<% set m = sub.method %>
+<% set t = sub.table_var %>
+
+
+# ==================== 子表（<%= py_comment(sub.comment) %>） ====================
+
+_<%= m %>_pk = <%= t %>.c[<%= py_str(sub.pk_column) %>]
+_<%= m %>_join = <%= t %>.c[<%= py_str(sub.join_key) %>]
+
+
+def _<%= m %>_scope(scope: TenantScope) -> list[ColumnElement[bool]]:
+    """<% if sub.has_tenant %>租户条件<% else %>表没有 tenant_id 列，没有租户条件<% endif %>；<% if sub.has_deleted %>只查未删除的行<% else %>没有 deleted 列，不加逻辑删除条件<% endif %>。"""
+<% if sub.has_tenant and sub.has_deleted %>
+    return [
+        scope.where(<%= t %>),
+        not_deleted(<%= t %>),
+    ]
+<% elif sub.has_tenant %>
+    return [scope.where(<%= t %>)]
+<% elif sub.has_deleted %>
+    return [not_deleted(<%= t %>)]
+<% else %>
+    return []
+<% endif %>
+
+
+def _<%= m %>_audit(
+    now: datetime,
+    operator: int | None,
+    *,
+    insert: bool,
+) -> dict[str, Any]:
+    values = audit_values(now, operator, insert=insert)
+    return {key: value for key, value in values.items() if key in <%= t %>.c}
+
+
+def _<%= m %>_select(
+    scope: TenantScope,
+    *conditions: ColumnElement[bool],
+) -> Select[Any]:
+    return select(<%= t %>).where(
+        *_<%= m %>_scope(scope),
+        *conditions,
+    )
+
+
+async def select_<%= m %>_by_id(
+    session: AsyncSession,
+    scope: TenantScope,
+    row_id: int,
+) -> RowMapping | None:
+    stmt = _<%= m %>_select(
+        scope,
+        _<%= m %>_pk == row_id,
+    ).order_by(_<%= m %>_pk)
+    return await first_mapping(session, stmt)
+<% if py.erp %>
+
+
+async def select_<%= m %>_page(
+    session: AsyncSession,
+    scope: TenantScope,
+    page: PageParam,
+    join_id: int,
+) -> PageResult[RowMapping]:
+    """按关联字段分页，按编号倒序（Java <%= sub.klass %>Mapper#selectPage）。"""
+    stmt = _<%= m %>_select(
+        scope,
+        _<%= m %>_join == join_id,
+    )
+    return await paginate(
+        session,
+        stmt,
+        [_<%= m %>_pk.desc()],
+        page,
+    )
+<% endif %>
+<% if sub.many %>
+
+
+async def select_<%= m %>_list_by_join(
+    session: AsyncSession,
+    scope: TenantScope,
+    join_id: int,
+) -> Sequence[RowMapping]:
+    """按关联字段查列表，按编号升序。"""
+    stmt = _<%= m %>_select(
+        scope,
+        _<%= m %>_join == join_id,
+    ).order_by(_<%= m %>_pk)
+    return list((await session.execute(stmt)).mappings())
+<% else %>
+
+
+async def select_<%= m %>_by_join(
+    session: AsyncSession,
+    scope: TenantScope,
+    join_id: int,
+) -> RowMapping | None:
+    """按关联字段查一条（一对一；有多条时取编号最小的）。"""
+    stmt = _<%= m %>_select(
+        scope,
+        _<%= m %>_join == join_id,
+    ).order_by(_<%= m %>_pk)
+    return await first_mapping(session, stmt)
+<% endif %>
+
+
+async def insert_<%= m %>_row(
+    session: AsyncSession, scope: TenantScope, values: dict[str, Any], now: datetime, operator: int | None
+) -> int:
+<% if sub.has_tenant %>
+    row = {
+        **values,
+        "tenant_id": scope.insert_id(),
+        **_<%= m %>_audit(now, operator, insert=True),
+    }
+<% else %>
+    row = {**values, **_<%= m %>_audit(now, operator, insert=True)}
+<% endif %>
+    return await insert_returning_id(
+        session,
+        insert(<%= t %>).values(row),
+        pk=_<%= m %>_pk.name,
+    )
+
+
+async def update_<%= m %>_by_id(
+    session: AsyncSession, scope: TenantScope, row_id: int, values: dict[str, Any], now: datetime, operator: int | None
+) -> None:
+    row = {**values, **_<%= m %>_audit(now, operator, insert=False)}
+    if not row:
+        return  # 没有要写的列
+    await session.execute(
+        update(<%= t %>)
+        .where(
+            *_<%= m %>_scope(scope),
+            _<%= m %>_pk == row_id,
+        )
+        .values(row)
+    )
+
+
+async def delete_<%= m %>_by_ids(
+    session: AsyncSession, scope: TenantScope, ids: Sequence[int], now: datetime, operator: int | None
+) -> None:
+    await _delete_<%= m %>_where(
+        session,
+        scope,
+        _<%= m %>_pk.in_(list(ids)),
+        now,
+        operator,
+        bool(ids),
+    )
+
+
+async def delete_<%= m %>_by_join_ids(
+    session: AsyncSession, scope: TenantScope, join_ids: Sequence[int], now: datetime, operator: int | None
+) -> None:
+    """删除主表时一并删除子表（Java delete<%= sub.klass %>By…）。"""
+    await _delete_<%= m %>_where(
+        session,
+        scope,
+        _<%= m %>_join.in_(list(join_ids)),
+        now,
+        operator,
+        bool(join_ids),
+    )
+
+
+async def _delete_<%= m %>_where(
+    session: AsyncSession,
+    scope: TenantScope,
+    condition: ColumnElement[bool],
+    now: datetime,
+    operator: int | None,
+    present: bool,
+) -> None:
+    if not present:
+        return
+<% if sub.has_deleted %>
+    # 逻辑删除：同 MyBatis-Plus 对继承 BaseDO 的实体生成的 `SET updater=?, update_time=?, deleted=1`
+    row = {"deleted": 1, **_<%= m %>_audit(now, operator, insert=False)}
+    await session.execute(
+        update(<%= t %>)
+        .where(
+            *_<%= m %>_scope(scope),
+            condition,
+        )
+        .values(row)
+    )
+<% else %>
+    # 表没有 deleted 列：物理删除
+    await session.execute(
+        delete(<%= t %>).where(
+            *_<%= m %>_scope(scope),
+            condition,
+        )
+    )
+<% endif %>
+<% endfor %>

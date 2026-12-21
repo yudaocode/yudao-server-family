@@ -23,6 +23,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.websockets import WebSocket
 from uvicorn.protocols.http.h11_impl import H11Protocol
+from uvicorn.protocols.websockets.wsproto_impl import WSProtocol
+from wsproto import events as ws_events
+from wsproto.connection import ConnectionState
 
 from app.framework.common.exception import ServiceException
 from app.framework.common.util.text import utf16_length
@@ -45,7 +48,11 @@ REASON_TEXT_TOO_BIG = (
     "The decoded text message was too big for the output buffer and the endpoint does not support partial messages"
 )
 REASON_BINARY_REFUSED = "Binary messages not supported"
+REASON_INVALID_UTF8 = (
+    "A WebSocket text frame was received that could not be decoded to UTF-8 because it contained invalid byte sequences"
+)
 CLOSE_UNSUPPORTED_DATA = 1003
+CLOSE_INVALID_PAYLOAD = 1007
 CLOSE_MESSAGE_TOO_BIG = 1009
 
 _CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -104,6 +111,23 @@ class HandshakeH11Protocol(H11Protocol):
         return handshake_rejection(self.scope["method"], self.headers) is None
 
 
+class TomcatWSProtocol(WSProtocol):
+    """wsproto 解析失败（ParseFailed，如文本帧不是合法 UTF-8）时 `events()` 产出一个 CloseConnection，但连接状态仍是
+    OPEN，Uvicorn 只在 REMOTE_CLOSING 时回关闭帧，于是不发关闭帧直接断开。这里按 Tomcat 10.1 WsFrameBase 回关闭帧再
+    断开：非法 UTF-8 为 1007 与 LocalStrings 的原因，其它解析失败沿用 wsproto 的关闭码与原因。"""
+
+    def handle_close(self, event: ws_events.CloseConnection) -> None:
+        if self.close_sent or self.conn.state != ConnectionState.OPEN:
+            super().handle_close(event)
+            return
+        reason = REASON_INVALID_UTF8 if event.code == CLOSE_INVALID_PAYLOAD else event.reason
+        self.close_sent = True
+        self.queue.put_nowait({"type": "websocket.disconnect", "code": event.code, "reason": reason})
+        if not self.transport.is_closing():
+            self.transport.write(self.conn.send(ws_events.CloseConnection(code=event.code, reason=reason)))
+            self.transport.close()
+
+
 def _status_response(rejection: Rejection) -> Response:
     """只写状态码与可选的纯文本（Spring 直接写响应体，不设 Content-Type；没有 media_type 时 Starlette 也不写）。"""
     response = Response(content=rejection.body, status_code=rejection.status)
@@ -111,8 +135,9 @@ def _status_response(rejection: Rejection) -> Response:
     return response
 
 
-async def _websocket_user(websocket: WebSocket) -> LoginUser | None:
-    """TokenAuthenticationFilter：`Authorization` 请求头优先，为空再取第一个 `token` 参数；令牌无效按匿名。"""
+async def _websocket_user(websocket: WebSocket) -> tuple[LoginUser, str] | None:
+    """TokenAuthenticationFilter：`Authorization` 请求头优先，为空再取第一个 `token` 参数；令牌无效按匿名。返回登录
+    用户与令牌（凭据复核用）。"""
     header = websocket.headers.get(TOKEN_HEADER)
     parameter = None
     if not header:
@@ -123,9 +148,10 @@ async def _websocket_user(websocket: WebSocket) -> LoginUser | None:
         return None
     backend: SecurityBackend = websocket.app.state.security_backend
     try:
-        return await backend.check_access_token(token)
+        user = await backend.check_access_token(token)
     except ServiceException:
         return None
+    return (user, token) if user is not None else None
 
 
 class WebSocketHandler:
@@ -162,16 +188,17 @@ class WebSocketHandler:
         return _status_response(rejection)
 
     async def _websocket(self, websocket: WebSocket) -> None:
-        user = await _websocket_user(websocket)
-        if user is None:
+        authenticated = await _websocket_user(websocket)
+        if authenticated is None:
             await websocket.send_denial_response(_status_response(Rejection(200)))
             return
+        user, token = authenticated
         client_id = ""
         values = [v for k, v in parse_qsl(websocket.url.query, keep_blank_values=True) if k == "clientId"]
         if values and _CLIENT_ID.fullmatch(values[0]):
             client_id = values[0]
         await websocket.accept()
-        session = Session(format(next(self._ids), "x"), websocket, user.visiting(None), client_id)
+        session = Session(format(next(self._ids), "x"), websocket, user.visiting(None), client_id, token)
         await self._close_replaced(session)
         self.manager.add(session)
         try:

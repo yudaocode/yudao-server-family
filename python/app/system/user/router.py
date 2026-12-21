@@ -2,24 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.common.enums import STATUS_ENABLE
+from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
+from app.framework.common.exception import missing_param
+from app.framework.common.pojo import PageResult
 from app.framework.common.util.text import is_blank, trim_control
+from app.framework.dict import Dicts
+from app.framework.excel import Sheet, date_time, dict_cell, dict_int, export_page, long, text, write
+from app.framework.excel import read as excel_read
 from app.framework.security import AUTHENTICATED, LoginUser, require_permission
-from app.framework.web.params import QueryBinder, optional_long, required_long, required_long_list
+from app.framework.web.multipart import UploadedFile, multipart_form
+from app.framework.web.params import QueryBinder, optional_bool, optional_long, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
-from app.framework.web.security import data_scope, login_user, operate_request, operator, tenant_scope
+from app.framework.web.security import authorize, data_scope, login_user, operate_request, operator, tenant_scope
 from app.system.dept.schemas import DeptSimpleRespVO
 from app.system.dict.service import DictService
-from app.system.enums import DICT_TYPE_COMMON_STATUS
+from app.system.enums import DICT_TYPE_COMMON_STATUS, DICT_TYPE_USER_SEX, SEX_FEMALE, SEX_MALE
 from app.system.permission.schemas import RoleSimpleRespVO
 from app.system.post.schemas import PostSimpleRespVO
 from app.system.user.admin import UserAdminService
 from app.system.user.schemas import (
+    UserImportExcelVO,
     UserProfileRespVO,
     UserProfileUpdatePasswordReqVO,
     UserProfileUpdateReqVO,
@@ -29,6 +38,37 @@ from app.system.user.schemas import (
     UserUpdatePasswordReqVO,
     UserUpdateStatusReqVO,
 )
+
+# UserImportExcelVO 的 @ExcelProperty，按字段声明顺序；导入模板用同一表头
+IMPORT_HEADERS = ("登录名称", "用户名称", "部门编号", "用户邮箱", "手机号码", "用户性别", "账号状态")
+
+
+def _read_upload(uploaded: UploadedFile) -> bytes:
+    with uploaded.open() as handle:
+        return handle.read()
+
+
+async def read_import_rows(dicts: Dicts, content: bytes) -> list[UserImportExcelVO]:
+    """ExcelUtils.read(file, UserImportExcelVO.class)：性别、状态按字典标签转值（只认文本单元格），部门编号不能转换为
+    Long 时整体报错（按系统异常）。"""
+    rows = await asyncio.to_thread(excel_read, content)
+    result: list[UserImportExcelVO] = []
+    for row in rows:
+        dept_id = row.long(IMPORT_HEADERS[2])
+        sex = await dict_int(dicts, DICT_TYPE_USER_SEX, row.text(IMPORT_HEADERS[5]))
+        status = await dict_int(dicts, DICT_TYPE_COMMON_STATUS, row.text(IMPORT_HEADERS[6]))
+        result.append(
+            UserImportExcelVO(
+                username=row.string(IMPORT_HEADERS[0]),
+                nickname=row.string(IMPORT_HEADERS[1]),
+                dept_id=dept_id,
+                email=row.string(IMPORT_HEADERS[3]),
+                mobile=row.string(IMPORT_HEADERS[4]),
+                sex=sex,
+                status=status,
+            )
+        )
+    return result
 
 
 def _current_user(request: Request) -> LoginUser:
@@ -96,8 +136,8 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         await service.update_user_status(scope, data, operator(request), req.id, req.status)
         return success(True)
 
-    @routes.route("GET", "/system/user/page", require_permission("system:user:query"), summary="获得用户分页列表")
-    async def get_user_page(request: Request) -> Response:
+    async def user_page(request: Request, export: bool) -> tuple[PageResult[UserRespVO], int]:
+        """@Validated UserPageReqVO，再取租户与数据权限；导出时不分页。返回转换后的分页与总数。"""
         binder = await QueryBinder.of(request)
         page = binder.page()
         username, mobile, status = binder.string("username"), binder.string("mobile"), binder.int32("status")
@@ -108,7 +148,7 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         result = await service.get_user_page(
             scope,
             data,
-            page,
+            export_page(page) if export else page,
             username=username,
             mobile=mobile,
             status=status,
@@ -116,10 +156,86 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
             dept_id=dept_id,
             role_id=role_id,
         )
+        depts = await service.dept_map(scope, data, result.items) if result.items else {}
+        return result.map(lambda row: UserRespVO.of(row, depts)), result.total
+
+    @routes.route("GET", "/system/user/page", require_permission("system:user:query"), summary="获得用户分页列表")
+    async def get_user_page(request: Request) -> Response:
+        result, total = await user_page(request, False)
         if not result.items:
-            return success({"list": [], "total": result.total})
-        depts = await service.dept_map(scope, data, result.items)
-        return success(result.map(lambda row: UserRespVO.of(row, depts)).to_wire())
+            return success({"list": [], "total": total})
+        return success(result.to_wire())
+
+    @routes.route("GET", "/system/user/export-excel", require_permission("system:user:export"), summary="导出用户")
+    async def export_user_list(request: Request) -> Response:
+        """UserController#exportUserList：用户数据.xls，工作表「数据」。"""
+        result, _ = await user_page(request, True)
+        lookup = Dicts(dicts)
+        sheet = Sheet(
+            "数据",
+            "用户编号",
+            "用户名称",
+            "用户昵称",
+            "部门名称",
+            "用户邮箱",
+            "手机号码",
+            "用户性别",
+            "帐号状态",
+            "最后登录IP",
+            "最后登录时间",
+        )
+        for row in result.items:
+            sheet.add(
+                long(row.id),
+                text(row.username),
+                text(row.nickname),
+                text(row.dept_name),
+                text(row.email),
+                text(row.mobile),
+                await dict_cell(lookup, DICT_TYPE_USER_SEX, row.sex),
+                await dict_cell(lookup, DICT_TYPE_COMMON_STATUS, row.status),
+                text(row.login_ip),
+                date_time(row.login_date),
+            )
+        return await write("用户数据.xls", sheet)
+
+    @routes.route("GET", "/system/user/get-import-template", AUTHENTICATED, summary="获得导入用户模板")
+    async def import_template(request: Request) -> Response:
+        """UserController#importTemplate：用户导入模板.xls，工作表「用户列表」，两行示例（性别、状态写字典标签）。
+        Java 没有权限注解，只需登录。"""
+        await authorize(request)
+        lookup = Dicts(dicts)
+        sheet = Sheet("用户列表", *IMPORT_HEADERS)
+        for username, nickname, dept_id, email, mobile, sex, status in (
+            ("yunai", "芋道", 1, "yunai@iocoder.cn", "15601691300", SEX_MALE, STATUS_ENABLE),
+            ("yuanma", "源码", 2, "yuanma@iocoder.cn", "15601701300", SEX_FEMALE, STATUS_DISABLE),
+        ):
+            sheet.add(
+                text(username),
+                text(nickname),
+                long(dept_id),
+                text(email),
+                text(mobile),
+                await dict_cell(lookup, DICT_TYPE_USER_SEX, sex),
+                await dict_cell(lookup, DICT_TYPE_COMMON_STATUS, status),
+            )
+        return await write("用户导入模板.xls", sheet)
+
+    @routes.route("POST", "/system/user/import", require_permission("system:user:import"), summary="导入用户")
+    async def import_excel(request: Request) -> Response:
+        """UserController#importExcel：`@RequestParam("file") MultipartFile file`、`updateSupport`（查询串或 multipart
+        文本字段，缺省 false）先绑定，再判定权限，然后读取 Excel、导入。缺少文件部件时 Java 由默认异常处理返回 500，
+        这里按缺少参数报 400（同 Go 参照）。"""
+        form = multipart_form(request.scope)
+        uploaded = form.file("file") if form is not None else None
+        if uploaded is None:
+            raise missing_param("file")
+        update_support = optional_bool(await Params.of(request), "updateSupport")
+        scope, data = await tenant_scope(request), await data_scope(request)
+        content = await asyncio.to_thread(_read_upload, uploaded)
+        rows = await read_import_rows(Dicts(dicts), content)
+        resp = await service.import_user_list(scope, data, operator(request), rows, bool(update_support))
+        return success(resp)
 
     @routes.route("GET", "/system/user/list", require_permission("system:user:query"), summary="获得用户列表")
     async def get_user_list(request: Request) -> Response:

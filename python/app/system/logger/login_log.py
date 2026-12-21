@@ -1,4 +1,4 @@
-"""登录日志：写入、分页与详情，对应 Java LoginLogServiceImpl、LoginLogController（导出 Excel 未实现）。
+"""登录日志：写入、分页、详情与导出，对应 Java LoginLogServiceImpl、LoginLogController。
 
 失败、登出日志各自立即提交，后续步骤失败也保留（与 Java 一致）；登录成功日志与更新登录信息、签发令牌在同一事务里
 提交，签发失败时不留成功日志（见 auth.service）。trace_id 为空串（没有接入链路追踪，
@@ -26,6 +26,8 @@ from app.framework.db import (
     not_deleted,
     paginate,
 )
+from app.framework.dict import DictApi, Dicts
+from app.framework.excel import Sheet, date_time, dict_cell, export_page, long, text, write
 from app.framework.security import require_permission
 from app.framework.tenant import TenantScope
 from app.framework.web.params import QueryBinder, TimeRange, required_long
@@ -33,7 +35,7 @@ from app.framework.web.request import Params
 from app.framework.web.result import RespModel, success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import tenant_scope
-from app.system.enums import LOGIN_RESULT_SUCCESS
+from app.system.enums import DICT_TYPE_LOGIN_RESULT, DICT_TYPE_LOGIN_TYPE, LOGIN_RESULT_SUCCESS
 from app.system.models.tables import login_log
 
 
@@ -146,8 +148,43 @@ class LoginLogService:
             await insert_returning_id(own, insert(login_log).values(values))
 
 
-def register(routes: RouteGroup, service: LoginLogService) -> None:
-    """管理后台 - 登录日志。导出 Excel 不在本阶段。"""
+def register(routes: RouteGroup, service: LoginLogService, dicts: DictApi) -> None:
+    """管理后台 - 登录日志。"""
+
+    async def login_log_page(request: Request, export: bool) -> PageResult[LoginLogRespVO]:
+        """@Valid LoginLogPageReqVO，再取租户（判定权限）；导出时不分页。"""
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        user_ip, username = binder.string("userIp"), binder.string("username")
+        status = binder.boolean("status")
+        create_time = binder.time_range("createTime")
+        binder.check()
+        scope = await tenant_scope(request)
+        page = export_page(page) if export else page
+        return await service.get_login_log_page(scope, page, user_ip, username, status, create_time)
+
+    @routes.route(
+        "GET",
+        "/system/login-log/export-excel",
+        require_permission("system:login-log:export"),
+        summary="导出登录日志 Excel",
+    )
+    async def export_login_log(request: Request) -> Response:
+        """LoginLogController#exportLoginLog：登录日志.xls，工作表「数据列表」。"""
+        result = await login_log_page(request, True)
+        lookup = Dicts(dicts)
+        sheet = Sheet("数据列表", "日志主键", "日志类型", "用户账号", "登录结果", "登录 IP", "浏览器 UA", "登录时间")
+        for row in result.items:
+            sheet.add(
+                long(row.id),
+                await dict_cell(lookup, DICT_TYPE_LOGIN_TYPE, row.log_type),
+                text(row.username),
+                await dict_cell(lookup, DICT_TYPE_LOGIN_RESULT, row.result),
+                text(row.user_ip),
+                text(row.user_agent),
+                date_time(row.create_time),
+            )
+        return await write("登录日志.xls", sheet)
 
     @routes.route("GET", "/system/login-log/get", require_permission("system:login-log:query"), summary="获得登录日志")
     async def get_login_log(request: Request) -> Response:
@@ -160,12 +197,5 @@ def register(routes: RouteGroup, service: LoginLogService) -> None:
         "GET", "/system/login-log/page", require_permission("system:login-log:query"), summary="获得登录日志分页列表"
     )
     async def page_login_log(request: Request) -> Response:
-        binder = await QueryBinder.of(request)
-        page = binder.page()
-        user_ip, username = binder.string("userIp"), binder.string("username")
-        status = binder.boolean("status")
-        create_time = binder.time_range("createTime")
-        binder.check()
-        scope = await tenant_scope(request)
-        result = await service.get_login_log_page(scope, page, user_ip, username, status, create_time)
+        result = await login_log_page(request, False)
         return success(result.to_wire())

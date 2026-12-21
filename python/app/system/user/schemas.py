@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
 
@@ -61,6 +62,28 @@ class UserSaveReqVO(ReqModel):
 
     def post_ids_has_null(self) -> bool:
         return self.post_ids is not None and any(item is None for item in self.post_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class UserImportExcelVO:
+    """用户 Excel 导入的一行（Java UserImportExcelVO）。"""
+
+    username: str | None = None
+    nickname: str | None = None
+    dept_id: int | None = None
+    email: str | None = None
+    mobile: str | None = None
+    sex: int | None = None
+    status: int | None = None
+
+
+class UserImportRespVO(RespModel):
+    """管理后台 - 用户导入 Response VO。failureUsernames 是 LinkedHashMap：按首次出现的顺序，同名再次失败时覆盖原因、
+    位置不变（dict 的插入顺序相同）。"""
+
+    create_usernames: list[str]
+    update_usernames: list[str]
+    failure_usernames: dict[str, str]
 
 
 class UserUpdatePasswordReqVO(ReqModel):

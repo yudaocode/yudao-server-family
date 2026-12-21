@@ -364,10 +364,11 @@ async def test_assign_user_role_and_null_members(env: Env) -> None:
     assert await live_ids(env, "system_user_role", "role_id", "user_id", user_id) == []
     assert await admin.call("GET", "/system/permission/list-user-roles") == error(400, "请求参数缺失:userId")
 
-    # 数据权限部门含 null：读取请求体时按系统异常拒绝（先于权限判定）
+    # 数据权限部门含 null：Java 的 Set<Long> 保留 null 成员，绑定不报错，照常先做权限判定（公共 E2E
+    # RoleMenuWireTest.test_null_members：有权限时原样存成 [null]）
     plain = await granted_user(env, admin.tenant_id, ())
     body = {"roleId": first, "dataScope": 2, "dataScopeDeptIds": [None]}
-    assert await plain.call("POST", "/system/permission/assign-role-data-scope", body) == SYSTEM_ERROR
+    assert await plain.call("POST", "/system/permission/assign-role-data-scope", body) == FORBIDDEN
     assert await plain.call("POST", "/system/permission/assign-role-data-scope", {**body, "dataScopeDeptIds": []}) == (
         FORBIDDEN
     )

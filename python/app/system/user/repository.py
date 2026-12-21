@@ -72,10 +72,10 @@ async def lock_for_token(session: AsyncSession, scope: TenantScope, user_id: int
 async def update_login(
     session: AsyncSession, scope: TenantScope, user_id: int, ip: str, now: datetime, operator: int | None
 ) -> None:
-    """AdminUserServiceImpl#updateUserLogin：显式写 login_ip、login_date、update_time；有登录用户时写 updater。"""
+    """AdminUserServiceImpl#updateUserLogin（updateById）：写 login_ip、login_date 与填充列 update_time、updater
+    （匿名登录时 updater 为 NULL）。"""
     values: dict[str, object] = {"login_ip": ip, "login_date": now, "update_time": now}
-    if operator is not None:
-        values["updater"] = str(operator)
+    values["updater"] = str(operator) if operator is not None else None
     await session.execute(
         update(users).where(scope.where(users), not_deleted(users), users.c.id == user_id).values(values)
     )
@@ -114,7 +114,8 @@ async def insert_user(
     session: AsyncSession, scope: TenantScope, values: dict[str, Any], now: datetime, operator: int | None
 ) -> int:
     row = {**values, "tenant_id": scope.insert_id(), **audit_values(now, operator, insert=True)}
-    return await insert_returning_id(session, insert(users).values(row))
+    # AdminUserServiceImpl#createUser 有 @Transactional：负数编号回填越界时整体回滚
+    return await insert_returning_id(session, insert(users).values(row), rollback_on_key_overflow=True)
 
 
 async def scoped_update(

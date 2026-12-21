@@ -94,7 +94,8 @@ async def select_page(
 
 async def insert_tenant(session: AsyncSession, values: dict[str, Any], now: datetime, operator: int | None) -> int:
     row = {**values, **audit_values(now, operator, insert=True)}
-    return await insert_returning_id(session, insert(tenant).values(row))
+    # TenantServiceImpl#createTenant 有 @DSTransactional：负数编号回填越界时整体回滚
+    return await insert_returning_id(session, insert(tenant).values(row), rollback_on_key_overflow=True)
 
 
 async def update_tenant(
@@ -177,6 +178,19 @@ async def update_package(
         .values({**values, **audit_values(now, operator, insert=False)})
     )
     await session.execute(stmt)
+
+
+async def lock_packages_for_delete(session: AsyncSession, ids: Sequence[int | None]) -> None:
+    """删除前按编号升序对套餐行加排他锁（FOR UPDATE，家族补充，Java 没有）；None 成员与已删除、不存在的编号锁不到行。"""
+    present = sorted({package_id for package_id in ids if package_id is not None})
+    if present:
+        stmt = (
+            select(tenant_package.c.id)
+            .where(not_deleted(tenant_package), tenant_package.c.id.in_(present))
+            .order_by(tenant_package.c.id)
+            .with_for_update()
+        )
+        await session.execute(stmt)
 
 
 async def delete_packages(session: AsyncSession, ids: Sequence[int], now: datetime, operator: int | None) -> None:

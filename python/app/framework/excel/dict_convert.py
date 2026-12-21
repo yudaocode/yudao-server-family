@@ -1,0 +1,45 @@
+"""Excel 的字典列，对应 Java DictConvert（@DictFormat）。"""
+
+from __future__ import annotations
+
+import re
+
+from app.framework.dict import Dicts
+from app.framework.excel.write import EMPTY, Cell, text
+
+
+def java_string(value: object) -> str | None:
+    """String#valueOf：布尔写 true/false，整数写十进制；None 为 None（字段为 null）。"""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | str):
+        return str(value)
+    raise TypeError(f"字典列不支持的字段类型 {type(value).__name__}")
+
+
+async def dict_cell(dicts: Dicts, dict_type: str, value: object) -> Cell:
+    """DictConvert#convertToExcelData：找不到标签时写空串文本，否则写第一条值相同的数据的标签。值为 null 时 Fesod
+    不调用转换器（DictConvert 不是 NullableObjectConverter），为空单元格。"""
+    key = java_string(value)
+    if key is None:
+        return EMPTY
+    label = await dicts.parse_label(dict_type, key)
+    return text("" if label is None else label)
+
+
+async def dict_int(dicts: Dicts, dict_type: str, label: str | None) -> int | None:
+    """DictConvert#convertToJavaData（Integer 字段）：按标签找第一条数据的值再转成整数；label 为 None 或找不到时为
+    None。值不是整数时报错（hutool Convert 抛异常，Java 按系统异常响应）。"""
+    if label is None:
+        return None
+    value = await dicts.parse_value(dict_type, label)
+    if value is None:
+        return None
+    if not _INTEGER.fullmatch(value) or not -(2**31) <= int(value) < 2**31:
+        raise ValueError(f"字典 {dict_type} 的值 {value!r} 不能转换为 Integer")
+    return int(value)
+
+
+_INTEGER = re.compile(r"[+-]?[0-9]+")

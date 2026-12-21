@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
@@ -65,8 +64,10 @@ def java_string(value: Any) -> str:
     return str(value)
 
 
-def java_double(value: Decimal | None) -> str:
-    return "null" if value is None else repr(float(value))
+def java_double(value: float | None) -> str:
+    """Double#toString 的数字（QueryBinder.double 返回 float，评审 R1-NEON-06：原标注 Decimal 是浮点绑定改用 float
+    之前的写法）。"""
+    return "null" if value is None else repr(value)
 
 
 def round_nanos(text: str) -> str:

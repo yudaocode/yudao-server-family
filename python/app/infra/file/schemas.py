@@ -26,19 +26,21 @@ class FileConfigRespVO(RespModel):
     name: str
     storage: int
     master: bool
-    config: dict[str, Any]
+    config: dict[str, Any] | None
     remark: str | None
     create_time: datetime | None
 
     @classmethod
     def of(cls, row: RowMapping) -> FileConfigRespVO:
-        """config 按 `@class` 解析后写出（Java 读出该行时由 FileClientConfigTypeHandler 解析，失败按系统异常）。"""
+        """config 按 `@class` 解析后写出（Java 读出该行时由 FileClientConfigTypeHandler 解析，失败按系统异常；
+        NULL 与空白读成 null）。"""
+        config = parse_stored_config(row["config"])
         return cls(
             id=row["id"],
             name=row["name"],
             storage=row["storage"],
             master=bool(row["master"]),
-            config=parse_stored_config(row["config"]).to_wire(),
+            config=None if config is None else config.to_wire(),
             remark=row["remark"],
             create_time=row["create_time"],
         )
@@ -53,6 +55,13 @@ class FileCreateReqVO(ReqModel):
     url: Annotated[str | None, NotNull("文件 URL不能为空")] = None
     type: str | None = None
     size: Annotated[int | None, Int64] = None
+
+
+class FilePresignedUrlRespVO(RespModel):
+    config_id: int
+    upload_url: str
+    url: str
+    path: str
 
 
 class FileRespVO(RespModel):

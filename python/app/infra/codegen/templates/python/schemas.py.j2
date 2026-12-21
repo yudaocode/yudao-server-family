@@ -3,6 +3,38 @@
 from __future__ import annotations
 
 <%= py.schemas_imports %>
+<% for sub in py.subs %>
+
+
+class <%= sub.klass %>SaveReqVO(ReqModel):
+    """<%= py_comment(sub.comment + "新增/修改 Request VO（子表：同 Java 按 " + sub.klass + "DO 绑定，字段都可写，不做参数校验）。") %>"""
+
+    <%= sub.pk_attr %>: Annotated[int | None, <% if sub.pk_alias is not none %>Field(alias=<%= py_str(sub.pk_alias) %>), <% endif %>Int64] = None
+<% for column in sub.save_columns %>
+    <%= sub.col(column).attr %>: <%= sub.col(column).req_annotation %> = None<%= line_comment(column.column_comment) %>
+<% endfor %>
+
+
+class <%= sub.klass %>RespVO(RespModel):
+    """<%= py_comment(sub.comment + " Response VO（子表：同 Java 返回 " + sub.klass + "DO 的全部字段）。") %>"""
+<% for column in sub.resp_columns %><% if loop.first %>
+
+<% endif %>
+    <%= sub.col(column).attr %>: <%= sub.resp_type(column) %><%= line_comment(column.column_comment) %>
+<% endfor %>
+
+    @classmethod
+    def of(cls, row: RowMapping) -> <%= sub.klass %>RespVO:
+<% if sub.resp_columns %>
+        return cls(
+<% for column in sub.resp_columns %>
+            <%= sub.col(column).attr %>=<%= sub.resp_value(column) %>,
+<% endfor %>
+        )
+<% else %>
+        return cls()
+<% endif %>
+<% endfor %>
 
 
 class <%= py.klass %>SaveReqVO(ReqModel):
@@ -12,6 +44,17 @@ class <%= py.klass %>SaveReqVO(ReqModel):
 <% for column in py.save_columns %>
     <%= py.col(column).attr %>: <%= py.col(column).req_annotation %> = None<%= line_comment(column.column_comment) %>
 <% endfor %>
+<% if py.merges %>
+<% for sub in py.subs %>
+    <%= sub.field_attr %>: Annotated[
+        <% if sub.many %>list[<%= sub.klass %>SaveReqVO]<% else %><%= sub.klass %>SaveReqVO<% endif %> | None,
+<% if sub.field_alias is not none %>
+        Field(alias=<%= py_str(sub.field_alias) %>),
+<% endif %>
+        FieldType.RAW,
+    ] = None<%= line_comment(sub.comment) %>
+<% endfor %>
+<% endif %>
 
 
 @dataclass(frozen=True, slots=True)

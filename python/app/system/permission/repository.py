@@ -166,7 +166,8 @@ async def insert_role(
     session: AsyncSession, scope: TenantScope, values: dict[str, Any], now: datetime, operator: int | None
 ) -> int:
     row = {**values, "tenant_id": scope.insert_id(), **audit_values(now, operator, insert=True)}
-    return await insert_returning_id(session, insert(role).values(row))
+    # RoleServiceImpl#createRole 有 @Transactional：负数编号回填越界时整体回滚
+    return await insert_returning_id(session, insert(role).values(row), rollback_on_key_overflow=True)
 
 
 async def update_role(

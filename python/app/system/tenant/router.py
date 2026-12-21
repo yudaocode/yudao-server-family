@@ -1,16 +1,20 @@
 """管理后台 - 租户、租户套餐，对应 Java TenantController、TenantPackageController。
 
 登录前用到的三个接口是 @PermitAll + @TenantIgnore；其余接口访问的是 @TenantIgnore 的表，绑定参数后只判定权限码、
-不取租户作用域。导出 Excel 不在本阶段。
+不取租户作用域。
 """
 
 from __future__ import annotations
 
+from sqlalchemy import RowMapping
 from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
 from app.framework.common.exception import invalid_param
+from app.framework.common.pojo import PageResult
+from app.framework.dict import DictApi, Dicts
+from app.framework.excel import Sheet, date_time, dict_cell, export_page, long, text, write
 from app.framework.security import AUTHENTICATED, PERMIT_ALL_TENANT_IGNORE, require_permission
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json, request_param
@@ -18,7 +22,7 @@ from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, operate_request, operator
 from app.framework.web.validation import full_match_ascii
-from app.system.permission.service import NullMemberError
+from app.system.enums import DICT_TYPE_COMMON_STATUS
 from app.system.tenant.admin import TenantAdminService
 from app.system.tenant.schemas import (
     WEBSITE_PATTERN,
@@ -31,9 +35,9 @@ from app.system.tenant.schemas import (
 from app.system.tenant.service import TenantService
 
 
-def register(routes: RouteGroup, service: TenantService, admin: TenantAdminService) -> None:
+def register(routes: RouteGroup, service: TenantService, admin: TenantAdminService, dicts: DictApi) -> None:
     _register_login(routes, service)
-    _register_tenants(routes, admin)
+    _register_tenants(routes, admin, dicts)
     _register_packages(routes, admin)
 
 
@@ -60,7 +64,7 @@ def _register_login(routes: RouteGroup, service: TenantService) -> None:
         return success(TenantRespVO(id=tenant["id"], name=tenant["name"]))
 
 
-def _register_tenants(routes: RouteGroup, admin: TenantAdminService) -> None:
+def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: DictApi) -> None:
     @routes.route("POST", "/system/tenant/create", require_permission("system:tenant:create"), summary="创建租户")
     async def create_tenant(request: Request) -> Response:
         req = await bind_json(request, TenantSaveReqVO)
@@ -97,8 +101,8 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService) -> None:
         row = await admin.get_tenant(tenant_id)
         return success(None if row is None else TenantRespVO.of(row))
 
-    @routes.route("GET", "/system/tenant/page", require_permission("system:tenant:query"), summary="获得租户分页")
-    async def get_tenant_page(request: Request) -> Response:
+    async def tenant_page(request: Request, export: bool) -> PageResult[RowMapping]:
+        """@Valid TenantPageReqVO，再判定权限；导出时不分页。"""
         binder = await QueryBinder.of(request)
         page = binder.page()
         name, contact_name = binder.string("name"), binder.string("contactName")
@@ -106,23 +110,43 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService) -> None:
         create_time = binder.time_range("createTime", FORMAT_FIRST)
         binder.check()
         await authorize(request)
-        result = await admin.get_tenant_page(
-            page,
+        return await admin.get_tenant_page(
+            export_page(page) if export else page,
             name=name,
             contact_name=contact_name,
             contact_mobile=contact_mobile,
             status=status,
             create_time=create_time,
         )
+
+    @routes.route("GET", "/system/tenant/page", require_permission("system:tenant:query"), summary="获得租户分页")
+    async def get_tenant_page(request: Request) -> Response:
+        result = await tenant_page(request, False)
         return success(result.map(TenantRespVO.of).to_wire())
+
+    @routes.route(
+        "GET", "/system/tenant/export-excel", require_permission("system:tenant:export"), summary="导出租户 Excel"
+    )
+    async def export_tenant(request: Request) -> Response:
+        """TenantController#exportTenantExcel：租户.xls，工作表「数据」。"""
+        result = await tenant_page(request, True)
+        lookup = Dicts(dicts)
+        sheet = Sheet("数据", "租户编号", "租户名", "联系人", "联系手机", "状态", "创建时间")
+        for row in result.items:
+            sheet.add(
+                long(row["id"]),
+                text(row["name"]),
+                text(row["contact_name"]),
+                text(row["contact_mobile"]),
+                await dict_cell(lookup, DICT_TYPE_COMMON_STATUS, row["status"]),
+                date_time(row["create_time"]),
+            )
+        return await write("租户.xls", sheet)
 
 
 def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
     async def bind_package(request: Request) -> TenantPackageSaveReqVO:
         req = await bind_json(request, TenantPackageSaveReqVO)
-        if req.menu_ids is not None and None in req.menu_ids:
-            # Java 会把 null 存进 menu_ids 的 JSON 列；与 Go 参照一致不保存 null 成员，在判定权限前按系统异常拒绝
-            raise NullMemberError("套餐的 menuIds 含 null 成员（不保存 null 成员）")
         await authorize(request)
         return req
 

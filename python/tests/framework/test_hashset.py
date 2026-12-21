@@ -59,3 +59,11 @@ def test_parse_rejects_non_array() -> None:
 def test_dump_is_compact_in_hash_order() -> None:
     assert dump_long_set([17, 16, 17]) == "[16,17]"
     assert dump_long_set([]) == "[]"
+
+
+def test_dump_keeps_one_null_member_in_bucket_zero() -> None:
+    """Java HashSet<Long> 收 null（0 号桶，只留一个），JacksonTypeHandler 原样写成 null（公共 E2E 角色、套餐
+    null 成员经 Java 9be291b8 双库实跑）。"""
+    assert dump_long_set([17, None, 1, None]) == "[null,17,1]"
+    assert dump_long_set([None]) == "[null]"
+    assert hash_set_order([3, None, 16]) == [None, 16, 3]

@@ -18,6 +18,7 @@ from app.framework.db import (
     insert_returning_id,
     like_if_present,
     mark_deleted,
+    mark_deleted_by,
     not_deleted,
     paginate,
 )
@@ -101,18 +102,29 @@ async def insert_access_token(
     return await insert_returning_id(session, insert(access_table).values(row))
 
 
-async def delete_access_token_by_id(session: AsyncSession, scope: TenantScope, token_id: int) -> bool:
-    """逻辑删除一条访问令牌，返回是否由本次删除。"""
-    result = await session.execute(mark_deleted(access_table, scope.where(access_table), access_table.c.id == token_id))
+async def delete_access_token_by_id(
+    session: AsyncSession, scope: TenantScope, token_id: int, now: datetime, operator: int | None
+) -> bool:
+    """逻辑删除一条访问令牌（Java deleteById，填充 update_time 与 updater），返回是否由本次删除。"""
+    result = await session.execute(
+        mark_deleted_by(access_table, now, operator, scope.where(access_table), access_table.c.id == token_id)
+    )
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
 async def delete_codes_by_users(
-    session: AsyncSession, scope: TenantScope, user_ids: Sequence[int], user_type: int
+    session: AsyncSession,
+    scope: TenantScope,
+    user_ids: Sequence[int],
+    user_type: int,
+    now: datetime,
+    operator: int | None,
 ) -> None:
-    """逻辑删除这些用户的授权码。"""
-    stmt = mark_deleted(
+    """逻辑删除这些用户未删除的授权码（Java 先查再 deleteByIds，填充 update_time 与 updater）。"""
+    stmt = mark_deleted_by(
         code_table,
+        now,
+        operator,
         scope.where(code_table),
         code_table.c.user_id.in_(list(user_ids)),
         code_table.c.user_type == user_type,
@@ -163,12 +175,18 @@ async def select_access_tokens_by_users(
     return list((await session.execute(stmt)).mappings())
 
 
-async def delete_refresh_tokens_by_ids(session: AsyncSession, scope: TenantScope, ids: Sequence[int]) -> None:
-    await session.execute(mark_deleted(refresh_table, scope.where(refresh_table), refresh_table.c.id.in_(list(ids))))
+async def delete_refresh_tokens_by_ids(
+    session: AsyncSession, scope: TenantScope, ids: Sequence[int], now: datetime, operator: int | None
+) -> bool:
+    """逻辑删除刷新令牌（Java deleteById、deleteByIds，填充 update_time 与 updater），返回是否有行由本次删除。"""
+    result = await session.execute(
+        mark_deleted_by(refresh_table, now, operator, scope.where(refresh_table), refresh_table.c.id.in_(list(ids)))
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
 async def delete_refresh_token(session: AsyncSession, scope: TenantScope, token: str) -> bool:
-    """逻辑删除刷新令牌，返回是否由本次删除。"""
+    """按令牌值逻辑删除刷新令牌（Java deleteByRefreshToken 是 delete(Wrapper)，不填充审计列），返回是否由本次删除。"""
     result = await session.execute(
         mark_deleted(refresh_table, scope.where(refresh_table), refresh_table.c.refresh_token == token)
     )

@@ -1,0 +1,359 @@
+<%# form_sub_normal.vue.vm（MASTER_NORMAL；MASTER_INNER 的 form_sub_inner.vue.vm 直接引用它）：sub 是当前子表 #%>
+<%# 关联字段那一行「#if (...) ## 注释」在条件成立时输出 `)` 与 `##` 之间的一个空格，接到下一段输出上（`-%>` 去掉其后的换行） #%>
+<template>
+<% if sub.many %>
+  <el-form
+    ref="formRef"
+    :model="formData"
+    :rules="formRules"
+    v-loading="formLoading"
+    label-width="0px"
+    :inline-message="true"
+  >
+    <el-table :data="formData" class="-mt-10px">
+      <el-table-column label="序号" type="index" width="100" />
+<% for c in sub.columns %>
+<% if c.create_operation or c.update_operation %>
+<% if c.id == sub.join_column.id %>
+<%= " " -%>
+<% elif c.html_type == "input" and not c.primary_key %>
+      <el-table-column label="<%= c.column_comment %>" min-width="150">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <el-input v-model="row.<%= c.java_field %>" placeholder="请输入<%= c.column_comment %>" />
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "imageUpload" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="200">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <UploadImg v-model="row.<%= c.java_field %>" />
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "fileUpload" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="200">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <UploadFile v-model="row.<%= c.java_field %>" />
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "editor" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="400">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <Editor v-model="row.<%= c.java_field %>" height="150px" />
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "select" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="150">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <el-select v-model="row.<%= c.java_field %>" placeholder="请选择<%= c.column_comment %>">
+<% if c.dict_type != "" %>
+                <el-option
+                  v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+                  :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+                  :label="dict.label"
+                  :value="dict.value"
+                />
+<% else %>
+                <el-option label="请选择字典生成" value="" />
+<% endif %>
+            </el-select>
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "checkbox" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="150">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <el-checkbox-group v-model="row.<%= c.java_field %>">
+<% if c.dict_type != "" %>
+                <el-checkbox
+                  v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+                  :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+                  :label="dict.label"
+                  :value="dict.value"
+                />
+<% else %>
+                <el-checkbox label="请选择字典生成" />
+<% endif %>
+            </el-checkbox-group>
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "radio" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="150">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <el-radio-group v-model="row.<%= c.java_field %>">
+<% if c.dict_type != "" %>
+                <el-radio
+                  v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+                  :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+                  :value="dict.value"
+                >
+                  {{ dict.label }}
+                </el-radio>
+<% else %>
+                <el-radio value="1">请选择字典生成</el-radio>
+<% endif %>
+            </el-radio-group>
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "datetime" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="150">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <el-date-picker
+              v-model="row.<%= c.java_field %>"
+              type="date"
+              value-format="x"
+              placeholder="选择<%= c.column_comment %>"
+            />
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% elif c.html_type == "textarea" %>
+      <el-table-column label="<%= c.column_comment %>" min-width="200">
+        <template #default="{ row, $index }">
+          <el-form-item :prop="`${$index}.<%= c.java_field %>`" :rules="formRules.<%= c.java_field %>" class="mb-0px!">
+            <el-input v-model="row.<%= c.java_field %>" type="textarea" placeholder="请输入<%= c.column_comment %>" />
+          </el-form-item>
+        </template>
+      </el-table-column>
+<% endif %>
+<% endif %>
+<% endfor %>
+      <el-table-column align="center" fixed="right" label="操作" width="60">
+        <template #default="{ $index }">
+          <el-button @click="handleDelete($index)" link>—</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+  </el-form>
+  <el-row justify="center" class="mt-3">
+    <el-button @click="handleAdd" round>+ 添加<%= sub.table.class_comment %></el-button>
+  </el-row>
+<% else %>
+  <el-form
+    ref="formRef"
+    :model="formData"
+    :rules="formRules"
+    label-width="100px"
+    v-loading="formLoading"
+  >
+<% for c in sub.columns %>
+<% if c.create_operation or c.update_operation %>
+<% if c.id == sub.join_column.id %>
+<%= " " -%>
+<% elif c.html_type == "input" and not c.primary_key %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <el-input v-model="formData.<%= c.java_field %>" placeholder="请输入<%= c.column_comment %>" />
+    </el-form-item>
+<% elif c.html_type == "imageUpload" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <UploadImg v-model="formData.<%= c.java_field %>" />
+    </el-form-item>
+<% elif c.html_type == "fileUpload" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <UploadFile v-model="formData.<%= c.java_field %>" />
+    </el-form-item>
+<% elif c.html_type == "editor" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <Editor v-model="formData.<%= c.java_field %>" height="150px" />
+    </el-form-item>
+<% elif c.html_type == "select" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <el-select v-model="formData.<%= c.java_field %>" placeholder="请选择<%= c.column_comment %>">
+<% if c.dict_type != "" %>
+        <el-option
+          v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+          :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+          :label="dict.label"
+          :value="dict.value"
+        />
+<% else %>
+        <el-option label="请选择字典生成" value="" />
+<% endif %>
+      </el-select>
+    </el-form-item>
+<% elif c.html_type == "checkbox" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <el-checkbox-group v-model="formData.<%= c.java_field %>">
+<% if c.dict_type != "" %>
+        <el-checkbox
+          v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+          :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+          :label="dict.label"
+          :value="dict.value"
+        />
+<% else %>
+        <el-checkbox label="请选择字典生成" />
+<% endif %>
+      </el-checkbox-group>
+    </el-form-item>
+<% elif c.html_type == "radio" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <el-radio-group v-model="formData.<%= c.java_field %>">
+<% if c.dict_type != "" %>
+        <el-radio
+          v-for="dict in <%= c.dict_method %>(DICT_TYPE.<%= c.dict_type_upper %>)"
+          :key="<% if c.java_type == "Boolean" %>String(dict.value)<% else %>dict.value<% endif %>"
+          :value="dict.value"
+          >
+          {{ dict.label }}
+        </el-radio>
+<% else %>
+        <el-radio value="1">请选择字典生成</el-radio>
+<% endif %>
+      </el-radio-group>
+    </el-form-item>
+<% elif c.html_type == "datetime" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <el-date-picker
+        v-model="formData.<%= c.java_field %>"
+        type="date"
+        value-format="x"
+        placeholder="选择<%= c.column_comment %>"
+      />
+    </el-form-item>
+<% elif c.html_type == "textarea" %>
+    <el-form-item label="<%= c.column_comment %>" prop="<%= c.java_field %>">
+      <el-input v-model="formData.<%= c.java_field %>" type="textarea" placeholder="请输入<%= c.column_comment %>" />
+    </el-form-item>
+<% endif %>
+<% endif %>
+<% endfor %>
+  </el-form>
+<% endif %>
+</template>
+<script setup lang="ts">
+import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
+import type { FormRules } from 'element-plus'
+import { <%= simple_class_name %>Api } from '@/api/<%= table.module_name %>/<%= table.business_name %>'
+
+const props = defineProps<{
+  <%= sub.join_column.java_field %>?: number // <%= sub.join_column.column_comment %>（主表的关联字段）
+}>()
+const formLoading = ref(false) // 表单的加载中
+const formData = ref<any<% if sub.many %>[]<% endif %>>(<% if sub.many %>[]<% else %>{}<% endif %>)
+const formRules = reactive<FormRules>({
+<% for c in sub.columns %>
+<% if (c.create_operation or c.update_operation) and not c.nullable and not c.primary_key %>
+<% if c.is_collection %>
+  <%= c.java_field %>: [{ required: true, type: 'array', message: '<%= c.column_comment %>不能为空', trigger: 'change' }],
+<% else %>
+  <%= c.java_field %>: [{ required: true, message: '<%= c.column_comment %>不能为空', trigger: <% if c.html_type == "select" %>'change'<% else %>'blur'<% endif %> }],
+<% endif %>
+<% endif %>
+<% endfor %>
+})
+const formRef = ref() // 表单 Ref
+
+/** 监听主表的关联字段的变化，加载对应的子表数据 */
+watch(
+  () => props.<%= sub.join_column.java_field %>,
+  async (val) => {
+    // 1. 重置表单
+<% if sub.many %>
+    formData.value = []
+<% else %>
+    formData.value = {
+<% for c in sub.columns %>
+<% if c.create_operation or c.update_operation %>
+<% if c.html_type == "checkbox" %>
+      <%= c.java_field %>: [],
+<% else %>
+      <%= c.java_field %>: undefined,
+<% endif %>
+<% endif %>
+<% endfor %>
+    }
+<% endif %>
+    // 2. val 非空，则加载数据
+    if (!val) {
+      return;
+    }
+    try {
+      formLoading.value = true
+<% if sub.many %>
+      formData.value = await <%= simple_class_name %>Api.get<%= sub.simple_class_name %>ListBy<%= sub.join_name %>(val)
+<% if sub.columns | selectattr("is_collection_form_column") | list %>
+      // 多选字段：历史数据可能为 null，归一化为空数组
+      formData.value.forEach((row) => {
+<% for c in sub.columns %>
+<% if c.is_collection_form_column %>
+<% if c.is_long_collection %>
+        row.<%= c.java_field %> = (row.<%= c.java_field %> ?? []).map(String)
+<% else %>
+        row.<%= c.java_field %> = row.<%= c.java_field %> ?? []
+<% endif %>
+<% endif %>
+<% endfor %>
+      })
+<% endif %>
+<% else %>
+      const data = await <%= simple_class_name %>Api.get<%= sub.simple_class_name %>By<%= sub.join_name %>(val)
+      if (!data) {
+        return
+      }
+      formData.value = data
+<% for c in sub.columns %>
+<% if c.is_collection_form_column %>
+<% if c.is_long_collection %>
+      formData.value.<%= c.java_field %> = (formData.value.<%= c.java_field %> ?? []).map(String) // 多选字段：历史数据可能为 null
+<% else %>
+      formData.value.<%= c.java_field %> = formData.value.<%= c.java_field %> ?? [] // 多选字段：历史数据可能为 null
+<% endif %>
+<% endif %>
+<% endfor %>
+<% endif %>
+    } finally {
+      formLoading.value = false
+    }
+  },
+  { immediate: true }
+)
+<% if sub.many %>
+
+/** 新增按钮操作 */
+const handleAdd = () => {
+  const row = {
+<% for c in sub.columns %>
+<% if c.create_operation or c.update_operation %>
+<% if c.html_type == "checkbox" %>
+    <%= c.java_field %>: [],
+<% else %>
+    <%= c.java_field %>: undefined,
+<% endif %>
+<% endif %>
+<% endfor %>
+  }
+  row.<%= sub.join_column.java_field %> = props.<%= sub.join_column.java_field %> as any
+  formData.value.push(row)
+}
+
+/** 删除按钮操作 */
+const handleDelete = (index) => {
+  formData.value.splice(index, 1)
+}
+<% endif %>
+
+/** 表单校验 */
+const validate = () => {
+  return formRef.value.validate()
+}
+
+/** 表单值 */
+const getData = () => {
+  return formData.value
+}
+
+defineExpose({ validate, getData })
+</script>

@@ -54,10 +54,13 @@ class Connection:
         expires_time: datetime | None,
         writer: Writer,
         write_timeout: float,
+        token: str = "",
     ) -> None:
         self.id = CONNECTION_ID_PREFIX + random_hex()
         self.tenant_id, self.user_type, self.user_id = tenant_id, user_type, user_id
         self.client_id = client_id
+        # 建连时的令牌，供凭据复核（push_recheck）；单测构造时为空，不复核
+        self.token = token
         self.expires_time = expires_time
         self.last_active = now_millis()
         self.failures = 0

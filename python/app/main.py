@@ -22,13 +22,15 @@ from app.assembly import build_services
 from app.config import Config, ConfigError, load_config
 from app.framework.config import STARTUP_LOGGER, setup_logging
 from app.framework.db import SchemaCheckError
+from app.framework.security.push_recheck import PushCredentialRecheck
 from app.framework.web.apilog import ApiLogConfig
 from app.framework.web.apilog_middleware import ApiLogMiddleware
 from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers
+from app.framework.web.firewall import HttpFirewallMiddleware
 from app.framework.web.multipart import MultipartMiddleware
-from app.framework.websocket.handler import MAX_FRAME_BYTES, HandshakeH11Protocol
-from app.lifecycle import Resources, Server, close_long_connections, open_resources, shutdown
+from app.framework.websocket.handler import MAX_FRAME_BYTES, HandshakeH11Protocol, TomcatWSProtocol
+from app.lifecycle import Resources, Server, close_long_connections, open_resources, shutdown, start_services
 from app.routes import register_routes
 from app.system.security import SystemSecurityBackend
 
@@ -38,17 +40,28 @@ logger = logging.getLogger(__name__)
 def create_app(config: Config, resources: Resources) -> FastAPI:
     """装配依赖与路由。resources 由调用方创建并负责关闭（应用关闭时也会关闭）。"""
     services = build_services(config, resources)
+    security_backend = SystemSecurityBackend(services.tokens, services.tenants, services.permissions)
+    push_recheck = PushCredentialRecheck(
+        security_backend,
+        services.ws_handler.manager,
+        services.sse_handler.manager if services.sse_handler is not None else None,
+        config.push_recheck,
+    )
 
     async def close_connections() -> None:
+        await push_recheck.shutdown()
         await close_long_connections(services)
 
     async def shutdown_app() -> None:
+        await push_recheck.shutdown()
         await shutdown(services, resources)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if services.sse_handler is not None:
             services.sse_handler.start()
+        push_recheck.start()
+        await start_services(services)
         yield
         await shutdown_app()
 
@@ -63,17 +76,18 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
         redirect_slashes=False,
     )
     app.state.route_group = register_routes(app, services, config)
-    app.state.security_backend = SystemSecurityBackend(services.tokens, services.tenants, services.permissions)
+    app.state.security_backend = security_backend
     # 查询参数里不带时区的日期时间按服务端时区解析（与数据库连接、Java 服务端时区一致）
     app.state.time_zone = config.time_zone
     app.state.api_log_dispatcher = services.api_log_dispatcher
     app.state.post_commit = services.post_commit
     install_exception_handlers(app)
-    # 由内到外：系统异常兜底 → API 日志（缓存请求体、访问日志）→ multipart 解析 → CORS
+    # 由内到外：系统异常兜底 → API 日志（缓存请求体、访问日志）→ multipart 解析 → CORS → 请求地址防火墙
     app.add_middleware(SystemExceptionMiddleware)
     app.add_middleware(ApiLogMiddleware, config=ApiLogConfig(services.api_log_dispatcher, config.access_log_enable))
     app.add_middleware(MultipartMiddleware)
     app.add_middleware(CorsMiddleware)
+    app.add_middleware(HttpFirewallMiddleware)
     app.state.shutdown = shutdown_app
     app.state.close_long_connections = close_connections
     app.state.sse_handler = services.sse_handler
@@ -113,7 +127,8 @@ async def serve(config: Config) -> None:
         loop="asyncio",
         # 只把通过 Spring 握手校验的升级请求交给 wsproto，其余由 /infra/ws 的 HTTP 路由按 Spring 的状态码回应
         http=HandshakeH11Protocol,
-        ws="wsproto",
+        # wsproto 实现，解析失败时按 Tomcat 回关闭帧（如非法 UTF-8 的 1007）
+        ws=TomcatWSProtocol,
         ws_max_size=MAX_FRAME_BYTES,
         ws_per_message_deflate=True,
         lifespan="on",

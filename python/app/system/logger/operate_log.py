@@ -26,6 +26,7 @@ from app.framework.db import (
     not_deleted,
     paginate,
 )
+from app.framework.excel import Sheet, export_page, integer, long, text, write
 from app.framework.operatelog import OperateRecord, OperateRequest
 from app.framework.security import require_permission
 from app.framework.tenant import TenantScope
@@ -149,7 +150,41 @@ class OperateLogService:
 
 
 def register(routes: RouteGroup, service: OperateLogService) -> None:
-    """管理后台 - 操作日志。导出 Excel 不在本阶段。"""
+    """管理后台 - 操作日志。"""
+
+    async def operate_log_page(request: Request, export: bool) -> PageResult[OperateLogRespVO]:
+        """@Valid OperateLogPageReqVO，再取租户（判定权限）；导出时不分页。"""
+        binder = await QueryBinder.of(request)
+        page = binder.page()
+        user_id, biz_id = binder.int64("userId"), binder.int64("bizId")
+        log_type, sub_type, action = binder.string("type"), binder.string("subType"), binder.string("action")
+        create_time = binder.time_range("createTime")
+        binder.check()
+        scope = await tenant_scope(request)
+        page = export_page(page) if export else page
+        return await service.get_operate_log_page(scope, page, user_id, biz_id, log_type, sub_type, action, create_time)
+
+    @routes.route(
+        "GET",
+        "/system/operate-log/export-excel",
+        require_permission("system:operate-log:export"),
+        summary="导出操作日志",
+    )
+    async def export_operate_log(request: Request) -> Response:
+        """OperateLogController#exportOperateLog：操作日志.xls，工作表「数据列表」；@TransMethodResult 填
+        操作人昵称。「用户类型」只有 @DictFormat 没有 DictConvert 转换器，照写整数。"""
+        result = await operate_log_page(request, True)
+        sheet = Sheet("数据列表", "日志编号", "操作人", "用户类型", "操作模块类型", "操作名", "操作模块业务编号")
+        for row in result.items:
+            sheet.add(
+                long(row.id),
+                text(row.user_name),
+                integer(row.user_type),
+                text(row.type),
+                text(row.sub_type),
+                long(row.biz_id),
+            )
+        return await write("操作日志.xls", sheet)
 
     @routes.route(
         "GET", "/system/operate-log/get", require_permission("system:operate-log:query"), summary="查看操作日志"
@@ -168,14 +203,4 @@ def register(routes: RouteGroup, service: OperateLogService) -> None:
         summary="查看操作日志分页列表",
     )
     async def page_operate_log(request: Request) -> Response:
-        binder = await QueryBinder.of(request)
-        page = binder.page()
-        user_id, biz_id = binder.int64("userId"), binder.int64("bizId")
-        log_type, sub_type, action = binder.string("type"), binder.string("subType"), binder.string("action")
-        create_time = binder.time_range("createTime")
-        binder.check()
-        scope = await tenant_scope(request)
-        result = await service.get_operate_log_page(
-            scope, page, user_id, biz_id, log_type, sub_type, action, create_time
-        )
-        return success(result.to_wire())
+        return success((await operate_log_page(request, False)).to_wire())

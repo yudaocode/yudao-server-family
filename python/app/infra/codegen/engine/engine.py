@@ -20,7 +20,14 @@ from typing import Any
 
 from jinja2 import Environment, FunctionLoader, StrictUndefined, Template
 
-from app.infra.codegen.engine.engine_python import PyContext, line_comment, new_py_context, py_comment, py_str
+from app.infra.codegen.engine.engine_python import (
+    PyContext,
+    line_comment,
+    link_subs,
+    new_py_context,
+    py_comment,
+    py_str,
+)
 from app.infra.codegen.meta import (
     count_of,
     equals_ignore_case,
@@ -31,13 +38,23 @@ from app.infra.codegen.meta import (
     to_underline_case,
     upper_first,
 )
-from app.infra.enums import FRONT_TYPE_VUE3_ELEMENT_PLUS, SCENE_APP, TEMPLATE_ONE, TEMPLATE_SUB
+from app.infra.enums import (
+    FRONT_TYPE_VUE3_ELEMENT_PLUS,
+    SCENE_APP,
+    TEMPLATE_MASTER_ERP,
+    TEMPLATE_MASTER_INNER,
+    TEMPLATE_MASTER_NORMAL,
+    TEMPLATE_ONE,
+    TEMPLATE_SUB,
+)
 
 TEMPLATE_DIR = Path(__file__).parent.parent / "templates"
+# 主子表的主表模板
+MASTER_TEMPLATES = (TEMPLATE_MASTER_NORMAL, TEMPLATE_MASTER_ERP, TEMPLATE_MASTER_INNER)
 
 
 class UnsupportedTemplateError(Exception):
-    """首版不支持的前端类型或模板类型，按「功能未实现」返回。"""
+    """不支持的前端类型或模板类型（树表、其它前端），按「功能未实现」返回。"""
 
 
 class TemplateError(RuntimeError):
@@ -135,10 +152,13 @@ class GenColumn:
     dict_type_upper: str = ""
     java_type_lower: str = ""
     optional_in_ts: bool = False
+    # 字段编号：主子表按它找子表的关联字段（subJoinColumnId）
+    id: int = 0
 
     @classmethod
     def of(cls, row: Mapping[str, Any]) -> GenColumn:
         c = cls(
+            id=int(row.get("id") or 0),
             column_name=row["column_name"],
             column_comment=row["column_comment"],
             java_type=row["java_type"],
@@ -185,6 +205,15 @@ class GenColumn:
         StringIndexOutOfBoundsException，整次生成失败。"""
         return self.list_operation or self.list_operation_result or self.create_operation or self.update_operation
 
+    def uses_sub_attr_name(self, master_template_type: int) -> bool:
+        """子表字段：表单组件（form_sub_*）对新增、修改字段计算 `$javaField.substring(0,1)`，MASTER_ERP、MASTER_INNER 的
+        列表组件（list_sub_*）对列表展示字段计算；MASTER_NORMAL 没有子表的列表组件。"""
+        return (
+            self.create_operation
+            or self.update_operation
+            or (self.list_operation_result and master_template_type != TEMPLATE_MASTER_NORMAL)
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class GenFunction:
@@ -221,32 +250,72 @@ class GenContext:
     # Vue3 列表的行主键（row-key、编辑、删除与多选取的属性）：Java 模板写死 id，主键属性不是 id 的表改用主键的属性名
     primary_java_field: str = "id"
     py: PyContext | None = field(default=None)
+    # 主子表（initBindingMap 的 subTables、subColumnsList、subJoinColumns 等）：主表上 subs 是各子表的上下文（按子表编号
+    # 升序），子表上下文的 master 指向主表；join_* 为子表与主表关联的字段，many 为一对多（subJoinMany，null 按
+    # false），field_name 为子表在主表 SaveReqVO、TS 接口里的属性名（一对多时加 s）
+    subs: list[GenContext] = field(default_factory=list)
+    master: GenContext | None = None
+    join_column: GenColumn | None = None
+    join_strike_case: str = ""
+    join_name: str = ""
+    many: bool = False
+    field_name: str = ""
+    # 主表模板：MASTER_ERP 子表单独分页与增删改；MASTER_NORMAL、MASTER_INNER 主表的新增、修改带上子表（merges_subs）
+    is_master: bool = False
+    is_erp: bool = False
+    is_normal: bool = False
+    is_inner: bool = False
+    merges_subs: bool = False
 
     def variables(self) -> dict[str, Any]:
         return {name: getattr(self, name) for name in self.__dataclass_fields__}
 
 
-def new_context(db_type: str, table: Mapping[str, Any], columns: Sequence[Mapping[str, Any]]) -> GenContext:
-    """CodegenEngine#initBindingMap（单表、子表单独生成）。"""
+def new_context(
+    db_type: str,
+    table: Mapping[str, Any],
+    columns: Sequence[Mapping[str, Any]],
+    sub_tables: Sequence[Mapping[str, Any]] = (),
+    sub_columns_list: Sequence[Sequence[Mapping[str, Any]]] = (),
+    master: GenContext | None = None,
+) -> GenContext:
+    """CodegenEngine#initBindingMap（单表、子表单独生成与主子表；同 PHP GenContext）。主表模板时 sub_tables 与
+    sub_columns_list 是各子表及其字段，子表以 master 为主表递归建上下文：simpleClassName 只去掉模块名前缀，接口挂在
+    主表路径下、用主表的权限，按 subJoinColumnId 找关联字段（找不到或其 Java 属性名为空时 Java 报错）；子表字段的
+    Java 属性名为空时按子表组件实际用到的字段报错（见 GenColumn.uses_sub_attr_name）。"""
+    template_type = table["template_type"]
     gen_columns: list[GenColumn] = []
     primary: GenColumn | None = None
     for row in columns:
         column = GenColumn.of(row)
-        if column.java_field == "" and column.uses_attr_name:
+        if master is None:
+            uses = column.uses_attr_name
+        else:
+            uses = column.uses_sub_attr_name(master.table["template_type"])
+        if column.java_field == "" and uses:
             raise TemplateError(f"字段 {column.column_name} 的 Java 属性名为空，无法生成代码")
         gen_columns.append(column)
         if primary is None and column.primary_key:
             primary = column
     class_name, module_name = table["class_name"], table["module_name"]
-    # 去掉指定前缀，将 TestDictType 转换成 DictType（类名与模块名相同时保留）
+    # 去掉指定前缀，将 TestDictType 转换成 DictType（类名与模块名相同时保留；子表只去掉模块名前缀）
     simple = class_name
-    if not equals_ignore_case(class_name, module_name):
+    if master is not None or not equals_ignore_case(class_name, module_name):
         simple = remove_prefix(class_name, upper_first(module_name))
+    join: GenColumn | None = None
+    if master is not None:
+        join = next((c for c in gen_columns if c.id == table.get("sub_join_column_id")), None)
+        if join is None:
+            raise TemplateError(f"子表 {table['table_name']} 的关联字段不存在，无法生成代码")
+        if join.java_field == "":
+            raise TemplateError(f"子表 {table['table_name']} 的关联字段的 Java 属性名为空，无法生成代码")
+    many = master is not None and bool(table.get("sub_join_many"))
     strike = to_symbol_case(simple, "-")
     parent_menu_id = table.get("parent_menu_id")
     ops = ("query", "create", "update", "delete", "export")
     # sql.vm：importEnable=false 时没有「导入」按钮
     functions = [GenFunction(name, ops[i], i + 1) for i, name in enumerate(("查询", "创建", "更新", "删除", "导出"))]
+    is_master = master is None and template_type in MASTER_TEMPLATES
     ctx = GenContext(
         table=_Table(table),
         columns=gen_columns,
@@ -255,14 +324,35 @@ def new_context(db_type: str, table: Mapping[str, Any], columns: Sequence[Mappin
         simple_class_name_underline_case=to_underline_case(simple),
         class_name_var=lower_first(simple),
         simple_class_name_strike_case=strike,
-        permission_prefix=f"{module_name}:{strike}",
-        base_url=f"/{module_name}/{strike}",
+        # 子表的接口挂在主表的 Controller 下，用主表的权限
+        permission_prefix=master.permission_prefix if master is not None else f"{module_name}:{strike}",
+        base_url=f"{master.base_url}/{strike}" if master is not None else f"/{module_name}/{strike}",
         db_type=db_type,
         parent_menu_id="${table.parentMenuId}" if parent_menu_id is None else str(parent_menu_id),
         functions=functions,
         primary_java_field=primary.java_field if primary is not None and primary.java_field else "id",
+        master=master,
+        join_column=join,
+        join_strike_case="" if join is None else to_symbol_case(join.java_field, "-"),
+        join_name="" if join is None else upper_first(join.java_field),
+        many=many,
+        field_name=lower_first(simple) + ("s" if many else ""),
+        is_master=is_master,
+        is_erp=is_master and template_type == TEMPLATE_MASTER_ERP,
+        is_normal=is_master and template_type == TEMPLATE_MASTER_NORMAL,
+        is_inner=is_master and template_type == TEMPLATE_MASTER_INNER,
+        merges_subs=is_master and template_type in (TEMPLATE_MASTER_NORMAL, TEMPLATE_MASTER_INNER),
     )
-    ctx.py = new_py_context(ctx)
+    py = ctx.py = new_py_context(ctx)
+    if is_master:
+        for index, sub_table in enumerate(sub_tables):
+            sub_columns = sub_columns_list[index] if index < len(sub_columns_list) else ()
+            ctx.subs.append(new_context(db_type, sub_table, sub_columns, master=ctx))
+        sub_pys = [sub.py for sub in ctx.subs if sub.py is not None]
+        try:
+            link_subs(py, sub_pys, merges=ctx.merges_subs, erp=ctx.is_erp)
+        except ValueError as exc:
+            raise TemplateError(str(exc)) from exc
     return ctx
 
 
@@ -275,7 +365,8 @@ class _GenTemplate:
     # Java 对应的模板路径：prettyCode 按它判断（Python 文件为空，改为语法检查）
     vm_path: str = ""
 
-    def path(self, ctx: GenContext) -> str:
+    def path(self, ctx: GenContext, sub: GenContext | None = None) -> str:
+        """生成文件的路径；sub 为主子表的当前子表（子表的表单、列表组件）。"""
         table = ctx.table
         module, business = table["module_name"], table["business_name"]
         if self.name.startswith("python/"):
@@ -288,11 +379,15 @@ class _GenTemplate:
             return "sql/sql.sql"
         # CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-vue3/src/`（admin 或 app）
         root = "yudao-ui-app-vue3/src/" if table["scene"] == SCENE_APP else "yudao-ui-admin-vue3/src/"
+        views = f"views/{module}/{business}/"
+        if sub is not None:
+            suffix = "List.vue" if self.name == "vue3/list_sub.vue.j2" else "Form.vue"
+            return f"{root}{views}components/{sub.simple_class_name}{suffix}"
         return (
             root
             + {
-                "vue3/index.vue.j2": f"views/{module}/{business}/index.vue",
-                "vue3/form.vue.j2": f"views/{module}/{business}/{ctx.simple_class_name}Form.vue",
+                "vue3/index.vue.j2": f"{views}index.vue",
+                "vue3/form.vue.j2": f"{views}{ctx.simple_class_name}Form.vue",
                 "vue3/api.ts.j2": f"api/{module}/{business}/index.ts",
             }[self.name]
         )
@@ -310,31 +405,70 @@ VUE3_TEMPLATES = (
     _GenTemplate("vue3/form.vue.j2", "codegen/vue3/views/form.vue.vm"),
     _GenTemplate("vue3/api.ts.j2", "codegen/vue3/api/api.ts.vm"),
 )
+# 主子表的子表组件（generateSubCode，逐个子表生成）：表单组件与列表组件，按主表模板取 Java 的模板路径；MASTER_INNER 的
+# form_sub_inner、list_sub_inner 在 Java 里直接引用 form_sub_normal、list_sub_erp
+_COMPONENTS = "codegen/vue3/views/components/"
+SUB_FORM_TEMPLATES = {
+    TEMPLATE_MASTER_NORMAL: _GenTemplate("vue3/form_sub_normal.vue.j2", _COMPONENTS + "form_sub_normal.vue.vm"),
+    TEMPLATE_MASTER_INNER: _GenTemplate("vue3/form_sub_normal.vue.j2", _COMPONENTS + "form_sub_inner.vue.vm"),
+    TEMPLATE_MASTER_ERP: _GenTemplate("vue3/form_sub_erp.vue.j2", _COMPONENTS + "form_sub_erp.vue.vm"),
+}
+SUB_LIST_TEMPLATES = {
+    TEMPLATE_MASTER_INNER: _GenTemplate("vue3/list_sub.vue.j2", _COMPONENTS + "list_sub_inner.vue.vm"),
+    TEMPLATE_MASTER_ERP: _GenTemplate("vue3/list_sub.vue.j2", _COMPONENTS + "list_sub_erp.vue.vm"),
+}
 
 
 def supports_template(table: Mapping[str, Any]) -> bool:
-    """首版支持的组合：Vue3 Element Plus，单表或子表单独生成。"""
+    """支持的组合：Vue3 Element Plus，单表、子表单独生成与主子表的三种主表模板（树表与其它前端不支持）。"""
     return table["front_type"] == FRONT_TYPE_VUE3_ELEMENT_PLUS and table["template_type"] in (
         TEMPLATE_ONE,
         TEMPLATE_SUB,
+        *MASTER_TEMPLATES,
     )
 
 
-def execute(db_type: str, table: Mapping[str, Any], columns: Sequence[Mapping[str, Any]]) -> list[GenFile]:
-    """CodegenEngine#execute：先后端（Python 代替 Java）与 sql/sql.sql，再前端。路径重复时报错
-    （registerGeneratedSource）；生成的 Python 不是合法代码时报错。"""
+def _plan(ctx: GenContext) -> list[tuple[_GenTemplate, GenContext | None]]:
+    """CodegenEngine#execute 的文件顺序：后端（主表的各文件里带上子表）、sql/sql.sql、index.vue、主表表单，再逐个
+    子表生成表单组件、列表组件，最后 api 的 index.ts。"""
+    vue_index, vue_form, vue_api = VUE3_TEMPLATES
+    plan: list[tuple[_GenTemplate, GenContext | None]] = [(item, None) for item in SERVER_TEMPLATES]
+    plan += [(vue_index, None), (vue_form, None)]
+    template_type = ctx.table["template_type"]
+    for components in (SUB_FORM_TEMPLATES, SUB_LIST_TEMPLATES):
+        component = components.get(template_type) if ctx.is_master else None
+        if component is not None:
+            plan += [(component, sub) for sub in ctx.subs]
+    plan.append((vue_api, None))
+    return plan
+
+
+def execute(
+    db_type: str,
+    table: Mapping[str, Any],
+    columns: Sequence[Mapping[str, Any]],
+    sub_tables: Sequence[Mapping[str, Any]] = (),
+    sub_columns_list: Sequence[Sequence[Mapping[str, Any]]] = (),
+) -> list[GenFile]:
+    """CodegenEngine#execute：先后端（Python 代替 Java）与 sql/sql.sql，再前端。主表模板时 sub_tables、sub_columns_list
+    为各子表及其字段（其它模板类型不使用）：子表的 Python 代码生成在主表的包里，Vue 的子表组件以主表的变量加 sub（当前
+    子表）渲染。路径重复时报错（registerGeneratedSource）；生成的 Python 不是合法代码时报错。"""
     if not supports_template(table):
-        raise UnsupportedTemplateError("代码生成首版只支持 Vue3 Element Plus 的单表与子表模板")
-    ctx = new_context(db_type, table, columns)
+        raise UnsupportedTemplateError("代码生成只支持 Vue3 Element Plus 的单表、子表与主子表模板")
+    if table["template_type"] in MASTER_TEMPLATES:
+        ctx = new_context(db_type, table, columns, sub_tables, sub_columns_list)
+    else:
+        ctx = new_context(db_type, table, columns)
     variables = ctx.variables()
     files: list[GenFile] = []
     seen: dict[str, str] = {}
-    for item in (*SERVER_TEMPLATES, *VUE3_TEMPLATES):
-        path = item.path(ctx)
+    for item, sub in _plan(ctx):
+        path = item.path(ctx, sub)
+        source = item.name if sub is None else f"{item.name}[{sub.table['table_name']}]"
         if path in seen:
-            raise TemplateError(f"生成文件路径重复：{path}，来源模板：{seen[path]}、{item.name}")
-        seen[path] = item.name
-        code = template(item.name).render(variables)
+            raise TemplateError(f"生成文件路径重复：{path}，来源模板：{seen[path]}、{source}")
+        seen[path] = source
+        code = template(item.name).render(variables if sub is None else {**variables, "sub": sub})
         if item.vm_path:
             code = pretty_code(code, item.vm_path)
         else:

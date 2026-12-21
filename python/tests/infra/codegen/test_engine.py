@@ -199,8 +199,9 @@ def test_execute_matches_java(case: dict[str, Any]) -> None:
 
 
 def test_unsupported_templates() -> None:
+    """树表与其它前端不支持；主子表的三种主表模板见 test_engine_master.py。"""
     base = CASES[0]
-    for front_type, template_type in ((10, 1), (30, 1), (40, 1), (20, 2), (20, 10), (20, 11), (20, 12)):
+    for front_type, template_type in ((10, 1), (30, 1), (40, 1), (20, 2), (30, 10), (40, 11), (10, 12)):
         table = {**base["table"], "front_type": front_type, "template_type": template_type}
         with pytest.raises(engine.UnsupportedTemplateError):
             engine.execute("MYSQL", table, base["columns"])
@@ -436,7 +437,8 @@ def test_python_postgresql_short_deleted() -> None:
     assert 'Column("TENANT_ID", BigInteger),' in models and 'Column("tenant_id", BigInteger),' in models
     assert "return [scope.where(table), not_deleted(table)]" in repository
     assert "deleted: int  #" in schemas and 'deleted=int(row["deleted"]),' in schemas
-    assert 'deleted=binder.int32("deleted")' in files["router.py"]
+    # Short 按 Short.valueOf 的范围绑定（评审 R1-GLM-01），不再与 Integer 合并
+    assert 'deleted=binder.int16("deleted")' in files["router.py"]
     assert "tenant_id: Annotated[int | None, Int64] = None  # TENANT_ID说明" in schemas
 
 

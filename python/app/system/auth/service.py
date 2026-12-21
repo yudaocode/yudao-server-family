@@ -402,7 +402,7 @@ class AdminAuthService:
     ) -> None:
         """AdminAuthServiceImpl#logout(token, logType)：令牌不存在时什么都不做；删除成功后按 log_type 记录登出日志
         （自己登出为 LOGOUT_SELF，管理后台删除令牌为 LOGOUT_DELETE），不更新用户的最后登录信息。"""
-        removed = await self._tokens.remove_access_token(scope, access_token)
+        removed = await self._tokens.remove_access_token(scope, access_token, client.operator)
         if removed is None:
             return
         username = ""

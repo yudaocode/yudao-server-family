@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 
 from app.config import Config
 from app.framework import redis as redis_support
 from app.framework.apilog.dispatcher import ApiLogDispatcher
 from app.framework.captcha.engine import CaptchaEngine
+from app.framework.job import Scheduler
 from app.framework.operatelog import PostCommitLogWriter
 from app.framework.sse.handler import SseHandler
 from app.framework.sse.manager import Manager as SseManager
@@ -25,7 +27,10 @@ from app.infra.config.service import ConfigService
 from app.infra.datasource.service import DataSourceConfigService
 from app.infra.file.config_service import FileConfigService
 from app.infra.file.service import FileService
+from app.infra.job.clean import clean_handlers
 from app.infra.job.log import JobLogService
+from app.infra.job.service import JobService
+from app.infra.logger.clean import clean_access_log, clean_error_log
 from app.infra.logger.service import ApiLogService
 from app.infra.redis.monitor import RedisMonitorService
 from app.infra.websocket.demo import DemoListener
@@ -34,6 +39,7 @@ from app.system.auth.qrcode import AuthQrcodeService
 from app.system.auth.service import AdminAuthService
 from app.system.dept.service import DeptService
 from app.system.dict.service import DictService
+from app.system.job import system_handlers
 from app.system.logger.login_log import LoginLogService
 from app.system.logger.operate_log import OperateLogService
 from app.system.mail.service import MailService
@@ -89,6 +95,8 @@ class Services:
     tenant_admin: TenantAdminService
     api_logs: ApiLogService
     job_logs: JobLogService
+    scheduler: Scheduler
+    jobs: JobService
     api_log_dispatcher: ApiLogDispatcher
     notices: NoticeService
     notifies: NotifyService
@@ -151,6 +159,19 @@ def build_services(config: Config, resources: Resources) -> Services:
     tenant_admin = TenantAdminService(database, user_admin, roles, permissions, grants, log_writer)
     api_logs = ApiLogService(database)
     job_logs = JobLogService(database)
+    # 本地模式的调度器：处理器按 Bean 名登记（system 的 tokenCleanJob、demoJob，infra 的三个清理任务），
+    # 执行日志写 infra_job_log
+    scheduler = Scheduler(
+        [
+            *system_handlers(database),
+            *clean_handlers(
+                job_logs.clean_job_log, partial(clean_access_log, database), partial(clean_error_log, database)
+            ),
+        ],
+        job_logs,
+        config.time_zone,
+    )
+    jobs = JobService(database, scheduler, post_commit)
     api_log_dispatcher = ApiLogDispatcher(api_logs)
     notices = NoticeService(database)
     notifies = NotifyService(database)
@@ -195,6 +216,8 @@ def build_services(config: Config, resources: Resources) -> Services:
         tenant_admin=tenant_admin,
         api_logs=api_logs,
         job_logs=job_logs,
+        scheduler=scheduler,
+        jobs=jobs,
         api_log_dispatcher=api_log_dispatcher,
         notices=notices,
         notifies=notifies,

@@ -79,7 +79,9 @@ async def test_access_and_error_logs_written(env: Env) -> None:
         "operate_type": 1,
         "result_code": 0,
         "result_msg": "",
-        "creator": "",
+        # 访问日志在 Spring Security 外层提交，登录用户已清空：DefaultDBFieldHandler 不填，MyBatis-Plus 按 NULL 写入
+        # （Java 9be291b8 实跑同为 NULL，output/shared-e2e/full/jrun.x142vT/result:364）
+        "creator": None,
         "tenant_id": admin.tenant_id,
         "response_body": None,
     }

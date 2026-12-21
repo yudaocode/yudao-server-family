@@ -1,0 +1,12 @@
+<%# api.ts 里 TS 接口的一个字段（主表、子表共用）：column 是当前字段 #%>
+    <% if column.create_operation or column.update_operation %>
+      <% if column.is_collection %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: <%= column.collection_ts_type %>; // <%= column.column_comment %>
+      <% elif column.java_type_lower in ("long", "integer", "short", "double", "bigdecimal") %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: number; // <%= column.column_comment %>
+      <% elif column.java_type_lower in ("date", "localdate", "localdatetime") %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: string | Dayjs; // <%= column.column_comment %>
+      <% else %>
+          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: <%= column.java_type_lower %>; // <%= column.column_comment %>
+      <% endif %>
+    <% endif %>

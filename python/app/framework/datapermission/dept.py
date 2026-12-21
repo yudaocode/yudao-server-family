@@ -21,11 +21,13 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class DeptDataPermission:
-    """DeptDataPermissionRespDTO：all 可查看全部，include_self 可查看自己，dept_ids 可查看的部门。"""
+    """DeptDataPermissionRespDTO：all 可查看全部，include_self 可查看自己，dept_ids 可查看的部门。
+
+    dept_ids 可以含 None：Java 角色的自定义范围（`Set<Long>` JSON 列）允许 null 成员，原样并进来。"""
 
     all: bool = False
     include_self: bool = False
-    dept_ids: tuple[int, ...] = ()
+    dept_ids: tuple[int | None, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +68,9 @@ class DataScope:
             return true()
         conditions: list[ColumnElement[bool]] = []
         if permission.dept_ids:
+            if None in permission.dept_ids:
+                # DeptDataPermissionRule#buildDeptExpression 用 LongValue::new 转换成员，null 拆箱时 NPE（系统异常）
+                raise RuntimeError("部门数据权限的部门编号含 null（Java LongValue 拆箱 NPE）")
             conditions.append(table.c[dept_column].in_(list(permission.dept_ids)))
         if permission.include_self and user_column is not None:
             conditions.append(table.c[user_column] == self.user_id)

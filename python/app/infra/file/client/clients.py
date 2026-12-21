@@ -1,5 +1,5 @@
-"""文件存储器，对应 Java FileClient。实现 DB 与 LOCAL；FTP、SFTP、S3 的配置可以增删改查，但读写文件时按系统异常返回
-（StorageNotSupportedError，python/AGENTS.md 第 13 节）。
+"""文件存储器 DB 与 LOCAL，对应 Java DBFileClient、LocalFileClient；FTP、SFTP、S3 在同包 ftp、sftp、s3，按配置构造见
+factory。
 
 - DbClient（DBFileClient）：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。读写都在
   调用方传入的会话里，调用方决定事务边界（上传与登记、删除与逻辑删除记录各在同一事务里）。
@@ -26,20 +26,11 @@ from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.db import audit_values, insert_returning_id, mark_deleted, not_deleted
-from app.infra.enums import FILE_STORAGE_DB, FILE_STORAGE_LOCAL
-from app.infra.file.client.config import ClientConfig
 from app.infra.file.path import validate_path
 from app.infra.file.url import encode_url_path
 from app.infra.models.tables import file_content
 
 _COPY_CHUNK = 1024 * 1024
-
-
-class StorageNotSupportedError(RuntimeError):
-    """FTP、SFTP、S3 存储器的读写尚未实现。"""
-
-    def __init__(self) -> None:
-        super().__init__("该文件存储器的读写尚未实现（只支持 DB、LOCAL）")
 
 
 class PresignNotSupportedError(RuntimeError):
@@ -225,12 +216,3 @@ def _create_temp(directory: int) -> tuple[str, BinaryIO]:
             continue
         return name, os.fdopen(fd, "wb")
     raise OSError(errno.EEXIST, "无法创建临时文件")
-
-
-def new_file_client(config_id: int, config: ClientConfig) -> DbClient | LocalClient:
-    """按配置构造存储器；FTP、SFTP、S3 抛 StorageNotSupportedError。"""
-    if config.storage == FILE_STORAGE_DB:
-        return DbClient(config_id, config.text("domain"))
-    if config.storage == FILE_STORAGE_LOCAL:
-        return LocalClient(config_id, config.text("basePath"), config.text("domain"))
-    raise StorageNotSupportedError

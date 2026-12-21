@@ -11,7 +11,8 @@
 - 成员按文档顺序逐个读取、逐个转换：第一个错误即返回，之后的输入（包括语法错误）不再看；同名成员最后一个生效；
   未知成员忽略但仍须是合法 JSON。根对象读完后的输入不解析（FAIL_ON_TRAILING_TOKENS 默认关闭）。
 - 开头的 UTF-8 BOM 跳过。空请求体与 `null`：「请求参数类型错误: request body 缺失」；只有 JSON 空白：
-  「请求参数类型错误」；根值不是对象：「请求参数类型错误」；JSON 语法错误按系统异常。
+  「请求参数类型错误」；根值不是对象：按 Jackson 读到的第一个记号（见 _root_error）；JSON 语法错误按系统异常。
+  成员值以 `[`、`{` 开始而字段不收这种容器时，在起始记号上即报「请求参数类型错误:字段」（见 _container_mismatch）。
 - LocalDateTime 字段（yudao TimestampLocalDateTimeDeserializer，规则同 Go `assignDateTime`）：取 JSON 值的文本，
   空白为 null；整数串按毫秒时间戳；含 T 按 ISO-8601（可带偏移）；其余按常见日期格式（Hutool DateUtil.parse 的
   子集）；无法解析时按系统异常。结果为服务时区的带时区时间。
@@ -27,30 +28,38 @@
 from __future__ import annotations
 
 import enum
+import functools
 import json
 import math
 import re
 import unicodedata
+import zoneinfo
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import Any
 
 from app.framework.common.exception import BAD_REQUEST, ServiceException, type_mismatch
 from app.framework.common.util.number import round_float32
-from app.framework.common.util.text import is_blank, trim_control
+from app.framework.common.util.text import is_blank, is_java_identifier_part, trim_control
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
 _JSON_WHITESPACE = " \t\n\r"
 _INT_RANGE = (-(2**31), 2**31 - 1)
 _LONG_RANGE = (-(2**63), 2**63 - 1)
+# Jackson ParserBase#getShortValue、getByteValue 与 StdDeserializer#_shortOverflow、_byteOverflow 的范围：Byte 同时接受
+# 无符号写法，128～255 按 (byte) 回绕成负数
+_NARROW_RANGES = {"Short": (-(2**15), 2**15 - 1), "Byte": (-128, 255)}
 
 
 class FieldType(enum.Enum):
     STRING = "String"
     INTEGER = "Integer"
     LONG = "Long"
+    # Short、Byte（生成代码，评审 R1-GLM-01）：见 convert_scalar
+    SHORT = "Short"
+    BYTE = "Byte"
     BOOLEAN = "Boolean"
     # Set<Long>、List<Long>：只接受 JSON 数组（Jackson 默认不开 ACCEPT_SINGLE_VALUE_AS_ARRAY，标量报「请求参数类型
     # 错误:字段」）；成员按 Long 规则逐个转换，路径为「字段[下标]」；null 成员（含按标量规则得到 null 的，如空串）
@@ -165,7 +174,7 @@ def _decode_members(text: str, fields: Mapping[str, FieldType], zone: tzinfo, pr
 
 
 def _decode_items(text: str, fields: Mapping[str, FieldType], zone: tzinfo, prefix: str) -> Iterator[tuple[str, Any]]:
-    for name, value, raw in _members(text):
+    for name, value, raw in _members(text, fields, prefix):
         field_type = fields.get(name)
         if field_type is None:
             continue
@@ -205,13 +214,86 @@ def _value_at(text: str, index: int) -> tuple[Any, int]:
         raise JsonSyntaxError("JSON 请求体语法错误") from error
 
 
-def _members(text: str) -> Iterator[tuple[str, Any, str]]:
+_ROOT_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+_ROOT_NUMBER_CHARS = re.compile(r"[0-9+\-.eE]*")
+_MAX_NUMBER_LENGTH = 1000
+_SCALAR_TYPES = frozenset(set(FieldType) - {FieldType.RAW, FieldType.MAP})
+_LIST_TYPES = frozenset({FieldType.LONG_LIST, FieldType.STRING_LIST, FieldType.NULLABLE_STRING_LIST})
+
+
+def _root_error(text: str, index: int) -> Exception:
+    """根值不是对象时 Jackson（ReaderBasedJsonParser）读第一个记号的结果（Jackson 实跑 root_probe.tsv，规则同 Go
+    `rootScalar`）：
+    - 数组：在 `[` 上即报类型错误，之后的输入（含语法错误）不读；
+    - null：没有请求体；true、false、数字：类型错误；字符串：类型错误，空白串（字符都 <= U+0020，
+      StdDeserializer#_isBlank）按空串强制转换失败，消息为「请求参数类型错误:」；
+    - 根级数字后面必须是空白或结束（_verifyRootSpace），不允许前导零，超过 1000 个字符超出 StreamReadConstraints；
+      true/false/null 后面紧跟 Java 标识符字符（>= '0' 且不是 `]`、`}`）时是非法记号；这些语法错误按系统异常。"""
+    first = text[index]
+    if first == "[":
+        return type_mismatch()
+    if first == '"':
+        try:
+            value, _ = _scanstring(text, index + 1, True)
+        except json.JSONDecodeError:
+            return JsonSyntaxError("JSON 请求体语法错误")
+        if all(ch <= " " for ch in value):
+            return ServiceException(BAD_REQUEST.code, "请求参数类型错误:")
+        return type_mismatch()
+    if first == "-" or "0" <= first <= "9":
+        end = _ROOT_NUMBER_CHARS.match(text, index).end()  # type: ignore[union-attr]  # 可匹配空串，总有结果
+        if _ROOT_NUMBER.fullmatch(text, index, end) is None or (end < len(text) and text[end] not in _JSON_WHITESPACE):
+            return JsonSyntaxError("JSON 请求体根级数字不合法")
+        if end - index > _MAX_NUMBER_LENGTH:
+            return JsonSyntaxError("JSON 数字长度超过 1000（Jackson StreamReadConstraints）")
+        return type_mismatch()
+    for literal in ("true", "false", "null"):
+        if not text.startswith(literal, index):
+            continue
+        end = index + len(literal)
+        if end < len(text) and text[end] >= "0" and text[end] not in "]}" and is_java_identifier_part(text[end]):
+            return JsonSyntaxError("JSON 请求体含非法记号")
+        return request_body_missing() if literal == "null" else type_mismatch()
+    return JsonSyntaxError("JSON 请求体语法错误")
+
+
+def _has_long_number(text: str, start: int, end: int) -> bool:
+    """text[start:end]（一个合法的 JSON 值）里字符串之外有超过 1000 个字符的数字：Jackson StreamReadConstraints 默认
+    maxNumberLength 1000，读到更长的数字（含未知字段里的）即失败，按系统异常（同 Go `hasLongNumber`）。"""
+    in_string = escaped = False
+    run = 0
+    for ch in text[start:end]:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string, run = True, 0
+        elif "0" <= ch <= "9" or ch in ".eE+" or (ch == "-" and run > 0):
+            run += 1
+            if run > _MAX_NUMBER_LENGTH:
+                return True
+        else:
+            run = 0
+    return False
+
+
+def _container_mismatch(field_type: FieldType | None, start: str) -> bool:
+    """值以 `[` 或 `{` 开始而字段不收这种容器时，Jackson 在起始记号上就报类型错误、不再往后读（之后的语法错误报不到）：
+    标量字段不收数组与对象，集合字段不收对象。嵌套对象与 Map 字段不在这里判断（同 Go `containerMismatch`）。"""
+    if field_type is None or start not in "[{" or field_type not in _SCALAR_TYPES:
+        return False
+    return field_type not in _LIST_TYPES or start == "{"
+
+
+def _members(text: str, fields: Mapping[str, FieldType], prefix: str) -> Iterator[tuple[str, Any, str]]:
     index = _skip(text, 0)
     if text[index] != "{":
-        value, _ = _value_at(text, index)
-        if value is None:
-            raise request_body_missing()
-        raise type_mismatch()
+        # 嵌套对象由 decode_nested_object 先确认是 JSON 对象，这里只有根值
+        raise type_mismatch(prefix.removesuffix(".")) if prefix else _root_error(text, index)
     index = _skip(text, index + 1)
     if index < len(text) and text[index] == "}":
         return
@@ -228,7 +310,15 @@ def _members(text: str) -> Iterator[tuple[str, Any, str]]:
         index = _skip(text, index + 1)
         if index >= len(text):
             raise JsonSyntaxError("JSON 请求体语法错误")
-        value, end = _value_at(text, index)
+        try:
+            value, end = _value_at(text, index)
+        except JsonSyntaxError:
+            if _container_mismatch(fields.get(name), text[index]):
+                raise type_mismatch(prefix + name) from None
+            raise
+        if end - index > _MAX_NUMBER_LENGTH and _has_long_number(text, index, end):
+            # 日志只记字段路径，不带原值
+            raise JsonSyntaxError(f"字段 {prefix + name} 的 JSON 数字长度超过 1000（Jackson StreamReadConstraints）")
         yield name, value, text[index:end]
         index = _skip(text, end)
         if index < len(text) and text[index] == ",":
@@ -245,6 +335,7 @@ def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> An
         return None
     if field_type is FieldType.LONG_LIST:
         if not isinstance(value, list):
+            # CollectionDeserializer：空串、空白串的强制转换为 Fail 时落到 handleNonArray，报字段路径
             raise type_mismatch(path)
         return [convert_scalar(FieldType.LONG, item, "", f"{path}[{index}]") for index, item in enumerate(value)]
     if field_type is FieldType.STRING:
@@ -255,6 +346,8 @@ def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> An
         if isinstance(value, int | Decimal):
             return raw
         raise type_mismatch(path)
+    if field_type is FieldType.SHORT or field_type is FieldType.BYTE:
+        return _convert_narrow(field_type, value, raw, path)
     if field_type in (FieldType.INTEGER, FieldType.LONG):
         low, high = _INT_RANGE if field_type is FieldType.INTEGER else _LONG_RANGE
         if isinstance(value, bool):
@@ -264,11 +357,12 @@ def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> An
                 raise ValueError(f"字段 {path} 的数值超出 {field_type.value} 范围")
             return value
         if isinstance(value, Decimal):
-            if low <= value <= high:
-                return int(value)  # 向零截断
-            if field_type is FieldType.LONG and float(value) == 2.0**63:
-                return high
-            raise ValueError(f"字段 {path} 的数值超出 {field_type.value} 范围")
+            # ParserBase#convertNumberToInt/Long：浮点字面量先按 double 解析，超出 (double) MIN/MAX 才报越界，
+            # 再强转（向零截断，(long) 2^63 饱和成 Long.MAX_VALUE）；如 -9223372036854775809.0 舍入成 Long.MIN_VALUE
+            number = float(value)
+            if not float(low) <= number <= float(high):
+                raise ValueError(f"字段 {path} 的数值超出 {field_type.value} 范围")
+            return min(int(number), high)
         if isinstance(value, str):
             text = trim_control(value)
             if text in ("", "null"):
@@ -294,6 +388,29 @@ def convert_scalar(field_type: FieldType, value: Any, raw: str, path: str) -> An
             raise type_mismatch(text)
         raise type_mismatch(path)
     raise TypeError(f"不支持的字段类型 {field_type}")
+
+
+def _convert_narrow(field_type: FieldType, value: Any, raw: str, path: str) -> int | None:
+    """Jackson NumberDeserializers 的 ShortDeserializer、ByteDeserializer：JSON 数字先按 int 取值（小数向零截断，超出
+    int 同 Integer），再查窄类型范围，越界与 Integer 的 JSON 数字越界同类（InputCoercionException）；字符串 trim 后
+    空串、`null` 得到 null，其余按 NumberInput.parseInt，不是整数或越界报「请求参数类型错误:原文」（InvalidFormat）。
+    Byte 接受 -128～255，128～255 按 (byte) 回绕。"""
+    low, high = _NARROW_RANGES[field_type.value]
+    if isinstance(value, str):
+        text = trim_control(value)
+        if text in ("", "null"):
+            return None
+        parsed = parse_decimal_int(text, *_INT_RANGE)
+        if parsed is None or not low <= parsed <= high:
+            raise type_mismatch(text)
+        number = parsed
+    else:
+        converted = convert_scalar(FieldType.INTEGER, value, raw, path)
+        assert converted is not None
+        number = converted
+        if not low <= number <= high:
+            raise ValueError(f"字段 {path} 的数值超出 {field_type.value} 范围")
+    return number - 256 if field_type is FieldType.BYTE and number > 127 else number
 
 
 # Jackson 2.21.4 NumberInput#looksLikeValidNumber 的 PATTERN_FLOAT 与 PATTERN_FLOAT_TRAILING_DOT：`5.`、`.5` 可以，
@@ -381,13 +498,24 @@ def convert_double(value: Any, raw: str, path: str, *, single: bool) -> float | 
     return round_float32(text) if single else float(text)
 
 
+def _string_list_mismatch(value: Any, path: str) -> ServiceException:
+    """List<String> 收到非数组（Jackson 2.21.4 StringCollectionDeserializer#handleNonArray →
+    StdDeserializer#_deserializeFromString）：空串与空白串（字符都 <= U+0020）的强制转换为 Fail，
+    _deserializeFromEmptyString 以空串为原值报 InvalidFormatException（「请求参数类型错误:」，公共 E2E
+    redirectUris 经 Java 实跑）；其它报「请求参数类型错误:字段」。Set<Long> 走 CollectionDeserializer，空串落到
+    handleNonArray 报字段路径，见 convert_scalar。"""
+    if isinstance(value, str) and all(ch <= " " for ch in value):
+        return ServiceException(BAD_REQUEST.code, "请求参数类型错误:")
+    return type_mismatch(path)
+
+
 def convert_string_list(value: Any, path: str, *, keep_null: bool = False) -> list[Any] | None:
     """List<String>：Jackson StringCollectionDeserializer，成员为数字时取原文、布尔取文本。null 成员在 keep_null 时
     原位保留为 None，否则报错（按系统异常，用于不保存 null 成员的字段）。"""
     if value is None:
         return None
     if not isinstance(value, list):
-        raise type_mismatch(path)
+        raise _string_list_mismatch(value, path)
     result: list[str | None] = []
     for index, item in enumerate(value):
         if item is None:
@@ -418,10 +546,13 @@ def convert_map(value: Any, path: str) -> dict[str, Any] | None:
 
 
 _TIMESTAMP = re.compile(r"-?[0-9]+")
+# DateTimeFormatter.ISO_DATE_TIME：ISO_LOCAL_DATE_TIME 在 parseCaseInsensitive 下（分隔符 T、偏移 Z 不区分大小写），
+# 可选偏移 `+HH:MM:ss`（秒可省），偏移之后可选的 `[区域名]`（parseCaseSensitive，区分大小写）
 _ISO_DATE_TIME = re.compile(
-    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?"
-    r"(Z|[+-][0-9]{2}:[0-9]{2})?"
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{0,9}))?)?"
+    r"(?:([Zz]|[+-][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)(?:\[([^\]]*)\])?)?"
 )
+_MAX_OFFSET_SECONDS = 18 * 3600  # ZoneOffset 的范围 ±18:00
 _DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -572,16 +703,25 @@ def _parse_text_date_time(text: str, zone: tzinfo) -> datetime | None:
         if match is None:
             return None
         year, month, day, hour, minute = (int(match.group(index)) for index in range(1, 6))
-        second, offset = int(match.group(6) or 0), match.group(8)
+        second, offset, region = int(match.group(6) or 0), match.group(8), match.group(9)
         micros, rest = divmod(int((match.group(7) or "").ljust(9, "0")), 1000)
         try:
             parsed = datetime(year, month, day, hour, minute, second, micros)
-            if rest >= 500:
-                parsed += timedelta(microseconds=1)
             if offset is None:
-                return parsed.replace(tzinfo=zone)
-            aware = datetime.fromisoformat(parsed.isoformat() + ("+00:00" if offset == "Z" else offset))
-            return aware.astimezone(zone)
+                local = parsed.replace(tzinfo=zone)
+            else:
+                fixed = _offset_of(offset)
+                if fixed is None:
+                    return None
+                zoned = _zoned(parsed, fixed, region)
+                if zoned is None:
+                    return None
+                local = zoned.astimezone(zone)
+            # Java 先换到服务时区的 LocalDateTime（保留纳秒），写库时才舍入：这里同样先换算、再按微秒舍入
+            # （评审 R1-NEON-03；舍入到 10000 年时 OverflowError，按系统异常）
+            if rest >= 500:
+                local += timedelta(microseconds=1)
+            return local
         except (ValueError, OverflowError):
             return None
     for layout in _DATE_FORMATS:
@@ -590,6 +730,40 @@ def _parse_text_date_time(text: str, zone: tzinfo) -> datetime | None:
         except ValueError:
             continue
     return None
+
+
+def _offset_of(text: str) -> timezone | None:
+    """ZoneOffset：`Z`（不区分大小写）或 `±HH:MM[:SS]`，分、秒不超过 59，总量不超过 ±18:00，否则解析失败。"""
+    if text in ("Z", "z"):
+        return UTC
+    sign = -1 if text[0] == "-" else 1
+    parts = [int(part) for part in text[1:].split(":")]
+    hours, minutes, seconds = parts[0], parts[1], parts[2] if len(parts) > 2 else 0
+    total = hours * 3600 + minutes * 60 + seconds
+    if hours > 18 or minutes > 59 or seconds > 59 or total > _MAX_OFFSET_SECONDS:
+        return None
+    return timezone(timedelta(seconds=sign * total))
+
+
+@functools.cache
+def _region_ids() -> frozenset[str]:
+    """区域名按 tz 数据库的名字区分大小写匹配（macOS 的文件系统不区分大小写，不直接用 ZoneInfo 判定）。"""
+    return frozenset(zoneinfo.available_timezones())
+
+
+def _zoned(local: datetime, offset: timezone, region: str | None) -> datetime | None:
+    """ZonedDateTime 的解析结果：没有区域名时按偏移；有区域名时偏移对该地的墙上时间有效则用它，否则用该地的偏移
+    （ZonedDateTime.ofLocal 的首选偏移）。区域名不认识时解析失败。"""
+    if region is None:
+        return local.replace(tzinfo=offset)
+    if region not in _region_ids():
+        return None
+    place = zoneinfo.ZoneInfo(region)
+    for fold in (0, 1):
+        candidate = local.replace(tzinfo=place, fold=fold)
+        if candidate.utcoffset() == offset.utcoffset(None):
+            return candidate
+    return local.replace(tzinfo=place)
 
 
 def parse_decimal_int(text: str, low: int, high: int) -> int | None:

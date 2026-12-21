@@ -21,8 +21,10 @@ UNAUTHORIZED = ErrorCode(401, "账号未登录")
 FORBIDDEN = ErrorCode(403, "没有该操作权限")
 NOT_FOUND = ErrorCode(404, "请求未找到")
 METHOD_NOT_ALLOWED = ErrorCode(405, "请求方法不正确")
+TOO_MANY_REQUESTS = ErrorCode(429, "请求过于频繁，请稍后重试")
 INTERNAL_SERVER_ERROR = ErrorCode(500, "系统异常")
 NOT_IMPLEMENTED = ErrorCode(501, "功能未实现/未开启")
+REPEATED_REQUESTS = ErrorCode(900, "重复请求，请稍后重试")
 
 
 class ServiceException(Exception):

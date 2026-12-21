@@ -49,6 +49,9 @@ class ReqModel(BaseModel):
 # 字段的 Java 类型标记（放在 Annotated 的元数据里）
 Int32 = FieldType.INTEGER
 Int64 = FieldType.LONG
+# Short、Byte（生成代码）：字段类型写 `int | None`，按 Jackson 的窄类型范围转换（Byte 的 128～255 回绕成负数）
+Int16 = FieldType.SHORT
+Int8 = FieldType.BYTE
 # Set<Long>、List<Long>：字段类型写 `list[int | None]`，null 成员原位保留为 None
 Int64List = FieldType.LONG_LIST
 # LocalDateTime：字段类型写 `datetime | None`（服务时区的带时区时间）
@@ -135,14 +138,22 @@ async def read_json_body(request: Request) -> bytes:
 
 
 async def read_body(request: Request) -> bytes:
-    declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-        raise ServiceException(400, "请求体过大，请调整后重试")
-    chunks: list[bytes] = []
-    size = 0
+    """读取请求体，超过 32 MiB（家族自定，同 Go `maxBodyBytes`）报「请求体过大」。声明的长度超限时同样先读完上限加 1
+    字节（丢弃、不缓存）再拒绝，同 Go 的 `LimitReader(maxBodyBytes+1)`：否则客户端还在上传时连接就被关闭，收到的是
+    Broken pipe 而不是 400 响应。"""
     cached: bytes | None = getattr(request, "_body", None)
     if cached is not None:
         return cached
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        discarded = 0
+        async for chunk in request.stream():
+            discarded += len(chunk)
+            if discarded > MAX_BODY_BYTES:
+                break
+        raise ServiceException(400, "请求体过大，请调整后重试")
+    chunks: list[bytes] = []
+    size = 0
     async for chunk in request.stream():
         size += len(chunk)
         if size > MAX_BODY_BYTES:

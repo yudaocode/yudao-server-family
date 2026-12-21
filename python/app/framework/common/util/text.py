@@ -36,6 +36,18 @@ def is_blank(value: str | None) -> bool:
     return value is None or all(is_blank_char(ch) for ch in value)
 
 
+_IDENTIFIER_CATEGORIES = frozenset({"Lu", "Ll", "Lt", "Lm", "Lo", "Nd", "Nl", "Mn", "Mc", "Pc", "Sc", "Cf"})
+
+
+def is_java_identifier_part(ch: str) -> bool:
+    """Character#isJavaIdentifierPart：字母、数字、连接符、货币符号、组合标记、字母型数字（Nl）、格式字符，以及可忽略的
+    控制字符（Unicode 分类近似 Java 的 Character 数据）。"""
+    code = ord(ch)
+    if ch in "$_" or code <= 0x08 or 0x0E <= code <= 0x1B or 0x7F <= code <= 0x9F:
+        return True
+    return unicodedata.category(ch) in _IDENTIFIER_CATEGORIES
+
+
 def trim_control(value: str) -> str:
     """String#trim：去掉首尾不大于 U+0020 的字符（ASCII 控制字符与空格）。"""
     start, end = 0, len(value)
@@ -77,4 +89,7 @@ def remove_whitespace(value: str) -> str:
 
 def utf16_length(value: str) -> int:
     """String#length：按 UTF-16 码元计数（增补平面字符算 2）。"""
-    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in value)
+    if value.isascii():
+        return len(value)
+    # 编码在 C 里完成：请求体里几十 MiB 的字符串逐字符求和会阻塞事件循环
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2

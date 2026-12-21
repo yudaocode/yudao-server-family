@@ -22,6 +22,7 @@ from typing import Any
 
 from app.framework.apilog.json_sanitize import double_text, quote_json
 from app.framework.common.exception import invalid_param
+from app.framework.common.util.text import has_text
 from app.framework.web.body import parse_decimal_int
 from app.framework.web.validation import is_java_url
 from app.infra.enums import FILE_STORAGE_DB, FILE_STORAGE_FTP, FILE_STORAGE_LOCAL, FILE_STORAGE_S3, FILE_STORAGE_SFTP
@@ -214,9 +215,13 @@ def parse_client_config(storage: int, raw: Mapping[str, Any]) -> ClientConfig:
 _JSON_DECODER = json.JSONDecoder(parse_float=Decimal)
 
 
-def parse_stored_config(text: str) -> ClientConfig:
+def parse_stored_config(text: str | None) -> ClientConfig | None:
     """FileClientConfigTypeHandler#parse：按 `@class` 的完整类名取配置类；不认识时兼容老版本包路径，按最后一个 `.`
-    之后的类名取；都取不到时抛 StoredConfigError。只读第一个 JSON 值（Jackson 不检查之后的内容）。"""
+    之后的类名取；都取不到时抛 StoredConfigError。只读第一个 JSON 值（Jackson 不检查之后的内容）。
+    NULL 与空白文本读成 None（MyBatis-Plus 3.5.18.1 AbstractJsonTypeHandler：StringUtils.isBlank 按
+    Character#isWhitespace，不换行空格不算空白、照常解析）。"""
+    if text is None or not has_text(text):
+        return None
     try:
         raw, _ = _JSON_DECODER.raw_decode(text.lstrip(" \t\n\r"))
     except (ValueError, RecursionError) as error:

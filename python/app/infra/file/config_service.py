@@ -22,11 +22,17 @@ from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, TooManyResultsError
 from app.infra.enums import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS
 from app.infra.file import repository
-from app.infra.file.client import DbClient, LocalClient, new_file_client, parse_client_config, parse_stored_config
+from app.infra.file.client import (
+    DbClient,
+    FileClientType,
+    S3Client,
+    StoredConfigError,
+    new_file_client,
+    parse_client_config,
+    parse_stored_config,
+)
 from app.infra.file.schemas import FileConfigSaveReqVO
 from app.infra.models.tables import file_config
-
-FileClientType = DbClient | LocalClient
 
 
 def _test_image() -> bytes:
@@ -161,6 +167,8 @@ class FileConfigService:
         if isinstance(client, DbClient):
             async with self._db.session() as session, session.begin():
                 return await client.insert(session, image, path, self._db.now(), operator)
+        if isinstance(client, S3Client):
+            return await client.upload(io.BytesIO(image), path, "image/jpeg")
         return await asyncio.to_thread(client.upload, io.BytesIO(image), path)
 
     async def get_file_client(self, config_id: int) -> FileClientType:
@@ -195,6 +203,9 @@ class FileConfigService:
 def client_of(row: RowMapping) -> FileClientType:
     """按库里的 storage 选客户端、按 `@class` 解析配置（Java FileClientFactoryImpl），两者不一致时构造失败。"""
     config = parse_stored_config(row["config"])
+    if config is None:
+        # FileClientFactoryImpl 用 null 配置构造客户端，初始化时 NPE（系统异常）
+        raise StoredConfigError(f"文件配置 {row['id']} 的 config 为空，无法构造客户端")
     if config.storage != row["storage"]:
         raise StorageMismatchError(f"文件配置 {row['id']} 的存储器与配置类型不一致")
     return new_file_client(row["id"], config)

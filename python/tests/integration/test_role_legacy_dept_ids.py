@@ -1,9 +1,12 @@
-"""Java 写入的角色自定义数据范围含 null 成员（`[null]`、`[42,null]`）时的读取兼容（跨语言复核：Java 可以持久化含 null
-的 Set<Long>）。读取角色与计算数据范围都丢弃 null、保留有效的部门编号，不因旧行报错。"""
+"""Java 写入的角色自定义数据范围含 null 成员（`[null]`、`[42,null]`）时的读取（跨语言复核：Java 可以持久化含 null
+的 Set<Long>）。同 Java 9be291b8（公共 E2E HistoricalNullSetTest）：读取角色原样返回 null 成员（HashSet 顺序，null
+在 0 号桶），分页照常；计算部门数据权限时 DeptDataPermissionRule 拆箱 null 失败，按系统异常返回。"""
 
 from __future__ import annotations
 
 import pytest
+
+from app.framework.common.util.collection import hash_set_order
 
 from .conftest import Env
 from .test_system_admin import Admin, dept_body, granted_user, super_admin
@@ -11,6 +14,7 @@ from .test_system_admin import Admin, dept_body, granted_user, super_admin
 pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 PERMS = ("system:dept:query",)
+SYSTEM_ERROR = {"code": 500, "data": None, "msg": "系统异常"}
 
 
 async def role_of(env: Env, user: Admin) -> int:
@@ -19,27 +23,15 @@ async def role_of(env: Env, user: Admin) -> int:
     return int(rows[0][0])
 
 
-async def visible(user: Admin) -> list[int]:
-    result = await user.call("GET", "/system/dept/list")
-    assert result["code"] == 0, result
-    return sorted(item["id"] for item in result["data"])
-
-
-async def test_legacy_null_members_are_dropped(env: Env) -> None:
+async def test_legacy_null_members_are_kept(env: Env) -> None:
     admin = await super_admin(env)
     own = await admin.created("/system/dept/create", dept_body("自己"))
     other = await admin.created("/system/dept/create", dept_body("其它"))
 
-    # 只有 null：自定义范围为空，只看得到自己所在的部门
-    only_null = await granted_user(env, admin.tenant_id, PERMS, data_scope=2, dept_id=own, scope_dept_ids="[null]")
-    assert await visible(only_null) == [own]
-    got = await admin.call("GET", "/system/role/get", id=await role_of(env, only_null))
-    assert got["code"] == 0 and got["data"]["dataScopeDeptIds"] == [], got
-
-    # 有效编号与 null 混在一起：保留有效编号
-    mixed = await granted_user(env, admin.tenant_id, PERMS, data_scope=2, dept_id=own, scope_dept_ids=f"[{other},null]")
-    assert await visible(mixed) == sorted([own, other])
-    got = await admin.call("GET", "/system/role/get", id=await role_of(env, mixed))
-    assert got["code"] == 0 and got["data"]["dataScopeDeptIds"] == [other], got
+    for stored, shown in (("[null]", [None]), (f"[{other},null]", hash_set_order([other, None]))):
+        user = await granted_user(env, admin.tenant_id, PERMS, data_scope=2, dept_id=own, scope_dept_ids=stored)
+        assert await user.call("GET", "/system/dept/list") == SYSTEM_ERROR
+        got = await admin.call("GET", "/system/role/get", id=await role_of(env, user))
+        assert got["code"] == 0 and got["data"]["dataScopeDeptIds"] == shown, got
     page = await admin.call("GET", "/system/role/page", pageSize=100)
     assert page["code"] == 0, page

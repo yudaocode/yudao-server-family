@@ -25,11 +25,13 @@ CLOSE_GOING_AWAY = 1001
 class Session:
     """一个已建立的 WebSocket 连接。写入串行（同一会话的发送不并发），关闭只发一次关闭帧。"""
 
-    def __init__(self, session_id: str, websocket: WebSocket, user: LoginUser, client_id: str) -> None:
+    def __init__(self, session_id: str, websocket: WebSocket, user: LoginUser, client_id: str, token: str = "") -> None:
         self.id = session_id
         self.websocket = websocket
         self.user = user
         self.client_id = client_id
+        # 建连时的令牌，供凭据复核（push_recheck）；单测构造时为空，不复核
+        self.token = token
         # 已发出关闭帧（Java 的会话已关闭，isOpen 为 false）：之后收到的消息不再处理，发送跳过
         self.closing = False
         self._write_lock = asyncio.Lock()

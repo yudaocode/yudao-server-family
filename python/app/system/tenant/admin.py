@@ -3,10 +3,12 @@
 与 Java 的差异（与 Go 参照一致）：
 - 创建租户在一个事务里完成，提交后在新租户下写「创建角色」「创建用户」操作日志（Java 由 mzt-biz-log 在方法返回后
   异步写入）；
-- 并发一致性增强（Java 默认隔离级别且不加锁）：修改租户、修改套餐在 READ COMMITTED 事务里先锁租户行或套餐行
-  （FOR UPDATE）；创建租户、修改租户对套餐行加共享锁（FOR SHARE），修改租户换套餐时原、新套餐行按编号升序加锁；
-  与角色菜单分配（PermissionGrantService#assign_role_menu_in_tenant 对租户行、套餐行加共享锁）串行；
-- websites 的 null 成员在绑定时按系统异常拒绝（Java 会以文本 null 存进库）。
+- 并发一致性增强（Java 默认隔离级别且不加锁）：修改租户、修改套餐、删除套餐（单删、批删）在 READ COMMITTED 事务里
+  先锁租户行或套餐行（FOR UPDATE，批删按编号升序）；创建租户、修改租户对套餐行加共享锁（FOR SHARE），修改租户
+  换套餐时原、新套餐行按编号升序加锁；与角色菜单分配（PermissionGrantService#assign_role_menu_in_tenant 对租户行、
+  套餐行加共享锁）串行。
+
+websites 的 null 成员同 Java 以文本 null 存进库；套餐 menuIds 的 null 成员同 Java 写成 JSON `null`。
 
 与 Go 参照的差异：删除租户、套餐按 MyBatis-Plus 3.5.18 deleteById/deleteByIds 的行为补 updater、update_time
 （Go 只改 deleted 列）。
@@ -220,10 +222,12 @@ class TenantAdminService:
 
     @staticmethod
     async def _valid_website_duplicate(
-        session: AsyncSession, websites: Sequence[str] | None, exclude_id: int | None
+        session: AsyncSession, websites: Sequence[str | None] | None, exclude_id: int | None
     ) -> None:
-        """TenantServiceImpl#validTenantWebsiteDuplicate。"""
+        """TenantServiceImpl#validTenantWebsiteDuplicate。null 成员的 FIND_IN_SET(NULL, …) 查不到行，跳过。"""
         for website in websites or []:
+            if website is None:
+                continue
             rows = await repository.select_list_by_website(session, website)
             if any(exclude_id is None or row["id"] != exclude_id for row in rows):
                 raise ServiceException.of(TENANT_WEBSITE_DUPLICATE, website)
@@ -314,9 +318,12 @@ class TenantAdminService:
                 await self._update_tenant_role_menu(session, operator, row["id"], menu_ids)
 
     async def delete_tenant_package(self, operator: int | None, package_id: int) -> None:
-        """TenantPackageServiceImpl#deleteTenantPackage。"""
+        """TenantPackageServiceImpl#deleteTenantPackage。与 Java 的差异（家族补充）：READ COMMITTED，先对套餐行加排他锁
+        （FOR UPDATE）再计数引用。创建租户、租户换套餐对套餐行持共享锁，删除等它们提交后计数到新租户，报「套餐使用中」；
+        删除先提交时它们读到套餐不存在。Java 先计数后删除，并发时会留下引用已删除套餐的租户。"""
         async with self._db.session() as session, session.begin():
-            if await repository.select_package(session, package_id) is None:
+            await session.connection(execution_options=_READ_COMMITTED)
+            if await repository.select_package(session, package_id, lock="update") is None:
                 raise ServiceException.of(TENANT_PACKAGE_NOT_EXISTS)
             if await repository.count_by_package(session, package_id) > 0:
                 raise ServiceException.of(TENANT_PACKAGE_USED)
@@ -324,8 +331,10 @@ class TenantAdminService:
 
     async def delete_tenant_package_list(self, operator: int | None, ids: Sequence[int]) -> None:
         """TenantPackageServiceImpl#deleteTenantPackageList：不校验是否存在（null 成员按 package_id = NULL 计数为 0、
-        匹配不到行，由调用方去掉）。"""
+        匹配不到行，由调用方去掉）。与单删相同，先按编号升序对这些套餐行加排他锁再计数（家族补充）。"""
         async with self._db.session() as session, session.begin():
+            await session.connection(execution_options=_READ_COMMITTED)
+            await repository.lock_packages_for_delete(session, ids)
             for package_id in ids:
                 if await repository.count_by_package(session, package_id) > 0:
                     raise ServiceException.of(TENANT_PACKAGE_USED)

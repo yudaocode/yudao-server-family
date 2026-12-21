@@ -13,6 +13,7 @@ from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException, invalid_param
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, auto_id
+from app.framework.dict import DictData
 from app.system.dict import repository
 from app.system.dict.schemas import DictDataSaveReqVO, DictTypeSaveReqVO
 from app.system.enums import (
@@ -237,6 +238,13 @@ class DictService:
             values.append(row["value"])
         template = message or "必须在指定范围 {value}"
         raise invalid_param(template.replace("{value}", "[" + ", ".join(values) + "]"))
+
+    async def get_dict_data_list(self, dict_type: str) -> list[DictData]:
+        """DictDataCommonApi#getDictDataList（framework `DictApi`，Excel 的字典列经它取数）：该类型全部状态的数据，按
+        sort 稳定排序。"""
+        async with self._db.session() as session:
+            rows = await self._data_list_by_type(session, dict_type)
+        return [DictData(value=row["value"], label=row["label"]) for row in rows]
 
     async def parse_dict_data_label(self, session: AsyncSession, type_: str, value: str) -> str | None:
         """DictFrameworkUtils#parseDictDataLabel：找不到时为 None。session 为调用方正在使用的连接。"""

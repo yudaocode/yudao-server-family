@@ -116,6 +116,64 @@ def test_empty_blank_null_and_non_object_bodies() -> None:
         decode(b'{"name":"\xff"}')
 
 
+def test_root_scalar_follows_first_jackson_token() -> None:
+    """根值不是对象时按 Jackson 读到的第一个记号（公共 E2E test_json_root 的 root_probe 与 MockMvc 实跑）。"""
+    for text in ("null {}", "null{}"):
+        assert service_error(text) == "请求参数类型错误: request body 缺失"
+    for text in ("true {}", "7 {}", '"sample" {}', "false]", "-1.5e3\t{}", "[", '["sample"', "[{}", "[]]"):
+        assert service_error(text) == "请求参数类型错误", text
+    for text in ('""', '" " {}'):
+        assert service_error(text) == "请求参数类型错误:", text
+    for text in ("7{}", "01 {}", "truex", "true中", '"open', "1" * 1001):
+        with pytest.raises(JsonSyntaxError):
+            decode(text)
+
+
+def test_container_mismatch_is_reported_before_later_syntax_error() -> None:
+    """成员值以 [、{ 开始而字段不收这种容器时，在起始记号上报类型错误，之后的语法错误读不到。"""
+    fields = {"name": FieldType.STRING, "ids": FieldType.LONG_LIST, "tags": FieldType.STRING_LIST}
+
+    def error(text: str) -> str:
+        with pytest.raises(ServiceException) as caught:
+            decode_object(text.encode("utf-8"), fields)
+        return caught.value.msg
+
+    assert error('{"name":[]') == "请求参数类型错误:name"
+    assert error('{"name":{"a":1') == "请求参数类型错误:name"
+    assert error('{"ids":{') == "请求参数类型错误:ids"
+    assert error('{"name":"a","tags":{') == "请求参数类型错误:tags"
+    # 集合字段收 [，数组里的语法错误照常是系统异常；未知字段同样
+    for text in ('{"ids":[1,', '{"other":[', '{"name":"a"'):
+        with pytest.raises(JsonSyntaxError):
+            decode_object(text.encode("utf-8"), fields)
+
+
+def test_number_longer_than_1000_chars_is_rejected_even_in_unknown_fields() -> None:
+    """StreamReadConstraints maxNumberLength 1000：未知字段里的长数字同样失败，先出现的绑定错误优先。"""
+    digits = "1" * 1001
+    with pytest.raises(JsonSyntaxError):
+        decode('{"count":1,"other":' + digits + "}")
+    with pytest.raises(JsonSyntaxError):
+        decode('{"other":{"a":[' + digits + "]}}")
+    assert service_error('{"count":"c","other":' + digits + "}") == "请求参数类型错误:c"
+    assert decode('{"name":"' + digits + '","other":' + "1" * 1000 + "}") == {"name": digits}
+
+
+def test_string_list_blank_text_fails_coercion_with_empty_value() -> None:
+    """List<String> 收到空串或空白串：InvalidFormatException 原值为空串；其它标量报字段路径（Set<Long> 见上）。"""
+    fields = {"uris": FieldType.NULLABLE_STRING_LIST, "names": FieldType.STRING_LIST}
+    for text, message in (
+        ('{"uris":""}', "请求参数类型错误:"),
+        ('{"uris":" \\t"}', "请求参数类型错误:"),
+        ('{"names":""}', "请求参数类型错误:"),
+        ('{"uris":"https://example.com"}', "请求参数类型错误:uris"),
+        ('{"uris":1}', "请求参数类型错误:uris"),
+    ):
+        with pytest.raises(ServiceException) as caught:
+            decode_object(text.encode("utf-8"), fields)
+        assert caught.value.msg == message, text
+
+
 def test_json_content_type() -> None:
     assert is_json_content_type("application/json;charset=UTF-8")
     assert is_json_content_type("application/vnd.api+json")
@@ -177,6 +235,23 @@ def test_date_time_field_follows_timestamp_deserializer() -> None:
     assert decode_time('{"expireTime":"9999-12-31T23:59:59.9999994"}') == datetime(
         9999, 12, 31, 23, 59, 59, 999999, tzinfo=SHANGHAI
     )
+    # ISO_DATE_TIME：T、Z 不区分大小写（须含大写 T 才走 ISO），偏移 ±HH:MM[:SS] 不超过 ±18:00，可带区域名
+    # （区分大小写，偏移对该地无效时用该地的偏移）；先换算到服务时区、再按微秒舍入（评审 R1-NEON-03）
+    assert decode_time('{"expireTime":"2098-12-31T16:00:00z"}') == expected
+    assert decode_time('{"expireTime":"2098-12-31T15:59:30-00:00:30"}') == expected
+    assert decode_time('{"expireTime":"2099-01-01T00:00+08:00[Asia/Shanghai]"}') == expected
+    assert decode_time('{"expireTime":"2099-01-01T00:00+09:00[Asia/Shanghai]"}') == expected
+    assert decode_time('{"expireTime":"2098-12-31T16:00Z[UTC]"}') == expected
+    for text in (
+        "2099-01-01T00:00+18:01",
+        "2099-01-01T00:00+08:60",
+        "2099-01-01T00:00+8:00",
+        "2099-01-01T00:00+08:00[asia/shanghai]",
+        "2099-01-01T00:00+08:00[Nowhere/City]",
+        "2099-01-01T00:00[Asia/Shanghai]",
+    ):
+        with pytest.raises(ValueError, match="expireTime"):
+            decode_time(f'{{"expireTime":"{text}"}}')
     # 小写 t 不走 ISO（Java 按大写 T 判断，Hutool 也解析不了，系统异常）
     with pytest.raises(ValueError, match="expireTime"):
         decode_time('{"expireTime":"2099-01-01t00:00:00"}')

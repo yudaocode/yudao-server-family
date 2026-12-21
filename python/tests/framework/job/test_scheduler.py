@@ -1,0 +1,436 @@
+"""framework.job.Scheduler：到点触发、同一处理器串行与跳过、重试与执行序号、手动触发的排队与取消、停止、执行日志的写入与
+失败。行为参照 Go 参照 `framework/job/scheduler_test.go` 与 Java JobHandlerInvoker、SchedulerManager。"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from app.framework.job import (
+    JobDefinition,
+    NoSuchBeanDefinitionException,
+    Scheduler,
+    root_cause_message,
+)
+from app.framework.job.scheduler import HandlerCancelledError
+
+ZONE = ZoneInfo("Asia/Shanghai")
+NEVER = "0 0 3 1 1 ? 2099"  # 远期的一次性表达式：只由 schedule_first 的首次触发或手动触发执行
+
+
+def now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+@dataclass
+class LogRow:
+    id: int
+    job_id: int
+    handler_name: str
+    handler_param: str | None
+    execute_index: int
+    begin_time: datetime
+    status: int = 0
+    result: str | None = None
+    end_time: datetime | None = None
+    duration: int | None = None
+
+
+@dataclass
+class FakeLogs:
+    rows: list[LogRow] = field(default_factory=list)
+    fail_create: bool = False
+    fail_update: bool = False
+    hang_create: bool = False
+
+    async def create_job_log(
+        self, job_id: int, begin_time: datetime, handler_name: str, handler_param: str | None, execute_index: int
+    ) -> int:
+        if self.hang_create:
+            await asyncio.sleep(3600)
+        if self.fail_create:
+            raise RuntimeError("create failed")
+        row = LogRow(len(self.rows) + 1, job_id, handler_name, handler_param, execute_index, begin_time)
+        self.rows.append(row)
+        return row.id
+
+    async def update_job_log_result(
+        self, log_id: int, end_time: datetime, duration: int, success: bool, result: str | None
+    ) -> None:
+        if self.fail_update:
+            raise RuntimeError("update failed")
+        row = self.rows[log_id - 1]
+        row.end_time, row.duration, row.status = end_time, duration, 1 if success else 2
+        if result is not None:
+            row.result = result
+
+
+class FuncHandler:
+    def __init__(self, name: str, func: Callable[[str | None], Awaitable[str | None]]) -> None:
+        self._name = name
+        self._func = func
+        self.calls: list[str | None] = []
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    async def execute(self, param: str | None) -> str | None:
+        self.calls.append(param)
+        return await self._func(param)
+
+
+def definition(
+    job_id: int = 1,
+    handler: str = "h",
+    param: str | None = "p",
+    cron: str = NEVER,
+    retry_count: int = 0,
+    retry_interval: int = 0,
+) -> JobDefinition:
+    return JobDefinition(job_id, handler, param, cron, retry_count, retry_interval)
+
+
+async def eventually(check: Callable[[], bool], limit: float = 5.0) -> None:
+    deadline = time.monotonic() + limit
+    while not check():
+        assert time.monotonic() < deadline, "等待条件超时"
+        await asyncio.sleep(0.005)
+
+
+def make(handlers: list[FuncHandler], logs: FakeLogs | None = None, **kwargs: float) -> tuple[Scheduler, FakeLogs]:
+    logs = logs or FakeLogs()
+    return Scheduler(handlers, logs, ZONE, **kwargs), logs
+
+
+async def ok(_: str | None) -> str | None:
+    return "done"
+
+
+async def test_fire_writes_running_then_result() -> None:
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler])
+    assert scheduler.schedule_first(definition(), now_ms() - 5)  # 已过：立即触发一次
+    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 1)
+    row = logs.rows[0]
+    assert (row.job_id, row.handler_name, row.handler_param, row.execute_index) == (1, "h", "p", 1)
+    assert row.result == "done" and row.end_time is not None and (row.duration or 0) >= 0
+    assert handler.calls == ["p"]
+    await scheduler.stop()
+
+
+async def test_none_result_is_not_written() -> None:
+    async def nothing(_: str | None) -> str | None:
+        return None
+
+    scheduler, logs = make([FuncHandler("h", nothing)])
+    scheduler.trigger(definition())
+    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 1)
+    assert logs.rows[0].result is None  # updateById 跳过 null，列保持默认
+    await scheduler.stop()
+
+
+async def test_busy_handler_skips_fire_and_trigger_is_serialized() -> None:
+    release = asyncio.Event()
+    running = 0
+    peak = 0
+
+    async def slow(_: str | None) -> str | None:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await release.wait()
+        running -= 1
+        return "x"
+
+    handler = FuncHandler("h", slow)
+    scheduler, logs = make([handler])
+    entry_def = definition()
+    scheduler.schedule_first(entry_def, now_ms() - 1)
+    await eventually(lambda: running == 1)
+    assert scheduler._fire_if(entry_def, None) is True  # 到点时仍在执行：跳过，不排队
+    scheduler.trigger(definition(2))  # 同一处理器的另一个任务手动触发：排队
+    scheduler.trigger(definition(3))
+    await asyncio.sleep(0.05)
+    assert [row.job_id for row in logs.rows] == [1]
+    assert scheduler.known_ids() == [1, 2, 3] or scheduler.known_ids() == [2, 3]
+    release.set()
+    await eventually(lambda: len(logs.rows) == 3 and all(r.status == 1 for r in logs.rows))
+    assert [row.job_id for row in logs.rows] == [1, 2, 3]  # 先到先得
+    assert peak == 1
+    await scheduler.stop()
+
+
+async def test_retry_with_execute_index_and_interval() -> None:
+    attempts = 0
+    times: list[float] = []
+
+    async def flaky(_: str | None) -> str | None:
+        nonlocal attempts
+        attempts += 1
+        times.append(time.monotonic())
+        if attempts < 3:
+            raise ValueError(f"fail {attempts}")
+        return "ok"
+
+    scheduler, logs = make([FuncHandler("h", flaky)])
+    scheduler.schedule_first(definition(retry_count=3, retry_interval=60), now_ms() - 1)
+    await eventually(lambda: len(logs.rows) == 3 and logs.rows[2].status == 1)
+    assert [row.execute_index for row in logs.rows] == [1, 2, 3]
+    assert [row.status for row in logs.rows] == [2, 2, 1]
+    assert logs.rows[0].result == "ValueError: fail 1" and logs.rows[2].result == "ok"
+    assert times[1] - times[0] >= 0.055 and times[2] - times[1] >= 0.055
+    await scheduler.stop()
+
+
+async def test_retry_stops_at_retry_count() -> None:
+    async def boom(_: str | None) -> str | None:
+        raise RuntimeError("boom")
+
+    scheduler, logs = make([FuncHandler("h", boom)])
+    scheduler.schedule_first(definition(retry_count=2), now_ms() - 1)
+    await eventually(lambda: len(logs.rows) == 3 and logs.rows[2].end_time is not None)
+    await asyncio.sleep(0.05)
+    assert [row.execute_index for row in logs.rows] == [1, 2, 3]
+    await scheduler.stop()
+
+
+async def test_manual_trigger_does_not_retry() -> None:
+    async def boom(_: str | None) -> str | None:
+        raise RuntimeError("boom")
+
+    scheduler, logs = make([FuncHandler("h", boom)])
+    scheduler.trigger(definition(retry_count=3, retry_interval=10))
+    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 2)
+    await asyncio.sleep(0.1)
+    assert [(row.execute_index, row.status) for row in logs.rows] == [(1, 2)]
+    await scheduler.stop()
+
+
+async def test_unknown_handler_message_and_status() -> None:
+    scheduler, logs = make([])
+    scheduler.trigger(definition(handler="e2eNoSuch"))
+    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 2)
+    assert logs.rows[0].result == "NoSuchBeanDefinitionException: No bean named 'e2eNoSuch' available"
+    await scheduler.stop()
+
+
+async def test_remove_cancels_queued_trigger_but_not_other_jobs() -> None:
+    release = asyncio.Event()
+
+    async def hold(_: str | None) -> str | None:
+        await release.wait()
+        return "x"
+
+    scheduler, logs = make([FuncHandler("h", hold)])
+    scheduler.trigger(definition(1))
+    await eventually(lambda: len(logs.rows) == 1)
+    scheduler.trigger(definition(2))
+    scheduler.trigger(definition(3))
+    assert scheduler.known_ids() == [2, 3]
+    scheduler.remove(2)
+    assert scheduler.known_ids() == [3]
+    release.set()
+    await eventually(lambda: len(logs.rows) == 2 and logs.rows[1].status == 1)
+    await asyncio.sleep(0.05)
+    assert [row.job_id for row in logs.rows] == [1, 3]
+    await scheduler.stop()
+
+
+async def test_unschedule_keeps_queued_trigger() -> None:
+    release = asyncio.Event()
+
+    async def hold(_: str | None) -> str | None:
+        await release.wait()
+        return "x"
+
+    scheduler, logs = make([FuncHandler("h", hold)])
+    scheduler.trigger(definition(1))
+    await eventually(lambda: len(logs.rows) == 1)
+    scheduler.trigger(definition(2))
+    scheduler.unschedule(2)  # 暂停不取消排队
+    release.set()
+    await eventually(lambda: len(logs.rows) == 2 and logs.rows[1].status == 1)
+    await scheduler.stop()
+
+
+async def test_timer_fires_every_second_and_unschedule_stops_it() -> None:
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler])
+    assert scheduler.schedule(definition(cron="* * * * * ?"))
+    assert scheduler.scheduled_ids() == [1]
+    await eventually(lambda: len(logs.rows) >= 2 and logs.rows[1].status == 1, limit=6)
+    scheduler.unschedule(1)
+    await asyncio.sleep(0.05)
+    settled = len(logs.rows)
+    await asyncio.sleep(1.3)
+    assert len(logs.rows) == settled
+    assert scheduler.scheduled_ids() == []
+    await scheduler.stop()
+
+
+async def test_schedule_rejects_bad_or_exhausted_cron_and_drops_old_entry() -> None:
+    scheduler, _ = make([FuncHandler("h", ok)])
+    assert scheduler.schedule(definition(cron=NEVER))
+    assert scheduler.schedule(definition(cron="bad cron")) is False
+    assert scheduler.scheduled_ids() == []  # 旧调度随之停止
+    assert scheduler.schedule(definition(cron="0 0 0 1 1 ? 2000")) is False  # 不再触发
+    assert scheduler.scheduled_ids() == []
+    await scheduler.stop()
+
+
+async def test_exhausted_cron_retires_after_last_fire_and_keeps_replacement() -> None:
+    scheduler, logs = make([FuncHandler("h", ok)])
+    # 首次触发已过、之后没有触发（2000 年）：立即触发一次，自然耗尽后移出调度
+    assert scheduler.schedule_first(definition(cron="0 0 0 1 1 ? 2000"), now_ms() - 1)
+    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 1)
+    await eventually(lambda: scheduler.scheduled_ids() == [])
+    assert len(logs.rows) == 1
+    # 被替换的 entry 不受旧计时耗尽的影响
+    scheduler.schedule_first(definition(cron="0 0 0 1 1 ? 2000"), now_ms() + 60_000)
+    assert scheduler.schedule(definition(cron=NEVER))
+    await asyncio.sleep(0.05)
+    assert scheduler.scheduled_ids() == [1]
+    await scheduler.stop()
+
+
+async def test_replaced_entry_does_not_fire() -> None:
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler])
+    scheduler.schedule_first(definition(cron=NEVER), now_ms() + 150)
+    scheduler.schedule(definition(cron=NEVER))  # 替换：旧的 150ms 后的首次触发作废
+    await asyncio.sleep(0.4)
+    assert logs.rows == []
+    await scheduler.stop()
+
+
+async def test_create_log_failure_skips_handler_and_counts_as_failure() -> None:
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler], FakeLogs(fail_create=True))
+    scheduler.schedule_first(definition(retry_count=1), now_ms() - 1)
+    await asyncio.sleep(0.15)
+    assert handler.calls == []  # 写日志失败时不执行处理器
+    assert logs.rows == []
+    await scheduler.stop()
+
+
+async def test_update_failure_is_logged_not_raised(caplog: pytest.LogCaptureFixture) -> None:
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler], FakeLogs(fail_update=True))
+    scheduler.trigger(definition())
+    await eventually(lambda: bool(handler.calls))
+    await asyncio.sleep(0.05)
+    assert logs.rows[0].status == 0  # 停在运行中
+    assert "记录定时任务执行日志失败" in caplog.text
+    await scheduler.stop()
+
+
+async def test_create_log_is_time_bounded() -> None:
+    handler = FuncHandler("h", ok)
+    scheduler, _ = make([handler], FakeLogs(hang_create=True), log_write_timeout=0.05)
+    scheduler.trigger(definition())
+    await asyncio.sleep(0.2)
+    assert handler.calls == []
+    assert await scheduler.stop(0.5) is True
+
+
+async def test_standby_stops_firing_cancels_queued_and_ends_retry_wait() -> None:
+    release = asyncio.Event()
+
+    async def hold(_: str | None) -> str | None:
+        await release.wait()
+        raise RuntimeError("late failure")
+
+    handler = FuncHandler("h", hold)
+    scheduler, logs = make([handler])
+    scheduler.schedule_first(definition(retry_count=3, retry_interval=60_000), now_ms() - 1)
+    await eventually(lambda: len(logs.rows) == 1)
+    scheduler.trigger(definition(2))  # 排队
+    scheduler.standby()
+    assert scheduler.scheduled_ids() == [] and scheduler.known_ids() == []
+    assert scheduler.schedule(definition(3, cron=NEVER)) is False  # 停止后不再登记
+    scheduler.trigger(definition(4))  # 停止后什么也不做
+    release.set()
+    assert await scheduler.stop(1) is True
+    # 旧执行收尾（写失败结果），之后不重试、排队的不执行
+    assert [(row.job_id, row.execute_index, row.status) for row in logs.rows] == [(1, 1, 2)]
+
+
+async def test_stop_cancels_handler_after_deadline_and_still_writes_result() -> None:
+    started = asyncio.Event()
+
+    async def forever(_: str | None) -> str | None:
+        started.set()
+        await asyncio.sleep(3600)
+        return None
+
+    scheduler, logs = make([FuncHandler("h", forever)], stop_grace=1.0)
+    scheduler.trigger(definition())
+    await started.wait()
+    began = time.monotonic()
+    assert await scheduler.stop(0.05) is False
+    assert time.monotonic() - began < 1.0
+    # 处理器被取消、结果照常写入（不留在运行中）
+    assert logs.rows[0].status == 2 and logs.rows[0].end_time is not None
+    assert logs.rows[0].result == f"HandlerCancelledError: {HandlerCancelledError()}"
+
+
+async def test_stop_grace_is_bounded_for_unresponsive_handler() -> None:
+    started, released = asyncio.Event(), asyncio.Event()
+
+    async def stubborn(_: str | None) -> str | None:
+        started.set()
+        while True:
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                if released.is_set():
+                    raise
+                # 断言结束前不响应取消
+                continue
+
+    scheduler, logs = make([FuncHandler("h", stubborn)], stop_grace=0.1)
+    scheduler.trigger(definition())
+    await started.wait()
+    began = time.monotonic()
+    assert await scheduler.stop(0.05) is False
+    assert time.monotonic() - began < 1.0
+    assert logs.rows[0].status == 0  # 不再等待，日志停在运行中
+    # 放开处理器：否则事件循环关闭时取消不掉这个任务，整个用例进程挂住
+    released.set()
+
+
+async def test_logs_are_closed_after_stop() -> None:
+    scheduler, logs = make([FuncHandler("h", ok)])
+    assert await scheduler.stop() is True
+    with pytest.raises(Exception, match="不再写执行日志"):
+        await scheduler._write_log(logs.create_job_log(1, datetime.now(ZONE), "h", None, 1))
+
+
+def test_root_cause_message_follows_cause_chain() -> None:
+    try:
+        try:
+            raise OSError("disk full")
+        except OSError as inner:
+            raise RuntimeError("wrapper") from inner
+    except RuntimeError as error:
+        assert root_cause_message(error) == "OSError: disk full"
+    assert root_cause_message(ValueError("x")) == "ValueError: x"
+    # hutool ExceptionUtil#getMessage 的「{}: {}」格式，摘要为空时冒号后仍有空格（同 API 错误日志的根因投影）
+    assert root_cause_message(KeyError()) == "KeyError: "
+
+
+def test_root_cause_message_masks_sensitive_values() -> None:
+    message = root_cause_message(RuntimeError("connect failed password=hunter2 to mysql://u:pw@db/x"))
+    assert "hunter2" not in message and "pw@" not in message and message.startswith("RuntimeError: ")
+
+
+def test_no_such_bean_message_is_exact_and_not_masked() -> None:
+    error = NoSuchBeanDefinitionException("e2eMissing1a2b")
+    assert root_cause_message(error) == "NoSuchBeanDefinitionException: No bean named 'e2eMissing1a2b' available"

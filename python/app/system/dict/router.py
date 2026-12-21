@@ -5,11 +5,15 @@
 
 from __future__ import annotations
 
+from sqlalchemy import RowMapping
 from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.enums import STATUS_VALUES
 from app.framework.common.exception import invalid_param
+from app.framework.common.pojo import PageResult
+from app.framework.dict import Dicts
+from app.framework.excel import Sheet, dict_cell, export_page, integer, long, text, write
 from app.framework.security import AUTHENTICATED, require_permission
 from app.framework.web.params import FORMAT_FIRST, QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
@@ -25,11 +29,13 @@ from app.system.dict.schemas import (
     DictTypeSimpleRespVO,
 )
 from app.system.dict.service import DictService
+from app.system.enums import DICT_TYPE_COMMON_STATUS
 
 CREATE = require_permission("system:dict:create")
 UPDATE = require_permission("system:dict:update")
 DELETE = require_permission("system:dict:delete")
 QUERY = require_permission("system:dict:query")
+EXPORT = require_permission("system:dict:export")
 
 
 def register(routes: RouteGroup, service: DictService) -> None:
@@ -65,8 +71,8 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
         await service.delete_dict_type_list(ids.values, ids.empty)
         return success(True)
 
-    @routes.route("GET", "/system/dict-type/page", QUERY, summary="获得字典类型的分页列表")
-    async def get_dict_type_page(request: Request) -> Response:
+    async def type_page(request: Request, export: bool) -> PageResult[RowMapping]:
+        """@Valid DictTypePageReqVO，再判定权限；导出时不分页。"""
         binder = await QueryBinder.of(request)
         page = binder.page()
         name, type_, status = binder.string("name"), binder.string("type"), binder.int32("status")
@@ -74,8 +80,28 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
         binder.max_length(type_, 100, "字典类型类型长度不能超过100个字符")
         binder.check()
         await authorize(request)
-        result = await service.get_dict_type_page(page, name, type_, status, create_time)
+        page = export_page(page) if export else page
+        return await service.get_dict_type_page(page, name, type_, status, create_time)
+
+    @routes.route("GET", "/system/dict-type/page", QUERY, summary="获得字典类型的分页列表")
+    async def get_dict_type_page(request: Request) -> Response:
+        result = await type_page(request, False)
         return success(result.map(DictTypeRespVO.of).to_wire())
+
+    @routes.route("GET", "/system/dict-type/export-excel", EXPORT, summary="导出数据类型")
+    async def export_dict_type(request: Request) -> Response:
+        """DictTypeController#export：字典类型.xls，工作表「数据」。"""
+        result = await type_page(request, True)
+        dicts = Dicts(service)
+        sheet = Sheet("数据", "字典主键", "字典名称", "字典类型", "状态")
+        for row in result.items:
+            sheet.add(
+                long(row["id"]),
+                text(row["name"]),
+                text(row["type"]),
+                await dict_cell(dicts, DICT_TYPE_COMMON_STATUS, row["status"]),
+            )
+        return await write("字典类型.xls", sheet)
 
     @routes.route("GET", "/system/dict-type/get", QUERY, summary="查询字典类型详细")
     async def get_dict_type(request: Request) -> Response:
@@ -135,8 +161,8 @@ def _register_data(routes: RouteGroup, service: DictService) -> None:
     async def get_simple_dict_data_list(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/dict-data/page", QUERY, summary="获得字典类型的分页列表")
-    async def get_dict_data_page(request: Request) -> Response:
+    async def data_page(request: Request, export: bool) -> PageResult[RowMapping]:
+        """@Valid DictDataPageReqVO，再判定权限；导出时不分页。"""
         binder = await QueryBinder.of(request)
         page = binder.page()
         label, type_, status = binder.string("label"), binder.string("dictType"), binder.int32("status")
@@ -150,8 +176,29 @@ def _register_data(routes: RouteGroup, service: DictService) -> None:
         binder.validate(check_status)
         binder.check()
         await authorize(request)
-        result = await service.get_dict_data_page(page, label, type_, status)
+        return await service.get_dict_data_page(export_page(page) if export else page, label, type_, status)
+
+    @routes.route("GET", "/system/dict-data/page", QUERY, summary="获得字典类型的分页列表")
+    async def get_dict_data_page(request: Request) -> Response:
+        result = await data_page(request, False)
         return success(result.map(DictDataRespVO.of).to_wire())
+
+    @routes.route("GET", "/system/dict-data/export-excel", EXPORT, summary="导出字典数据")
+    async def export_dict_data(request: Request) -> Response:
+        """DictDataController#export：字典数据.xls，工作表「数据」。"""
+        result = await data_page(request, True)
+        dicts = Dicts(service)
+        sheet = Sheet("数据", "字典编码", "字典排序", "字典标签", "字典键值", "字典类型", "状态")
+        for row in result.items:
+            sheet.add(
+                long(row["id"]),
+                integer(row["sort"]),
+                text(row["label"]),
+                text(row["value"]),
+                text(row["dict_type"]),
+                await dict_cell(dicts, DICT_TYPE_COMMON_STATUS, row["status"]),
+            )
+        return await write("字典数据.xls", sheet)
 
     @routes.route("GET", "/system/dict-data/get", QUERY, summary="查询字典数据详细")
     async def get_dict_data(request: Request) -> Response:

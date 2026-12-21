@@ -22,7 +22,7 @@ from app.framework.sse.manager import Connection, Manager, SendResult, now_milli
 from app.framework.sse.sender import SseSender
 from app.framework.web.request import Params
 from app.framework.web.result import success
-from app.framework.web.security import NonApiGuard, login_user
+from app.framework.web.security import NonApiGuard, login_user, obtain_token
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,8 @@ class SseHandler:
         client_id = (await Params.of(request)).string("clientId") or ""
         if client_id and not _CLIENT_ID.fullmatch(client_id):
             return _StatusResponse(400)
-        return _SseStream(self, user, client_id, request.headers.get("last-event-id"))
+        token = await obtain_token(request) or ""
+        return _SseStream(self, user, client_id, request.headers.get("last-event-id"), token)
 
     async def _close(self, request: Request) -> Response:
         """SseController#close：连接不在本节点返回 false；不是自己的连接（租户、用户类型、用户编号任一不同）返回
@@ -168,7 +169,13 @@ class SseHandler:
         return success(True)
 
     async def serve(
-        self, user: LoginUser, client_id: str, last_event_id: str | None, receive: Receive, send: Send
+        self,
+        user: LoginUser,
+        client_id: str,
+        last_event_id: str | None,
+        receive: Receive,
+        send: Send,
+        token: str = "",
     ) -> None:
         async def writer(frame: bytes) -> None:
             await send({"type": "http.response.body", "body": frame, "more_body": True})
@@ -181,6 +188,7 @@ class SseHandler:
             expires_time=user.expires_time,
             writer=writer,
             write_timeout=self.config.send_timeout,
+            token=token,
         )
         # 建立期间持有发送锁：注册之后投递的业务事件排在 connected 之后（Java 在响应返回前缓存早发的事件）
         async with connection.lock:
@@ -305,9 +313,12 @@ class _StatusResponse(Response):
 
 
 class _SseStream(Response):
-    def __init__(self, handler: SseHandler, user: LoginUser, client_id: str, last_event_id: str | None) -> None:
+    def __init__(
+        self, handler: SseHandler, user: LoginUser, client_id: str, last_event_id: str | None, token: str
+    ) -> None:
         super().__init__()
         self._handler, self._user, self._client_id, self._last_event_id = handler, user, client_id, last_event_id
+        self._token = token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        await self._handler.serve(self._user, self._client_id, self._last_event_id, receive, send)
+        await self._handler.serve(self._user, self._client_id, self._last_event_id, receive, send, self._token)

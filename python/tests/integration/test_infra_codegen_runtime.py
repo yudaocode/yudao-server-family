@@ -815,6 +815,11 @@ async def test_generated_attribute_collisions_over_http(env: Env, generated_root
         }
         assert type(data["removed"]) is (int if env.db.kind == POSTGRESQL else bool)
         assert data["updater"] == str(admin.user_id)
+        # 两列写入时初始值相同，分不出读的是哪一列：改成不同的值后再读，响应里同名的键取后一项（updater 列）
+        # （评审 R1-GLM-05）
+        await env.sql(f"UPDATE {table_name} SET creator = 'c-x', updater = 'u-y' WHERE order_no = {int(order_no)}")
+        _, data = await _ok(admin, "GET", base + "/get", id=order_no)
+        assert data["updater"] == "u-y"
         for params, total in (({"id": 77}, 1), ({"id": 78}, 0), ({"user_name": "乙"}, 1), ({"user_name": "甲"}, 0)):
             _, data = await _ok(admin, "GET", base + "/page", **params)
             assert data["total"] == total, params

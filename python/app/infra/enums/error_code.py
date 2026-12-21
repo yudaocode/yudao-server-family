@@ -10,6 +10,15 @@ CONFIG_KEY_DUPLICATE = ErrorCode(1_001_000_002, "参数配置 key 重复")
 CONFIG_CAN_NOT_DELETE_SYSTEM_TYPE = ErrorCode(1_001_000_003, "不能删除类型为系统内置的参数配置")
 CONFIG_GET_VALUE_ERROR_IF_VISIBLE = ErrorCode(1_001_000_004, "获取参数配置失败，原因：不允许获取不可见配置")
 
+# ========== 定时任务 1-001-001-000 ==========
+JOB_NOT_EXISTS = ErrorCode(1_001_001_000, "定时任务不存在")
+JOB_HANDLER_EXISTS = ErrorCode(1_001_001_001, "定时任务的处理器已经存在")
+JOB_CHANGE_STATUS_INVALID = ErrorCode(1_001_001_002, "只允许修改为开启或者关闭状态")
+JOB_CHANGE_STATUS_EQUALS = ErrorCode(1_001_001_003, "定时任务已经处于该状态，无需修改")
+JOB_UPDATE_ONLY_NORMAL_STATUS = ErrorCode(1_001_001_004, "只有开启状态的任务，才可以修改")
+JOB_CRON_EXPRESSION_VALID = ErrorCode(1_001_001_005, "CRON 表达式不正确")
+JOB_HANDLER_BEAN_NOT_EXISTS = ErrorCode(1_001_001_006, "定时任务的处理器 Bean 不存在，注意 Bean 默认首字母小写")
+
 # ========== API 错误日志 1-001-002-000 ==========
 API_ERROR_LOG_NOT_FOUND = ErrorCode(1_001_002_000, "API 错误日志不存在")
 API_ERROR_LOG_PROCESSED = ErrorCode(1_001_002_001, "API 错误日志已处理")

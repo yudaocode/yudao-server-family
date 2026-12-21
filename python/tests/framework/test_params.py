@@ -15,6 +15,7 @@ from app.framework.web.params import (
     QueryBinder,
     default_int,
     number_error,
+    optional_bool,
     optional_long,
     parse_date_time,
     parse_number,
@@ -270,6 +271,19 @@ def test_time_range_third_element_is_converted() -> None:
     assert ok.time_range("createTime") == (datetime(2024, 1, 1, tzinfo=SHANGHAI), datetime(2024, 1, 2, tzinfo=SHANGHAI))
 
 
+def test_time_range_negative_index_fails_before_conversion() -> None:
+    """负下标在转换值之前即抛 InvalidPropertyException（Java 9be291b8 双库实跑 `createTime[-1]=bad` 为系统异常，
+    公共 E2E test_index_parsed_by_integer_parse_int）；不小于 256 的下标先转换，值不合法报绑定错误。"""
+    for value in ("2024-01-01 00:00:00", "bad"):
+        binder = QueryBinder(Params([("createTime[-1]", value)]), SHANGHAI)
+        with pytest.raises(InvalidPropertyError):
+            binder.time_range("createTime", (DATE_TIME_FORMAT,))
+    binder = QueryBinder(Params([("createTime[300]", "bad")]), SHANGHAI)
+    binder.time_range("createTime", (DATE_TIME_FORMAT,))
+    with pytest.raises(ServiceException):
+        binder.check()
+
+
 def test_max_length_counts_utf16_units() -> None:
     binder = QueryBinder(params(), SHANGHAI)
     binder.max_length("😀" * 50, 100, "too long")
@@ -325,3 +339,42 @@ def test_form_content_filter_parsing() -> None:
 )
 def test_form_body_charset(method: str, content_type: str, body: bytes, expected: list[tuple[str, str]]) -> None:
     assert form_body_pairs(body, method, content_type) == expected
+
+
+@pytest.mark.parametrize(
+    ("pairs", "expected"),
+    [
+        ([], None),
+        ([("updateSupport", "")], None),
+        ([("updateSupport", "  ")], None),
+        ([("updateSupport", " TRUE ")], True),
+        ([("updateSupport", "on")], True),
+        ([("updateSupport", "Yes")], True),
+        ([("updateSupport", "1")], True),
+        ([("updateSupport", "false")], False),
+        ([("updateSupport", "OFF")], False),
+        ([("updateSupport", "no")], False),
+        ([("updateSupport", "0")], False),
+        # 多个值取第一个
+        ([("updateSupport", "true"), ("updateSupport", "bad")], True),
+        ([("updateSupport", ""), ("updateSupport", "true")], None),
+    ],
+)
+def test_optional_bool(pairs: list[tuple[str, str]], expected: bool | None) -> None:
+    assert optional_bool(Params(pairs), "updateSupport") is expected
+
+
+@pytest.mark.parametrize(
+    ("pairs", "source", "shown"),
+    [
+        ([("updateSupport", " maybe ")], "java.lang.String", " maybe "),
+        ([("updateSupport", "2"), ("updateSupport", "x")], "java.lang.String[]", "2,x"),
+    ],
+)
+def test_optional_bool_error(pairs: list[tuple[str, str]], source: str, shown: str) -> None:
+    with pytest.raises(ServiceException) as error:
+        optional_bool(Params(pairs), "updateSupport")
+    assert message(error) == (
+        "请求参数类型错误:Method parameter 'updateSupport': Failed to convert value of type "
+        f"'{source}' to required type 'java.lang.Boolean'; Invalid boolean value [{shown}]"
+    )

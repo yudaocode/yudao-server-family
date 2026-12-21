@@ -14,6 +14,8 @@ from app.framework.db import DEFAULT_MAX_OPEN_CONNS, DatabaseUrlError, parse_dat
 from app.framework.db.encryptor import DEFAULT_ENCRYPTOR_PASSWORD, Encryptor
 from app.framework.redis import RedisUrlError
 from app.framework.redis import validate_url as validate_redis_url
+from app.framework.security.push_recheck import DEFAULT_INTERVAL_MS as DEFAULT_PUSH_RECHECK_INTERVAL_MS
+from app.framework.security.push_recheck import PushRecheckConfig
 from app.framework.sse.handler import SseConfig, parse_duration_millis
 
 _TRUE = ("true", "1", "yes", "on")
@@ -51,6 +53,9 @@ class Config:
     # yudao.sms-code.begin-code、end-code（YUDAO_SMS_CODE_BEGIN、YUDAO_SMS_CODE_END，同 Go）
     sms_code_begin: int = SMS_CODE_DEFAULT_BEGIN
     sms_code_end: int = SMS_CODE_DEFAULT_END
+    # 推送连接的凭据复核间隔（家族做法，Java 没有）：YUDAO_PUSH_RECHECK_INTERVAL、
+    # YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL
+    push_recheck: PushRecheckConfig = field(default_factory=PushRecheckConfig)
 
     def __repr__(self) -> str:
         # 连接串可能含密码，不进日志与异常信息
@@ -107,6 +112,27 @@ def _sse_config(env: Mapping[str, str]) -> SseConfig:
     except ValueError as error:
         raise ConfigError(str(error)) from None
     return config
+
+
+def _push_recheck_config(env: Mapping[str, str]) -> PushRecheckConfig:
+    """YUDAO_PUSH_RECHECK_INTERVAL（WebSocket 与 SSE，默认 25s）；YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL 设置时
+    WebSocket 优先用它（同 .NET）。时长写法同 SSE，须大于 0（至少 1ms）。"""
+
+    def duration(name: str) -> int | None:
+        text = env.get(name, "")
+        if not text:
+            return None
+        try:
+            millis = parse_duration_millis(text)
+        except ValueError:
+            raise ConfigError(f"{name} 不是有效的时长（如 25s、500ms 或毫秒整数）") from None
+        if millis < 1:
+            raise ConfigError(f"{name} 必须大于 0（至少 1ms）")
+        return millis
+
+    shared = duration("YUDAO_PUSH_RECHECK_INTERVAL") or DEFAULT_PUSH_RECHECK_INTERVAL_MS
+    websocket = duration("YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL") or shared
+    return PushRecheckConfig(websocket_interval_ms=websocket, sse_interval_ms=shared)
 
 
 def _encryptor(env: Mapping[str, str]) -> Encryptor:
@@ -213,4 +239,5 @@ def load_config(env: Mapping[str, str]) -> Config:
         social_api_base_override=_social_api_base_override(env),
         sms_code_begin=sms_code_begin,
         sms_code_end=sms_code_end,
+        push_recheck=_push_recheck_config(env),
     )

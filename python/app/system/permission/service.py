@@ -14,7 +14,7 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
-from app.framework.common.util.collection import hash_set_order, parse_long_set, parse_long_set_keep_null
+from app.framework.common.util.collection import hash_set_order, parse_long_set_keep_null
 from app.framework.datapermission import DeptDataPermission
 from app.framework.db import Database
 from app.framework.tenant import TenantScope
@@ -206,7 +206,7 @@ class PermissionService:
         if not roles:
             return DeptDataPermission(include_self=True)
         all_data = include_self = False
-        dept_ids: dict[int, None] = {}
+        dept_ids: dict[int | None, None] = {}
         loaded = False
         user_dept_id: int | None = None
         async with self._db.session() as session:
@@ -227,7 +227,8 @@ class PermissionService:
                 if data_scope == DATA_SCOPE_ALL:
                     all_data = True
                 elif data_scope == DATA_SCOPE_DEPT_CUSTOM:
-                    dept_ids.update(dict.fromkeys(parse_long_set(role["data_scope_dept_ids"]) or []))
+                    # 成员原样并入（含 null），由数据权限条件按 Java 的拆箱失败处理
+                    dept_ids.update(dict.fromkeys(parse_long_set_keep_null(role["data_scope_dept_ids"]) or []))
                     if (own := await own_dept()) is not None:
                         dept_ids[own] = None
                 elif data_scope == DATA_SCOPE_DEPT_ONLY:

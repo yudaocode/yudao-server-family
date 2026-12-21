@@ -39,8 +39,8 @@ class ApiLogService:
 
     async def create_api_access_log(self, log: AccessLog) -> None:
         """ApiAccessLogServiceImpl#createApiAccessLog：request_params 截到 8000、result_msg 截到 512 已在入队前完成，
-        其它列不截断（超出列宽时写库失败、这条丢失，与 Java 一致）。creator、updater 不写（Java 在 Spring Security
-        外层提交，登录用户已清空）。"""
+        其它列不截断（超出列宽时写库失败、这条丢失，与 Java 一致）。creator、updater 写 NULL（Java 在 Spring Security
+        外层提交，登录用户已清空，填充字段照常进 INSERT，Java 9be291b8 实跑同为 NULL）。"""
         values: dict[str, Any] = {
             "trace_id": log.trace_id,
             "user_id": log.user_id,

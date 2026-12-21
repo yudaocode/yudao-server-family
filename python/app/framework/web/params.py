@@ -27,6 +27,8 @@ from app.framework.common.util.text import has_text, remove_whitespace, trim_con
 from app.framework.web.body import big_decimal_range_error
 from app.framework.web.request import Params
 
+INT8_RANGE = (-128, 127)
+INT16_RANGE = (-(2**15), 2**15 - 1)
 INT32_RANGE = (-(2**31), 2**31 - 1)
 INT64_RANGE = (-(2**63), 2**63 - 1)
 _HEX_PREFIXES = ("0x", "0X", "#")
@@ -99,12 +101,39 @@ def param_mismatch(name: str, source_type: str, required_type: str, detail: str)
     )
 
 
-def property_mismatch(name: str, java_type: str, value: str, source: str = "java.lang.String") -> ServiceException:
-    """查询对象字段的 TypeMismatchException（BindException 的默认文案）。"""
+def property_mismatch(
+    name: str, java_type: str, value: str, source: str = "java.lang.String", detail: str | None = None
+) -> ServiceException:
+    """查询对象字段的 TypeMismatchException（BindException 的默认文案）；detail 为 NumberFormatException 的消息，缺省
+    为 `For input string: "值"`。"""
     return invalid_param(
         f"Failed to convert property value of type '{source}' to required type '{java_type}' "
-        f"for property '{name}'; For input string: \"{value}\""
+        f"for property '{name}'; " + (detail if detail is not None else f'For input string: "{value}"')
     )
+
+
+def _is_hex_number(text: str) -> bool:
+    """Spring NumberUtils#isHexNumber。"""
+    index = 1 if text.startswith("-") else 0
+    return text.startswith(_HEX_PREFIXES, index)
+
+
+def parse_narrow(text: str, low: int, high: int) -> tuple[int | None, str]:
+    """NumberUtils.parseNumber 对 Short、Byte（text 已去掉全部空白）：十六进制写法走 Short.decode / Byte.decode，其余
+    走 Short.valueOf / Byte.valueOf，两者都先按 int 解析再查范围。返回 (值, 失败时 NumberFormatException 的消息)。"""
+    if _is_hex_number(text):
+        value = parse_number(text, *INT32_RANGE)
+        if value is None:
+            return None, number_error(text)
+        if not low <= value <= high:
+            return None, f"Value {value} out of range from input {text}"
+        return value, ""
+    value = _parse_radix(text, 10, *INT32_RANGE)
+    if value is None:
+        return None, f'For input string: "{text}"'
+    if not low <= value <= high:
+        return None, f'Value out of range. Value:"{text}" Radix:10'
+    return value, ""
 
 
 def _convert_number(params: Params, name: str, bounds: tuple[int, int], java_type: str) -> int | None:
@@ -134,6 +163,24 @@ def required_long(params: Params, name: str) -> int:
     if value is None:
         raise missing_param(name)
     return value
+
+
+def optional_bool(params: Params, name: str) -> bool | None:
+    """`@RequestParam(required = false) Boolean`：取第一个值，StringToBooleanConverter 按 String#trim、小写后认
+    true/on/yes/1、false/off/no/0，空为 null；失败时回退到 CustomBooleanEditor 的文案（原值不去空白，多个值用 `,`
+    连接），同 Go 参照 `Params.OptionalBool`。"""
+    values = params.all(name)
+    if not values:
+        return None
+    text = trim_control(values[0]).lower()
+    if text == "":
+        return None
+    if text in _TRUE_VALUES:
+        return True
+    if text in _FALSE_VALUES:
+        return False
+    source = "java.lang.String" if len(values) == 1 else "java.lang.String[]"
+    raise param_mismatch(name, source, "java.lang.Boolean", f"Invalid boolean value [{','.join(values)}]")
 
 
 def required_int(params: Params, name: str) -> int:
@@ -462,6 +509,30 @@ class QueryBinder:
         value: int | None = self._number(name, INT32_RANGE, "java.lang.Integer")[1]
         return value
 
+    def int16(self, name: str) -> int | None:
+        """Short 字段（生成代码，评审 R1-GLM-01）。"""
+        return self._narrow(name, INT16_RANGE, "java.lang.Short")
+
+    def int8(self, name: str) -> int | None:
+        """Byte 字段（生成代码）：查询参数按 Byte.valueOf，只接受 -128～127（与请求体的 Jackson 不同）。"""
+        return self._narrow(name, INT8_RANGE, "java.lang.Byte")
+
+    def _narrow(self, name: str, bounds: tuple[int, int], java_type: str) -> int | None:
+        def convert(values: list[str]) -> int | None:
+            if values[0] == "":
+                return None
+            value, _ = parse_narrow(remove_whitespace(values[0]), *bounds)
+            if value is not None:
+                return value
+            text = remove_whitespace(_csv(values))
+            if not text:
+                return None
+            _, detail = parse_narrow(text, *bounds)
+            raise _Mismatch(property_mismatch(name, java_type, text, _source_type(values), detail))
+
+        result: int | None = self._scalar(name, convert)[1]
+        return result
+
     def int64(self, name: str) -> int | None:
         value: int | None = self._number(name, INT64_RANGE, "java.lang.Long")[1]
         return value
@@ -642,8 +713,9 @@ class QueryBinder:
           取第一个、不去空白）；没有 `name` 时，`!name` 默认值、`_name` 标记（空数组）或 `name[]` 追加在最后，整体覆盖
           前面按下标赋的值；
         - 任一元素转换失败按「请求参数不正确」报错，下标形式的目标类型带字段注解（annotations，按源码顺序）；
-        - 下标按 Integer#parseInt 解析，失败抛 NumberFormatException；转换后的下标为负或不小于 256
-          （autoGrowCollectionLimit）而数组不够长时抛 InvalidPropertyException：两者都不是绑定错误，按系统异常返回。
+        - 下标按 Integer#parseInt 解析，失败抛 NumberFormatException；下标为负时在转换值之前、不小于 256
+          （autoGrowCollectionLimit）而数组不够长时在转换值之后抛 InvalidPropertyException：都不是绑定错误，按系统
+          异常返回。
           `name.xxx` 嵌套路径只会新建空数组或找不到属性，不影响区间。
         """
         array: list[Any] | None = None
@@ -665,6 +737,10 @@ class QueryBinder:
             index = _parse_radix(text, 10, *INT32_RANGE)
             if index is None:
                 raise InvalidPropertyError(f'For input string: "{text}"')
+            if index < 0:
+                # BeanPropertyBindingResult 开启 extractOldValueForEditor：转换前先 Array.get 取旧值，负下标即越界
+                # （AbstractNestablePropertyAccessor#processKeyedProperty），值不合法也不会走到转换
+                raise InvalidPropertyError(f"Invalid array index in property path '{key}'")
             ok, value = self._element(values[0], parse)
             if not ok:
                 self._record(

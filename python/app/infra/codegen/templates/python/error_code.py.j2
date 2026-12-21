@@ -10,3 +10,11 @@ from app.framework.common.exception import ErrorCode
 
 # ========== <%= py_comment(table.class_comment + " TODO 补充编号") %> ==========
 <%= py.error_not_exists %> = ErrorCode(1_000_000_000, <%= py_str(table.class_comment + "不存在") %>)  # TODO 补充编号
+<% if py.erp %>
+<% for sub in py.subs %>
+<%= sub.error_not_exists %> = ErrorCode(1_000_000_000, <%= py_str(sub.comment + "不存在") %>)  # TODO 补充编号
+<% if not sub.many %>
+<%= sub.error_exists %> = ErrorCode(1_000_000_000, <%= py_str(sub.comment + "已存在") %>)  # TODO 补充编号
+<% endif %>
+<% endfor %>
+<% endif %>

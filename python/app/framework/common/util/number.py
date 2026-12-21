@@ -79,7 +79,17 @@ def parse_float(text: str, single: bool) -> float | None:
     hexa = _HEX.fullmatch(text)
     if hexa is None or not (hexa[2] or hexa[3]):
         return None
-    return _hex_value(hexa[1] == "-", hexa[2], hexa[3] or "", int(hexa[4]), single)
+    negative = hexa[1] == "-"
+    exponent_text = hexa[4]
+    digits = exponent_text.lstrip("+-").lstrip("0")
+    # FloatingDecimal#parseHexString 按 Integer.parseInt 读指数：超出 int 时（尾数非零）按指数的正负直接为 ±Infinity
+    # 或 ±0.0。先看位数再转换，避免超长指数触发 Python 的整数位数上限（评审 R1-DEEPSEEK-02）
+    if len(digits) > 10 or int(digits or "0") > 2**31 - 1:
+        if not (hexa[2] + (hexa[3] or "")).strip("0"):
+            return -0.0 if negative else 0.0
+        positive = not exponent_text.startswith("-")
+        return (math.inf if positive else 0.0) * (-1.0 if negative else 1.0)
+    return _hex_value(negative, hexa[2], hexa[3] or "", int(exponent_text), single)
 
 
 def _hex_value(negative: bool, whole: str, fraction: str, exponent: int, single: bool) -> float:

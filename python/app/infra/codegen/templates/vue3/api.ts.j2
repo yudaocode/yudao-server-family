@@ -1,22 +1,33 @@
 import request from '@/config/axios'
 import type { Dayjs } from 'dayjs';
 
+<% for s in subs %>
+/** <%= s.table.class_comment %>信息 */
+export interface <%= s.simple_class_name %> {
+<% for column in s.columns %>
+<% include "vue3/api_field.ts.j2" %>
+<% endfor %>
+}
+
+<% endfor %>
 /** <%= table.class_comment %>信息 */
 export interface <%= simple_class_name %> {
   <% for column in columns %>
-    <% if column.create_operation or column.update_operation %>
-      <% if column.is_collection %>
-          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: <%= column.collection_ts_type %>; // <%= column.column_comment %>
-      <% elif column.java_type_lower in ("long", "integer", "short", "double", "bigdecimal") %>
-          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: number; // <%= column.column_comment %>
-      <% elif column.java_type_lower in ("date", "localdate", "localdatetime") %>
-          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: string | Dayjs; // <%= column.column_comment %>
-      <% else %>
-          <%= column.java_field %><% if column.optional_in_ts %>?<% endif %>: <%= column.java_type_lower %>; // <%= column.column_comment %>
-      <% endif %>
-    <% endif %>
+<% include "vue3/api_field.ts.j2" %>
   <% endfor %>
+<%# Velocity 把「  ## 特殊：主子表专属逻辑」行首的两个空格接到第一个子表属性那一行的输出上 #%>
+<% if merges_subs and subs %>
+<% for s in subs %>
+<% if s.many %>
+<%= "  " if loop.first else "" %>          <%= s.class_name_var %>s?: <%= s.simple_class_name %>[]
+<% else %>
+<%= "  " if loop.first else "" %>          <%= s.class_name_var %>?: <%= s.simple_class_name %>
+<% endif %>
+<% endfor %>
+}
+<% else %>
   }
+<% endif %>
 
 // <%= table.class_comment %> API
 export const <%= simple_class_name %>Api = {
@@ -54,4 +65,53 @@ export const <%= simple_class_name %>Api = {
   export<%= simple_class_name %>: async (params) => {
     return await request.download({ url: `<%= base_url %>/export-excel`, params })
   },
+<% for s in subs %>
+
+// ==================== 子表（<%= s.table.class_comment %>） ====================
+<% if is_erp %>
+
+  // 获得<%= s.table.class_comment %>分页
+  get<%= s.simple_class_name %>Page: async (params) => {
+    return await request.get({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/page`, params })
+  },
+<% elif s.many %>
+
+  // 获得<%= s.table.class_comment %>列表
+  get<%= s.simple_class_name %>ListBy<%= s.join_name %>: async (<%= s.join_column.java_field %>) => {
+    return await request.get({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/list-by-<%= s.join_strike_case %>?<%= s.join_column.java_field %>=` + <%= s.join_column.java_field %> })
+  },
+<% else %>
+
+  // 获得<%= s.table.class_comment %>
+  get<%= s.simple_class_name %>By<%= s.join_name %>: async (<%= s.join_column.java_field %>) => {
+    return await request.get({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/get-by-<%= s.join_strike_case %>?<%= s.join_column.java_field %>=` + <%= s.join_column.java_field %> })
+  },
+<% endif %>
+<% if is_erp %>
+  // 新增<%= s.table.class_comment %>
+  create<%= s.simple_class_name %>: async (data: <%= s.simple_class_name %>) => {
+    return await request.post({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/create`, data })
+  },
+
+  // 修改<%= s.table.class_comment %>
+  update<%= s.simple_class_name %>: async (data: <%= s.simple_class_name %>) => {
+    return await request.put({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/update`, data })
+  },
+
+  // 删除<%= s.table.class_comment %>
+  delete<%= s.simple_class_name %>: async (id: number) => {
+    return await request.delete({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/delete?id=` + id })
+  },
+
+  /** 批量删除<%= s.table.class_comment %> */
+  delete<%= s.simple_class_name %>List: async (ids: number[]) => {
+    return await request.delete({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/delete-list?ids=${ids.join(',')}` })
+  },
+
+  // 获得<%= s.table.class_comment %>
+  get<%= s.simple_class_name %>: async (id: number) => {
+    return await request.get({ url: `<%= base_url %>/<%= s.simple_class_name_strike_case %>/get?id=` + id })
+  },
+<% endif %>
+<% endfor %>
 }

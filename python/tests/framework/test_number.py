@@ -69,6 +69,13 @@ def test_float32_text_is_shortest() -> None:
         ("0x1p128", True, math.inf),
         ("0x1p99999", False, math.inf),
         ("0x1p-99999", False, 0.0),
+        # 指数超出 int：FloatingDecimal 按指数正负直接为 ±Infinity、±0.0；超长指数不触发整数位数上限（R1-DEEPSEEK-02）
+        ("0x1p2147483647", False, math.inf),
+        ("0x1p2147483648", True, math.inf),
+        ("-0x1p-2147483648", False, -0.0),
+        ("0x1p" + "9" * 5000, False, math.inf),
+        ("-0x1p-" + "9" * 5000, True, -0.0),
+        ("0x0p" + "9" * 5000, False, 0.0),
         ("0.1", True, _single(0.1)),
     ],
 )

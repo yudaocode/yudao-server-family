@@ -34,8 +34,13 @@ def mark_deleted(table: Table, *conditions: ColumnElement[bool]) -> Update:
 
 def mark_deleted_by(table: Table, now: datetime, operator: int | None, *conditions: ColumnElement[bool]) -> Update:
     """逻辑删除并按 DefaultDBFieldHandler#updateFill 补 update_time 与 updater：实体继承 BaseDO 时，MyBatis-Plus
-    3.5.18 的 deleteById、deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`。"""
-    return mark_deleted(table, *conditions).values(**audit_values(now, operator, insert=False))
+    3.5.18 的 deleteById、deleteByIds 生成 `SET updater=?, update_time=?, deleted=1 ... AND deleted=0`。
+
+    updater 总在 SET 里：没有登录用户时绑定 null，写成 SQL NULL（Java 9be291b8 两库实跑匿名刷新过期令牌的
+    deleteById，updater 由原值变为 NULL）。按条件的 delete(Wrapper) 不填充，用 `mark_deleted`。"""
+    return mark_deleted(table, *conditions).values(
+        update_time=now, updater=str(operator) if operator is not None else None
+    )
 
 
 def like_if_present(column: Any, value: str | None) -> ColumnElement[bool]:
@@ -67,22 +72,32 @@ def between_if_present(column: Any, start: object, end: object) -> ColumnElement
 
 
 def audit_values(now: datetime, operator: int | None, *, insert: bool) -> dict[str, Any]:
-    """DefaultDBFieldHandler：写入 create_time/update_time；有登录用户时写 creator/updater（匿名时取列默认值）。"""
-    values: dict[str, Any] = {"update_time": now}
+    """DefaultDBFieldHandler：写入 create_time/update_time 与 creator/updater。
+
+    creator、updater 是 MyBatis-Plus 的填充列，INSERT 与 updateById 的 SET 里总带着它们：有登录用户时写用户编号，
+    匿名时绑定 null、写成 SQL NULL（不是列默认值；Java 9be291b8 两库实跑匿名登录的令牌行、登录日志与用户行）。"""
+    who = str(operator) if operator is not None else None
+    values: dict[str, Any] = {"update_time": now, "updater": who}
     if insert:
         values["create_time"] = now
-    if operator is not None:
-        values["updater"] = str(operator)
-        if insert:
-            values["creator"] = str(operator)
+        values["creator"] = who
     return values
 
 
 def auto_id(value: int | None) -> dict[str, Any]:
     """创建接口请求体里的 id 对应 MyBatis-Plus IdType.AUTO（yudao `id-type: NONE` 在 MySQL 上适配为 AUTO）的写法：
-    实体经 BeanUtils 同名映射带上 id，正数时 INSERT 照写该列（主键冲突按系统异常）；null、0 由数据库自增（Java 写入
-    0 时 MySQL 默认 sql_mode 同样自增）。负数与 Go 参照 `db.AutoID` 一致保守地按自增处理（Java 的回填结果未实证）。"""
-    return {"id": value} if value is not None and value > 0 else {}
+    实体经 BeanUtils 同名映射带上 id，非 null 时 INSERT 照写该列（主键冲突按系统异常）；null、0 由数据库自增（Java
+    写入 0 时 MySQL 默认 sql_mode 同样自增）。负数照写，写入后回填生成键越界，见 insert_returning_id（同 Go
+    `db.AutoID` + `CheckGeneratedKey`）。"""
+    return {"id": value} if value is not None and value != 0 else {}
+
+
+_LONG_MAX = 2**63 - 1
+
+
+class GeneratedKeyOverflowError(RuntimeError):
+    """MySQL 写入负数主键后，Connector/J 9.7.0 把生成键按 BIGINT UNSIGNED 返回（-5 为 18446744073709551611），
+    MyBatis 3.5.19 以 Long 读取时越界抛 ExecutorException（根因 SQLDataException），按系统异常返回。"""
 
 
 async def first_mapping(session: AsyncSession, stmt: Select[Any]) -> RowMapping | None:
@@ -135,11 +150,18 @@ def sequence_name(table: str) -> str:
     return SEQUENCE_OVERRIDES.get(table, table + "_seq")
 
 
-async def insert_returning_id(session: AsyncSession, stmt: Insert, *, pk: str = "id") -> int:
+async def insert_returning_id(
+    session: AsyncSession, stmt: Insert, *, pk: str = "id", rollback_on_key_overflow: bool = False
+) -> int:
     """执行插入，返回主键。MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，与 MyBatis
     useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `sequence_name(表名)` 的 nextval 写入主键列再插入，
     对应 Java 在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的
-    主键不生效）。主键列默认为 `id`，代码生成的表按 @TableId 所在的列传 pk。所有插入都经这里。"""
+    主键不生效）。主键列默认为 `id`，代码生成的表按 @TableId 所在的列传 pk。所有插入都经这里。
+
+    MySQL 写入负数主键时 OK 包的 insert id 是无符号的（大于 Long 上限），按 GeneratedKeyOverflowError 结束：Java 的创建
+    方法没有事务时 insert 已自动提交、行保留，这里先提交再抛出；有 @Transactional / @DSTransactional 的（角色、用户、
+    租户、定时任务）传 rollback_on_key_overflow=True，整体回滚（MyBatis-Plus 3.5.18.1 + MySQL 8.4 实跑，公共 E2E
+    test_system_explicit_id、test_job_binding）。"""
     if session.get_bind().dialect.name == POSTGRESQL:
         table = cast(Table, stmt.table)
         next_id = int((await session.execute(text(f"SELECT nextval('{sequence_name(table.name)}')"))).scalar_one())
@@ -147,6 +169,13 @@ async def insert_returning_id(session: AsyncSession, stmt: Insert, *, pk: str = 
         return next_id
     result = cast(CursorResult[Any], await session.execute(stmt))
     if result.lastrowid:
+        if not 0 < int(result.lastrowid) <= _LONG_MAX:
+            if not rollback_on_key_overflow:
+                await session.commit()
+            raise GeneratedKeyOverflowError(
+                "Error getting generated key or setting result to parameter object. Cause: java.sql.SQLDataException: "
+                f"Value '{int(result.lastrowid)}' is outside of valid range for type java.lang.Long"
+            )
         return int(result.lastrowid)
     key = result.inserted_primary_key
     if key is None:

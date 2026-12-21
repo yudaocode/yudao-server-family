@@ -1,6 +1,6 @@
 """<%= py_comment(("管理后台 - " if py.admin_scene else "用户 App - ") + table.class_comment) %>，对应 Java <%= py.klass %>Controller。
 
-生成创建、更新、删除、批量删除、详情、分页六个接口。导出 Excel（GET /export-excel）未生成：同一次生成的 Vue3 页面、
+生成创建、更新、删除、批量删除、详情、分页六个接口<% if py.merges %>与各子表按关联字段的查询接口<% elif py.erp %>与各子表的分页、创建、更新、删除、批量删除、详情接口<% endif %>。导出 Excel（GET /export-excel）未生成：同一次生成的 Vue3 页面、
 API 与菜单 SQL 仍带导出按钮、exportXxx 请求与 export 权限（与 Java 模板相同），Excel 阶段补齐前该操作不可用，部署时
 请隐藏按钮或不分配 export 权限。API_ROUTES 是这些接口在 API 访问日志里的 Java 元数据（@Tag、@Operation）。
 """
@@ -18,7 +18,66 @@ API_ROUTES = {
     f"DELETE {_PREFIX}/delete-list": Route(_TAG, <%= py_str("批量删除" + table.class_comment) %>),
     f"GET {_PREFIX}/get": Route(_TAG, <%= py_str("获得" + table.class_comment) %>),
     f"GET {_PREFIX}/page": Route(_TAG, <%= py_str("获得" + table.class_comment + "分页") %>),
+<% for sub in py.subs %>
+<% set sub_path = sub.segment %>
+<% if py.erp %>
+    "GET " + _PREFIX + <%= py_str(sub_path + "/page") %>: Route(_TAG, <%= py_str("获得" + sub.comment + "分页") %>),
+    "POST " + _PREFIX + <%= py_str(sub_path + "/create") %>: Route(_TAG, <%= py_str("创建" + sub.comment) %>),
+    "PUT " + _PREFIX + <%= py_str(sub_path + "/update") %>: Route(_TAG, <%= py_str("更新" + sub.comment) %>),
+    "DELETE " + _PREFIX + <%= py_str(sub_path + "/delete") %>: Route(_TAG, <%= py_str("删除" + sub.comment) %>),
+    "DELETE " + _PREFIX + <%= py_str(sub_path + "/delete-list") %>: Route(_TAG, <%= py_str("批量删除" + sub.comment) %>),
+    "GET " + _PREFIX + <%= py_str(sub_path + "/get") %>: Route(_TAG, <%= py_str("获得" + sub.comment) %>),
+<% elif sub.many %>
+    "GET " + _PREFIX + <%= py_str(sub_path + "/list-by-" + sub.join_strike) %>: Route(_TAG, <%= py_str("获得" + sub.comment + "列表") %>),
+<% else %>
+    "GET " + _PREFIX + <%= py_str(sub_path + "/get-by-" + sub.join_strike) %>: Route(_TAG, <%= py_str("获得" + sub.comment) %>),
+<% endif %>
+<% endfor %>
 }
+<% if py.merges %>
+
+
+async def _bind_save(request: Request) -> <%= py.klass %>SaveReqVO:
+    """<%= py.klass %>SaveReqVO：按 Jackson 流式读取请求体，子表字段（嵌套的 DO 或 DO 数组）在取到时按同样的规则逐层转换（类型
+    错误带完整路径，后一次出现覆盖前一次），再按 @Valid 校验主表的字段（Java 的 SubDO 没有校验注解）。"""
+    zone: tzinfo = request.app.state.time_zone
+    values: dict[str, Any] = {}
+    for name, value in iter_object(await read_json_body(request), field_types(<%= py.klass %>SaveReqVO), zone):
+<% for sub in py.subs %>
+        <% if loop.first %>if<% else %>elif<% endif %> name == <%= py_str(sub.field_name) %>:
+            values[name] = _bind_<%= sub.method %>_sub(value, zone)
+<% endfor %>
+        else:
+            values[name] = value
+    req = <%= py.klass %>SaveReqVO.model_validate(values)
+    validate(req)
+    return req
+<% for sub in py.subs %>
+
+
+<% if sub.many %>
+def _bind_<%= sub.method %>_sub(member: RawMember, zone: tzinfo) -> list[<%= sub.klass %>SaveReqVO] | None:
+    """<%= py_comment(sub.comment) %>数组：null 成员跳过（Java 写子表时空指针）。"""
+    if member.value is None:
+        return None
+    items: list[<%= sub.klass %>SaveReqVO] = []
+    for index, element in enumerate(array_elements(member, <%= py_str(sub.field_name) %>)):
+        if element.value is None:
+            continue
+        path = <%= py_str(sub.field_name) %> + f"[{index}]"
+        values = decode_nested_object(element, field_types(<%= sub.klass %>SaveReqVO), zone, path)
+        items.append(<%= sub.klass %>SaveReqVO.model_validate(values))
+    return items
+<% else %>
+def _bind_<%= sub.method %>_sub(member: RawMember, zone: tzinfo) -> <%= sub.klass %>SaveReqVO | None:
+    """<%= py_comment(sub.comment) %>（一对一）。"""
+    if member.value is None:
+        return None
+    values = decode_nested_object(member, field_types(<%= sub.klass %>SaveReqVO), zone, <%= py_str(sub.field_name) %>)
+    return <%= sub.klass %>SaveReqVO.model_validate(values)
+<% endif %>
+<% endfor %>
+<% endif %>
 
 
 def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
@@ -29,7 +88,11 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
         summary=<%= py_str("创建" + table.class_comment) %>,
     )
     async def create(request: Request) -> Response:
+<% if py.merges %>
+        req = await _bind_save(request)
+<% else %>
         req = await bind_json(request, <%= py.klass %>SaveReqVO)
+<% endif %>
         scope = await tenant_scope(request)
         return success(await service.create_<%= py.method %>(scope, operator(request), req))
 
@@ -40,7 +103,11 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
         summary=<%= py_str("更新" + table.class_comment) %>,
     )
     async def update(request: Request) -> Response:
+<% if py.merges %>
+        req = await _bind_save(request)
+<% else %>
         req = await bind_json(request, <%= py.klass %>SaveReqVO)
+<% endif %>
         scope = await tenant_scope(request)
         await service.update_<%= py.method %>(scope, operator(request), req)
         return success(True)
@@ -99,3 +166,111 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service) -> None:
         scope = await tenant_scope(request)
         result = await service.get_<%= py.method %>_page(scope, req)
         return success(result.map(<%= py.klass %>RespVO.of).to_wire())
+<% for sub in py.subs %>
+<% set m = sub.method %>
+<% set resp = sub.klass + "RespVO" %>
+
+    # ==================== 子表（<%= py_comment(sub.comment) %>） ====================
+<% if py.erp %>
+
+    @routes.route(
+        "GET",
+        <%= py_str(sub.url + "/page") %>,
+        <%= py.access(permission_prefix, "query") %>,
+        summary=<%= py_str("获得" + sub.comment + "分页") %>,
+    )
+    async def get_<%= m %>_page(request: Request) -> Response:
+        binder = await QueryBinder.of(request)
+        page_param = binder.page(validate=False)  # Java 的 PageParam 参数不带 @Valid
+        binder.check()
+        join_id = required_long(await Params.of(request), <%= py_str(sub.join_param) %>)
+        scope = await tenant_scope(request)
+        result = await service.get_<%= m %>_page(scope, page_param, join_id)
+        return success(result.map(<%= resp %>.of).to_wire())
+
+    @routes.route(
+        "POST",
+        <%= py_str(sub.url + "/create") %>,
+        <%= py.access(permission_prefix, "create") %>,
+        summary=<%= py_str("创建" + sub.comment) %>,
+    )
+    async def create_<%= m %>(request: Request) -> Response:
+        req = await bind_json(request, <%= sub.klass %>SaveReqVO)
+        scope = await tenant_scope(request)
+        return success(await service.create_<%= m %>(scope, operator(request), req))
+
+    @routes.route(
+        "PUT",
+        <%= py_str(sub.url + "/update") %>,
+        <%= py.access(permission_prefix, "update") %>,
+        summary=<%= py_str("更新" + sub.comment) %>,
+    )
+    async def update_<%= m %>(request: Request) -> Response:
+        req = await bind_json(request, <%= sub.klass %>SaveReqVO)
+        scope = await tenant_scope(request)
+        await service.update_<%= m %>(scope, operator(request), req)
+        return success(True)
+
+    @routes.route(
+        "DELETE",
+        <%= py_str(sub.url + "/delete") %>,
+        <%= py.access(permission_prefix, "delete") %>,
+        summary=<%= py_str("删除" + sub.comment) %>,
+    )
+    async def delete_<%= m %>(request: Request) -> Response:
+        row_id = required_long(await Params.of(request), "id")
+        scope = await tenant_scope(request)
+        await service.delete_<%= m %>(scope, operator(request), row_id)
+        return success(True)
+
+    @routes.route(
+        "DELETE",
+        <%= py_str(sub.url + "/delete-list") %>,
+        <%= py.access(permission_prefix, "delete") %>,
+        summary=<%= py_str("批量删除" + sub.comment) %>,
+    )
+    async def delete_<%= m %>_list(request: Request) -> Response:
+        ids = required_long_list(await Params.of(request), "ids")
+        scope = await tenant_scope(request)
+        await service.delete_<%= m %>_list(scope, operator(request), ids.values)
+        return success(True)
+
+    @routes.route(
+        "GET",
+        <%= py_str(sub.url + "/get") %>,
+        <%= py.access(permission_prefix, "query") %>,
+        summary=<%= py_str("获得" + sub.comment) %>,
+    )
+    async def get_<%= m %>(request: Request) -> Response:
+        row_id = required_long(await Params.of(request), "id")
+        scope = await tenant_scope(request)
+        row = await service.get_<%= m %>(scope, row_id)
+        return success(<%= resp %>.of(row) if row is not None else None)
+<% elif sub.many %>
+
+    @routes.route(
+        "GET",
+        <%= py_str(sub.url + "/list-by-" + sub.join_strike) %>,
+        <%= py.access(permission_prefix, "query") %>,
+        summary=<%= py_str("获得" + sub.comment + "列表") %>,
+    )
+    async def get_<%= m %>_list_by_join(request: Request) -> Response:
+        join_id = required_long(await Params.of(request), <%= py_str(sub.join_param) %>)
+        scope = await tenant_scope(request)
+        rows = await service.get_<%= m %>_list_by_join(scope, join_id)
+        return success([<%= resp %>.of(row) for row in rows])
+<% else %>
+
+    @routes.route(
+        "GET",
+        <%= py_str(sub.url + "/get-by-" + sub.join_strike) %>,
+        <%= py.access(permission_prefix, "query") %>,
+        summary=<%= py_str("获得" + sub.comment) %>,
+    )
+    async def get_<%= m %>_by_join(request: Request) -> Response:
+        join_id = required_long(await Params.of(request), <%= py_str(sub.join_param) %>)
+        scope = await tenant_scope(request)
+        row = await service.get_<%= m %>_by_join(scope, join_id)
+        return success(<%= resp %>.of(row) if row is not None else None)
+<% endif %>
+<% endfor %>

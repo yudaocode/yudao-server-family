@@ -123,8 +123,7 @@ def register_file(routes: RouteGroup, service: FileService) -> None:
         params = await Params.of(request)
         name = params.required_string("name")
         directory = params.string("directory")
-        await service.presign_put_url(name, directory)
-        return success(None)
+        return success(await service.presign_put_url(name, directory))
 
     @routes.route("POST", "/infra/file/create", AUTHENTICATED)
     async def create_file(request: Request) -> Response:

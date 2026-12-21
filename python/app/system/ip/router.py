@@ -1,5 +1,5 @@
-"""管理后台 - 地区，对应 Java module-system 的 controller/admin/ip/AreaController（规则同 Go 参照
-`internal/system/ip`）。数据来自 framework.ip；两个接口只要求登录。"""
+"""地区，对应 Java module-system 的 controller/admin/ip/AreaController 与 controller/app/ip/AppAreaController（规则同
+Go 参照 `internal/system/ip`）。数据来自 framework.ip；管理端两个接口只要求登录，App 端地区树免登录。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework import ip
-from app.framework.security import AUTHENTICATED
+from app.framework.security import AUTHENTICATED, PERMIT_ALL
 from app.framework.web.request import Params
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
@@ -27,13 +27,26 @@ def _nodes(areas: list[ip.Area]) -> list[dict[str, Any]]:
     return [{"id": area.id, "name": area.name, "children": _nodes(area.children)} for area in areas]
 
 
+def _china_tree() -> Response:
+    china = ip.get_area(ip.ID_CHINA)
+    if china is None:
+        raise AreaMissingError("获取不到中国")
+    return success(_nodes(china.children))
+
+
+def register_app(routes: RouteGroup) -> None:
+    """用户 App - 地区（AppAreaController）：地区树 @PermitAll，不忽略租户（未传租户编号时 400）；AppAreaNodeRespVO
+    与管理端的字段相同。"""
+
+    @routes.route("GET", "/system/area/tree", PERMIT_ALL, summary="获得地区树")
+    async def get_app_area_tree(request: Request) -> Response:
+        return _china_tree()
+
+
 def register(routes: RouteGroup) -> None:
     @routes.route("GET", "/system/area/tree", AUTHENTICATED, summary="获得地区树")
     async def get_area_tree(request: Request) -> Response:
-        china = ip.get_area(ip.ID_CHINA)
-        if china is None:
-            raise AreaMissingError("获取不到中国")
-        return success(_nodes(china.children))
+        return _china_tree()
 
     @routes.route("GET", "/system/area/get-by-ip", AUTHENTICATED, summary="获得 IP 对应的地区名")
     async def get_area_by_ip(request: Request) -> Response:
