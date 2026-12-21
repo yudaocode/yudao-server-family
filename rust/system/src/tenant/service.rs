@@ -236,7 +236,7 @@ impl<'a> TenantAdminService<'a> {
             package_id: ActiveValue::Set(package_id),
             expire_time: ActiveValue::Set(
                 req.expire_time
-                    .map(|time| db_expire_time(&txn, time.0))
+                    .map(|time| db_expire_time(time.0))
                     .unwrap_or_default(),
             ),
             account_count: ActiveValue::Set(req.account_count.unwrap_or_default()),
@@ -349,7 +349,7 @@ impl<'a> TenantAdminService<'a> {
             columns.push((Column::Websites, join_websites(&value).into()));
         }
         if let Some(value) = req.expire_time {
-            columns.push((Column::ExpireTime, db_expire_time(&txn, value.0).into()));
+            columns.push((Column::ExpireTime, db_expire_time(value.0).into()));
         }
         if let Some(value) = req.account_count {
             columns.push((Column::AccountCount, value.into()));
@@ -398,15 +398,32 @@ impl<'a> TenantAdminService<'a> {
     }
 }
 
-/// pgjdbc 按微秒舍入，SQLx 直接截断。MySQL 按列精度在服务端处理。
-fn db_expire_time(
-    db: &impl ConnectionTrait,
-    value: chrono::NaiveDateTime,
-) -> chrono::NaiveDateTime {
+/// Connector/J 和 pgjdbc 都先舍入到微秒，避免 SQLx 截断纳秒时丢失进位。
+/// DATETIME(0) 的整秒舍入或截断交给数据库。
+fn db_expire_time(value: chrono::NaiveDateTime) -> chrono::NaiveDateTime {
     use chrono::SubsecRound;
-    if db.get_database_backend() == sea_orm::DbBackend::Postgres {
-        value.round_subsecs(6)
-    } else {
-        value
+    value.round_subsecs(6)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::db_expire_time;
+    use chrono::{NaiveDateTime, TimeDelta};
+
+    #[test]
+    fn expire_time_rounds_to_microseconds_before_binding() {
+        let start: NaiveDateTime = "2099-01-01T10:20:30".parse().unwrap();
+        for (nanos, micros) in [
+            (654_321_000, 654_321),
+            (123_456_789, 123_457),
+            (999_999_499, 999_999),
+            (999_999_500, 1_000_000),
+            (999_999_900, 1_000_000),
+        ] {
+            assert_eq!(
+                db_expire_time(start + TimeDelta::nanoseconds(nanos)),
+                start + TimeDelta::microseconds(micros)
+            );
+        }
     }
 }
