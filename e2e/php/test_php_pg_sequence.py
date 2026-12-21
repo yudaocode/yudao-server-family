@@ -192,7 +192,7 @@ class TenantSequenceTest(unittest.TestCase):
             code, output = db_check(role, password)
             evidence("db-check usage-only", code=code, output=output.strip().replace("\n", " | "))
             self.assertEqual(code, 2, output)
-            self.assertIn("未判断 system_tenant_seq：读不到下一个值（账号没有该序列的 SELECT 权限且序列未取过号），"
+            self.assertIn("未判断 system_tenant_seq：读不到下一个值（账号只有该序列的 USAGE 权限且序列未取过号，分不清下一个值），"
                           f"已用编号 {used}，未判断", output)
             self.assertEqual(sequence_state(TENANT_SEQ), ("167", "0"))
             # 2. 再给序列的 SELECT（与 setval 要的 UPDATE）：读得到下一个值，报落后，以 1 退出
@@ -209,7 +209,7 @@ class TenantSequenceTest(unittest.TestCase):
             code, output = db_check(role, password)
             evidence("db-check row-security", code=code, output=output.strip().replace("\n", " | "))
             self.assertEqual(code, 2, output)
-            self.assertIn(f"未判断 system_tenant_seq：下一个值 {used + 1}，已用编号 ", output)
+            self.assertIn(f"未判断 system_tenant_seq：下一个值 {used + 1}，可见的已用编号 ", output)
             self.assertIn("表 system_role 对当前账号启用了行级安全", output)
             self.assertNotIn("system_tenant_seq：下一个值 " + str(used + 1) + "，已用编号 " + str(used) + "，正常", output)
 
