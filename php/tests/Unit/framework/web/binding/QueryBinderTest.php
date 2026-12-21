@@ -87,6 +87,39 @@ final class QueryBinderTest extends TestCase
         return array_map(static fn(string $line): array => explode("\t", $line), $lines);
     }
 
+    /** @return iterable<string, array{string, string, string, string}> */
+    public static function invalidNumbers(): iterable
+    {
+        yield '重复页码' => ['pageNo= ABC &pageNo=12', 'pageNo', 'Integer', 'For input string: "ABC,12"'];
+        yield '首项纯空白' => ['pageNo= &pageNo=12', 'pageNo', 'Integer', 'For input string: ",12"'];
+        yield '重复用户编号' => ['userId=0xG&userId=12', 'userId', 'Long', 'For input string: "G,12" under radix 16'];
+    }
+
+    /** Spring 6.2.19 ServletRequestDataBinder 绑定 Java 9be291b 的 NotifyMessagePageReqVO。 */
+    #[DataProvider('invalidNumbers')]
+    public function testRepeatedNumberMismatch(string $query, string $name, string $type, string $reason): void
+    {
+        $binder = new QueryBinder(self::rawParams($query), self::zone());
+        $binder->page(true);
+        $binder->long('userId');
+        try {
+            $binder->check();
+            self::fail('应当报告数值转换失败');
+        } catch (ServiceException $error) {
+            self::assertSame(400, $error->errorCode);
+            self::assertSame("请求参数不正确:Failed to convert property value of type 'java.lang.String[]' to required type 'java.lang."
+                . $type . "' for property '" . $name . "'; " . $reason, $error->errorMsg);
+        }
+    }
+
+    public function testRepeatedNumberUsesFirstValue(): void
+    {
+        $binder = new QueryBinder(self::rawParams('pageNo=1&pageNo=bad&userId=&userId=12'), self::zone());
+        self::assertSame(1, $binder->page(true)->pageNo);
+        self::assertNull($binder->long('userId'));
+        $binder->check();
+    }
+
     public function testSpringProbeRowCounts(): void
     {
         self::assertCount(60, self::rows('time_range/spring_probe.tsv'));

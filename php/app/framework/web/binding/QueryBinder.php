@@ -326,7 +326,7 @@ final class QueryBinder
     }
 
     /**
-     * Integer / Long 字段：多个值取第一个；去掉全部空白后为空按 null；类型不匹配报「请求参数不正确:Failed to convert ...」。
+     * Integer / Long 字段：多值先转首项，空串为 null；转换失败时 Spring 用逗号连接全部值后再按数值解析。
      */
     private function number(string $name, int $bits, string $javaType): ?int
     {
@@ -335,13 +335,14 @@ final class QueryBinder
             return null;
         }
         $trimmed = SpringNumbers::trimAllWhitespace($values[0]);
-        if ($trimmed === '') {
+        if ($values[0] === '' || (count($values) === 1 && $trimmed === '')) {
             return null;
         }
         $value = SpringNumbers::parseInteger($trimmed, $bits);
         if ($value === null) {
-            $this->record($name, ServiceException::invalidParam("Failed to convert property value of type 'java.lang.String' to required type '"
-                . $javaType . "' for property '" . $name . "'; For input string: \"" . $trimmed . '"'), $rank);
+            $input = count($values) === 1 ? $trimmed : SpringNumbers::trimAllWhitespace(implode(',', $values));
+            $this->record($name, ServiceException::invalidParam("Failed to convert property value of type '" . self::sourceType($values)
+                . "' to required type '" . $javaType . "' for property '" . $name . "'; " . SpringNumbers::numberError($input)), $rank);
         }
 
         return $value;
