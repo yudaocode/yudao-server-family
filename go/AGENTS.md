@@ -440,7 +440,7 @@ Redis 监控的差异：
 
 地区与 IP 的差异：
 
-- 用户 App 的地区树 `/app-api/system/area/tree`（Java `AppAreaController`，`@PermitAll`）首版不登记，按未匹配路由处理（匿名 401、已登录 404）。
+- 用户 App 的地区树、字典数据和租户域名查询均免登录。地区树和字典需租户，域名查询忽略租户；使用管理员令牌访问 App 接口时返回 403。
 - IP 的校验与查找按 ip2region 2.7.0 `Searcher#checkIP`、`search` 移植，输入按 Java `String#trim` 与 JDK 17 `Integer#parseInt`（BMP 的 37 段十进制数字），196 条输入与 Java 9be291b8 库级实跑逐条一致（`internal/framework/ip/testdata`），未经 Java 服务的 HTTP 层对照。只有 IPv4 的 v2 XDB，IPv6 按不合法处理，与 Java 相同按系统异常；错误日志的异常类名与文案按 Go 的错误记录。
 - 查到的地区编号不在 `area.csv` 时返回「未知」，与 Java 相同；内嵌的这份 XDB 的全部区域都在 `area.csv` 里，实际不会出现。
 

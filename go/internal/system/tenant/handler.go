@@ -82,27 +82,43 @@ func (h *Handler) getTenantSimpleList(c *gin.Context) {
 	web.Success(c, list)
 }
 
-// getTenantByWebsite 使用域名获得租户；不存在或已禁用时 data 为 null。Java：TenantController#getTenantByWebsite。
+// RegisterApp AppTenantController 的域名查询同时标注 @PermitAll 和 @TenantIgnore。
+func (h *Handler) RegisterApp(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getAppTenantByWebsite)
+}
+
+func (h *Handler) getAppTenantByWebsite(c *gin.Context) {
+	tenant, err := h.tenantByWebsite(c)
+	if err != nil || tenant == nil {
+		web.Respond[*AppTenantRespVO](c, nil, err)
+		return
+	}
+	web.Success(c, &AppTenantRespVO{ID: web.Long(tenant.ID), Name: tenant.Name})
+}
+
 func (h *Handler) getTenantByWebsite(c *gin.Context) {
-	website, err := web.RequestParam(c, "website")
-	if err != nil {
-		web.Fail(c, err)
-		return
-	}
-	if !web.MatchPattern(websitePattern, website) {
-		web.Fail(c, exception.InvalidParam("网站域名格式不正确"))
-		return
-	}
-	tenant, err := h.service.GetTenantByWebsite(c.Request.Context(), website)
-	if err != nil {
-		web.Fail(c, err)
-		return
-	}
-	if tenant == nil || tenant.Status == enums.StatusDisable {
-		web.Success[*TenantRespVO](c, nil)
+	tenant, err := h.tenantByWebsite(c)
+	if err != nil || tenant == nil {
+		web.Respond[*TenantRespVO](c, nil, err)
 		return
 	}
 	web.Success(c, &TenantRespVO{ID: web.Long(tenant.ID), Name: tenant.Name})
+}
+
+// 两端的域名校验、查询和停用判定相同，响应字段由各自的 VO 决定。
+func (h *Handler) tenantByWebsite(c *gin.Context) (*model.Tenant, error) {
+	website, err := web.RequestParam(c, "website")
+	if err != nil {
+		return nil, err
+	}
+	if !web.MatchPattern(websitePattern, website) {
+		return nil, exception.InvalidParam("网站域名格式不正确")
+	}
+	tenant, err := h.service.GetTenantByWebsite(c.Request.Context(), website)
+	if err != nil || tenant == nil || tenant.Status == enums.StatusDisable {
+		return nil, err
+	}
+	return tenant, nil
 }
 
 // authorized 绑定参数之后判定权限码（租户表忽略租户，不经过 TenantScope）。

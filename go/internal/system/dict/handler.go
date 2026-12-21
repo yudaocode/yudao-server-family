@@ -104,7 +104,15 @@ type DictDataSimpleRespVO struct {
 	CSSClass  *string `json:"cssClass"`
 }
 
-// Handler 管理后台 - 字典类型、字典数据。
+// AppDictDataRespVO 用户 App - 字典数据信息。
+type AppDictDataRespVO struct {
+	ID       web.Long `json:"id"`
+	Label    string   `json:"label"`
+	Value    string   `json:"value"`
+	DictType string   `json:"dictType"`
+}
+
+// Handler 字典类型、字典数据。
 type Handler struct {
 	service *Service
 }
@@ -287,6 +295,24 @@ func (h *Handler) deleteDataList(c *gin.Context) {
 		return
 	}
 	web.RespondTrue(c, h.service.DeleteDictDataList(c.Request.Context(), ids.Values, web.Operator(c))) // null 成员匹配不到行
+}
+
+// RegisterApp AppDictDataController 免登录，仍需通过租户校验。
+func (h *Handler) RegisterApp(routes web.RouteGroup) {
+	routes.Handle(http.MethodGet, "/system/dict-data/type", web.PermitAll, h.getDictDataListByType)
+}
+
+func (h *Handler) getDictDataListByType(c *gin.Context) {
+	dictType, err := web.RequestParam(c, "type")
+	if err != nil {
+		web.Fail(c, err)
+		return
+	}
+	status := enums.StatusEnable
+	rows, err := h.service.GetDictDataList(c.Request.Context(), &status, &dictType)
+	web.Respond(c, web.MapList(rows, func(row model.DictData) AppDictDataRespVO {
+		return AppDictDataRespVO{ID: web.Long(row.ID), Label: row.Label, Value: row.Value, DictType: row.DictType}
+	}), err)
 }
 
 func (h *Handler) simpleDataList(c *gin.Context) {

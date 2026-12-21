@@ -61,12 +61,13 @@ type InfraAPI struct {
 
 // Module system 模块。
 type Module struct {
-	backend  *security.Backend
-	sms      *sms.Service
-	mail     *mail.Service
-	dicts    fwdict.DictAPI
-	jobs     []fwjob.Handler
-	handlers []interface{ Register(web.RouteGroup) }
+	backend   *security.Backend
+	sms       *sms.Service
+	mail      *mail.Service
+	dicts     fwdict.DictAPI
+	jobs      []fwjob.Handler
+	handlers  []interface{ Register(web.RouteGroup) }
+	appRoutes []func(web.RouteGroup)
 }
 
 // DictAPI 给 infra 导出 Excel 的字典数据（Java DictDataApi#getDictDataList）。
@@ -110,29 +111,33 @@ func New(gdb *gorm.DB, redis *goredis.Client, engine *captcha.Engine, config Con
 	}))
 	authService.SetSocial(socialService)
 	authService.SetQrcodeStore(auth.NewQrcodeStore(redis))
+	tenantHandler := tenantapi.NewHandler(tenants, excelDicts)
+	dictHandler := dict.NewHandler(dicts)
+	ipHandler := ip.NewHandler()
 	return &Module{
-		backend: security.NewBackend(tokens, permissions, tenants),
-		sms:     smsService,
-		mail:    mailService,
-		dicts:   excelDicts,
-		jobs:    job.Handlers(gdb, tokens),
+		appRoutes: []func(web.RouteGroup){ipHandler.RegisterApp, tenantHandler.RegisterApp, dictHandler.RegisterApp},
+		backend:   security.NewBackend(tokens, permissions, tenants),
+		sms:       smsService,
+		mail:      mailService,
+		dicts:     excelDicts,
+		jobs:      job.Handlers(gdb, tokens),
 		handlers: []interface{ Register(web.RouteGroup) }{
 			auth.NewHandler(authService),
 			auth.NewOAuth2TokenHandler(authService),
 			client.NewHandler(clients),
 			social.NewHandler(socialService),
 			captchaapi.NewHandler(engine),
-			tenantapi.NewHandler(tenants, excelDicts),
+			tenantHandler,
 			dept.NewHandler(depts),
 			post.NewHandler(posts, excelDicts),
-			dict.NewHandler(dicts),
+			dictHandler,
 			permission.NewHandler(permissions, excelDicts),
 			user.NewHandler(users),
 			loginlog.NewHandler(loginLogs, excelDicts),
 			operatelog.NewHandler(operateLogs),
 			notice.NewHandler(notice.NewService(gdb), infra.WebSocketSender, infra.SseSender),
 			notify.NewHandler(notify.NewService(gdb)),
-			ip.NewHandler(),
+			ipHandler,
 			sms.NewHandler(smsService, nil, excelDicts),
 			mail.NewHandler(mailService, func(ctx context.Context, scope tenant.Scope, id int64) (*model.AdminUser, error) {
 				return users.GetUser(ctx, nil, scope, id)
@@ -153,10 +158,11 @@ func (m *Module) Register(routes web.RouteGroup) {
 	}
 }
 
-// RegisterApp 登记 system 的 /app-api 路由：首版只有不要求会员登录的 App 地区树（AppAreaController，@PermitAll）；
-// 其余 App 接口需要会员令牌，首版没有会员登录，不登记。
+// RegisterApp 登记用户 App 端的地区、租户和字典路由。
 func (m *Module) RegisterApp(routes web.RouteGroup) {
-	ip.NewHandler().RegisterApp(routes)
+	for _, register := range m.appRoutes {
+		register(routes)
+	}
 }
 
 // SecurityBackend framework 需要的认证、授权与租户校验能力（system/security.Backend）。

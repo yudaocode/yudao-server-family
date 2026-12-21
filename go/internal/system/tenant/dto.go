@@ -14,6 +14,12 @@ func init() {
 	web.RegisterPattern(websitePattern, `^[a-zA-Z0-9.-]+(:\d{1,5})?$`)
 }
 
+// AppTenantRespVO 用户 App - 租户 Response VO。
+type AppTenantRespVO struct {
+	ID   web.Long `json:"id"`
+	Name string   `json:"name"`
+}
+
 // TenantRespVO 管理后台 - 租户 Response VO，字段顺序与 Java 一致；登录前接口只填 id、name，其余为 null。
 type TenantRespVO struct {
 	ID            web.Long  `json:"id"`
