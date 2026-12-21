@@ -27,14 +27,14 @@ fn internal_info(source: &(dyn std::error::Error + 'static)) -> InternalErrorInf
         chain.push_str("\nCaused by: ");
         chain.push_str(cause);
     }
+    // 字符串错误的 Debug 是原文，不能把首词（可能含请求数据）当作异常类名。
+    let name = "InternalError".to_owned();
+    let message = format!("{name}: {}", messages[0]);
+    let root_cause = format!("{name}: {}", messages.last().expect("错误链包含自身"));
     InternalErrorInfo {
-        name: format!("{source:?}")
-            .split(['(', ' ', '{'])
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-        message: messages[0].clone(),
-        root_cause: messages.last().cloned().unwrap_or_default(),
+        name,
+        message,
+        root_cause,
         chain,
         site,
     }
@@ -135,7 +135,7 @@ mod tests {
             site.class_name,
             "yudao_framework::web::exception::handler::tests"
         );
-        assert_eq!(info.message, "boom");
+        assert_eq!(info.message, "InternalError: boom");
         assert!(info.chain.starts_with("boom\n\tat yudao_framework::web::exception::handler::tests.internal_error_records_site(handler.rs:"));
     }
 

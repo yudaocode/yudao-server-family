@@ -39,6 +39,42 @@ impl utoipa::PartialSchema for JsonLong {
 
 impl utoipa::ToSchema for JsonLong {}
 
+/// Java `Double#toString`：绝对值在 [1e-3, 1e7) 内写十进制（至少一位小数），否则写 `d.dddE±n`。
+pub fn java_double(value: f64) -> String {
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0.0".to_owned()
+        } else {
+            "0.0".to_owned()
+        };
+    }
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let sign = if value < 0.0 { "-" } else { "" };
+    if !(-3..7).contains(&exponent) {
+        let fraction = digits
+            .get(1..)
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or("0");
+        return format!("{sign}{}.{fraction}E{exponent}", &digits[..1]);
+    }
+    if exponent < 0 {
+        return format!("{sign}0.{}{digits}", "0".repeat((-exponent - 1) as usize));
+    }
+    let integer_len = exponent as usize + 1;
+    if digits.len() > integer_len {
+        format!(
+            "{sign}{}.{}",
+            &digits[..integer_len],
+            &digits[integer_len..]
+        )
+    } else {
+        format!("{sign}{digits}{}.0", "0".repeat(integer_len - digits.len()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::JsonLong;

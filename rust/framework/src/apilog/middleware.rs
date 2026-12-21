@@ -4,11 +4,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use axum::body::Body;
+use axum::body::HttpBody;
 use axum::extract::{Request, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::access::{
@@ -85,9 +87,7 @@ fn is_api(path: &str) -> bool {
 fn sanitize(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            for key in SANITIZE_KEYS {
-                map.remove(key);
-            }
+            map.retain(|key, _| !is_sensitive_param(key));
             map.values_mut().for_each(sanitize);
         }
         Value::Array(items) => items.iter_mut().for_each(sanitize),
@@ -135,12 +135,26 @@ fn param_map(query: &str, form: Option<&[u8]>) -> Option<Value> {
         if is_sensitive_param(&key) {
             continue;
         }
-        // Java `ServletUtils.getParamMap` 同名参数取第一个
-        map.entry(key.into_owned())
-            .or_insert(Value::String(value.into_owned()));
+        // Hutool ServletUtil.getParamMap 按逗号连接重复值，查询参数在表单字段前。
+        let item = map.entry(key.into_owned()).or_insert(Value::Null);
+        if let Value::String(text) = item {
+            text.push(',');
+            text.push_str(&value);
+        } else {
+            *item = Value::String(value.into_owned());
+        }
     }
-    let mut value = Value::Object(map);
-    sanitize(&mut value);
+    // Java HashMap 按桶遍历，同桶保持首次出现的顺序。默认容量 16，负载因子 0.75。
+    let buckets = (map.len() * 4).div_ceil(3).max(16).next_power_of_two();
+    let bucket = |key: &str| {
+        let hash = key
+            .encode_utf16()
+            .fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(c.into()));
+        ((hash ^ (hash >> 16)) as usize) & (buckets - 1)
+    };
+    let mut entries: Vec<_> = map.into_iter().collect();
+    entries.sort_by_key(|(key, _)| bucket(key));
+    let value = Value::Object(entries.into_iter().collect());
     Some(value)
 }
 
@@ -232,15 +246,32 @@ fn max_length(text: String, max: usize) -> String {
     cut
 }
 
-fn to_json_string(value: &Option<Value>) -> Value {
-    match value {
-        Some(value) => Value::String(value.to_string()),
-        None => Value::Null,
+struct LogFormatter;
+impl serde_json::ser::Formatter for LogFormatter {
+    fn write_f64<W: std::io::Write + ?Sized>(
+        &mut self,
+        writer: &mut W,
+        value: f64,
+    ) -> std::io::Result<()> {
+        writer.write_all(crate::common::util::json::java_double(value).as_bytes())
     }
 }
 
+fn to_json_string(value: &Option<Value>) -> Value {
+    let Some(value) = value else {
+        return Value::Null;
+    };
+    let mut out = Vec::new();
+    value
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut out,
+            LogFormatter,
+        ))
+        .expect("JSON 值可写入字节数组");
+    Value::String(String::from_utf8(out).expect("JSON 输出是 UTF-8"))
+}
+
 /// `request_params` 列：`{"query":...,"body":...}`，键序与 Java 落库一致（`query` 在前）。
-/// `serde_json::Map` 未启用 `preserve_order` 时按键排序，会把 `body` 排到前面，这里手工拼接。
 fn request_params(query: Value, body: Value) -> String {
     format!(r#"{{"query":{query},"body":{body}}}"#)
 }
@@ -261,7 +292,25 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
         <ClientInfo as axum::extract::FromRequestParts<()>>::from_request_parts(&mut parts, &())
             .await
             .unwrap_or_default();
-    let (request, capture) = if kind.is_some() {
+    // 小 JSON 请求也可能在认证过滤器或方法匹配处结束，日志先取得正文，后续照常解析。
+    // 大正文或长度未知的流仍旁路复制，不为日志整包缓冲。
+    let mut early = None;
+    let (request, capture) = if kind == Some(BodyKind::Json)
+        && body
+            .size_hint()
+            .upper()
+            .is_some_and(|size| size <= MAX_BODY_BYTES as u64)
+    {
+        let bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return crate::web::body_read_error(axum::http::StatusCode::BAD_REQUEST, error)
+                    .into_response();
+            }
+        };
+        early = Some(bytes.clone());
+        (Request::from_parts(parts, Body::from(bytes)), None)
+    } else if kind.is_some() {
         let capture = Capture::default();
         let body = tee(body, capture.clone());
         (Request::from_parts(parts, body), Some(capture))
@@ -276,7 +325,7 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
         None => (None, None),
     };
     let mut query = param_map(&query_string, form.as_deref());
-    let mut body = json.as_deref().and_then(body_json);
+    let mut body = early.as_deref().or(json.as_deref()).and_then(body_json);
     // 匹配到处理器时才有 Java 路由的元数据（ApiAccessLogFilter 取 HandlerMethod 上的注解）
     let resolved = response.extensions().get::<HandlerResolved>().is_some();
     let route = response
@@ -318,9 +367,19 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
     let (user_id, user_type) = user
         .as_ref()
         .map(|user| (user.id, user.user_type))
-        .unwrap_or((0, 0));
+        .unwrap_or((
+            0,
+            if path.starts_with("/admin-api/") {
+                2
+            } else {
+                1
+            },
+        ));
     if let Some(error) = internal {
-        let params = request_params(query.clone().unwrap_or_default(), to_json_string(&body));
+        let params = request_params(
+            query.clone().unwrap_or_else(|| Value::Object(Map::new())),
+            to_json_string(&body),
+        );
         let site = error
             .site
             .unwrap_or_else(|| crate::common::exception::ErrorSite {
@@ -366,6 +425,11 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
             let params = request_params(to_json_string(&query), to_json_string(&body));
             max_length(params, REQUEST_PARAMS_MAX)
         });
+        // TenantVisitContextInterceptor 在访问日志记录前已恢复原租户，异常日志在恢复前记录。
+        let tenant_id = user
+            .as_ref()
+            .filter(|u| u.visit_tenant_id.is_some())
+            .map_or(tenant_id, |u| u.tenant_id);
         let log = ApiAccessLog {
             trace_id: String::new(),
             user_id,
@@ -408,6 +472,22 @@ mod tests {
     use crate::apilog::with_sanitize_keys;
 
     #[test]
+    fn servlet_query_and_jackson_body_order() {
+        let query = param_map("pageNo=1&pageSize=10&key=k&x=1&x=2", None);
+        assert_eq!(
+            query.unwrap().to_string(),
+            r#"{"pageNo":"1","x":"1,2","pageSize":"10","key":"k"}"#
+        );
+        let body = body_json(
+            br#"{"username":"u","password":"p","nested":{"token":1,"keep":[1.0,10000000.0]}}"#,
+        );
+        assert_eq!(
+            to_json_string(&body),
+            r#"{"username":"u","nested":{"keep":[1.0,1.0E7]}}"#
+        );
+    }
+
+    #[test]
     fn request_params_keeps_query_first() {
         assert_eq!(
             request_params(json!({"ids": ""}), Value::Null),
@@ -427,7 +507,7 @@ mod tests {
         assert_eq!(value, json!({"username": "a", "nested": [{"x": 1}]}));
         assert_eq!(
             param_map("id=1&id=2&password=x", None),
-            Some(json!({"id": "1"}))
+            Some(json!({"id": "1,2"}))
         );
     }
 
@@ -455,10 +535,10 @@ mod tests {
 
     impl ApiLogWriter for Collected {
         fn write_access(&self, log: ApiAccessLog) -> BoxFuture<'_, Result<()>> {
-            self.0.lock().unwrap().push(format!(
-                "access {}",
-                log.request_params.unwrap_or_default()
-            ));
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("access {}", log.request_params.unwrap_or_default()));
             Box::pin(async { Ok(()) })
         }
         fn write_error(&self, log: ApiErrorLog) -> BoxFuture<'_, Result<()>> {
@@ -584,7 +664,7 @@ mod tests {
         assert_eq!(value, json!({"list": [{"x": 4}], "codex": 5}));
     }
 
-    /// 表单字段排在查询参数之后并入 `query`（同名取第一个），经同一份脱敏；没有参数时为 `None`。
+    /// 表单字段排在查询参数之后并入 `query`（同名用逗号拼接），经同一份脱敏；没有参数时为 `None`。
     #[test]
     fn form_fields_join_query_and_are_sanitized() {
         assert_eq!(
@@ -592,7 +672,7 @@ mod tests {
                 "id=1",
                 Some(b"id=2&accessTokens=a&accessTokens%5B%5D=b&password=p&name=%E8%8A%8B+x")
             ),
-            Some(json!({"id": "1", "name": "芋 x"}))
+            Some(json!({"id": "1,2", "name": "芋 x"}))
         );
         assert_eq!(param_map("", Some(b"")), None);
         assert_eq!(param_map("", None), None);

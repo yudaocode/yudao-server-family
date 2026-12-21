@@ -3,12 +3,13 @@
 //! Jackson 把 `Map<String, Object>` 读成 `LinkedHashMap`：保持键第一次出现的位置，重复的键取最后的值；整数是
 //! `Integer`、`Long` 或 `BigInteger`，带小数点或指数的是 `Double`，对象与数组按同样的规则嵌套。写出时 `Long`
 //! 超出 JS 安全整数的写成字符串（`NumberSerializer`，边界值本身也写成字符串），`Double` 取 `Double#toString`。
-//! `serde_json::Map` 按键排序，数字也不区分整数与小数，这里单独表示。
+//! 模板渲染要保留 Java 集合和标量的 toString 表示，这里单独表示。
 
 use std::fmt::{self, Write as _};
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::value::RawValue;
+use yudao_framework::common::util::json::java_double;
 use yudao_framework::{Error, Result};
 
 /// `NumberSerializer` 的安全整数边界。
@@ -126,42 +127,6 @@ fn write_json_string(out: &mut String, text: &str) {
         }
     }
     out.push('"');
-}
-
-/// Java `Double#toString`：绝对值在 [1e-3, 1e7) 内写十进制（至少一位小数），否则写 `d.dddE±n`。
-fn java_double(value: f64) -> String {
-    if value == 0.0 {
-        return if value.is_sign_negative() {
-            "-0.0".to_owned()
-        } else {
-            "0.0".to_owned()
-        };
-    }
-    let scientific = format!("{:e}", value.abs());
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let sign = if value < 0.0 { "-" } else { "" };
-    if !(-3..7).contains(&exponent) {
-        let fraction = digits
-            .get(1..)
-            .filter(|rest| !rest.is_empty())
-            .unwrap_or("0");
-        return format!("{sign}{}.{fraction}E{exponent}", &digits[..1]);
-    }
-    if exponent < 0 {
-        return format!("{sign}0.{}{digits}", "0".repeat((-exponent - 1) as usize));
-    }
-    let integer_len = exponent as usize + 1;
-    if digits.len() > integer_len {
-        format!(
-            "{sign}{}.{}",
-            &digits[..integer_len],
-            &digits[integer_len..]
-        )
-    } else {
-        format!("{sign}{digits}{}.0", "0".repeat(integer_len - digits.len()))
-    }
 }
 
 struct ParamVisitor;
