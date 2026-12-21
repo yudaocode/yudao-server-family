@@ -36,7 +36,7 @@
 | 数据库 | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓 |
 | Redis | Redisson            | redis-rs          | go-redis        | node-redis          | redis-py            | StackExchange.Redis | phpredis          |
 | 定时任务 | Quartz | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） | Cron（支持集群） |
-| 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis | Event | Event | Event | Event、Workerman Channel |
+| 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ |
 | 实时通信 | Spring WebSocket | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | Workerman WebSocket + SSE |
 | 参数校验 | Hibernate Validator | validator         | validator       | class-validator     | Pydantic            | DataAnnotations     | ThinkValidate     |
 | 接口文档 | Springdoc | utoipa 注解（未统一发布） | swaggo（待接入） | @nestjs/swagger（待接入） | FastAPI OpenAPI | AspNetCore.OpenApi（待接入） | swagger-php（待接入） |
@@ -54,7 +54,7 @@
 * 管理后台的移动端：采用 `uni-app` 方案，一份代码多终端适配，同时支持 APP、小程序、H5！
 * 多语言后端：Rust、Go、Node.js、Python、.NET、PHP 六种实现，六个目录直接放在仓库根下，各自管理依赖、构建与发布，每套都可以独立运行
 * 六种语言均可使用 MySQL、PostgreSQL、MariaDB、TiDB、人大金仓（PG 模式），详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
-* 消息队列可使用 Event，Rust、Go 支持 Redis 跨实例推送，Rust 还可选 RabbitMQ、Kafka、RocketMQ
+* 六种语言均支持进程内 Event，WebSocket 和 SSE 跨实例推送可选 Redis、RabbitMQ、Kafka、RocketMQ
 * 权限认证使用 Token & Redis，支持多终端、多种用户的认证系统，支持 SSO 单点登录
 * 支持加载动态权限菜单，按钮级别权限控制，Redis 缓存提升性能
 * 支持 SaaS 多租户，可自定义每个租户的权限，提供透明化的多租户底层封装
