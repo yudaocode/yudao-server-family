@@ -466,6 +466,16 @@ async fn operate_logs_and_token_revocation() {
         )
         .await;
     assert_eq!(ok(&page)["total"], 7, "{page}");
+    let latest = &ok(&page)["list"][0];
+    assert!(latest["userName"].is_string(), "{latest}");
+    let detail = admin
+        .get(
+            &app,
+            &format!("/admin-api/system/operate-log/get?id={}", as_id(&latest["id"])),
+        )
+        .await;
+    assert_eq!(ok(&detail)["id"], latest["id"]);
+    assert_eq!(ok(&detail).get("userName"), Some(&Json::Null));
 
     fixture.cleanup(&app.db).await;
 }

@@ -167,11 +167,10 @@ async fn get_operate_log(
 ) -> Result<CommonResult<OperateLogRespVo>> {
     let id = params.required_long("id")?;
     auth.has_permission("system:operate-log:query").await?;
-    let Some(log) = operate_log::get_operate_log(&ctx.db, &caller.tenant, id).await? else {
-        return Ok(CommonResult::success(None));
-    };
+    // 详情只做 BeanUtils 转换，只有分页接口标了 @TransMethodResult。
+    let log = operate_log::get_operate_log(&ctx.db, &caller.tenant, id).await?;
     Ok(CommonResult::success(
-        with_user_names(&ctx, &caller, vec![log]).await?.pop(),
+        log.map(|log| OperateLogRespVo::new(log, None)),
     ))
 }
 
