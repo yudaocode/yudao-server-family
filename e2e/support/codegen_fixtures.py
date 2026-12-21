@@ -247,7 +247,7 @@ class PreviewAssertions:
         elif suffix == "cs":
             upper_module = module[:1].upper() + module[1:]
             upper_business = business[:1].upper() + business[1:]
-            prefix = f"dotnet/src/Yudao.Module.{upper_module}/{upper_business}/{simple}"
+            prefix = f"dotnet/src/{upper_module}/{upper_business}/{simple}"
             self.assertEqual(backend, [prefix + part + ".cs" for part in
                                        ("DO", "Dtos", "Service", "Controller", "ErrorCodes")])
             self.assertIn(f"namespace Yudao.Module.{upper_module}.{upper_business};\n", codes[backend[0]])
