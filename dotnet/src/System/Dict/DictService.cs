@@ -176,8 +176,9 @@ internal sealed class DictTypeService(DbFactory dbFactory, AppClock clock) : IDi
         return rows.Select(DictTypeSimpleRespVO.Of).ToList();
     }
 
-    /// <summary>DictTypeMapper#selectByType（管理侧取第一行，见差异记录）。</summary>
-    internal static Task<DictTypeDO?> SelectByTypeAsync(ISqlSugarClient db, string type) => SelectFirstAsync(db, it => it.Type == type);
+    /// <summary>DictTypeMapper#selectByType（selectOne：多行按系统异常）。</summary>
+    internal static Task<DictTypeDO?> SelectByTypeAsync(ISqlSugarClient db, string type) =>
+        db.QueryableNoTenant<DictTypeDO>().Where(it => it.Type == type).OrderBy(it => it.Id).SelectOneAsync("字典类型 type");
 
     /// <summary>
     /// DictTypeMapper#updateToDelete：<c>UPDATE system_dict_type SET deleted = 1, deleted_time = ? WHERE id = ?</c>，
@@ -198,7 +199,9 @@ internal sealed class DictTypeService(DbFactory dbFactory, AppClock clock) : IDi
 
     private static async Task ValidateDictTypeNameUniqueAsync(ISqlSugarClient db, long? id, string name)
     {
-        var dictType = await SelectFirstAsync(db, it => it.Name == name).ConfigureAwait(false);
+        // DictTypeMapper#selectByName：selectOne，多行按系统异常
+        var dictType = await db.QueryableNoTenant<DictTypeDO>().Where(it => it.Name == name).OrderBy(it => it.Id).SelectOneAsync("字典类型名称")
+            .ConfigureAwait(false);
         if (dictType is not null && (id is null || dictType.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.DictTypeNameDuplicate);
@@ -371,7 +374,9 @@ internal sealed class DictDataService(DbFactory dbFactory, AppClock clock) : IDi
 
     private static async Task ValidateDictDataValueUniqueAsync(ISqlSugarClient db, long? id, string dictType, string value)
     {
-        var dictData = await SelectFirstAsync(db, it => it.DictType == dictType && it.Value == value).ConfigureAwait(false);
+        // DictDataMapper#selectByDictTypeAndValue：selectOne，多行按系统异常
+        var dictData = await db.QueryableNoTenant<DictDataDO>().Where(it => it.DictType == dictType && it.Value == value)
+            .OrderBy(it => it.Id).SelectOneAsync("字典数据 dictType + value").ConfigureAwait(false);
         if (dictData is not null && (id is null || dictData.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.DictDataValueDuplicate);
@@ -388,4 +393,19 @@ internal sealed class DictDataValueSource(DbFactory dbFactory) : Framework.Dict.
     public IReadOnlyList<string> GetDictDataValueList(string dictType) =>
         dbFactory.Create().QueryableNoTenant<DictDataDO>().Where(it => it.DictType == dictType).OrderBy(it => it.Id).ToList()
             .OrderBy(row => row.Sort).Select(row => row.Value).ToList();
+}
+
+/// <summary>
+/// Excel 的字典转换用到的字典数据（DictFrameworkUtils#getDictDataListByDictType：不看状态，按 sort 稳定排序）。
+/// Java 的 1 分钟本地缓存这里不存在，由 <see cref="Framework.Excel.DictConverter"/> 在请求内缓存。
+/// </summary>
+internal sealed class ExcelDictDataSource(DbFactory dbFactory) : Framework.Excel.IDictDataSource
+{
+    public async Task<IReadOnlyList<Framework.Excel.DictDataItem>> GetDictDataListAsync(
+        string dictType, CancellationToken cancellationToken = default)
+    {
+        var rows = await dbFactory.Create().QueryableNoTenant<DictDataDO>().Where(it => it.DictType == dictType).OrderBy(it => it.Id)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        return rows.OrderBy(row => row.Sort).Select(row => new Framework.Excel.DictDataItem(row.Value, row.Label)).ToList();
+    }
 }

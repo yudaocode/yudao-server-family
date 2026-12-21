@@ -245,10 +245,13 @@ internal sealed class FileConfigService(DbFactory dbFactory, AppClock clock, Fil
         };
     }
 
-    /// <summary>Java 按库里的 storage 选客户端、按 <c>@class</c> 解析配置，两者不一致时构造客户端失败（系统异常）。</summary>
+    /// <summary>
+    /// Java 按库里的 storage 选客户端、按 <c>@class</c> 解析配置，两者不一致时构造客户端失败（系统异常）；配置为空白（读成 null）时
+    /// FileClientFactoryImpl 取 config 的属性 NPE，同样按系统异常。
+    /// </summary>
     private IFileClient ClientOf(FileConfigDO row)
     {
-        var config = ParseStored(row);
+        var config = ParseStored(row) ?? throw new InvalidOperationException($"文件配置 {row.Id} 的 config 为空，无法构造客户端");
         if (config.Storage != row.Storage)
         {
             throw new InvalidOperationException($"文件配置 {row.Id} 的存储器 {row.Storage} 与配置类型不一致");
@@ -256,7 +259,12 @@ internal sealed class FileConfigService(DbFactory dbFactory, AppClock clock, Fil
         return clients.Create(row.Id, config);
     }
 
-    private static FileClientConfig ParseStored(FileConfigDO row) => FileClientConfigs.ParseStored(row.Config);
+    /// <summary>
+    /// FileClientConfigTypeHandler 继承的 AbstractJsonTypeHandler（MyBatis-Plus 3.5.18.1）：<c>StringUtils.isBlank(json) ? null : parse(json)</c>，
+    /// 空白按 Character.isWhitespace 判断（含全角空格 U+3000、U+2003 等，不含不换行空格）。
+    /// </summary>
+    private static FileClientConfig? ParseStored(FileConfigDO row) =>
+        row.Config is null || row.Config.All(StringUtils.IsJavaWhitespace) ? null : FileClientConfigs.ParseStored(row.Config);
 
     private static async Task<FileConfigDO?> SelectByIdAsync(ISqlSugarClient db, long id)
     {

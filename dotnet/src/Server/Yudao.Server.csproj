@@ -12,6 +12,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 带关闭原因结束连接（如 Connection: close 且请求体没有读完）时照 Tomcat 发 FIN，不用 linger 0 的 RST：
+         客户端先收到完整响应再读到关闭，不会因复位丢掉已到达的响应（e2e test_body_parameter_limits）。 -->
+    <RuntimeHostConfigurationOption Include="Microsoft.AspNetCore.Server.Kestrel.FinOnError" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Yudao.UnitTests" />
     <InternalsVisibleTo Include="Yudao.IntegrationTests" />
   </ItemGroup>

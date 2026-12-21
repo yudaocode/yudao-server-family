@@ -88,6 +88,16 @@
     <%end%>
 <%end%>
     </el-form>
+<%if MergesSubs%>
+    <!-- 子表的表单 -->
+    <el-tabs v-model="subTabsName">
+<%for s in Subs%>
+      <el-tab-pane label="<%s.Table.ClassComment%>" name="<%s.ClassNameVar%>">
+        <<%s.SimpleClassName%>Form ref="<%s.ClassNameVar%>FormRef" :<%s.JoinStrikeCase%>="formData.id" />
+      </el-tab-pane>
+<%end%>
+    </el-tabs>
+<%end%>
     <template #footer>
       <el-button @click="submitForm" type="primary" :disabled="formLoading">确 定</el-button>
       <el-button @click="dialogVisible = false">取 消</el-button>
@@ -97,6 +107,11 @@
 <script setup lang="ts">
 import { getIntDictOptions, getStrDictOptions, getBoolDictOptions, DICT_TYPE } from '@/utils/dict'
 import { <%SimpleClassName%>Api, <%SimpleClassName%> } from '@/api/<%Table.ModuleName%>/<%Table.BusinessName%>'
+<%if MergesSubs%>
+<%for s in Subs%>
+import <%s.SimpleClassName%>Form from './components/<%s.SimpleClassName%>Form.vue'
+<%end%>
+<%end%>
 
 /** <%Table.ClassComment%> 表单 */
 defineOptions({ name: '<%SimpleClassName%>Form' })
@@ -135,6 +150,14 @@ const formRules = reactive({
 <%end%>
 })
 const formRef = ref() // 表单 Ref
+<%if MergesSubs && HasSubs%>
+
+/** 子表的表单 */
+const subTabsName = ref('<%Subs[0].ClassNameVar%>')
+<%for s in Subs%>
+const <%s.ClassNameVar%>FormRef = ref()
+<%end%>
+<%end%>
 
 /** 打开弹窗 */
 const open = async (type: string, id?: number) => {
@@ -168,10 +191,27 @@ const emit = defineEmits(['success']) // 定义 success 事件，用于操作成
 const submitForm = async () => {
   // 校验表单
   await formRef.value.validate()
+<%if MergesSubs && HasSubs%>
+  // 校验子表单
+<%for s in Subs%>
+  try {
+    await <%s.ClassNameVar%>FormRef.value.validate()
+  } catch (e) {
+    subTabsName.value = '<%s.ClassNameVar%>'
+    return
+  }
+<%end%>
+<%end%>
   // 提交请求
   formLoading.value = true
   try {
     const data = formData.value as unknown as <%SimpleClassName%>
+<%if MergesSubs && HasSubs%>
+    // 拼接子表的数据
+<%for s in Subs%>
+    data.<%s.FieldName%> = <%s.ClassNameVar%>FormRef.value.getData()
+<%end%>
+<%end%>
     if (formType.value === 'create') {
       await <%SimpleClassName%>Api.create<%SimpleClassName%>(data)
       message.success(t('common.createSuccess'))

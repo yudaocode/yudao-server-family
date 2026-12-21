@@ -231,7 +231,7 @@ internal static class FilePaths
         var url = raw.Trim();
         if (url.Any(c => c < 0x20 || c == 0x7F))
         {
-            throw new FormatException("文件 URL 无法解析");
+            throw SafeMessage.Mark(new FormatException("文件 URL 无法解析"));
         }
         var hash = url.IndexOf('#', StringComparison.Ordinal);
         if (hash >= 0)
@@ -263,8 +263,66 @@ internal static class FilePaths
             path = authorityEnd < 0 ? "" : rest[authorityEnd..];
             var at = authority.LastIndexOf('@');
             host = at >= 0 ? authority[(at + 1)..] : authority;
+            if (!ValidHostPort(host))
+            {
+                throw SafeMessage.Mark(new FormatException("文件 URL 无法解析"));
+            }
         }
         return builder.Append("//").Append(host).Append(RebuildPath(path)).ToString();
+    }
+
+    /// <summary>
+    /// 主机与端口的检查（同 java.net.URLStreamHandler#parseURL 的规则）：<c>[</c> 开头时须有 <c>]</c> 且其中是 IPv6 字面量，之后只能是
+    /// <c>:端口</c>；端口只能是数字（可为空）。不合法时按系统异常、文案不带原地址（家族规则，同 Go removeURLQuery 与公共 E2E
+    /// test_infra_apilog.test_unparsable_file_url_error_hides_url；hutool URLUtil#url 在 MalformedURLException 后会改按文件路径解析）。
+    /// </summary>
+    private static bool ValidHostPort(string host)
+    {
+        string port;
+        if (host.StartsWith('['))
+        {
+            var close = host.IndexOf(']', StringComparison.Ordinal);
+            if (close <= 2 || !global::System.Net.IPAddress.TryParse(host[1..close], out var address)
+                || address.AddressFamily != global::System.Net.Sockets.AddressFamily.InterNetworkV6)
+            {
+                return false;
+            }
+            var after = host[(close + 1)..];
+            if (after.Length == 0)
+            {
+                return true;
+            }
+            if (after[0] != ':')
+            {
+                return false;
+            }
+            port = after[1..];
+        }
+        else
+        {
+            var colon = host.IndexOf(':', StringComparison.Ordinal);
+            port = colon < 0 ? "" : host[(colon + 1)..];
+        }
+        return port.All(char.IsAsciiDigit);
+    }
+
+    /// <summary>
+    /// HttpUtils#removeUrlPathQueryAndFragment：从第一个 <c>?</c>，或在它之前出现的第一个 <c>#</c> 处截断（空串原样返回）。
+    /// </summary>
+    public static string RemoveUrlPathQueryAndFragment(string path)
+    {
+        var end = path.Length;
+        var query = path.IndexOf('?', StringComparison.Ordinal);
+        if (query >= 0)
+        {
+            end = query;
+        }
+        var fragment = path.IndexOf('#', StringComparison.Ordinal);
+        if (fragment >= 0 && fragment < end)
+        {
+            end = fragment;
+        }
+        return path[..end];
     }
 
     /// <summary>RFC 3986 的协议：ASCII 字母开头，其后字母、数字、<c>+</c>、<c>-</c>、<c>.</c>，以 <c>:</c> 结束；没有时为 null。</summary>
@@ -291,7 +349,7 @@ internal static class FilePaths
             }
             if (c == ':')
             {
-                throw new FormatException("文件 URL 无法解析");
+                throw SafeMessage.Mark(new FormatException("文件 URL 无法解析"));
             }
             return (null, url);
         }

@@ -46,6 +46,7 @@ internal sealed class QueryObjectBinder : IModelBinder
         var type = bindingContext.ModelType;
         var model = Activator.CreateInstance(type) ?? throw new InvalidOperationException($"无法创建 {type}");
         var errors = new SortedDictionary<string, ServiceException>(StringComparer.Ordinal);
+        var parameters = await DataBinderParameters.CreateAsync(bindingContext.HttpContext).ConfigureAwait(false);
         foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public).Where(item => item.CanWrite))
         {
             var name = ParameterName(property);
@@ -53,8 +54,8 @@ internal sealed class QueryObjectBinder : IModelBinder
             {
                 var annotations = property.GetCustomAttribute<DateTimeFormatAttribute>(inherit: false)?.TypeAnnotations;
                 var schema = property.GetCustomAttribute<JavaSchemaAttribute>(inherit: false) is null ? "" : JavaSchemaAttribute.TypeAnnotations;
-                var (present, value) = await ConvertAsync(bindingContext, property.PropertyType, name, annotations, schema).ConfigureAwait(false);
-                if (!present && (await ServletParameters.GetAllAsync(bindingContext.HttpContext, FieldMarkerPrefix + name).ConfigureAwait(false)).Count > 0)
+                var (present, value) = await ConvertAsync(parameters, property.PropertyType, name, annotations, schema).ConfigureAwait(false);
+                if (!present && (await parameters.GetExactAsync(FieldMarkerPrefix + name).ConfigureAwait(false)).Count > 0)
                 {
                     (present, value) = (true, EmptyValue(property.PropertyType));
                 }
@@ -92,17 +93,16 @@ internal sealed class QueryObjectBinder : IModelBinder
 
     /// <param name="annotations">带 <see cref="DateTimeFormatAttribute"/> 时为错误文案里目标类型前的注解，否则为 null。</param>
     /// <param name="schema">带 <see cref="JavaSchemaAttribute"/> 时为不带格式注解的日期标量文案里目标类型前的注解，否则为空串。</param>
-    private static async Task<(bool Present, object? Value)> ConvertAsync(ModelBindingContext context, Type type, string name, string? annotations, string schema)
+    private static async Task<(bool Present, object? Value)> ConvertAsync(DataBinderParameters parameters, Type type, string name, string? annotations, string schema)
     {
-        var http = context.HttpContext;
         if (type == typeof(DateTime?[]) || type == typeof(DateOnly?[]))
         {
-            return await RangeAsync(http, name, type == typeof(DateOnly?[]), annotations ?? RangeDefaultAnnotations).ConfigureAwait(false);
+            return await RangeAsync(parameters, name, type == typeof(DateOnly?[]), annotations ?? RangeDefaultAnnotations).ConfigureAwait(false);
         }
         if (NumberKind.OfArray(type) is { } arrayKind)
         {
-            var (plainValues, indexedValues) = await RangeParametersAsync(http, name).ConfigureAwait(false);
-            var repeated = await RepeatedAsync(http, indexedValues).ConfigureAwait(false);
+            var (plainValues, indexedValues) = await RangeParametersAsync(parameters, name).ConfigureAwait(false);
+            var repeated = await RepeatedAsync(parameters.Http, indexedValues).ConfigureAwait(false);
             var range = BindNumberRange(name, plainValues, indexedValues, arrayKind, repeated);
             return range is null ? (false, null) : (true, arrayKind.MakeRange(range[0], range[1]));
         }
@@ -112,11 +112,21 @@ internal sealed class QueryObjectBinder : IModelBinder
         {
             throw new NotSupportedException($"查询对象属性 {name} 的类型 {type} 还没有对照 Spring 的转换规则；代码生成的旧产物请按当前模板重新生成");
         }
-        var values = await ServletParameters.GetAllAsync(http, name).ConfigureAwait(false);
+        // WebDataBinder#doBind 的顺序：name，没有时取 !name 的值（checkFieldDefaults，错误文案里的属性名仍是 name），
+        // 再看 _name 字段标记（checkFieldMarkers），最后才是 name[]（adaptEmptyArrayIndices）；这里都不经 ServletParameters.GetAllAsync
+        // 的 name[] 回退（那是 @RequestParam 的行为），所以 _readStatus=&readStatus[]=true 得到 false
+        var values = await parameters.GetExactAsync(name).ConfigureAwait(false);
         if (values.Count == 0)
         {
-            // WebDataBinder#checkFieldDefaults：没有 name 时取 !name 的值，按 name 转换（错误文案里的属性名仍是 name）
-            values = await ServletParameters.GetAllAsync(http, FieldDefaultPrefix + name).ConfigureAwait(false);
+            values = await parameters.GetExactAsync(FieldDefaultPrefix + name).ConfigureAwait(false);
+        }
+        if (values.Count == 0 && (await parameters.GetExactAsync(FieldMarkerPrefix + name).ConfigureAwait(false)).Count > 0)
+        {
+            return (true, EmptyValue(type));
+        }
+        if (values.Count == 0)
+        {
+            values = await parameters.GetExactAsync(name + "[]").ConfigureAwait(false);
         }
         if (values.Count == 0)
         {
@@ -241,10 +251,10 @@ internal sealed class QueryObjectBinder : IModelBinder
     /// 转换成功，任一项失败即绑定错误（400）；下标为负、不是数字或不小于 256 时是 BeanWrapper 的非绑定异常（系统异常）。
     /// 过滤只用前两项（Mapper 的 betweenIfPresent 取 values[0]、values[1]），这里返回长度为 2 的数组，缺的为 null。
     /// </summary>
-    private static async Task<(bool Present, object? Value)> RangeAsync(Microsoft.AspNetCore.Http.HttpContext http, string name, bool date, string annotations)
+    private static async Task<(bool Present, object? Value)> RangeAsync(DataBinderParameters parameters, string name, bool date, string annotations)
     {
-        var (plain, indexed) = await RangeParametersAsync(http, name).ConfigureAwait(false);
-        var repeated = await RepeatedAsync(http, indexed).ConfigureAwait(false);
+        var (plain, indexed) = await RangeParametersAsync(parameters, name).ConfigureAwait(false);
+        var repeated = await RepeatedAsync(parameters.Http, indexed).ConfigureAwait(false);
         object? range = date ? BindDateRange(name, plain, indexed, annotations, repeated) : BindTimeRange(name, plain, indexed, annotations, repeated);
         return range is null ? (false, null) : (true, range);
     }
@@ -271,11 +281,19 @@ internal sealed class QueryObjectBinder : IModelBinder
         return repeated;
     }
 
-    /// <summary>数组属性的参数：<c>name</c>（不存在时用 <c>name[]</c>）的全部值，与以 <c>name[</c> 开头的参数及其第一个值。</summary>
+    /// <summary>
+    /// 数组属性的参数：<c>name</c>（不存在且没有 <c>_name</c> 字段标记时用 <c>name[]</c>，标记先于 <c>name[]</c> 生效）的全部值，
+    /// 与以 <c>name[</c> 开头的参数及其第一个值。
+    /// </summary>
     private static async Task<(IReadOnlyList<string> Plain, List<KeyValuePair<string, string?>> Indexed)> RangeParametersAsync(
-        Microsoft.AspNetCore.Http.HttpContext http, string name)
+        DataBinderParameters parameters, string name)
     {
-        var plain = await ServletParameters.GetAllAsync(http, name).ConfigureAwait(false);
+        var http = parameters.Http;
+        var plain = await parameters.GetExactAsync(name).ConfigureAwait(false);
+        if (plain.Count == 0 && (await parameters.GetExactAsync(FieldMarkerPrefix + name).ConfigureAwait(false)).Count == 0)
+        {
+            plain = await parameters.GetExactAsync(name + "[]").ConfigureAwait(false);
+        }
         var prefix = name + "[";
         var indexed = new List<KeyValuePair<string, string?>>();
         foreach (var key in await ServletParameters.NamesAsync(http).ConfigureAwait(false))

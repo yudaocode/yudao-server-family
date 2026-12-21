@@ -9,8 +9,9 @@ using Yudao.Module.System.Dal;
 namespace Yudao.Module.System.OAuth2;
 
 /// <summary>
-/// 管理后台 - OAuth2 客户端创建/修改 Request VO。列表字段含 null 成员时由 JsonBody 按系统异常拒绝（dotnet/AGENTS.md 第 13 节，
-/// Java 照存进 JSON 列）。
+/// 管理后台 - OAuth2 客户端创建/修改 Request VO。列表字段（OAuth2ClientDO 的 JacksonTypeHandler 列）的 null 成员照 Java 保留并写成 JSON
+/// <c>null</c>（如 <c>["a",null,"b"]</c>）；redirectUris 的每个元素按 Java OAuth2ClientSaveReqVO.java:55 的 <c>@NotEmpty @URL</c> 校验，
+/// null 元素违反 <c>@NotEmpty</c>，报「重定向的 URI 不能为空」。
 /// </summary>
 public sealed class OAuth2ClientSaveReqVO : IValidatableObject
 {
@@ -41,18 +42,18 @@ public sealed class OAuth2ClientSaveReqVO : IValidatableObject
     public int? RefreshTokenValiditySeconds { get; set; }
 
     [NotNull("可重定向的 URI 地址不能为空")]
-    public List<string>? RedirectUris { get; set; }
+    public List<string?>? RedirectUris { get; set; }
 
     [NotNull("授权类型不能为空")]
-    public List<string>? AuthorizedGrantTypes { get; set; }
+    public List<string?>? AuthorizedGrantTypes { get; set; }
 
-    public List<string>? Scopes { get; set; }
+    public List<string?>? Scopes { get; set; }
 
-    public List<string>? AutoApproveScopes { get; set; }
+    public List<string?>? AutoApproveScopes { get; set; }
 
-    public List<string>? Authorities { get; set; }
+    public List<string?>? Authorities { get; set; }
 
-    public List<string>? ResourceIds { get; set; }
+    public List<string?>? ResourceIds { get; set; }
 
     public string? AdditionalInformation { get; set; }
 

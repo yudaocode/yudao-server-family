@@ -37,6 +37,7 @@ internal sealed partial class PermissionService(
         var all = false;
         var self = false;
         var deptIds = new List<long>();
+        var hasNullDept = false;
         var loaded = false;
         long? userDeptId = null;
         async Task<long?> UserDeptIdAsync()
@@ -68,7 +69,10 @@ internal sealed partial class PermissionService(
                     all = true;
                     break;
                 case DataScope.DeptCustom:
-                    Add(JsonLongSet.Parse(role.DataScopeDeptIds) ?? []);
+                    // CollUtil.addAll(result.getDeptIds(), role.getDataScopeDeptIds())：历史 null 成员一并加入集合
+                    var customDeptIds = JsonLongSet.ParseWithNulls(role.DataScopeDeptIds) ?? [];
+                    hasNullDept |= customDeptIds.Contains(null);
+                    Add(customDeptIds.Where(id => id is not null).Select(id => id!.Value));
                     if (await UserDeptIdAsync().ConfigureAwait(false) is { } customDept)
                     {
                         Add([customDept]);
@@ -94,6 +98,14 @@ internal sealed partial class PermissionService(
                     LogUnknownDataScope(logger, userId, role.Id, role.DataScope);
                     break;
             }
+        }
+        // DeptDataPermissionRule#buildDeptExpression（DeptDataPermissionRule.java:161）：非「全部」时对 system_users、system_dept 拼 IN 条件，
+        // CollectionUtils.convertList(deptIds, LongValue::new) 把集合里的 null 拆箱为 long 失败，整个请求按系统异常（不写库）。
+        // .NET 的 DeptDataPermissionResp 是 Framework 的 long 列表、不能带 null，所以在计算数据范围时直接按系统异常；只有用户、部门管理接口会取数据范围，
+        // 与 Java 的差异仅在 Java 不对这两张表发 SQL 的路径上（见报告）。
+        if (hasNullDept && !all)
+        {
+            throw new InvalidOperationException($"角色数据权限部门含 null 成员（Java 拆箱 NPE），userId={userId}");
         }
         return new DeptDataPermissionResp(all, self, deptIds);
     }

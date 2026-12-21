@@ -187,8 +187,9 @@ public sealed class CodegenUpdateReqVO
     [NotNull("表定义不能为空")]
     public CodegenTableSaveReqVO? Table { get; set; }
 
+    /// <summary>JSON 里的 null 成员照收（Jackson），更新时跳过（BeanUtils.toBean 经 CollectionUtils.convertList 过滤 null）。</summary>
     [NotNull("字段定义不能为空")]
-    public List<CodegenColumnSaveReqVO>? Columns { get; set; }
+    public List<CodegenColumnSaveReqVO?>? Columns { get; set; }
 }
 
 public sealed class CodegenTableSaveReqVO : DataAnnotations.IValidatableObject

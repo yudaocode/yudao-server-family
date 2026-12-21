@@ -32,6 +32,8 @@
     <None Include="Mail\testdata\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- 查询参数 LocalDate、LocalDate[]、LocalDateTime 的 Spring 6.2 实跑结果（与 nodejs src/framework/web/testdata 同一份） -->
     <None Include="Web\testdata\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Quartz 2.5.2 CronExpression 的 Java 样本（9740 条与年份边界与 Go internal/framework/job/testdata 同一份；解析异常为 JDK 实跑） -->
+    <None Include="Job\testdata\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

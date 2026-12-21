@@ -202,10 +202,15 @@ internal sealed class CodegenMetaReader(DbConnection connection, string kind)
         return SortByName(all.Where(table => !ExcludeTables.Any(pattern => TableNameMatches(pattern, table.Name))));
     }
 
-    /// <summary>DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 null。</summary>
-    public async Task<DbTableInfo?> GetTableAsync(string name)
+    /// <summary>
+    /// DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 null。
+    /// 名字为 null 或空串时 Java 不加 include、改加列表的 exclude（<c>StrUtil.isNotEmpty(name)</c>），取排除系统表后的第一张。
+    /// </summary>
+    public async Task<DbTableInfo?> GetTableAsync(string? name)
     {
-        var matched = SortByName((await AllTablesAsync().ConfigureAwait(false)).Where(table => TableNameMatches(name, table.Name)));
+        var matched = string.IsNullOrEmpty(name)
+            ? await ListTablesAsync().ConfigureAwait(false)
+            : SortByName((await AllTablesAsync().ConfigureAwait(false)).Where(table => TableNameMatches(name, table.Name)));
         if (matched.Count == 0)
         {
             return null;

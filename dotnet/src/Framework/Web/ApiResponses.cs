@@ -25,6 +25,8 @@ public static class ApiResponses
         var options = context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "application/json";
-        await JsonSerializer.SerializeAsync(context.Response.Body, result, options, context.RequestAborted).ConfigureAwait(false);
+        // 不用 RequestAborted：客户端已断开时 Kestrel 丢弃写出的内容，取消异常会让访问日志把已记下的处理结果改记成 500
+        // （Java 写响应失败不改变 ApiAccessLogFilter 记下的结果，E2E test_client_disconnect_logs_actual_result）
+        await JsonSerializer.SerializeAsync(context.Response.Body, result, options, CancellationToken.None).ConfigureAwait(false);
     }
 }

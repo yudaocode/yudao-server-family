@@ -39,6 +39,25 @@ public class FileProbeTests
         Assert.Equal(JavaProbeCases, cases);
     }
 
+    /// <summary>
+    /// 主机或端口不合法的登记地址按系统异常，文案固定、不带原地址的查询串与用户信息（公共 E2E
+    /// test_infra_apilog.test_unparsable_file_url_error_hides_url，同 Go TestParseErrorsHideInput）。
+    /// </summary>
+    [Theory]
+    [InlineData("https://[::1/a.png?sig=secret-sig")]
+    [InlineData("https://[zz::1]/a.png?sig=secret-sig")]
+    [InlineData("https://[::1]x/a.png?sig=secret-sig")]
+    [InlineData("https://example.invalid:bad-port/a.png?sig=secret-sig")]
+    [InlineData("https://user:pass@example.invalid:8x/a.png?sig=secret-sig")]
+    public void UnparsableHostHidesInput(string raw)
+    {
+        var exception = Assert.Throws<FormatException>(() => FilePaths.RemoveUrlQuery(raw));
+        Assert.Equal("文件 URL 无法解析", exception.Message);
+    }
+
+    [Fact]
+    public void BracketedIpv6WithoutPortIsKept() => Assert.Equal("http://[::1]/x", FilePaths.RemoveUrlQuery("http://[::1]/x?y=1"));
+
     private static string Valid(Action action)
     {
         try

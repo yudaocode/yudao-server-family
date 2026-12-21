@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
@@ -8,7 +9,7 @@ namespace Yudao.Module.Infra.Logger;
 
 [ApiController]
 [Route("admin-api/infra/api-error-log")]
-public sealed class ApiErrorLogController(IApiErrorLogService apiErrorLogService) : ControllerBase
+public sealed class ApiErrorLogController(IApiErrorLogService apiErrorLogService, ExcelExporter excel) : ControllerBase
 {
     [HttpPut("update-status")]
     [PreAuthorize("infra:api-error-log:update-status")]
@@ -28,4 +29,13 @@ public sealed class ApiErrorLogController(IApiErrorLogService apiErrorLogService
     [PreAuthorize("infra:api-error-log:query")]
     public async Task<CommonResult<PageResult<ApiErrorLogRespVO>>> GetApiErrorLogPageAsync([FromQueryObject] ApiErrorLogPageReqVO pageReqVO) =>
         CommonResult.Success(await apiErrorLogService.GetApiErrorLogPageAsync(HttpContext.GetTenantScope(), pageReqVO));
+
+    [HttpGet("export-excel")]
+    [PreAuthorize("infra:api-error-log:export")]
+    public async Task<IActionResult> ExportApiErrorLogExcelAsync([FromQueryObject] ApiErrorLogPageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await apiErrorLogService.GetApiErrorLogPageAsync(HttpContext.GetTenantScope(), exportReqVO)).List;
+        return excel.Download(ApiErrorLogExcel.FileName, ApiErrorLogExcel.SheetName, ApiErrorLogExcel.Columns, list);
+    }
 }

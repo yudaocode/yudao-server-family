@@ -103,6 +103,18 @@
 
   <!-- 列表 -->
   <ContentWrap>
+<%if IsErp && HasSubs%>
+    <el-table
+      row-key="id"
+      v-loading="loading"
+      :data="list"
+      :stripe="true"
+      :show-overflow-tooltip="true"
+      highlight-current-row
+      @current-change="handleCurrentChange"
+      @selection-change="handleRowCheckboxChange"
+    >
+<%else%>
     <el-table
         row-key="id"
         v-loading="loading"
@@ -111,7 +123,22 @@
         :show-overflow-tooltip="true"
         @selection-change="handleRowCheckboxChange"
     >
+<%end%>
     <el-table-column type="selection" width="55" />
+<%if IsInner && HasSubs%>
+      <!-- 子表的列表 -->
+      <el-table-column type="expand">
+        <template #default="scope">
+          <el-tabs model-value="<%Subs[0].ClassNameVar%>">
+<%for s in Subs%>
+            <el-tab-pane label="<%s.Table.ClassComment%>" name="<%s.ClassNameVar%>">
+              <<%s.SimpleClassName%>List :<%s.JoinStrikeCase%>="scope.row.id" />
+            </el-tab-pane>
+<%end%>
+          </el-tabs>
+        </template>
+      </el-table-column>
+<%end%>
       <%for c in Columns%>
       <%if c.ListOperationResult%>
         <%if c.JavaType == "LocalDateTime"%>
@@ -165,6 +192,18 @@
 
   <!-- 表单弹窗：添加/修改 -->
   <<%SimpleClassName%>Form ref="formRef" @success="getList" />
+<%if IsErp && HasSubs%>
+  <!-- 子表的列表 -->
+  <ContentWrap>
+    <el-tabs model-value="<%Subs[0].ClassNameVar%>">
+<%for s in Subs%>
+      <el-tab-pane label="<%s.Table.ClassComment%>" name="<%s.ClassNameVar%>">
+        <<%s.SimpleClassName%>List :<%s.JoinStrikeCase%>="currentRow.id" />
+      </el-tab-pane>
+<%end%>
+    </el-tabs>
+  </ContentWrap>
+<%end%>
 </template>
 
 <script setup lang="ts">
@@ -174,6 +213,11 @@ import { dateFormatter } from '@/utils/formatTime'
 import download from '@/utils/download'
 import { <%SimpleClassName%>Api, <%SimpleClassName%> } from '@/api/<%Table.ModuleName%>/<%Table.BusinessName%>'
 import <%SimpleClassName%>Form from './<%SimpleClassName%>Form.vue'
+<%if !IsNormal%>
+<%for s in Subs%>
+import <%s.SimpleClassName%>List from './components/<%s.SimpleClassName%>List.vue'
+<%end%>
+<%end%>
 
 /** <%Table.ClassComment%> 列表 */
 defineOptions({ name: '<%Table.ClassName%>' })
@@ -238,6 +282,9 @@ const handleDelete = async (id: number) => {
     // 发起删除
     await <%SimpleClassName%>Api.delete<%SimpleClassName%>(id)
     message.success(t('common.delSuccess'))
+<%if IsErp%>
+    currentRow.value = {}
+<%end%>
     // 刷新列表
     await getList()
   } catch {}
@@ -274,6 +321,14 @@ const handleExport = async () => {
     exportLoading.value = false
   }
 }
+<%if IsErp%>
+
+/** 选中行操作 */
+const currentRow = ref<Partial<<%SimpleClassName%>>>({}) // 选中行
+const handleCurrentChange = (row) => {
+  currentRow.value = row
+}
+<%end%>
 
 /** 初始化 **/
 onMounted(() => {

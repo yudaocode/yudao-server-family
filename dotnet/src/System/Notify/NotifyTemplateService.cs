@@ -177,10 +177,10 @@ internal sealed class NotifyTemplateService(DbFactory dbFactory, NotifyTemplateR
         }
     }
 
-    /// <summary>管理侧查重取第一行（dotnet/AGENTS.md 第 13 节）。</summary>
+    /// <summary>NotifyTemplateServiceImpl#validateNotifyTemplateCodeDuplicate：selectByCode 是 selectOne，同编码多行按系统异常。</summary>
     private async Task ValidateNotifyTemplateCodeDuplicateAsync(ISqlSugarClient db, long? id, string code)
     {
-        var found = await repository.SelectFirstByCodeAsync(db, code).ConfigureAwait(false);
+        var found = await repository.SelectByCodeAsync(db, code).ConfigureAwait(false);
         if (found is not null && (id is null || found.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.NotifyTemplateCodeDuplicate, code);
@@ -196,14 +196,6 @@ internal sealed class NotifyTemplateRepository
     public async Task<NotifyTemplateDO?> SelectByIdAsync(ISqlSugarClient db, long id)
     {
         var rows = await db.QueryableNoTenant<NotifyTemplateDO>().Where(it => it.Id == id).Take(1).ToListAsync().ConfigureAwait(false);
-        return rows.Count == 0 ? null : rows[0];
-    }
-
-    /// <summary>管理侧查重：同编码取主键最小的一行。</summary>
-    public async Task<NotifyTemplateDO?> SelectFirstByCodeAsync(ISqlSugarClient db, string code)
-    {
-        var rows = await db.QueryableNoTenant<NotifyTemplateDO>().Where(it => it.Code == code).OrderBy(it => it.Id).Take(1)
-            .ToListAsync().ConfigureAwait(false);
         return rows.Count == 0 ? null : rows[0];
     }
 

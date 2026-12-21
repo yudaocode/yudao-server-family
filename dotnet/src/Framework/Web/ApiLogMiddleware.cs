@@ -12,6 +12,7 @@ using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web.Binding;
 using Yudao.Framework.Web.Json;
+using Yudao.Framework.Web.Multipart;
 
 namespace Yudao.Framework.Web;
 
@@ -245,7 +246,8 @@ internal static class ApiLogRequests
 {
     /// <summary>
     /// hutool getParamMap：Servlet 参数表（查询串在前，再接表单体或 multipart 字段，范围与接口绑定相同，见
-    /// <see cref="ServletParameters.IsFormBody"/>）。表单解析失败时只取查询串。
+    /// <see cref="ServletParameters.IsFormBody"/>）。multipart 用 <see cref="ServletMultipart"/> 的解析结果，urlencoded 表单仍用
+    /// ReadFormAsync；表单解析失败时只取查询串。
     /// </summary>
     public static async Task<ParamMap> ParamMapAsync(HttpContext context)
     {
@@ -265,7 +267,15 @@ internal static class ApiLogRequests
         {
             Add(name, items);
         }
-        if (ServletParameters.IsFormBody(request))
+        if (await ServletMultipart.GetAsync(context).ConfigureAwait(false) is { } multipart)
+        {
+            // multipart 按 Tomcat 语义解析；解析失败时没有字段，参数表只有查询串
+            foreach (var name in multipart.Names)
+            {
+                Add(name, multipart.GetValues(name));
+            }
+        }
+        else if (ServletParameters.IsFormBody(request))
         {
             try
             {

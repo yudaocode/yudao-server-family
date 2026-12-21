@@ -3,6 +3,7 @@ using System.Text.Json;
 using Yudao.Framework.Captcha;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
+using Yudao.Framework.Protection;
 using Yudao.Framework.Redis;
 using Yudao.Framework.Sse;
 using Yudao.Framework.Web;
@@ -52,8 +53,9 @@ builder.Services.AddYudaoWeb(clock).AddApplicationPart(typeof(SystemModule).Asse
 builder.Services.AddSystemModule(new CaptchaOptions(config.CaptchaEnable), new SocialOptions(config.SocialApiBaseOverride), config.SmsCode);
 builder.Services.AddInfraModule(config.DatabaseUrl);
 builder.Services.AddYudaoApiLog(config.AccessLogEnable);
-builder.Services.AddYudaoWebSocket();
+builder.Services.AddYudaoWebSocket(config.PushRecheck);
 builder.Services.AddYudaoSse(config.Sse);
+builder.Services.AddYudaoProtection();
 
 var app = builder.Build();
 StartupLog.LogConfig(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Yudao.Server"), config, dbFactory, missingGlyphs);

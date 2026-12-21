@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
@@ -61,7 +62,7 @@ public sealed class SmsChannelController(ISmsService smsService) : ControllerBas
 
 [ApiController]
 [Route("admin-api/system/sms-template")]
-public sealed class SmsTemplateController(ISmsService smsService) : ControllerBase
+public sealed class SmsTemplateController(ISmsService smsService, ExcelExporter excel) : ControllerBase
 {
     [HttpPost("create")]
     [PreAuthorize("system:sms-template:create")]
@@ -107,6 +108,15 @@ public sealed class SmsTemplateController(ISmsService smsService) : ControllerBa
     public async Task<CommonResult<List<SmsTemplateSimpleRespVO>>> GetSimpleSmsTemplateListAsync() =>
         CommonResult.Success(await smsService.GetSimpleSmsTemplateListAsync());
 
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:sms-template:export")]
+    public async Task<IActionResult> ExportSmsTemplateExcelAsync([FromQueryObject] SmsTemplatePageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await smsService.GetSmsTemplatePageAsync(exportReqVO)).List;
+        return excel.Download(SmsTemplateExcel.FileName, SmsTemplateExcel.SheetName, SmsTemplateExcel.Columns, list);
+    }
+
     [HttpPost("send-sms")]
     [PreAuthorize("system:sms-template:send-sms")]
     public async Task<CommonResult<long>> SendSmsAsync([FromBody] SmsTemplateSendReqVO sendReqVO) =>
@@ -115,8 +125,17 @@ public sealed class SmsTemplateController(ISmsService smsService) : ControllerBa
 
 [ApiController]
 [Route("admin-api/system/sms-log")]
-public sealed class SmsLogController(ISmsService smsService) : ControllerBase
+public sealed class SmsLogController(ISmsService smsService, ExcelExporter excel) : ControllerBase
 {
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:sms-log:export")]
+    public async Task<IActionResult> ExportSmsLogExcelAsync([FromQueryObject] SmsLogPageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await smsService.GetSmsLogPageAsync(exportReqVO)).List;
+        return excel.Download(SmsLogExcel.FileName, SmsLogExcel.SheetName, SmsLogExcel.Columns, list);
+    }
+
     [HttpGet("page")]
     [PreAuthorize("system:sms-log:query")]
     public async Task<CommonResult<PageResult<SmsLogRespVO>>> GetSmsLogPageAsync([FromQueryObject] SmsLogPageReqVO pageReqVO) =>

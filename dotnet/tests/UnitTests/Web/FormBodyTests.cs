@@ -53,6 +53,17 @@ public class FormBodyTests
         Assert.Equal(DecodedName, names);
     }
 
+    [Theory]
+    [InlineData("POST", 2L * 1024 * 1024, true)]
+    [InlineData("POST", 2L * 1024 * 1024 + 1, false)] // Tomcat maxPostSize：不读正文
+    [InlineData("PUT", 2L * 1024 * 1024 + 1, true)] // FormContentFilter 没有这个上限
+    public void PostFormOverMaxPostSizeIsNotRead(string method, long contentLength, bool expected)
+    {
+        var context = Context(method, "application/x-www-form-urlencoded");
+        context.Request.ContentLength = contentLength;
+        Assert.Equal(expected, ServletParameters.IsFormBody(context.Request));
+    }
+
     [Fact]
     public async Task FormOverKeyLimitThrowsInvalidData()
     {

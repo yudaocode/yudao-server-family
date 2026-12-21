@@ -97,9 +97,9 @@ public sealed class SecurityHttpTests(ServerFixture fixture)
         // 方法不对且大小写不同：没有按 Java 规则匹配到的路径，返回 404 而不是 405
         Http.AssertError((await SendRawAsync(HttpMethod.Delete, "/ADMIN-API/system/auth/login", token: admin)).Body,
             404, "请求地址不存在:ADMIN-API/system/auth/login");
-        // 多余的结尾斜杠
+        // 多余的结尾斜杠：消息里的资源路径不带结尾斜杠（Java 实跑 jrun.x142vT test_auth_login.py:242）
         Http.AssertError((await SendRawAsync(HttpMethod.Get, PermissionInfo + "/", token: admin)).Body,
-            404, "请求地址不存在:admin-api/system/auth/get-permission-info/");
+            404, "请求地址不存在:admin-api/system/auth/get-permission-info");
         // 正常路径不受影响
         Http.AssertSuccess((await SendRawAsync(HttpMethod.Get, PermissionInfo, token: admin)).Body);
         Http.AssertError((await SendRawAsync(HttpMethod.Delete, Login, token: admin)).Body,

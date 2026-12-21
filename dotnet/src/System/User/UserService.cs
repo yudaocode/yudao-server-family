@@ -7,6 +7,7 @@ using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Util.Time;
+using Yudao.Framework.Common.Validation;
 using Yudao.Framework.DataPermission;
 using Yudao.Framework.Db;
 using Yudao.Framework.OperateLog;
@@ -14,6 +15,7 @@ using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
+using Yudao.Module.Infra.Api;
 using Yudao.Module.System.Dal;
 using Yudao.Module.System.Dept;
 using Yudao.Module.System.Dict;
@@ -49,6 +51,13 @@ public interface IUserService
 
     Task UpdateUserStatusAsync(TenantScope tenant, DataPermissionScope dataScope, long? operatorId, long id, int status);
 
+    /// <summary>
+    /// AdminUserServiceImpl#importUserList（READ COMMITTED，整个导入一个事务）：逐行校验、新增或更新，失败行收集原因；
+    /// 列表为空报 1_002_003_004，初始密码为空报 1_002_003_009；系统异常整体回滚。
+    /// </summary>
+    Task<UserImportRespVO> ImportUserListAsync(TenantScope tenant, DataPermissionScope dataScope, long? operatorId,
+        IReadOnlyList<UserImportExcelVO> importUsers, bool updateSupport);
+
     Task<PageResult<UserRespVO>> GetUserPageAsync(TenantScope tenant, DataPermissionScope dataScope, UserPageReqVO request);
 
     Task<IReadOnlyList<UserRespVO>> GetUserListAsync(TenantScope tenant, DataPermissionScope dataScope, LongList ids);
@@ -72,7 +81,7 @@ public interface IUserService
 }
 
 /// <summary>
-/// <see cref="IUserService"/> 的实现。查重取第一行（见差异记录）；Java 昵称、头像变化时发出的 AdminUserProfileUpdateMessage 这里没有订阅方，不发送。
+/// <see cref="IUserService"/> 的实现。账号、手机、邮箱查重照 Java selectOne，多行按系统异常；Java 昵称、头像变化时发出的 AdminUserProfileUpdateMessage 这里没有订阅方，不发送。
 /// </summary>
 internal sealed class UserService(
     DbFactory dbFactory,
@@ -82,9 +91,19 @@ internal sealed class UserService(
     PermissionRepository permissionRepository,
     OAuth2TokenService tokenService,
     OperateLogDispatcher operateLogs,
+    IConfigApi configApi,
     AppClock clock) : IUserService
 {
     internal const string LogType = "SYSTEM 用户";
+
+    /// <summary>AdminUserServiceImpl.USER_REGISTER_ENABLED_KEY：值必须正好是 "true" 才允许注册。</summary>
+    internal const string UserRegisterEnabledKey = "system.user.register-enabled";
+
+    /// <summary>AdminUserServiceImpl.USER_INIT_PASSWORD_KEY。</summary>
+    internal const string UserInitPasswordKey = "system.user.init-password";
+
+    private static readonly DataPermissionScope RegisterIgnore =
+        DataPermissionScope.Ignore("AdminUserServiceImpl#registerUser 免登录，数据权限规则没有登录用户不生效");
 
     /// <summary>DictTypeConstants.USER_SEX。</summary>
     private const string DictTypeUserSex = "system_user_sex";
@@ -148,6 +167,32 @@ internal sealed class UserService(
     }
 
     /// <summary>
+    /// AdminUserServiceImpl#registerUser（没有事务）：注册开关（ConfigApi 读参数，不看是否可见）的值不是 "true" 时报 1_002_003_011 →
+    /// 租户账号额度 → 账号唯一（手机、邮箱、部门、岗位都为 null，跳过）→ 以开启状态插入（BeanUtils 只带账号、昵称，密码 BCrypt 编码，
+    /// 其余列取默认值），没有操作日志。
+    /// </summary>
+    internal async Task<AdminUserDO> RegisterUserAsync(TenantScope tenant, long? operatorId, string username, string nickname, string password)
+    {
+        if (await configApi.GetConfigValueByKeyAsync(UserRegisterEnabledKey).ConfigureAwait(false) != "true")
+        {
+            throw ServiceException.Of(ErrorCodeConstants.UserRegisterDisabled);
+        }
+        var db = dbFactory.Create();
+        await ValidateAccountCountAsync(db, tenant, RegisterIgnore).ConfigureAwait(false);
+        await ValidateUserForCreateOrUpdateAsync(db, tenant, null, new UserSaveReqVO { Username = username }).ConfigureAwait(false);
+        var row = new AdminUserDO
+        {
+            TenantId = tenant.InsertId,
+            Username = username,
+            Password = Encoder.Encode(password),
+            Nickname = nickname,
+            Status = CommonStatus.Enable,
+        };
+        row.Id = await db.InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
+        return row;
+    }
+
+    /// <summary>
     /// AdminUserServiceImpl#updateUser：不改密码；只写非 null 的字段（更新受数据权限约束，范围外的用户不更新但照常成功）；用户岗位按请求
     /// 增删（postIds 为 null 时清空关联表，不改 post_ids 列）；提交后写带字段差异的操作日志。
     /// </summary>
@@ -207,11 +252,10 @@ internal sealed class UserService(
                 update = update.SetColumns(it => it.Avatar == avatar);
             }
             var now = clock.Now();
-            if (await update.UpdateFill(now, operation.UserId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false) == 0)
-            {
-                // 数据范围外（用户已存在，UPDATE 一行也没匹配）：Java 仍改 system_user_post 并记日志，这里不改关联、不记日志（安全收紧，见差异记录）
-                return null;
-            }
+            // 数据范围外（用户已存在，带数据权限的 UPDATE 没匹配到行）时，Java AdminUserServiceImpl.java:169-171 的 updateById 不更新主行，
+            // 但 updateUserPost 是独立的关联表读写（不受数据权限约束）照常改岗位，操作日志照常记；这里同样不看 UPDATE 的行数
+            // （e2e test_binding_regressions.UserRelationBoundaryTest.test_out_of_scope_update_changes_posts_not_row）
+            _ = await update.UpdateFill(now, operation.UserId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
             await UpdateUserPostAsync(tx, tenant, operation.UserId, id, postIds ?? [], now).ConfigureAwait(false);
             var diff = await UserDiffAsync(tx, tenant, dataScope, old, request).ConfigureAwait(false);
             return Record("更新用户", id, old.Nickname + diff, $"更新了用户【{old.Nickname}】: {diff}");
@@ -321,6 +365,137 @@ internal sealed class UserService(
             return await tokenService.RemoveAdminUserTokensAsync(tx, tenant, [id], operatorId).ConfigureAwait(false);
         }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
         await tokenService.UncacheAfterCommitAsync(removed).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// AdminUserServiceImpl#importUserList：校验（属性约束收集全部违规，key 为用户名，空白时为「第 N 行」，N 数的是读到的数据行）→
+    /// 手机、邮箱查重与部门校验（用户名为空，不查账号）→ 按用户名（受数据权限约束）查：不存在直接插入（不检查账号额度、不查岗位，
+    /// 初始密码、空岗位），存在且不允许更新报「用户账号已经存在」，允许更新时禁用要先校验不是管理员，再按非 null 字段更新。
+    /// 更新匹配到行且为禁用的用户在同一事务里吊销令牌，提交后清缓存；没有操作日志。
+    /// </summary>
+    public async Task<UserImportRespVO> ImportUserListAsync(TenantScope tenant, DataPermissionScope dataScope, long? operatorId,
+        IReadOnlyList<UserImportExcelVO> importUsers, bool updateSupport)
+    {
+        if (importUsers.Count == 0)
+        {
+            throw ServiceException.Of(ErrorCodeConstants.UserImportListIsEmpty);
+        }
+        var initPassword = await configApi.GetConfigValueByKeyAsync(UserInitPasswordKey).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(initPassword))
+        {
+            throw ServiceException.Of(ErrorCodeConstants.UserImportInitPassword);
+        }
+        var (response, removed) = await dbFactory.InTransactionAsync(async tx =>
+        {
+            var result = new UserImportRespVO { CreateUsernames = [], UpdateUsernames = [], FailureUsernames = new Dictionary<string, string>() };
+            var disabledUserIds = new List<long>();
+            var index = 0;
+            foreach (var importUser in importUsers)
+            {
+                index++;
+                var violations = BeanValidator.Validate(new UserSaveReqVO
+                {
+                    Username = importUser.Username,
+                    Nickname = importUser.Nickname,
+                    DeptId = importUser.DeptId,
+                    Email = importUser.Email,
+                    Mobile = importUser.Mobile,
+                    Sex = importUser.Sex,
+                    Password = initPassword,
+                });
+                if (violations is not null)
+                {
+                    result.FailureUsernames[StringUtils.IsBlank(importUser.Username) ? $"第 {index} 行" : importUser.Username!] = violations;
+                    continue;
+                }
+                try
+                {
+                    await ValidateUserForCreateOrUpdateAsync(tx, tenant, null,
+                        new UserSaveReqVO { Mobile = importUser.Mobile, Email = importUser.Email, DeptId = importUser.DeptId }).ConfigureAwait(false);
+                }
+                catch (ServiceException exception)
+                {
+                    result.FailureUsernames[importUser.Username!] = exception.Message;
+                    continue;
+                }
+                var username = importUser.Username!;
+                var exist = await SelectFirstAsync(tx, tenant, dataScope, it => it.Username == username).ConfigureAwait(false);
+                if (exist is null)
+                {
+                    var row = new AdminUserDO
+                    {
+                        TenantId = tenant.InsertId,
+                        Username = username,
+                        Password = Encoder.Encode(initPassword),
+                        Nickname = importUser.Nickname ?? throw new InvalidOperationException("system_users.nickname 不能为 null"),
+                        DeptId = importUser.DeptId,
+                        PostIds = JsonLongSet.Format(new List<long>()),
+                        Email = importUser.Email,
+                        Mobile = importUser.Mobile,
+                        Sex = importUser.Sex,
+                        Status = importUser.Status ?? CommonStatus.Enable,
+                    };
+                    await tx.InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
+                    result.CreateUsernames.Add(username);
+                    continue;
+                }
+                if (!updateSupport)
+                {
+                    result.FailureUsernames[username] = ErrorCodeConstants.UserUsernameExists.Msg;
+                    continue;
+                }
+                var disable = importUser.Status == CommonStatus.Disable;
+                if (disable)
+                {
+                    try
+                    {
+                        await ValidateUserNotAdminAsync(tx, tenant, exist.Id, ErrorCodeConstants.UserAdminNotAllowDisable).ConfigureAwait(false);
+                    }
+                    catch (ServiceException exception)
+                    {
+                        result.FailureUsernames[username] = exception.Message;
+                        continue;
+                    }
+                }
+                var update = UpdateQuery(tx, tenant, dataScope);
+                if (importUser.Nickname is { } nickname)
+                {
+                    update = update.SetColumns(it => it.Nickname == nickname);
+                }
+                if (importUser.DeptId is { } deptId)
+                {
+                    update = update.SetColumns(it => it.DeptId == deptId);
+                }
+                if (importUser.Email is { } email)
+                {
+                    update = update.SetColumns(it => it.Email == email);
+                }
+                if (importUser.Mobile is { } mobile)
+                {
+                    update = update.SetColumns(it => it.Mobile == mobile);
+                }
+                if (importUser.Sex is { } sex)
+                {
+                    update = update.SetColumns(it => it.Sex == sex);
+                }
+                if (importUser.Status is { } status)
+                {
+                    update = update.SetColumns(it => it.Status == status);
+                }
+                var existId = exist.Id;
+                var updated = await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == existId).ExecuteCommandAsync()
+                    .ConfigureAwait(false);
+                if (updated > 0 && disable && !disabledUserIds.Contains(existId))
+                {
+                    disabledUserIds.Add(existId);
+                }
+                result.UpdateUsernames.Add(username);
+            }
+            var tokens = await tokenService.RemoveAdminUserTokensAsync(tx, tenant, disabledUserIds, operatorId).ConfigureAwait(false);
+            return (result, tokens);
+        }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
+        await tokenService.UncacheAfterCommitAsync(removed).ConfigureAwait(false);
+        return response;
     }
 
     /// <summary>
@@ -562,7 +737,10 @@ internal sealed class UserService(
         return old;
     }
 
-    /// <summary>validateUsernameUnique、validateMobileUnique、validateEmailUnique：StrUtil.isBlank 时跳过；取第一行比较编号。</summary>
+    /// <summary>
+    /// validateUsernameUnique、validateMobileUnique、validateEmailUnique：StrUtil.isBlank 时跳过；AdminUserMapper#selectByUsername、
+    /// selectByMobile、selectByEmail 是 selectOne，多行按系统异常。
+    /// </summary>
     private static async Task ValidateUniqueAsync(ISqlSugarClient db, TenantScope tenant, DataPermissionScope dataScope, long? id,
         Expression<Func<AdminUserDO, bool>> where, string? value, ErrorCode errorCode)
     {
@@ -570,7 +748,8 @@ internal sealed class UserService(
         {
             return;
         }
-        var found = await SelectFirstAsync(db, tenant, dataScope, where).ConfigureAwait(false);
+        var found = await Query(db, tenant, dataScope).Where(where).OrderBy(it => it.Id).SelectOneAsync("用户账号、手机号或邮箱")
+            .ConfigureAwait(false);
         if (found is not null && (id is null || found.Id != id))
         {
             throw ServiceException.Of(errorCode);

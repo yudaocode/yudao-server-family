@@ -46,6 +46,12 @@ internal sealed record ServerConfig
     public required SseOptions Sse { get; init; }
 
     /// <summary>
+    /// 推送连接的凭据复核间隔（家族做法，Java 没有）：YUDAO_PUSH_RECHECK_INTERVAL（WebSocket 与 SSE，默认 25s），
+    /// YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL（设置时 WebSocket 优先用它），时长写法同 SSE（<see cref="SseOptions.ParseDuration"/>），须为正。
+    /// </summary>
+    public required Yudao.Framework.Security.PushRecheckOptions PushRecheck { get; init; }
+
+    /// <summary>
     /// mybatis-plus.encryptor.password（YUDAO_ENCRYPTOR_PASSWORD，默认与 Java 相同）：加密字段（数据源配置的密码）的 AES 密钥，
     /// 只能是 16、24、32 字节，启动时由 <see cref="Yudao.Framework.Db.FieldEncryptor"/> 检查。
     /// </summary>
@@ -92,6 +98,7 @@ internal sealed record ServerConfig
             DatabaseMaxOpenConns = maxConns,
             AccessLogEnable = ParseBool("YUDAO_ACCESS_LOG_ENABLE", env("YUDAO_ACCESS_LOG_ENABLE"), true),
             Sse = ParseSse(env),
+            PushRecheck = ParsePushRecheck(env),
             EncryptorPassword = Optional("YUDAO_ENCRYPTOR_PASSWORD", Yudao.Framework.Db.FieldEncryptor.DefaultPassword),
             SocialApiBaseOverride = ParseSocialApiBaseOverride(env("YUDAO_SOCIAL_API_BASE_OVERRIDE")),
             SmsCode = ParseSmsCode(env),
@@ -145,6 +152,25 @@ internal sealed record ServerConfig
             throw new InvalidOperationException("YUDAO_SOCIAL_API_BASE_OVERRIDE 只能是 http://127.0.0.1:端口（仅供测试）");
         }
         return Prefix + port.ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static Yudao.Framework.Security.PushRecheckOptions ParsePushRecheck(Func<string, string?> env)
+    {
+        TimeSpan? Duration(string name)
+        {
+            if (env(name) is not { Length: > 0 } value)
+            {
+                return null;
+            }
+            var parsed = SseOptions.ParseDuration(name, value);
+            return parsed > TimeSpan.Zero ? parsed : throw new InvalidOperationException($"{name} 必须大于 0");
+        }
+        var shared = Duration("YUDAO_PUSH_RECHECK_INTERVAL") ?? TimeSpan.FromSeconds(25);
+        return new Yudao.Framework.Security.PushRecheckOptions
+        {
+            WebSocketInterval = Duration("YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL") ?? shared,
+            SseInterval = shared,
+        };
     }
 
     private static SseOptions ParseSse(Func<string, string?> env)

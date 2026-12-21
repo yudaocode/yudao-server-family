@@ -222,8 +222,9 @@ internal sealed class FileService(DbFactory dbFactory, AppClock clock, FileConfi
     }
 
     /// <summary>
-    /// FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名上传地址与访问地址。DB、LOCAL、FTP、SFTP 不支持预签名，
-    /// S3 首版未实现，都按系统异常。
+    /// FileServiceImpl#presignPutUrl：校验路径与文件名类型后取主配置的预签名上传地址（24 小时）与访问地址（S3 公开访问为直链，私有访问为
+    /// 24 小时的 GET 预签名地址；预签名只在本地计算，不访问存储）。DB、LOCAL、FTP、SFTP 不支持预签名，抛 NotSupportedException
+    /// （Java 的 UnsupportedOperationException），按系统异常。
     /// </summary>
     public async Task<FilePresignedUrlRespVO> PresignPutUrlAsync(string name, string? directory)
     {

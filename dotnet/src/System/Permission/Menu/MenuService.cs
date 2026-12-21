@@ -219,7 +219,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
     /// 当前租户可用的菜单：系统租户（套餐编号 0）为全部菜单，其它为套餐的菜单。没有租户上下文、租户或套餐不存在时 Java 是 NPE，
     /// 这里按系统异常。lockShared 时（须在事务里）对租户行、套餐行加共享锁，与租户换套餐、套餐改菜单的写锁串行。
     /// </summary>
-    internal static async Task<HashSet<long>> TenantMenuIdsAsync(ISqlSugarClient db, TenantScope tenant, bool lockShared = false)
+    internal static async Task<HashSet<long?>> TenantMenuIdsAsync(ISqlSugarClient db, TenantScope tenant, bool lockShared = false)
     {
         if (tenant.IsIgnore)
         {
@@ -233,7 +233,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
             .FirstOrDefault() ?? throw new InvalidOperationException($"租户 {tenantId} 不存在");
         if (tenantRow.PackageId == TenantPackageDO.PackageIdSystem)
         {
-            return [.. await db.QueryableNoTenant<MenuDO>().Select(it => it.Id).ToListAsync().ConfigureAwait(false)];
+            return [.. (await db.QueryableNoTenant<MenuDO>().Select(it => it.Id).ToListAsync().ConfigureAwait(false)).Select(id => (long?)id)];
         }
         var packageId = tenantRow.PackageId;
         var packageQuery = db.QueryableNoTenant<TenantPackageDO>().Where(it => it.Id == packageId).Take(1);
@@ -241,7 +241,8 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
                 ? await packageQuery.ToListForShareAsync(db).ConfigureAwait(false)
                 : await packageQuery.ToListAsync().ConfigureAwait(false))
             .FirstOrDefault() ?? throw new InvalidOperationException($"租户套餐 {packageId} 不存在");
-        return [.. JsonLongSet.Parse(package.MenuIds) ?? []];
+        // 套餐菜单里的历史 null 成员保留：CollUtil.contains(menuIds, null) 为 true，请求里的 null 会通过 removeIf（PermissionController:46）
+        return [.. JsonLongSet.ParseWithNulls(package.MenuIds) ?? []];
     }
 
     /// <summary>PermissionServiceImpl#processMenuDeleted：删除当前租户里该菜单的角色授权（delete(Wrapper)，不补更新人）。</summary>
@@ -251,7 +252,7 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
     private static Task<int> CountChildrenAsync(ISqlSugarClient db, long parentId) =>
         db.QueryableNoTenant<MenuDO>().Where(it => it.ParentId == parentId).CountAsync();
 
-    /// <summary>按条件取第一行（selectOne 多于一行时 Java 报错，管理侧查重取第一行，见差异记录）。</summary>
+    /// <summary>按条件取第一行（按主键、父菜单主键等唯一键查询；按名称、组件名查重走 <see cref="SelectOneQueries"/>）。</summary>
     private static async Task<MenuDO?> SelectFirstAsync(ISqlSugarClient db, Expression<Func<MenuDO, bool>> where)
     {
         var rows = await db.QueryableNoTenant<MenuDO>().Where(where).OrderBy(it => it.Id).Take(1).ToListAsync().ConfigureAwait(false);
@@ -279,7 +280,9 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
 
     private static async Task ValidateMenuNameAsync(ISqlSugarClient db, long parentId, string name, long? id)
     {
-        var menu = await SelectFirstAsync(db, it => it.ParentId == parentId && it.Name == name).ConfigureAwait(false);
+        // MenuMapper#selectByParentIdAndName：selectOne，多行按系统异常
+        var menu = await db.QueryableNoTenant<MenuDO>().Where(it => it.ParentId == parentId && it.Name == name).OrderBy(it => it.Id)
+            .SelectOneAsync("菜单 parentId + name").ConfigureAwait(false);
         if (menu is not null && (id is null || menu.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.MenuNameDuplicate);
@@ -293,7 +296,9 @@ internal sealed class MenuService(DbFactory dbFactory, PermissionService permiss
         {
             return;
         }
-        var menu = await SelectFirstAsync(db, it => it.ComponentName == componentName).ConfigureAwait(false);
+        // MenuMapper#selectByComponentName：selectOne，多行按系统异常
+        var menu = await db.QueryableNoTenant<MenuDO>().Where(it => it.ComponentName == componentName).OrderBy(it => it.Id)
+            .SelectOneAsync("菜单 componentName").ConfigureAwait(false);
         if (menu is not null && (id is null || menu.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.MenuComponentNameDuplicate);

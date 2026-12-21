@@ -68,6 +68,24 @@ public interface IAuthService
     /// 改密码失败时验证码不被消费。已有的令牌不吊销（同 Java）。请求带有效令牌时提交后写「重置用户密码」操作日志，匿名时不写。
     /// </summary>
     Task ResetPasswordAsync(TenantScope scope, AuthClient client, OperateLogRequest operation, AuthResetPasswordReqVO req);
+
+    /// <summary>
+    /// AdminAuthServiceImpl#register：验证码（不通过报 1_002_000_008，不写登录日志）→ AdminUserServiceImpl#registerUser → 记录登录日志
+    /// （100，账号为请求的用户名）并创建令牌。
+    /// </summary>
+    Task<AuthLoginRespVO> RegisterAsync(TenantScope scope, AuthClient client, AuthRegisterReqVO req);
+
+    /// <summary>AdminAuthQrcodeServiceImpl#createAuthQrcode。</summary>
+    Task<AuthQrcodeCreateRespVO> CreateQrcodeAsync(TenantScope scope);
+
+    /// <summary>AdminAuthQrcodeServiceImpl#confirmAuthQrcode：把二维码绑定到登录用户。</summary>
+    Task ConfirmQrcodeAsync(TenantScope scope, string qrcodeId, long userId);
+
+    /// <summary>
+    /// AdminAuthServiceImpl#qrcodeLogin（@DataPermission(enable = false)）：领取二维码；等待确认时只返回状态。已确认时二维码已被删除，
+    /// 用户不存在报 1_002_003_003（不写登录日志），否则记录登录日志（105，账号为用户名）并创建令牌。
+    /// </summary>
+    Task<AuthQrcodePollRespVO> QrcodeLoginAsync(TenantScope scope, AuthClient client, AuthQrcodePollReqVO req);
 }
 
 /// <summary>
@@ -88,6 +106,7 @@ internal sealed partial class AuthService(
     CaptchaOptions captchaOptions,
     SmsCodeService smsCodes,
     UserService userService,
+    AuthQrcodeService qrcodes,
     DbFactory dbFactory,
     ILogger<AuthService> logger) : IAuthService
 {
@@ -150,6 +169,42 @@ internal sealed partial class AuthService(
         return await CreateTokenAfterLoginSuccessAsync(scope, client, user, username, LoginLogType.LoginUsername).ConfigureAwait(false);
     }
 
+    public async Task<AuthLoginRespVO> RegisterAsync(TenantScope scope, AuthClient client, AuthRegisterReqVO req)
+    {
+        if (captchaOptions.Enable)
+        {
+            if (string.IsNullOrEmpty(req.CaptchaVerification))
+            {
+                throw ServiceException.InvalidParam("验证码不能为空");
+            }
+            var (message, passed) = await captcha.VerificationAsync(req.CaptchaVerification, CancellationToken.None).ConfigureAwait(false);
+            if (!passed)
+            {
+                throw ServiceException.Of(ErrorCodeConstants.AuthRegisterCaptchaCodeError, message);
+            }
+        }
+        var user = await userService.RegisterUserAsync(scope, client.OperatorId, req.Username!, req.Nickname!, req.Password!).ConfigureAwait(false);
+        return await CreateTokenAfterLoginSuccessAsync(scope, client, user, req.Username!, LoginLogType.LoginUsername).ConfigureAwait(false);
+    }
+
+    public Task<AuthQrcodeCreateRespVO> CreateQrcodeAsync(TenantScope scope) => qrcodes.CreateAsync(scope);
+
+    public Task ConfirmQrcodeAsync(TenantScope scope, string qrcodeId, long userId) => qrcodes.ConfirmAsync(scope, qrcodeId, userId);
+
+    public async Task<AuthQrcodePollRespVO> QrcodeLoginAsync(TenantScope scope, AuthClient client, AuthQrcodePollReqVO req)
+    {
+        var (status, userId) = await qrcodes.PollAsync(scope, req.QrcodeId!, req.Secret!).ConfigureAwait(false);
+        if (userId is not { } id)
+        {
+            return new AuthQrcodePollRespVO { Status = status };
+        }
+        // 已领取并删除二维码，登录失败或响应丢失时重新扫码
+        var user = await users.GetUserAsync(null, scope, id).ConfigureAwait(false)
+            ?? throw ServiceException.Of(ErrorCodeConstants.UserNotExists);
+        var login = await CreateTokenAfterLoginSuccessAsync(scope, client, user, user.Username, LoginLogType.LoginQrcode).ConfigureAwait(false);
+        return new AuthQrcodePollRespVO { Status = status, Login = login };
+    }
+
     public Task<string> GetSocialAuthorizeUrlAsync(TenantScope scope, int socialType, string redirectUri) =>
         social.GetAuthorizeUrlAsync(scope, socialType, UserType.Admin, redirectUri);
 
@@ -171,7 +226,7 @@ internal sealed partial class AuthService(
 
     public async Task LogoutAsync(TenantScope scope, AuthClient client, string accessToken, long logType)
     {
-        var removed = await tokens.RemoveAccessTokenAsync(scope, accessToken).ConfigureAwait(false);
+        var removed = await tokens.RemoveAccessTokenAsync(scope, accessToken, client.OperatorId).ConfigureAwait(false);
         if (removed is null)
         {
             return;

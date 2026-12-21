@@ -42,13 +42,14 @@ public sealed class FileConfigRespVO
 
     public bool Master { get; init; }
 
-    public FileClientConfig Config { get; init; } = null!;
+    /// <summary>库里的配置为空白时为 null（AbstractJsonTypeHandler 对空白 JSON 返回 null）。</summary>
+    public FileClientConfig? Config { get; init; }
 
     public string? Remark { get; init; }
 
     public DateTime CreateTime { get; init; }
 
-    internal static FileConfigRespVO Of(FileConfigDO row, FileClientConfig config) => new()
+    internal static FileConfigRespVO Of(FileConfigDO row, FileClientConfig? config) => new()
     {
         Id = row.Id,
         Name = row.Name,

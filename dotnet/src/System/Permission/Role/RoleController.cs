@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
@@ -8,7 +9,7 @@ namespace Yudao.Module.System.Permission.Role;
 
 [ApiController]
 [Route("admin-api/system/role")]
-public sealed class RoleController(IRoleService roleService) : ControllerBase
+public sealed class RoleController(IRoleService roleService, ExcelExporter excel) : ControllerBase
 {
     [HttpPost("create")]
     [PreAuthorize("system:role:create")]
@@ -49,6 +50,16 @@ public sealed class RoleController(IRoleService roleService) : ControllerBase
     [PreAuthorize("system:role:query")]
     public async Task<CommonResult<PageResult<RoleRespVO>>> GetRolePageAsync([FromQueryObject(Validate = false)] RolePageReqVO pageReqVO) =>
         CommonResult.Success(await roleService.GetRolePageAsync(HttpContext.GetTenantScope(), pageReqVO));
+
+    /// <summary>导出的 RolePageReqVO 带 @Validated（page 接口没有），分页参数先校验，再改成 -1 取全量。</summary>
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:role:export")]
+    public async Task<IActionResult> ExportRoleExcelAsync([FromQueryObject] RolePageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await roleService.GetRolePageAsync(HttpContext.GetTenantScope(), exportReqVO)).List;
+        return excel.Download(RoleExcel.FileName, RoleExcel.SheetName, RoleExcel.Columns, list);
+    }
 
     /// <summary>只包含开启的角色；只要求登录。</summary>
     [HttpGet("list-all-simple")]

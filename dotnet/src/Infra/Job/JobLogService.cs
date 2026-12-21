@@ -8,8 +8,8 @@ using Yudao.Module.Infra.Dal;
 namespace Yudao.Module.Infra.Job;
 
 /// <summary>
-/// 定时任务日志的管理端查询，对应 Java JobLogServiceImpl 的 getJobLog、getJobLogPage。日志由调度执行时写入（JobLogFrameworkService），
-/// 本服务的调度与执行器尚未实现（任务的 Cron 解析待定，dotnet/AGENTS.md 第 12 节），这里只读已有日志。
+/// 定时任务日志的管理端查询，对应 Java JobLogServiceImpl 的 getJobLog、getJobLogPage。日志由调度执行时写入
+/// （<see cref="JobLogFrameworkService"/>），这里只读。
 /// </summary>
 public interface IJobLogService
 {

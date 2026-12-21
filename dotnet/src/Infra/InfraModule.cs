@@ -1,5 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Yudao.Framework.ApiLog;
+using Yudao.Framework.Common.Util.Time;
+using Yudao.Framework.Db;
+using Yudao.Framework.Excel;
+using Yudao.Framework.Job;
 using Yudao.Framework.WebSocket;
 using Yudao.Module.Infra.Api;
 using Yudao.Module.Infra.Codegen;
@@ -36,8 +41,11 @@ public static class InfraModule
     /// <param name="databaseUrl">本服务的 YUDAO_DATABASE_URL，数据源配置把它作为编号 0 的主库展示（不含密码）。</param>
     public static IServiceCollection AddInfraModule(this IServiceCollection services, string databaseUrl)
     {
+        // 导出的 ExcelExporter、DictConverter（TryAdd，System 模块也会登记）；字典数据来源 IDictDataSource 由 System 模块实现
+        services.AddExcel();
         services.AddSingleton<ConfigService>();
         services.AddSingleton<IConfigService>(provider => provider.GetRequiredService<ConfigService>());
+        services.AddSingleton<IConfigApi, ConfigApi>();
         services.AddSingleton<ApiLogService>();
         services.AddSingleton<IApiLogWriter>(provider => provider.GetRequiredService<ApiLogService>());
         services.AddSingleton<IApiAccessLogService>(provider => provider.GetRequiredService<ApiLogService>());
@@ -56,6 +64,21 @@ public static class InfraModule
         services.AddSingleton<IDataSourceConfigService>(provider => provider.GetRequiredService<DataSourceConfigService>());
         services.AddSingleton<ICodegenService, CodegenService>();
         services.AddSingleton<IJobLogService, JobLogService>();
+        // 定时任务：调度器（本地模式）按已登记的处理器（Infra 的三个清理任务、System 的 TokenCleanJob、DemoJob）建立，启动与停机见 JobSchedulerHostedService
+        services.AddSingleton<JobLogFrameworkService>();
+        services.AddSingleton<IJobLogSink>(provider => provider.GetRequiredService<JobLogFrameworkService>());
+        AddCleanJob(services, "jobLogCleanJob", "定时任务日志", "infra_job_log");
+        AddCleanJob(services, "accessLogCleanJob", "访问日志", "infra_api_access_log");
+        AddCleanJob(services, "errorLogCleanJob", "错误日志", "infra_api_error_log");
+        services.AddSingleton(provider => new JobScheduler(provider.GetServices<IJobHandler>(), provider.GetRequiredService<IJobLogSink>(),
+            provider.GetRequiredService<AppClock>().TimeZone, provider.GetRequiredService<ILogger<JobScheduler>>()));
+        services.AddSingleton<JobService>();
+        services.AddSingleton<IJobService>(provider => provider.GetRequiredService<JobService>());
+        services.AddHostedService<JobSchedulerHostedService>();
         return services;
     }
+
+    private static void AddCleanJob(IServiceCollection services, string name, string label, string table) =>
+        services.AddSingleton<IJobHandler>(provider => new CleanJobHandler(name, label, table, provider.GetRequiredService<DbFactory>(),
+            provider.GetRequiredService<AppClock>(), provider.GetRequiredService<ILogger<CleanJobHandler>>()));
 }

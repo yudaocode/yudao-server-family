@@ -56,9 +56,11 @@ internal sealed class CodegenCsContext
 
     public required IReadOnlyList<CodegenCsColumn> PageColumns { get; init; }
 
-    public bool HasDecimalSave => SaveColumns.Any(column => column.Kind == "decimal" && !column.IsCollection);
+    /// <summary>本表（主表还含各子表）的保存请求里有 BigDecimal、Double、Float 字段：Service 里要 <c>ParseDecimal</c>。</summary>
+    public bool HasDecimalSave => SaveColumns.Any(column => column.Kind == "decimal" && !column.IsCollection)
+        || Subs.Any(sub => sub.Cs.HasDecimalSave);
 
-    public bool HasCollectionSave => SaveColumns.Any(column => column.IsCollection);
+    public bool HasCollectionSave => SaveColumns.Any(column => column.IsCollection) || Subs.Any(sub => sub.Cs.HasCollectionSave);
 
     public bool HasRawQuery => PageColumns.Any(column => column.QueryRaw);
 
@@ -74,9 +76,64 @@ internal sealed class CodegenCsContext
     public bool HasJavaSchemaQuery => PageColumns.Any(column => column.QueryAttribute.Length > 0);
 
     /// <summary>Service 文件要不要 System.Globalization、System.Text.Json。</summary>
-    public bool NeedsGlobalization => HasDecimalSave || HasJsonQuery;
+    public bool NeedsGlobalization => HasDecimalSave || HasJsonQuery || Subs.Any(sub => sub.JoinKind == "string");
 
     public bool NeedsJson => HasCollectionSave || HasJsonQuery;
+
+    /// <summary>子表（主表模板里的各个子表，按子表编号升序）；子表自己的上下文与单表、主表的上下文没有子表。</summary>
+    public IReadOnlyList<CodegenCsSub> Subs { get; private set; } = [];
+
+    public bool HasSubs => Subs.Count > 0;
+
+    /// <summary>MASTER_NORMAL、MASTER_INNER：子表随主表一起保存（主表的创建、更新带上子表，查询子表按关联字段）。</summary>
+    public bool WritesSubs { get; private set; }
+
+    /// <summary>MASTER_ERP：子表有自己的分页、创建、更新、删除、批量删除与详情接口。</summary>
+    public bool HasErpSubs { get; private set; }
+
+    /// <summary>MASTER_NORMAL、MASTER_INNER 的子表查询接口（按关联字段列出或取一条）。</summary>
+    public bool HasLookupSubs => HasSubs && !HasErpSubs;
+
+    /// <summary>已被主表占用的 C# 属性名（主表 SaveReqVO 里的子表属性要避开）。</summary>
+    internal HashSet<string> TakenProperties { get; init; } = [];
+
+    /// <summary>全部字段（含主键与 BaseDO 字段）。</summary>
+    internal IReadOnlyList<CodegenCsColumn> AllColumns { get; init; } = [];
+
+    /// <summary>更新时写入的字段：子表不改关联字段（关联字段由主表决定）。</summary>
+    public IReadOnlyList<CodegenCsColumn> UpdateColumns => [.. SaveColumns.Where(column => !column.IsJoin)];
+
+    /// <summary>一对一子表已存在时的错误文案（MASTER_ERP 创建）。</summary>
+    public required string ExistsMessageLiteral { get; init; }
+
+    /// <summary>把子表挂到主表上：主表模板 NORMAL、INNER 时 SaveReqVO 带上子表，ERP 时子表有自己的接口与错误码。</summary>
+    internal void LinkSubs(IReadOnlyList<CodegenContext> subs, int templateType)
+    {
+        MergesSubs = templateType is CodegenBuilder.TemplateMasterNormal or CodegenBuilder.TemplateMasterInner;
+        WritesSubs = MergesSubs && subs.Count > 0;
+        HasErpSubs = templateType == CodegenBuilder.TemplateMasterErp && subs.Count > 0;
+        var classes = new Dictionary<string, string>(StringComparer.Ordinal) { [Class] = "主表" };
+        var linked = new List<CodegenCsSub>(subs.Count);
+        foreach (var sub in subs)
+        {
+            if (classes.TryGetValue(sub.Cs.Class, out var owner))
+            {
+                throw new InvalidOperationException($"子表 {sub.Table.TableName} 的类名 {sub.Cs.Class} 与{owner}重复，无法生成 C# 代码");
+            }
+            classes[sub.Cs.Class] = "子表 " + sub.Table.TableName;
+            var stem = PropertyName(sub.FieldName);
+            var property = stem;
+            for (var suffix = 2; !TakenProperties.Add(property); suffix++)
+            {
+                property = stem + suffix.ToString(CultureInfo.InvariantCulture);
+            }
+            linked.Add(new CodegenCsSub(sub, property));
+        }
+        Subs = linked;
+    }
+
+    /// <summary>主表的 SaveReqVO 是否带子表属性。</summary>
+    public bool MergesSubs { get; private set; }
 
     /// <summary>页面查询前要先取出的时间范围。</summary>
     public IEnumerable<CodegenCsColumn> RangeColumns => PageColumns.Where(column => column.QueryRange);
@@ -95,13 +152,16 @@ internal sealed class CodegenCsContext
     internal static CodegenCsContext Create(CodegenContext ctx)
     {
         var table = ctx.Table;
-        var module = Identifier(CodegenNaming.UpperFirst(table.ModuleName));
-        var business = Identifier(CodegenNaming.UpperFirst(table.BusinessName));
+        // 子表生成在主表的命名空间与目录里（同 Python 的做法：子表的类与主表在同一个包）
+        var masterCs = ctx.Master?.Cs;
+        var module = masterCs is null ? Identifier(CodegenNaming.UpperFirst(table.ModuleName)) : "子表";
+        var business = masterCs is null ? Identifier(CodegenNaming.UpperFirst(table.BusinessName)) : "子表";
         var @class = Identifier(ctx.SimpleClassName);
         if (module.Length == 0 || business.Length == 0 || @class.Length == 0)
         {
             throw new InvalidOperationException("模块名、业务名、类名转换后不是合法的 C# 标识符，无法生成 C# 代码");
         }
+        var join = ctx.JoinColumn;
         var reserved = new HashSet<string>(FixedMembers, StringComparer.Ordinal)
         {
             @class + "DO", @class + "SaveReqVO", @class + "PageReqVO", @class + "RespVO",
@@ -162,17 +222,27 @@ internal sealed class CodegenCsContext
         {
             pageColumns[i].InitQuery(i);
         }
-        var saveColumns = modelColumns.Where(column => column.Source.CreateOperation || column.Source.UpdateOperation).ToList();
+        // 子表的关联字段不管有没有勾选创建、更新，保存请求都带上（ERP 子表由页面按主表的值填入）；更新时不改它（UpdateColumns）
+        var saveColumns = modelColumns
+            .Where(column => column.Source.CreateOperation || column.Source.UpdateOperation || (join is not null && ReferenceEquals(column.Source, join)))
+            .ToList();
         for (var i = 0; i < saveColumns.Count; i++)
         {
             saveColumns[i].InitSave(i);
+            saveColumns[i].IsJoin = join is not null && ReferenceEquals(saveColumns[i].Source, join);
         }
+        // 子表的响应带上编辑要用的字段（Java 子表直接返回 DO）；主表与单表只带列表展示字段
+        bool InResponse(CodegenCsColumn column) => column.Source.ListOperationResult
+            || (masterCs is not null && (column.Source.CreateOperation || column.Source.UpdateOperation || (join is not null && ReferenceEquals(column.Source, join))));
         var prefix = table.Scene == CodegenBuilder.SceneApp ? "app-api" : "admin-api";
         return new CodegenCsContext
         {
-            Namespace = "Yudao.Module." + module + "." + business,
-            Dir = "dotnet/src/" + module + "/" + business + "/",
+            Namespace = masterCs?.Namespace ?? "Yudao.Module." + module + "." + business,
+            Dir = masterCs?.Dir ?? "dotnet/src/" + module + "/" + business + "/",
             Class = @class,
+            TakenProperties = taken,
+            AllColumns = all,
+            ExistsMessageLiteral = CsQuote(table.ClassComment + "已存在"),
             ServiceVar = CodegenNaming.LowerFirst(@class) + "Service",
             TableLiteral = CsQuote(table.TableName),
             CommentXml = CommentXmlOf(table.ClassComment),
@@ -185,7 +255,7 @@ internal sealed class CodegenCsContext
             NotExistsMessageLiteral = CsQuote(table.ClassComment + "不存在"),
             ModelColumns = modelColumns,
             SaveColumns = saveColumns,
-            RespColumns = Distinct(all.Where(column => column.Source.ListOperationResult && Usable(column))),
+            RespColumns = Distinct(all.Where(column => InResponse(column) && Usable(column))),
             PageColumns = pageColumns,
             PermissionCreate = CsQuote(ctx.PermissionPrefix + ":create"),
             PermissionUpdate = CsQuote(ctx.PermissionPrefix + ":update"),
@@ -281,6 +351,131 @@ internal sealed class CodegenCsContext
         }
         return builder.ToString();
     }
+}
+
+/// <summary>
+/// 主表模板里的一个子表（生成在主表的 C# 文件里）：子表自己的类（DO、SaveReqVO、RespVO、ERP 的 PageReqVO）来自子表的 <see cref="Cs"/>，
+/// 这里是子表与主表的关联：主表 SaveReqVO 里的属性、关联字段的类型与由主表编号换算的写法、接口路径。
+/// 关联字段的类型按它在 DO 里的 C# 类型归类：long、int、string、decimal、bool 照主表编号换算；其它类型（日期、集合）没有合理的换算，
+/// 生成 <c>default</c> 与不命中任何行的查询，需要使用者按实际改写。
+/// </summary>
+internal sealed class CodegenCsSub
+{
+    internal CodegenCsSub(CodegenContext ctx, string property)
+    {
+        Ctx = ctx;
+        Cs = ctx.Cs;
+        Many = ctx.Many;
+        Property = property;
+        var join = ctx.JoinColumn ?? throw new InvalidOperationException("子表没有关联字段");
+        // 关联字段的 javaField 与前面的字段重名而没有进 C# 文件时（Java 同样编译不过），退回主键属性，不另报错
+        var column = Cs.AllColumns.FirstOrDefault(item => ReferenceEquals(item.Source, join));
+        JoinProperty = column?.Property ?? "Id";
+        JoinType = column?.DoType ?? "long";
+        var bare = JoinType.TrimEnd('?');
+        JoinKind = bare switch
+        {
+            "long" => "long",
+            "int" => "int",
+            "string" => "string",
+            "decimal" => "decimal",
+            "bool" => "bool",
+            _ => "other",
+        };
+        JoinParamType = JoinKind == "other" ? "string" : bare;
+        JoinQueryType = JoinKind == "other" ? "string?" : bare + "?";
+        JoinFromMaster = JoinKind switch
+        {
+            "int" => "checked((int)id)",
+            "string" => "id.ToString(CultureInfo.InvariantCulture)",
+            "bool" => "id != 0",
+            "other" => "default",
+            _ => "id",
+        };
+        JoinSaveValue = column is { SaveValue.Length: > 0 } ? column.SaveValue : "default";
+        JoinPageWhere = JoinKind == "other"
+            ? "\n                .Where(it => false)"
+            : $"\n                .WhereIF(request.{JoinProperty} is not null, it => it.{JoinProperty} == request.{JoinProperty})";
+        JoinJsonLiteral = CodegenCsContext.CsQuote(join.JavaField);
+        JoinCommentXml = CodegenCsContext.CommentXmlOf(join.ColumnComment);
+        JoinMethod = CodegenCsContext.PropertyName(join.JavaField);
+        JsonLiteral = CodegenCsContext.CsQuote(ctx.FieldName);
+        CommentXml = CodegenCsContext.CommentXmlOf(ctx.Table.ClassComment);
+        SaveType = Many ? $"List<{Cs.Class}SaveReqVO>?" : $"{Cs.Class}SaveReqVO?";
+        LookupName = Many ? $"{Cs.Class}ListBy{JoinMethod}" : $"{Cs.Class}By{JoinMethod}";
+        var strike = ctx.SimpleClassNameStrikeCase;
+        RouteLookup = CodegenCsContext.CsQuote(strike + (Many ? "/list-by-" : "/get-by-") + ctx.JoinStrikeCase);
+        RoutePage = CodegenCsContext.CsQuote(strike + "/page");
+        RouteCreate = CodegenCsContext.CsQuote(strike + "/create");
+        RouteUpdate = CodegenCsContext.CsQuote(strike + "/update");
+        RouteDelete = CodegenCsContext.CsQuote(strike + "/delete");
+        RouteDeleteList = CodegenCsContext.CsQuote(strike + "/delete-list");
+        RouteGet = CodegenCsContext.CsQuote(strike + "/get");
+    }
+
+    internal CodegenContext Ctx { get; }
+
+    /// <summary>子表自己的 C# 上下文（类名、DO 与 DTO 字段）。</summary>
+    public CodegenCsContext Cs { get; }
+
+    /// <summary>一对多（subJoinMany）。</summary>
+    public bool Many { get; }
+
+    /// <summary>主表 SaveReqVO 里的子表属性名（一对多为集合）。</summary>
+    public string Property { get; }
+
+    public string JsonLiteral { get; }
+
+    public string CommentXml { get; }
+
+    public string SaveType { get; }
+
+    /// <summary>关联字段在子表 DO 里的 C# 属性名。</summary>
+    public string JoinProperty { get; }
+
+    /// <summary>关联字段在子表 DO 里的 C# 类型（含 <c>?</c>）。</summary>
+    public string JoinType { get; }
+
+    public string JoinKind { get; }
+
+    /// <summary>接口参数的类型（不带 <c>?</c>）。</summary>
+    public string JoinParamType { get; }
+
+    /// <summary>ERP 子表分页请求里关联字段的类型。</summary>
+    public string JoinQueryType { get; }
+
+    /// <summary>由主表编号（变量名 <c>id</c>）换算成关联字段值的表达式。</summary>
+    public string JoinFromMaster { get; }
+
+    /// <summary>ERP 子表创建时，从保存请求取关联字段值的表达式。</summary>
+    public string JoinSaveValue { get; }
+
+    /// <summary>ERP 子表分页里按关联字段过滤的 <c>.WhereIF(...)</c>（以换行开头）。</summary>
+    public string JoinPageWhere { get; }
+
+    public string JoinJsonLiteral { get; }
+
+    public string JoinCommentXml { get; }
+
+    /// <summary>方法名里的关联字段名（Java 的 <c>StudentId</c>）。</summary>
+    public string JoinMethod { get; }
+
+    /// <summary>方法名里子表加关联字段的部分：<c>{类名}ListBy{关联}</c>（一对多）、<c>{类名}By{关联}</c>（一对一）。</summary>
+    public string LookupName { get; }
+
+    public string RouteLookup { get; }
+
+    public string RoutePage { get; }
+
+    public string RouteCreate { get; }
+
+    public string RouteUpdate { get; }
+
+    public string RouteDelete { get; }
+
+    public string RouteDeleteList { get; }
+
+    public string RouteGet { get; }
 }
 
 /// <summary>一个字段在 C# 文件里的类型与写法。</summary>
@@ -386,6 +581,9 @@ internal sealed class CodegenCsColumn
 
     /// <summary>SaveReqVO 上的校验特性，没有时为空串。</summary>
     public string Validation { get; } = "";
+
+    /// <summary>是子表的关联字段（更新时不改）。</summary>
+    public bool IsJoin { get; internal set; }
 
     /// <summary>DO 属性上的 SugarColumn 特性。</summary>
     public string SugarColumn => "[SugarColumn(ColumnName = " + ColumnLiteral + (IsCollection ? ", IsJson = true" : "")

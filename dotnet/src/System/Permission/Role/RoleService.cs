@@ -42,7 +42,7 @@ public interface IRoleService
 }
 
 /// <summary>
-/// <see cref="IRoleService"/> 的实现。查重取第一行（见差异记录）。
+/// <see cref="IRoleService"/> 的实现。名称、标识查重照 Java selectOne，多行按系统异常。
 /// </summary>
 internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher operateLogs, AppClock clock) : IRoleService
 {
@@ -195,20 +195,16 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
 
     /// <summary>
     /// RoleServiceImpl#updateRoleDataScope：先校验角色存在且不是内置角色；deptIds 为 null（JSON 显式 null）时不改该列；
-    /// 含 null 成员时不写库、按系统异常拒绝（见差异记录）；不写操作日志。
+    /// 含 null 成员时照 Java 原样存进 JSON 列（RoleDO.java:75、PermissionServiceImpl.java:270，如 <c>[null]</c>）；不写操作日志。
     /// </summary>
     internal async Task UpdateRoleDataScopeAsync(TenantScope tenant, long? operatorId, long id, int dataScope, IReadOnlyList<long?>? deptIds)
     {
         var db = dbFactory.Create();
         await ValidateRoleForUpdateAsync(db, tenant, id).ConfigureAwait(false);
-        if (deptIds is not null && deptIds.Any(deptId => deptId is null))
-        {
-            throw new InvalidOperationException("dataScopeDeptIds 含 null 成员（不保存 null）");
-        }
         var update = db.TenantUpdateable<RoleDO>(tenant).SetColumns(it => it.DataScope == dataScope);
         if (deptIds is not null)
         {
-            var text = JsonLongSet.Format(HashSetUtils.Order(deptIds.Select(deptId => deptId!.Value).ToList()));
+            var text = JsonLongSet.FormatWithNulls(HashSetUtils.OrderWithNulls(deptIds));
             update = update.SetColumns(it => it.DataScopeDeptIds == text);
         }
         await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
@@ -253,7 +249,9 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
         {
             throw ServiceException.Of(ErrorCodeConstants.RoleAdminCodeError, code);
         }
-        var byName = await SelectFirstAsync(db, tenant, it => it.Name == name).ConfigureAwait(false);
+        // RoleMapper#selectByName、selectByCode：selectOne，多行按系统异常
+        var byName = await db.TenantQueryable<RoleDO>(tenant).Where(it => it.Name == name).OrderBy(it => it.Id).SelectOneAsync("角色名称")
+            .ConfigureAwait(false);
         if (byName is not null && byName.Id != id)
         {
             throw ServiceException.Of(ErrorCodeConstants.RoleNameDuplicate, name);
@@ -262,7 +260,8 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
         {
             return;
         }
-        var byCode = await SelectFirstAsync(db, tenant, it => it.Code == code).ConfigureAwait(false);
+        var byCode = await db.TenantQueryable<RoleDO>(tenant).Where(it => it.Code == code).OrderBy(it => it.Id).SelectOneAsync("角色标识")
+            .ConfigureAwait(false);
         if (byCode is not null && byCode.Id != id)
         {
             throw ServiceException.Of(ErrorCodeConstants.RoleCodeDuplicate, code);
@@ -284,7 +283,7 @@ internal sealed class RoleService(DbFactory dbFactory, OperateLogDispatcher oper
         return role;
     }
 
-    /// <summary>按条件取第一行（selectOne 多于一行时 Java 报错，管理侧查重取第一行，见差异记录）。</summary>
+    /// <summary>按条件取第一行（按主键查询；按名称、标识查重走 <see cref="SelectOneQueries"/>）。</summary>
     internal static async Task<RoleDO?> SelectFirstAsync(ISqlSugarClient db, TenantScope tenant, Expression<Func<RoleDO, bool>> where)
     {
         var rows = await db.TenantQueryable<RoleDO>(tenant).Where(where).OrderBy(it => it.Id).Take(1).ToListAsync().ConfigureAwait(false);

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.ModelBinding.Metadata;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
+using Yudao.Framework.Web.Multipart;
 
 namespace Yudao.Framework.Web.Binding;
 
@@ -183,7 +184,8 @@ internal sealed class RequestParamBinder : IModelBinder
 
 /// <summary>
 /// Servlet 参数：查询串优先，再取 POST、PUT、PATCH、DELETE 的 application/x-www-form-urlencoded 表单体或任意方法的 multipart
-/// 表单字段（见 <see cref="IsFormBody"/>）。JSON 体不算参数。
+/// 表单字段（见 <see cref="IsFormBody"/>）。JSON 体不算参数。multipart 按 Servlet/Tomcat 语义解析（<see cref="ServletMultipart"/>，
+/// 解析失败时没有 multipart 字段），urlencoded 表单仍由 ASP.NET 的 ReadFormAsync 读取。
 /// </summary>
 public static class ServletParameters
 {
@@ -218,7 +220,18 @@ public static class ServletParameters
                 names.Add(key);
             }
         }
-        if (IsFormBody(context.Request))
+        if (await ServletMultipart.GetAsync(context).ConfigureAwait(false) is { } multipart)
+        {
+            // multipart 按 Tomcat 语义解析（解析失败时没有字段，只剩查询串）
+            foreach (var key in multipart.Names)
+            {
+                if (seen.Add(key))
+                {
+                    names.Add(key);
+                }
+            }
+        }
+        else if (IsFormBody(context.Request))
         {
             var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
             foreach (var key in form.Keys)
@@ -267,7 +280,11 @@ public static class ServletParameters
         {
             result.AddRange(query.Select(item => item ?? ""));
         }
-        if (IsFormBody(request))
+        if (await ServletMultipart.GetAsync(context).ConfigureAwait(false) is { } multipart)
+        {
+            result.AddRange(multipart.GetValues(name));
+        }
+        else if (IsFormBody(request))
         {
             var form = await request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
             if (form.TryGetValue(name, out var values))
@@ -282,6 +299,8 @@ public static class ServletParameters
     /// 表单体算 Servlet 参数的情形（访问日志、错误日志取参数表用同一判断）：multipart 任意方法（StandardServletMultipartResolver）；
     /// application/x-www-form-urlencoded 在 POST（Tomcat parseBodyMethods）以及 PUT、PATCH、DELETE（Spring Boot 默认开启的
     /// FormContentFilter）。参数顺序同 FormContentRequestWrapper：查询串的值在前，再接表单体的值。
+    /// POST 的 urlencoded 表单体由 Tomcat 解析，声明的长度超过 Connector maxPostSize（默认 2 MiB）时 Request#parseParameters
+    /// 不读正文（记 POST_TOO_LARGE），参数只剩查询串。
     /// </summary>
     internal static bool IsFormBody(HttpRequest request)
     {
@@ -291,6 +310,13 @@ public static class ServletParameters
         }
         var multipart = request.ContentType!.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase);
         var method = request.Method;
-        return multipart || HttpMethods.IsPost(method) || HttpMethods.IsPut(method) || HttpMethods.IsPatch(method) || HttpMethods.IsDelete(method);
+        if (!multipart && HttpMethods.IsPost(method))
+        {
+            return request.ContentLength is not > TomcatMaxPostSize;
+        }
+        return multipart || HttpMethods.IsPut(method) || HttpMethods.IsPatch(method) || HttpMethods.IsDelete(method);
     }
+
+    /// <summary>Tomcat Connector maxPostSize 默认值 2 MiB。</summary>
+    internal const long TomcatMaxPostSize = 2L * 1024 * 1024;
 }

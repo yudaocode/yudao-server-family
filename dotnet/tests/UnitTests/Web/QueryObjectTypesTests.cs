@@ -6,7 +6,7 @@ using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra;
-using Yudao.Module.System;
+using SystemModuleType = Yudao.Module.System.SystemModule;
 
 namespace Yudao.UnitTests.Web;
 
@@ -17,7 +17,7 @@ namespace Yudao.UnitTests.Web;
 public class QueryObjectTypesTests
 {
     private static IEnumerable<Type> QueryObjectTypes() =>
-        new[] { typeof(SystemModule).Assembly, typeof(InfraModule).Assembly }
+        new[] { typeof(SystemModuleType).Assembly, typeof(InfraModule).Assembly }
             .SelectMany(assembly => assembly.GetTypes())
             .Where(type => typeof(ControllerBase).IsAssignableFrom(type))
             .SelectMany(type => type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))

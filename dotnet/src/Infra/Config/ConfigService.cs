@@ -133,6 +133,23 @@ internal sealed class ConfigService(DbFactory dbFactory, AppClock clock) : IConf
 
     public async Task<string?> GetConfigValueByKeyAsync(string key)
     {
+        var row = await SelectByKeyAsync(key).ConfigureAwait(false);
+        if (row is null)
+        {
+            return null;
+        }
+        if (!row.Visible)
+        {
+            throw ServiceException.Of(ErrorCodeConstants.ConfigGetValueErrorIfVisible);
+        }
+        return row.Value;
+    }
+
+    /// <summary>ConfigApiImpl#getConfigValueByKey（经 <see cref="Api.IConfigApi"/> 给其它模块）：不存在返回 null，不校验是否可见。</summary>
+    internal async Task<string?> GetConfigValueForApiAsync(string key) => (await SelectByKeyAsync(key).ConfigureAwait(false))?.Value;
+
+    private async Task<ConfigDO?> SelectByKeyAsync(string key)
+    {
         var rows = await dbFactory.Create().QueryableNoTenant<ConfigDO>().Where(it => it.ConfigKey == key).OrderBy(it => it.Id).Take(2)
             .ToListAsync().ConfigureAwait(false);
         if (rows.Count > 1)
@@ -140,15 +157,7 @@ internal sealed class ConfigService(DbFactory dbFactory, AppClock clock) : IConf
             // ConfigMapper#selectByKey 是 selectOne：多于一行时 MyBatis 抛 TooManyResultsException，按系统异常
             throw new InvalidOperationException("参数键名 " + key + " 对应多条参数配置");
         }
-        if (rows.Count == 0)
-        {
-            return null;
-        }
-        if (!rows[0].Visible)
-        {
-            throw ServiceException.Of(ErrorCodeConstants.ConfigGetValueErrorIfVisible);
-        }
-        return rows[0].Value;
+        return rows.Count == 0 ? null : rows[0];
     }
 
     /// <summary>ConfigMapper#selectPage：likeIfPresent(name、config_key)、eqIfPresent(type)、betweenIfPresent(create_time)，按 id 倒序。</summary>
@@ -177,11 +186,19 @@ internal sealed class ConfigService(DbFactory dbFactory, AppClock clock) : IConf
     private static async Task<ConfigDO> ValidateConfigExistsAsync(ISqlSugarClient db, long id) =>
         await SelectFirstAsync(db, it => it.Id == id).ConfigureAwait(false) ?? throw ServiceException.Of(ErrorCodeConstants.ConfigNotExists);
 
-    /// <summary>ConfigServiceImpl#validateConfigKeyUnique（管理侧查重取第一行，见差异记录）。</summary>
+    /// <summary>
+    /// ConfigServiceImpl#validateConfigKeyUnique：ConfigMapper#selectByKey 是 selectOne，库里已有同键多行时 MyBatis 抛
+    /// TooManyResultsException，按系统异常、不写库。
+    /// </summary>
     private static async Task ValidateConfigKeyUniqueAsync(ISqlSugarClient db, long? id, string key)
     {
-        var config = await SelectFirstAsync(db, it => it.ConfigKey == key).ConfigureAwait(false);
-        if (config is not null && (id is null || config.Id != id))
+        var rows = await db.QueryableNoTenant<ConfigDO>().Where(it => it.ConfigKey == key).OrderBy(it => it.Id).Take(2).ToListAsync()
+            .ConfigureAwait(false);
+        if (rows.Count > 1)
+        {
+            throw new InvalidOperationException("参数键名对应多条参数配置（selectOne 期望一行）");
+        }
+        if (rows.Count == 1 && (id is null || rows[0].Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.ConfigKeyDuplicate);
         }

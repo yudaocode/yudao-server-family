@@ -27,16 +27,16 @@ namespace Yudao.Framework.Web.Json;
 /// <item>开头的 UTF-8 BOM 跳过。空请求体与 null：「请求参数类型错误: request body 缺失」；只有空白：「请求参数类型错误」；
 /// 根值不是对象：「请求参数类型错误」；语法错误抛 <see cref="JsonException"/>，按系统异常。</item>
 /// </list>
-/// 集合字段只接受 JSON 数组，含 null 成员时按系统异常拒绝（不保存 null 成员，见 dotnet/AGENTS.md「与 Java 的差异」）；
-/// 元素类型声明为可空（如 <c>List&lt;long?&gt;</c>）或标注 <see cref="KeepNullMembersAttribute"/> 的字段保留 null 成员，由接口按 Java 对
-/// null 成员的结果处理。
+/// 集合字段只接受 JSON 数组；元素类型能表示 null（<c>string</c> 等引用类型、<c>List&lt;long?&gt;</c> 等可空值类型）时保留 null 成员，
+/// 由接口按 Java 对 null 成员的结果处理；元素是不可空值类型（<c>List&lt;long&gt;</c>）时含 null 成员按系统异常拒绝
+/// （<see cref="KeepNullMembersAttribute"/> 已不起作用）。根值与未知字段的规则见 <c>Read</c>、<c>SkipUnknown</c>。
 /// </summary>
 public static class JsonBody
 {
     private static readonly ConcurrentDictionary<Type, Dictionary<string, PropertyInfo>> Properties = new();
 
-    /// <summary>字段是否标注 <see cref="KeepNullMembersAttribute"/>。</summary>
-    private static readonly ConcurrentDictionary<PropertyInfo, bool> KeepNullMembers = new();
+    /// <summary>Jackson StreamReadConstraints 的数字长度上限。</summary>
+    private const int MaxNumberLength = 1000;
 
     /// <param name="type">请求体 DTO 类型。</param>
     /// <param name="body">请求体字节。</param>
@@ -62,12 +62,57 @@ public static class JsonBody
             MaxDepth = JsonValue.MaxDepth,
         });
         reader.Read();
+        if (reader.TokenType is JsonTokenType.True or JsonTokenType.False or JsonTokenType.Null)
+        {
+            RejectGluedLiteral(body, (int)reader.BytesConsumed);
+        }
         if (reader.TokenType == JsonTokenType.Null)
         {
             throw BodyMissing();
         }
+        if (reader.TokenType == JsonTokenType.String && reader.GetString()!.All(c => c <= ' '))
+        {
+            // 根值是空串或只含不大于 U+0020 的字符串：Jackson 的 InvalidFormatException，取值为空原值（同 Map 字段，见 RequireMapObject）
+            throw ServiceException.TypeMismatch("");
+        }
         return ReadObject(type, ref reader, "", timeZone);
     }
+
+    /// <summary>
+    /// 根值的 true / false / null 后紧跟标识符字符（<c>truex</c>、<c>true中</c>）：Jackson 的 <c>_matchToken</c> 在后一个字符不小于 '0'
+    /// 且不是 ']'、'}' 时按 Character.isJavaIdentifierPart 判断，是则 JsonParseException「Unrecognized token」，按系统异常（不是 InvalidFormat）。
+    /// </summary>
+    private static void RejectGluedLiteral(ReadOnlySpan<byte> body, int end)
+    {
+        if (end >= body.Length)
+        {
+            return;
+        }
+        var next = body[end];
+        if (next < (byte)'0' || next is (byte)']' or (byte)'}')
+        {
+            return;
+        }
+        Rune rune;
+        if (next < 0x80)
+        {
+            rune = new Rune(next);
+        }
+        else if (Rune.DecodeFromUtf8(body[end..], out rune, out _) != System.Buffers.OperationStatus.Done)
+        {
+            throw new InvalidOperationException("根值之后的字节不是合法 UTF-8");
+        }
+        if (IsJavaIdentifierPart(rune))
+        {
+            throw new InvalidOperationException("根值的字面量后紧跟标识符字符（Unrecognized token）");
+        }
+    }
+
+    private static bool IsJavaIdentifierPart(Rune rune) => Rune.GetUnicodeCategory(rune) is
+        UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter or UnicodeCategory.TitlecaseLetter
+        or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber
+        or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.ConnectorPunctuation or UnicodeCategory.CurrencySymbol
+        or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.Format;
 
     private static ServiceException BodyMissing() =>
         new(GlobalErrorCodes.BadRequest.Code, "请求参数类型错误: request body 缺失");
@@ -104,12 +149,41 @@ public static class JsonBody
             reader.Read();
             if (!properties.TryGetValue(name, out var property))
             {
-                reader.Skip();
+                SkipUnknown(ref reader);
                 continue;
             }
             var path = prefix.Length == 0 ? name : prefix + "." + name;
-            var keepNullMembers = KeepNullMembers.GetOrAdd(property, static p => p.GetCustomAttribute<KeepNullMembersAttribute>() is not null);
-            property.SetValue(target, ReadValue(property.PropertyType, ref reader, path, timeZone, keepNullMembers));
+            property.SetValue(target, ReadValue(property.PropertyType, ref reader, path, timeZone));
+        }
+    }
+
+    /// <summary>
+    /// 跳过未知字段的值。Jackson 2.21 的 StreamReadConstraints 限制数字长度（默认 1000 个字符），<c>skipChildren</c> 读到超长数字同样抛
+    /// StreamConstraintsException（JsonProcessingException），按系统异常；先出现的绑定错误仍优先（成员按文档顺序处理）。
+    /// </summary>
+    private static void SkipUnknown(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+        {
+            var depth = reader.CurrentDepth;
+            while (reader.Read())
+            {
+                if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray && reader.CurrentDepth == depth)
+                {
+                    return;
+                }
+                RejectOverlongNumber(ref reader);
+            }
+            return;
+        }
+        RejectOverlongNumber(ref reader);
+    }
+
+    private static void RejectOverlongNumber(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.ValueSpan.Length > MaxNumberLength)
+        {
+            throw new InvalidOperationException("未知字段的数字超过 1000 个字符（Jackson StreamReadConstraints）");
         }
     }
 
@@ -129,7 +203,7 @@ public static class JsonBody
         return result;
     }
 
-    private static object? ReadValue(Type type, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone, bool keepNullMembers = false)
+    private static object? ReadValue(Type type, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
     {
         var underlying = Nullable.GetUnderlyingType(type);
         if (underlying is not null)
@@ -196,7 +270,7 @@ public static class JsonBody
         }
         if (TryGetElementType(type, out var elementType))
         {
-            return ReadCollection(type, elementType, ref reader, path, timeZone, keepNullMembers);
+            return ReadCollection(type, elementType, ref reader, path, timeZone);
         }
         if (type.IsClass && type.GetConstructor(Type.EmptyTypes) is not null)
         {
@@ -399,9 +473,13 @@ public static class JsonBody
 
     /// <summary>
     /// 集合字段：只接受 JSON 数组（Jackson 默认不开 ACCEPT_SINGLE_VALUE_AS_ARRAY），元素按标量规则逐个转换，路径为「字段[下标]」。
+    /// 收到字符串时：空串或只含不大于 U+0020 的字符串报「请求参数类型错误:」（Jackson <c>CollectionDeserializer</c> 对空串走
+    /// <c>_deserializeFromString</c> 的强制转换失败，InvalidFormatException，取值为空原值），其它字符串报「请求参数类型错误:字段」
+    /// （MismatchedInputException）；数字、布尔、对象同后者。
+    /// 元素类型能表示 null（引用类型、<c>Nullable&lt;T&gt;</c>）时保留 null 成员（Jackson 照收 null 成员，<c>List&lt;Long&gt;</c> 的 <c>""</c>
+    /// 成员同样得到 null）；元素是不可空值类型（如 <c>List&lt;long&gt;</c>）时无处存放 null，按系统异常拒绝，需要保留的字段由 DTO 改成可空元素。
     /// </summary>
-    private static object? ReadCollection(Type type, Type elementType, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone,
-        bool keepNullMembers)
+    private static object? ReadCollection(Type type, Type elementType, ref Utf8JsonReader reader, string path, TimeZoneInfo? timeZone)
     {
         if (reader.TokenType == JsonTokenType.Null)
         {
@@ -409,6 +487,10 @@ public static class JsonBody
         }
         if (reader.TokenType != JsonTokenType.StartArray)
         {
+            if (reader.TokenType == JsonTokenType.String && reader.GetString()!.All(c => c <= ' '))
+            {
+                throw ServiceException.TypeMismatch("");
+            }
             throw ServiceException.TypeMismatch(path);
         }
         var definition = type.GetGenericTypeDefinition();
@@ -417,9 +499,10 @@ public static class JsonBody
             : typeof(List<>).MakeGenericType(elementType);
         var collection = Activator.CreateInstance(concrete)!;
         var add = concrete.GetMethod("Add")!;
-        // 元素类型本身可空（如 List<long?>）或字段标注了 KeepNullMembers：保留 null 成员，由接口按 Java 的结果处理
-        var keepNull = keepNullMembers || Nullable.GetUnderlyingType(elementType) is not null;
-        var nullable = keepNull || !elementType.IsValueType ? elementType : typeof(Nullable<>).MakeGenericType(elementType);
+        // 元素类型能表示 null（引用类型、long? 等）：保留 null 成员，由接口按 Java 的结果处理
+        var keepNull = !elementType.IsValueType || Nullable.GetUnderlyingType(elementType) is not null;
+        // 不可空值类型先按可空读出（空串、"null" 得到 null），再拒绝
+        var memberType = keepNull ? elementType : typeof(Nullable<>).MakeGenericType(elementType);
         var index = 0;
         while (true)
         {
@@ -428,7 +511,6 @@ public static class JsonBody
             {
                 return collection;
             }
-            var memberType = elementType.IsValueType ? nullable : elementType;
             var value = ReadValue(memberType, ref reader, $"{path}[{index}]", timeZone);
             if (value is null && !keepNull)
             {

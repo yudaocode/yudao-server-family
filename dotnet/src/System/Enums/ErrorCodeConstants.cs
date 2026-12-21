@@ -14,6 +14,8 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode AuthThirdLoginNotBind = new(1_002_000_005, "未绑定账号，需要进行绑定");
     public static readonly ErrorCode AuthMobileNotExists = new(1_002_000_007, "手机号不存在");
     public static readonly ErrorCode AuthRegisterCaptchaCodeError = new(1_002_000_008, "验证码不正确，原因：{}");
+    public static readonly ErrorCode AuthQrcodeInvalid = new(1_002_000_009, "二维码已失效或领取凭证不正确，请重新扫码");
+    public static readonly ErrorCode AuthQrcodeAlreadyConfirmed = new(1_002_000_010, "二维码已被其他用户确认，请重新扫码");
 
     // ========== 菜单模块 1-002-001-000 ==========
     public static readonly ErrorCode MenuNameDuplicate = new(1_002_001_000, "已经存在该名字的菜单");
@@ -37,10 +39,13 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode UserMobileExists = new(1_002_003_001, "手机号已经存在");
     public static readonly ErrorCode UserEmailExists = new(1_002_003_002, "邮箱已经存在");
     public static readonly ErrorCode UserNotExists = new(1_002_003_003, "用户不存在");
+    public static readonly ErrorCode UserImportListIsEmpty = new(1_002_003_004, "导入用户数据不能为空！");
     public static readonly ErrorCode UserPasswordFailed = new(1_002_003_005, "用户密码校验失败");
     public static readonly ErrorCode UserIsDisable = new(1_002_003_006, "名字为【{}】的用户已被禁用");
     public static readonly ErrorCode UserCountMax = new(1_002_003_008, "创建用户失败，原因：超过租户最大租户配额({})！");
+    public static readonly ErrorCode UserImportInitPassword = new(1_002_003_009, "初始密码不能为空");
     public static readonly ErrorCode UserMobileNotExists = new(1_002_003_010, "该手机号尚未注册");
+    public static readonly ErrorCode UserRegisterDisabled = new(1_002_003_011, "注册功能已关闭");
     public static readonly ErrorCode UserAdminNotAllowDisable = new(1_002_003_012, "超级管理员或租户管理员账号不能禁用");
     public static readonly ErrorCode UserAdminNotAllowDelete = new(1_002_003_013, "超级管理员或租户管理员账号不能删除");
 

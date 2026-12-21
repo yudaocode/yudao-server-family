@@ -50,6 +50,9 @@ internal sealed class SseConnection
     /// <summary>连接时访问令牌的过期时间（服务时区的墙上时间，与 <see cref="Security.LoginUser.ExpiresTime"/> 相同）。</summary>
     public DateTime ExpiresTime { get; }
 
+    /// <summary>建连时的令牌，凭据复核用（<see cref="Security.PushCredentialRecheckService"/>）；空串时不复核。</summary>
+    public string Token { get; init; } = "";
+
     public long LastActive => Interlocked.Read(ref _lastActive);
 
     public int Failures => Volatile.Read(ref _failures);

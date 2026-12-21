@@ -176,8 +176,13 @@ public sealed class FileHttpTests(ServerFixture fixture)
             // 匿名的其它方法：路径放行后 405
             Http.AssertError(await Http.SendAsync(fixture.Client, HttpMethod.Post, PathOf(url), tenantId: null), 405,
                 "请求方法不正确:Request method 'POST' is not supported");
-            // 路径不合法、不存在、缺少路径
-            Http.AssertError(await Http.GetAsync(fixture.Client, $"/admin-api/infra/file/{configId}/get/..%2Fx", tenantId: null),
+            // 编码斜杠：Tomcat 在进入控制器前按 400 拒绝、空响应体；路径不合法、不存在、缺少路径
+            using (var encodedSlash = await DownloadAsync(HttpMethod.Get, $"/admin-api/infra/file/{configId}/get/..%2Fx"))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, encodedSlash.StatusCode);
+                Assert.Empty(await encodedSlash.Content.ReadAsByteArrayAsync(Http.Ct));
+            }
+            Http.AssertError(await Http.GetAsync(fixture.Client, $"/admin-api/infra/file/{configId}/get/C:/x", tenantId: null),
                 1_001_003_003, "文件路径不正确");
             using (var missing = await DownloadAsync(HttpMethod.Get, $"/admin-api/infra/file/{configId}/get/none/{AdminSeed.Tag()}.jpg"))
             {

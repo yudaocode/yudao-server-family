@@ -241,9 +241,9 @@ public sealed partial class ApiLogDispatcher : IHostedService
 
 /// <summary>
 /// 入队前的截断：服务层的 request_params 8000、result_msg 512（ApiAccessLogDO、ApiErrorLogDO 的常量，按 UTF-16 码元，超长时
-/// 截到 max-3 再接 <c>...</c>）。请求方控制的列（request_method、request_url、user_ip、user_agent）直接截到列宽，保住这条审计
-/// 记录（家族防御取舍：Java 与 Go 超宽时整行写库失败，请求方可借超长 X-Forwarded-For 规避留痕）。其余列（异常类型、位置、消息）
-/// 换成落库结果相同的有界值（与 Go 一致）：超出列宽的部分只有 MySQL 空白时截掉，否则留前缀加第一个非空白字符，仍然超宽、写库失败。
+/// 截到 max-3 再接 <c>...</c>）。其余列（request_method、request_url、user_ip、user_agent 与异常类型、位置、消息）换成落库结果
+/// 相同的有界值（与 Java、Go 一致）：超出列宽的部分只有 MySQL 空白时截掉，否则留前缀加第一个非空白字符，仍然超宽、整行写库失败
+/// （e2e test_infra_apilog 的超宽 IP、User-Agent 用例：Java 这条日志不落库）。
 /// </summary>
 internal static class ApiLogBounds
 {
@@ -263,19 +263,19 @@ internal static class ApiLogBounds
     {
         RequestParams = record.RequestParams is null ? null : MaxLength(record.RequestParams, RequestParamsMaxLength),
         ResultMsg = MaxLength(record.ResultMsg, ResultMsgMaxLength),
-        RequestMethod = TruncateChars(record.RequestMethod, RequestMethodWidth),
-        RequestUrl = TruncateChars(record.RequestUrl, RequestUrlWidth),
-        UserIp = TruncateChars(record.UserIp, UserIpWidth),
-        UserAgent = TruncateChars(record.UserAgent, UserAgentWidth),
+        RequestMethod = BoundChars(record.RequestMethod, RequestMethodWidth),
+        RequestUrl = BoundChars(record.RequestUrl, RequestUrlWidth),
+        UserIp = BoundChars(record.UserIp, UserIpWidth),
+        UserAgent = BoundChars(record.UserAgent, UserAgentWidth),
     };
 
     public static ApiErrorLogRecord Bound(ApiErrorLogRecord record) => record with
     {
         RequestParams = MaxLength(record.RequestParams, RequestParamsMaxLength),
-        RequestMethod = TruncateChars(record.RequestMethod, RequestMethodWidth),
-        RequestUrl = TruncateChars(record.RequestUrl, RequestUrlWidth),
-        UserIp = TruncateChars(record.UserIp, UserIpWidth),
-        UserAgent = TruncateChars(record.UserAgent, UserAgentWidth),
+        RequestMethod = BoundChars(record.RequestMethod, RequestMethodWidth),
+        RequestUrl = BoundChars(record.RequestUrl, RequestUrlWidth),
+        UserIp = BoundChars(record.UserIp, UserIpWidth),
+        UserAgent = BoundChars(record.UserAgent, UserAgentWidth),
         ExceptionName = BoundChars(record.ExceptionName, ExceptionNameWidth),
         ExceptionClassName = BoundChars(record.ExceptionClassName, LocationWidth),
         ExceptionFileName = BoundChars(record.ExceptionFileName, LocationWidth),
@@ -334,21 +334,6 @@ internal static class ApiLogBounds
             if (count == width)
             {
                 return KeepOverflow(text[..i], text[i..]);
-            }
-            count++;
-        }
-        return text;
-    }
-
-    /// <summary>截到 MySQL varchar 的 width 个字符（代理对算一个字符、不拆开），落单的代理项换成 <c>?</c>。</summary>
-    public static string TruncateChars(string text, int width)
-    {
-        var count = 0;
-        for (var i = 0; i < text.Length; i += char.IsSurrogatePair(text, i) ? 2 : 1)
-        {
-            if (count == width)
-            {
-                return JavaUtf16(text[..i]);
             }
             count++;
         }

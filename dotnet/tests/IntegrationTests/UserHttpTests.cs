@@ -201,7 +201,8 @@ public sealed class UserHttpTests(ServerFixture fixture)
         Assert.Equal(JsonValueKind.Null, Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/system/user/get?id={inOther}", selfToken, tenantId: tenantId))
             .ValueKind);
         Http.AssertError(await CallAsync(HttpMethod.Delete, $"/system/user/delete?id={inOther}", selfToken, tenantId: tenantId), 1_002_003_003, "用户不存在");
-        // 范围外用户先有一个岗位、一个角色：越权的修改、批量删除返回成功，但不动它的岗位、角色关联，也不记日志（安全收紧，Java 会改关联）
+        // 范围外用户先有一个岗位、一个角色：修改照 Java 返回成功，带范围的 UPDATE 不改用户行，但岗位关联照常改、记操作日志
+        // （AdminUserServiceImpl#updateUser 不看 UPDATE 行数；33144e8 根因复核收回原先的收紧）；批量删除只清理实际删到的用户（保留的收紧）
         var postKeep = await AdminSeed.InsertAsync(fixture, "INSERT INTO system_post (name, code, sort, status, tenant_id) VALUES (@name, @name, 0, 0, @tenantId)",
             new { name = "it 保留 " + AdminSeed.Tag(), tenantId });
         var postNew = await AdminSeed.InsertAsync(fixture, "INSERT INTO system_post (name, code, sort, status, tenant_id) VALUES (@name, @name, 0, 0, @tenantId)",
@@ -219,8 +220,9 @@ public sealed class UserHttpTests(ServerFixture fixture)
         Http.AssertSuccess(await CallAsync(HttpMethod.Put, "/system/user/update", selfToken,
             new { id = inOther, username = otherName, nickname = "越权改名", postIds = new[] { postNew } }, tenantId));
         Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_users WHERE id = @inOther AND nickname = '越权改名'", new { inOther }));
+        relations = $"{postNew}|{otherRole}";
         Assert.Equal(relations, await RelationsAsync());
-        Assert.Empty(await OperateLogsAsync(tenantId, inOther));
+        Assert.Single(await OperateLogsAsync(tenantId, inOther));
         Assert.True(Http.AssertSuccess(await CallAsync(HttpMethod.Delete, $"/system/user/delete-list?ids={inOther}", selfToken, tenantId: tenantId)).GetBoolean());
         Assert.Equal(1, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_users WHERE id = @inOther AND deleted = b'0'", new { inOther }));
         Assert.Equal(relations, await RelationsAsync());

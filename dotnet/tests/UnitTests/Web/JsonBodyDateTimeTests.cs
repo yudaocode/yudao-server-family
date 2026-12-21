@@ -52,6 +52,30 @@ public class JsonBodyDateTimeTests
     public void IsoDateTime(string text, string expected) =>
         Assert.Equal(Expected(expected), ReadTime($"\"{text}\""));
 
+    /// <summary>ISO_DATE_TIME：偏移后可带 [区域ID]，日期时间之间的 t 不区分大小写（文本里另有大写 T，如 Tokyo，才进 ISO 分支）；偏移与区域冲突时偏移优先。</summary>
+    [Theory]
+    [InlineData("2099-01-01T07:50:30+05:30[Asia/Kolkata]", "2099-01-01 10:20:30.0000000")]
+    [InlineData("2099-01-01t11:20:30+09:00[Asia/Tokyo]", "2099-01-01 10:20:30.0000000")]
+    [InlineData("2099-01-01T02:20:30z", "2099-01-01 10:20:30.0000000")]
+    [InlineData("2099-01-01T02:20:30Z[UTC]", "2099-01-01 10:20:30.0000000")]
+    [InlineData("2099-01-01T02:20:30+00:00[GMT+08:00]", "2099-01-01 10:20:30.0000000")]
+    [InlineData("2099-01-01T10:20:30+08:00[Asia/Tokyo]", "2099-01-01 10:20:30.0000000")]
+    public void IsoDateTimeWithZoneRegion(string text, string expected) =>
+        Assert.Equal(Expected(expected), ReadTime($"\"{text}\""));
+
+    [Theory]
+    [InlineData("2099-01-01T10:20[Asia/Tokyo]")]
+    [InlineData("2099-01-01T10:20:30+08:00[Nowhere/Land]")]
+    [InlineData("2099-01-01T02:20:30z[utc]")]
+    [InlineData("2099-01-01T02:20:30+08:00[asia/tokyo]")]
+    [InlineData("2099-01-01T02:20:30+08:00[]")]
+    [InlineData("2099-01-01T02:20:30+08:00[Asia/Tokyo")]
+    [InlineData("2099-01-01t02:20:30z")]
+    [InlineData("2099-01-01T10:20+08")]
+    [InlineData("2099-01-01T10:20+0800")]
+    public void IsoDateTimeWithBadZoneIsSystemError(string text) =>
+        Assert.Throws<InvalidOperationException>(() => ReadTime($"\"{text}\""));
+
     [Theory]
     [InlineData("2026-03-04 05:06:07", "2026-03-04 05:06:07.0000000")]
     [InlineData("2026-03-04 05:06", "2026-03-04 05:06:00.0000000")]

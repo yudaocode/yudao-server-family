@@ -174,8 +174,11 @@ public sealed class TenantHttpTests(ServerFixture fixture)
             "关联的菜单编号不能为空");
         AdminSeed.AssertInvalid(await CallAsync(HttpMethod.Post, "/system/tenant-package/create", token,
             new { name = "x" + suffix, status = 3, menuIds = Array.Empty<long>() }), "状态必须是 [0, 1]");
-        AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Post, "/system/tenant-package/create", token,
-            new { name = "x" + suffix, status = 0, menuIds = new long?[] { null } }));
+        // 套餐 menuIds 的 null 成员照 Java 存进 JSON 列（TenantPackageDO 的 Set<Long> 由 JacksonTypeHandler 写出）
+        var nullMenuPackage = Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/system/tenant-package/create", token,
+            new { name = "x" + suffix, status = 0, menuIds = new long?[] { null } })).GetInt64();
+        Assert.Equal("[null]", await AdminSeed.ScalarTextAsync(fixture,
+            "SELECT menu_ids FROM system_tenant_package WHERE id = @id", new { id = nullMenuPackage }));
         Http.AssertError(await CallAsync(HttpMethod.Put, "/system/tenant-package/update", token,
             new { name = "x" + suffix, status = 0, menuIds = Array.Empty<long>() }), 1_002_016_000, "租户套餐不存在");
         Http.AssertError(await CallAsync(HttpMethod.Delete, "/system/tenant-package/delete?id=999999999", token), 1_002_016_000, "租户套餐不存在");

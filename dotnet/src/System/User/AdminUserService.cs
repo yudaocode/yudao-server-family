@@ -1,6 +1,5 @@
 using System.Globalization;
 using SqlSugar;
-using Yudao.Framework.Common.Util;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Db;
 using Yudao.Framework.Security;
@@ -15,9 +14,6 @@ namespace Yudao.Module.System.User;
 /// </summary>
 internal sealed class AdminUserService(DbFactory dbFactory, AdminUserRepository repository, AppClock clock)
 {
-    /// <summary>system_users.login_ip 的列宽。</summary>
-    private const int LoginIpWidth = 50;
-
     /// <summary>AdminUserServiceImpl#getUserByUsername（selectOne：同名多行按系统异常）。</summary>
     public async Task<AdminUserDO?> GetUserByUsernameAsync(TenantScope scope, string username)
     {
@@ -51,11 +47,11 @@ internal sealed class AdminUserService(DbFactory dbFactory, AdminUserRepository 
         repository.LockForShareAsync(tx, scope, id);
 
     /// <summary>
-    /// AdminUserServiceImpl#updateUserLogin：写 login_ip、login_date；请求带有效令牌时还写 updater。
-    /// login_ip 按列宽 50 个字符截断（Java 遇到超长的代理头在 MySQL 严格模式下写库失败，见「与 Java 的差异」）。
+    /// AdminUserServiceImpl#updateUserLogin：写 login_ip、login_date、update_time 与 updater（匿名为 NULL）。
+    /// login_ip 原样写入（超长 IP 在此前写登录日志时已按系统异常失败，与 Java 一致）。
     /// </summary>
     public Task UpdateUserLoginAsync(TenantScope scope, long id, string ip, long? operatorId) =>
-        repository.UpdateLoginAsync(dbFactory.Create(), scope, id, StringUtils.Truncate(ip, LoginIpWidth), operatorId, clock.Now());
+        repository.UpdateLoginAsync(dbFactory.Create(), scope, id, ip, operatorId, clock.Now());
 
     /// <summary>Spring BCryptPasswordEncoder#matches。</summary>
     public static bool IsPasswordMatch(string raw, string encoded) => PasswordEncoder.Matches(raw, encoded);
@@ -89,15 +85,13 @@ internal sealed class AdminUserRepository
 
     public Task UpdateLoginAsync(ISqlSugarClient db, TenantScope scope, long id, string ip, long? operatorId, DateTime now)
     {
-        var update = db.TenantUpdateable<AdminUserDO>(scope)
+        // updateById(new AdminUserDO()...)：填充列无条件写入，匿名登录时 updater 为 SQL NULL
+        var updater = operatorId?.ToString(CultureInfo.InvariantCulture);
+        return db.TenantUpdateable<AdminUserDO>(scope)
             .SetColumns(it => it.LoginIp == ip)
             .SetColumns(it => it.LoginDate == now)
-            .SetColumns(it => it.UpdateTime == now);
-        if (operatorId is { } value)
-        {
-            var updater = value.ToString(CultureInfo.InvariantCulture);
-            update = update.SetColumns(it => it.Updater == updater);
-        }
-        return update.Where(it => it.Id == id).ExecuteCommandAsync();
+            .SetColumns(it => it.UpdateTime == now)
+            .SetColumns(it => it.Updater == updater)
+            .Where(it => it.Id == id).ExecuteCommandAsync();
     }
 }

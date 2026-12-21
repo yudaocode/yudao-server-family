@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using Yudao.Framework.ApiLog;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Web;
 
@@ -63,6 +64,23 @@ public class ApiLogDefenseTests
         }
     }
 
+    /// <summary>只有加了 SafeMessage 标记的固定文案异常在摘要里带消息（E2E test_unparsable_file_url_error_hides_url）。</summary>
+    [Fact]
+    public void MarkedFixedMessageIsKeptInSummary()
+    {
+        var marked = Thrown(() => SafeMessage.Mark(new FormatException("文件 URL 无法解析")));
+        var record = ApiLogExceptions.Fill(new ApiErrorLogRecord { RequestMethod = "POST", RequestUrl = "/x" }, marked);
+        Assert.Equal("FormatException: 文件 URL 无法解析", record.ExceptionMessage);
+        Assert.Equal("FormatException: 文件 URL 无法解析", record.ExceptionRootCauseMessage);
+        Assert.StartsWith("System.FormatException [FormatException: 文件 URL 无法解析]\n", record.ExceptionStackTrace, StringComparison.Ordinal);
+
+        var wrapped = Thrown(() => new InvalidOperationException("外层 " + Secret, SafeMessage.Mark(new FormatException("固定文案"))));
+        var outer = ApiLogExceptions.Fill(new ApiErrorLogRecord(), wrapped);
+        Assert.Equal("InvalidOperationException", outer.ExceptionMessage);
+        Assert.Equal("FormatException: 固定文案", outer.ExceptionRootCauseMessage);
+        Assert.DoesNotContain(Secret, outer.ExceptionStackTrace, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("Password")]
     [InlineData("PASSWORD")]
@@ -106,8 +124,9 @@ public class ApiLogDefenseTests
     }
 
     [Fact]
-    public void RequestControlledColumnsAreTruncatedToKeepTheRecord()
+    public void RequestControlledColumnsFollowMySqlWriteResult()
     {
+        // 超宽且溢出部分不全是空白：留前缀加第一个非空白字符，仍然超宽，整行写库失败（Java 这条日志不落库）
         var bounded = ApiLogBounds.Bound(new ApiAccessLogRecord
         {
             RequestMethod = "GET",
@@ -115,9 +134,10 @@ public class ApiLogDefenseTests
             UserIp = new string('1', 60),
             UserAgent = new string('a', 600),
         });
-        Assert.Equal((255, 50, 512), (bounded.RequestUrl.Length, bounded.UserIp.Length, bounded.UserAgent.Length));
-        Assert.Equal("a😀", ApiLogBounds.TruncateChars("a😀bc", 2));
-        Assert.Equal("abc", ApiLogBounds.TruncateChars("abc", 3));
+        Assert.Equal((256, 51, 513), (bounded.RequestUrl.Length, bounded.UserIp.Length, bounded.UserAgent.Length));
+        // 溢出部分只有空白：MySQL 截掉尾部空白后照常写入
+        var spaces = ApiLogBounds.Bound(new ApiAccessLogRecord { RequestMethod = "GET", RequestUrl = "/x", UserIp = "1.2.3.4" + new string(' ', 60) });
+        Assert.Equal("1.2.3.4" + new string(' ', 43), spaces.UserIp);
     }
 
     [Fact]

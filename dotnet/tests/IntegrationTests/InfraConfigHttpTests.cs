@@ -119,13 +119,16 @@ public sealed class InfraConfigHttpTests(ServerFixture fixture)
         Http.AssertError(await CallAsync(HttpMethod.Get, "/get-value-by-key", token), 400, "请求参数缺失:key");
         Http.AssertError(await Http.GetAsync(fixture.Client, "/admin-api/infra/config/get-value-by-key?key=x"), 401, "账号未登录");
 
-        // 直接写库留下两条同 key：读取照 selectOne 多行报系统异常；管理侧查重取第一行
+        // 直接写库留下两条同 key：读取与管理侧查重都走 ConfigMapper#selectByKey（selectOne），多行按系统异常、不改库
+        // （33144e8 根因复核收回原先的「查重取第一行」，同 E2E test_infra_config.test_duplicate_key_rows）
         var duplicate = "it.dup." + AdminSeed.Tag();
         var first = await InsertConfigAsync(duplicate, 2, value: "one");
         await InsertConfigAsync(duplicate, 2, value: "two");
         AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Get, $"/get-value-by-key?key={duplicate}", token));
-        Http.AssertError(await CallAsync(HttpMethod.Post, "/create", token, Body(duplicate)), 1_001_000_002, "参数配置 key 重复");
-        Http.AssertSuccess(await CallAsync(HttpMethod.Put, "/update", token, Body(duplicate, ("id", first), ("value", "v3"))));
+        AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Post, "/create", token, Body(duplicate)));
+        AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Put, "/update", token, Body(duplicate, ("id", first), ("value", "v3"))));
+        Assert.Equal(2L, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_config WHERE config_key = @duplicate", new { duplicate }));
+        Assert.Equal("one", await AdminSeed.ScalarTextAsync(fixture, "SELECT value FROM infra_config WHERE id = @first", new { first }));
     }
 
     [Fact]

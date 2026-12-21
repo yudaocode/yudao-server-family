@@ -68,7 +68,9 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
             {
                 throw new InvalidOperationException("menuIds 为 null（Java removeIf NPE）");
             }
-            var filtered = menuIds.Where(id => id is { } value && allowed.Contains(value)).Select(id => id!.Value);
+            // removeIf(!CollUtil.contains(menuIds, menuId))：请求里的 null 只有在租户菜单范围（套餐历史数据）也含 null 时才保留，
+            // 保留下来的 null 在 insertBatch 时让 role_menu.menu_id 为 NULL 失败（AssignRoleMenuAsync 里按系统异常回滚）
+            var filtered = menuIds.Where(allowed.Contains);
             await AssignRoleMenuAsync(tx, tenant, operatorId, request.RoleId!.Value, filtered).ConfigureAwait(false);
             return true;
         }, IsolationLevel.ReadCommitted);
@@ -99,12 +101,21 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
         });
     }
 
-    /// <summary>PermissionServiceImpl#assignRoleMenu：在调用方事务里按差集新增（insertBatch，补审计字段）、删除（delete(Wrapper)）。</summary>
-    internal async Task AssignRoleMenuAsync(ISqlSugarClient tx, TenantScope tenant, long? operatorId, long roleId, IEnumerable<long> menuIds)
+    /// <summary>
+    /// PermissionServiceImpl#assignRoleMenu：在调用方事务里按差集新增（insertBatch，补审计字段）、删除（delete(Wrapper)）。
+    /// menuIds 含 null 成员（套餐 JSON 列的历史 null，TenantPackageDO.java:51）时，库里的 menu_id 不会是 NULL，所以 null 一定在新增差集里，
+    /// insertBatch 写入 menu_id 为 NULL 违反 NOT NULL 约束，整个事务回滚；这里在写库前按系统异常抛出（调用方事务随之回滚，不留半截数据）。
+    /// </summary>
+    internal async Task AssignRoleMenuAsync(ISqlSugarClient tx, TenantScope tenant, long? operatorId, long roleId, IEnumerable<long?> menuIds)
     {
         var current = HashSetUtils.Order(await tx.TenantQueryable<RoleMenuDO>(tenant).Where(it => it.RoleId == roleId).OrderBy(it => it.Id)
             .Select(it => it.MenuId).ToListAsync().ConfigureAwait(false));
-        var wanted = HashSetUtils.Order(menuIds);
+        var wantedWithNulls = HashSetUtils.OrderWithNulls(menuIds);
+        if (wantedWithNulls.Contains(null))
+        {
+            throw new InvalidOperationException("角色菜单含 null 成员（Java 插入 menu_id 为 NULL 失败，事务回滚）");
+        }
+        var wanted = wantedWithNulls.Select(id => id!.Value).ToList();
         var now = clock.Now();
         foreach (var menuId in wanted.Except(current))
         {

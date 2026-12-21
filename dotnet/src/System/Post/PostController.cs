@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
@@ -8,7 +9,7 @@ namespace Yudao.Module.System.Post;
 
 [ApiController]
 [Route("admin-api/system/post")]
-public sealed class PostController(IPostService postService) : ControllerBase
+public sealed class PostController(IPostService postService, ExcelExporter excel) : ControllerBase
 {
     [HttpPost("create")]
     [PreAuthorize("system:post:create")]
@@ -57,4 +58,13 @@ public sealed class PostController(IPostService postService) : ControllerBase
     [PreAuthorize("system:post:query")]
     public async Task<CommonResult<PageResult<PostRespVO>>> GetPostPageAsync([FromQueryObject] PostPageReqVO pageReqVO) =>
         CommonResult.Success(await postService.GetPostPageAsync(HttpContext.GetTenantScope(), pageReqVO));
+
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:post:export")]
+    public async Task<IActionResult> ExportPostListAsync([FromQueryObject] PostPageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await postService.GetPostPageAsync(HttpContext.GetTenantScope(), exportReqVO)).List;
+        return excel.Download(PostExcel.FileName, PostExcel.SheetName, PostExcel.Columns, list);
+    }
 }

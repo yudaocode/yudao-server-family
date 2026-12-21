@@ -8,6 +8,7 @@ using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
+using Yudao.Framework.Web.Multipart;
 
 namespace Yudao.Module.Infra.File;
 
@@ -22,12 +23,9 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
     [HttpPost("upload")]
     public async Task<CommonResult<string>> UploadFileAsync()
     {
-        IFormFile? file = null;
-        if (Request.HasFormContentType)
-        {
-            var form = await Request.ReadFormAsync(HttpContext.RequestAborted);
-            file = form.Files.FirstOrDefault(item => item.Name == "file");
-        }
+        // StandardMultipartHttpServletRequest#getFile：名为 file、Spring 取得到文件名的第一个文件部件（解析失败已由 SecurityGuard 报错）
+        var form = await ServletMultipart.GetAsync(HttpContext);
+        var file = form?.GetFile("file");
         var directories = await ServletParameters.GetAllAsync(HttpContext, "directory");
         var directory = directories.Count == 0 ? null : string.Join(",", directories);
         if (file is null)
@@ -38,11 +36,11 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
         {
             throw ServiceException.InvalidParam("文件目录不正确");
         }
-        var content = file.OpenReadStream();
+        var content = file.OpenRead();
         await using (content)
         {
             return CommonResult.Success(await fileService.CreateFileAsync(HttpContext.GetLoginUserId(),
-                new FileUpload(file.FileName, file.Length, content), directory, CancellationToken.None));
+                new FileUpload(file.FileName!, file.Length, content), directory, CancellationToken.None));
         }
     }
 

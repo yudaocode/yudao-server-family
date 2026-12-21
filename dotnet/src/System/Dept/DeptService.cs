@@ -290,13 +290,10 @@ internal sealed class DeptRepository
             .WhereIF(status is not null, it => it.Status == status)
             .OrderBy(it => it.Id).ToListAsync();
 
-    /// <summary>DeptMapper#selectByParentIdAndName（selectOne 多于一行时 Java 报错，这里取第一行，见差异记录）。</summary>
-    public async Task<DeptDO?> SelectByParentIdAndNameAsync(ISqlSugarClient db, TenantScope tenant, DataPermissionScope dataScope, long parentId, string name)
-    {
-        var rows = await Query(db, tenant, dataScope).Where(it => it.ParentId == parentId && it.Name == name).OrderBy(it => it.Id).Take(1)
-            .ToListAsync().ConfigureAwait(false);
-        return rows.Count == 0 ? null : rows[0];
-    }
+    /// <summary>DeptMapper#selectByParentIdAndName：selectOne，多行按系统异常。</summary>
+    public Task<DeptDO?> SelectByParentIdAndNameAsync(ISqlSugarClient db, TenantScope tenant, DataPermissionScope dataScope, long parentId, string name) =>
+        Query(db, tenant, dataScope).Where(it => it.ParentId == parentId && it.Name == name).OrderBy(it => it.Id)
+            .SelectOneAsync("部门 parentId + name");
 
     public Task<int> SelectCountByParentIdAsync(ISqlSugarClient db, TenantScope tenant, DataPermissionScope dataScope, long parentId) =>
         Query(db, tenant, dataScope).Where(it => it.ParentId == parentId).CountAsync();

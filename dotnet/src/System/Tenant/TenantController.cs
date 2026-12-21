@@ -3,6 +3,7 @@ using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Validation;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
@@ -13,9 +14,11 @@ namespace Yudao.Module.System.Tenant;
 
 [ApiController]
 [Route("admin-api/system/tenant")]
-public sealed class TenantController(ITenantService tenantService, ITenantManageService manageService) : ControllerBase
+public sealed class TenantController(ITenantService tenantService, ITenantManageService manageService, ExcelExporter excel) : ControllerBase
 {
-    private static readonly PatternAttribute WebsitePattern = new(@"^[a-zA-Z0-9.-]+(:\d{1,5})?$", "网站域名格式不正确");
+    // Java TenantController:70 的 "^[a-zA-Z0-9.-]+(:\\d{1,5})?$"：Java 的 \d 默认只匹配 ASCII 数字，.NET 的 \d 含全角等 Unicode 数字，
+    // 所以端口写成 [0-9]（e2e test_tenant.PreLoginTenantTest.test_simple_list_and_website 期望全角端口报 400）。
+    internal static readonly PatternAttribute WebsitePattern = new(@"^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$", "网站域名格式不正确");
 
     /// <summary>
     /// 使用租户名，获得租户编号。Java：TenantController#getTenantIdByName，@PermitAll + @TenantIgnore。
@@ -96,4 +99,13 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
     [PreAuthorize("system:tenant:query")]
     public async Task<CommonResult<PageResult<TenantRespVO>>> GetTenantPageAsync([FromQueryObject] TenantPageReqVO pageVO) =>
         CommonResult.Success(await manageService.GetTenantPageAsync(pageVO));
+
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:tenant:export")]
+    public async Task<IActionResult> ExportTenantExcelAsync([FromQueryObject] TenantPageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await manageService.GetTenantPageAsync(exportReqVO)).List;
+        return excel.Download(TenantExcel.FileName, TenantExcel.SheetName, TenantExcel.Columns, list);
+    }
 }

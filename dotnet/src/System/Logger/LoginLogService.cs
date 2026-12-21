@@ -64,13 +64,14 @@ internal sealed class LoginLogService(DbFactory dbFactory, AppClock clock) : ILo
             TraceId = "",
             UserId = req.UserId ?? 0,
             UserType = req.UserType,
-            // 按列宽截断，避免超长的账号或 User-Agent 让日志写入失败（见「与 Java 的差异」）
-            Username = StringUtils.Truncate(req.Username, 50),
+            // 原样写入：超出列宽（账号 50、IP 50、User-Agent 512）时写库失败按系统异常，登录不签发令牌（Java 9be291b8 双库实跑）
+            Username = req.Username,
             Result = req.Result,
-            UserIp = StringUtils.Truncate(req.UserIp, 50),
-            UserAgent = StringUtils.Truncate(req.UserAgent, 512),
+            UserIp = req.UserIp,
+            UserAgent = req.UserAgent,
             TenantId = scope.InsertId,
         };
-        await dbFactory.Create().InsertAsync(row, clock.Now(), req.Operator).ConfigureAwait(false);
+        // 匿名登录的 creator、updater 写 SQL NULL（Java 9be291b8 双库实跑，e2e test_login_audit_fields_and_ip_width）
+        await dbFactory.Create().InsertWithNullAuditAsync(row, clock.Now(), req.Operator).ConfigureAwait(false);
     }
 }

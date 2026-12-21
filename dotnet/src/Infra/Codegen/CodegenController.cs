@@ -27,7 +27,7 @@ public sealed class CodegenController(ICodegenService codegenService, ILogger<Co
 
     [HttpGet("table/page")]
     [PreAuthorize("infra:codegen:query")]
-    public async Task<CommonResult<PageResult<CodegenTableRespVO>>> GetCodegenTablePageAsync([FromQuery] CodegenTablePageReqVO pageReqVO) =>
+    public async Task<CommonResult<PageResult<CodegenTableRespVO>>> GetCodegenTablePageAsync([FromQueryObject] CodegenTablePageReqVO pageReqVO) =>
         CommonResult.Success(await codegenService.GetCodegenTablePageAsync(pageReqVO));
 
     [HttpGet("detail")]

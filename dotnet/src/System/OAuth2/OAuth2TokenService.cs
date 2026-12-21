@@ -72,7 +72,8 @@ internal sealed partial class OAuth2TokenService(
                 ExpiresTime = now.AddSeconds(client.RefreshTokenValiditySeconds),
                 TenantId = tenantId,
             };
-            refresh.Id = await tx.InsertAsync(refresh, now, operatorId).ConfigureAwait(false);
+            // 匿名签发的令牌 creator、updater 写 SQL NULL（Java 9be291b8 双库实跑，e2e test_token_audit_fields）
+            refresh.Id = await tx.InsertWithNullAuditAsync(refresh, now, operatorId).ConfigureAwait(false);
             return await InsertAccessTokenAsync(tx, refresh, client, operatorId).ConfigureAwait(false);
         }).ConfigureAwait(false);
         await CacheAccessTokenAsync(created).ConfigureAwait(false);
@@ -106,9 +107,10 @@ internal sealed partial class OAuth2TokenService(
                 ?? throw InvalidRefreshToken;
             if (clock.IsExpired(locked.ExpiresTime))
             {
-                // Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）
-                var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, refreshToken, null).ConfigureAwait(false);
-                if (await repository.DeleteRefreshTokenAsync(tx, ownedScope, refreshToken, clock.Now()).ConfigureAwait(false))
+                // Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）。两处都是 deleteById，
+                // 填充 update_time 与 updater（匿名刷新为 NULL，带有效访问令牌时为其用户）
+                var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, refreshToken, null, operatorId).ConfigureAwait(false);
+                if (await repository.DeleteRefreshTokenByIdAsync(tx, ownedScope, locked.Id, clock.Now(), operatorId).ConfigureAwait(false))
                 {
                     tokens.Add(refreshToken);
                 }
@@ -167,8 +169,9 @@ internal sealed partial class OAuth2TokenService(
     /// <summary>
     /// OAuth2TokenServiceImpl#removeAccessToken：删除同一刷新令牌下的全部访问令牌和刷新令牌。
     /// 只处理属于请求租户的令牌；令牌不存在、不属于请求租户或已被并发删除时返回 null，调用方不记登出日志、不清缓存。
+    /// 访问令牌按 deleteById 填充（updater 为本次请求的登录用户 operatorId），刷新令牌按 deleteByRefreshToken 不填充。
     /// </summary>
-    public async Task<OAuth2AccessTokenDO?> RemoveAccessTokenAsync(TenantScope scope, string accessToken)
+    public async Task<OAuth2AccessTokenDO?> RemoveAccessTokenAsync(TenantScope scope, string accessToken, long? operatorId)
     {
         var found = await repository.SelectAccessTokenAsync(dbFactory.Create(), GlobalLookup, accessToken).ConfigureAwait(false);
         if (found is null)
@@ -182,8 +185,8 @@ internal sealed partial class OAuth2TokenService(
         }
         var removed = await dbFactory.InTransactionAsync(async tx =>
         {
-            var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, found.RefreshToken, found).ConfigureAwait(false);
-            var refreshDeleted = await repository.DeleteRefreshTokenAsync(tx, ownedScope, found.RefreshToken, clock.Now()).ConfigureAwait(false);
+            var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, found.RefreshToken, found, operatorId).ConfigureAwait(false);
+            var refreshDeleted = await repository.DeleteRefreshTokenAsync(tx, ownedScope, found.RefreshToken).ConfigureAwait(false);
             if (tokens.Count == 0 && !refreshDeleted)
             {
                 // 本次没有删除任何行：空事务提交即可，调用方按令牌不存在处理
@@ -321,7 +324,7 @@ internal sealed partial class OAuth2TokenService(
             ExpiresTime = now.AddSeconds(client.AccessTokenValiditySeconds),
             TenantId = refresh.TenantId,
         };
-        access.Id = await tx.InsertAsync(access, now, operatorId).ConfigureAwait(false);
+        access.Id = await tx.InsertWithNullAuditAsync(access, now, operatorId).ConfigureAwait(false);
         return access;
     }
 
@@ -391,7 +394,8 @@ internal sealed partial class OAuth2TokenService(
     /// 删除同一刷新令牌下的访问令牌（租户内），返回实际被本次删除的访问令牌值。
     /// 锁序：先锁刷新令牌行，等并发的刷新签发提交并挡住之后的签发；再加锁读取该组访问令牌。
     /// </summary>
-    private async Task<List<string>> RemoveAccessTokensByRefreshTokenAsync(ISqlSugarClient tx, TenantScope scope, string refreshToken, OAuth2AccessTokenDO? current)
+    private async Task<List<string>> RemoveAccessTokensByRefreshTokenAsync(ISqlSugarClient tx, TenantScope scope, string refreshToken,
+        OAuth2AccessTokenDO? current, long? operatorId)
     {
         await repository.SelectRefreshTokenForUpdateAsync(tx, scope, refreshToken).ConfigureAwait(false);
         var tokens = await repository.SelectAccessTokensByRefreshTokenForUpdateAsync(tx, scope, refreshToken).ConfigureAwait(false);
@@ -401,9 +405,10 @@ internal sealed partial class OAuth2TokenService(
         }
         var removed = new List<string>();
         var now = clock.Now();
-        foreach (var token in tokens)
+        // Java deleteAccessTokens：按主键升序逐个 deleteById
+        foreach (var token in tokens.OrderBy(it => it.Id))
         {
-            if (await repository.DeleteAccessTokenByIdAsync(tx, scope, token.Id, now).ConfigureAwait(false))
+            if (await repository.DeleteAccessTokenByIdAsync(tx, scope, token.Id, now, operatorId).ConfigureAwait(false))
             {
                 removed.Add(token.AccessToken);
             }
@@ -572,15 +577,21 @@ internal sealed class OAuth2TokenRepository
         return rows.Count > 0;
     }
 
-    /// <summary>逻辑删除一条访问令牌，返回是否由本次删除。</summary>
-    public async Task<bool> DeleteAccessTokenByIdAsync(ISqlSugarClient tx, TenantScope scope, long id, DateTime now) =>
-        await tx.TenantUpdateable<OAuth2AccessTokenDO>(scope)
-            .SetColumns(it => it.Deleted == true).SetColumns(it => it.UpdateTime == now)
-            .Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false) > 0;
+    /// <summary>OAuth2AccessTokenMapper#deleteById：逻辑删除一条访问令牌并填充 update_time、updater（匿名为 NULL），返回是否由本次删除。</summary>
+    public async Task<bool> DeleteAccessTokenByIdAsync(ISqlSugarClient tx, TenantScope scope, long id, DateTime now, long? operatorId) =>
+        await tx.TenantUpdateable<OAuth2AccessTokenDO>(scope).Where(it => it.Id == id).MarkDeletedAsync(now, operatorId)
+            .ConfigureAwait(false) > 0;
 
-    /// <summary>逻辑删除刷新令牌，返回是否由本次删除。</summary>
-    public async Task<bool> DeleteRefreshTokenAsync(ISqlSugarClient tx, TenantScope scope, string token, DateTime now) =>
-        await tx.TenantUpdateable<OAuth2RefreshTokenDO>(scope)
-            .SetColumns(it => it.Deleted == true).SetColumns(it => it.UpdateTime == now)
-            .Where(it => it.RefreshToken == token).ExecuteCommandAsync().ConfigureAwait(false) > 0;
+    /// <summary>OAuth2RefreshTokenMapper#deleteById（过期刷新）：按主键逻辑删除并填充，返回是否由本次删除。</summary>
+    public async Task<bool> DeleteRefreshTokenByIdAsync(ISqlSugarClient tx, TenantScope scope, long id, DateTime now, long? operatorId) =>
+        await tx.TenantUpdateable<OAuth2RefreshTokenDO>(scope).Where(it => it.Id == id).MarkDeletedAsync(now, operatorId)
+            .ConfigureAwait(false) > 0;
+
+    /// <summary>
+    /// OAuth2RefreshTokenMapper#deleteByRefreshToken（登出）：delete(Wrapper) 不填充 updater、update_time，
+    /// update_time 由 MySQL 列的 ON UPDATE 按库时钟写入（PostgreSQL 保持原值）。返回是否由本次删除。
+    /// </summary>
+    public async Task<bool> DeleteRefreshTokenAsync(ISqlSugarClient tx, TenantScope scope, string token) =>
+        await tx.TenantUpdateable<OAuth2RefreshTokenDO>(scope).Where(it => it.RefreshToken == token).MarkDeletedWithoutFillAsync()
+            .ConfigureAwait(false) > 0;
 }

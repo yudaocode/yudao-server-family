@@ -134,7 +134,8 @@ public sealed partial class WebSocketHandler
             KeepAliveInterval = TimeSpan.Zero,
         }).ConfigureAwait(false);
         var id = (Interlocked.Increment(ref _nextId) - 1).ToString("x", CultureInfo.InvariantCulture);
-        var session = new WebSocketSession(id, socket, user with { VisitTenantId = null }, clientId);
+        var token = await context.ObtainAuthorizationAsync().ConfigureAwait(false);
+        var session = new WebSocketSession(id, socket, user with { VisitTenantId = null }, clientId, token);
         try
         {
             await CloseReplacedAsync(session).ConfigureAwait(false);

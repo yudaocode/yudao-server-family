@@ -236,7 +236,7 @@ internal sealed class TenantManageService(
     /// TenantServiceImpl#updateTenantRoleMenu：在调用方事务里，租户管理员角色的菜单改为套餐菜单，其它角色取与套餐菜单的交集
     /// （角色是超级管理员时以全部菜单求交集，与 getRoleMenuListByRoleId 一致）。
     /// </summary>
-    private async Task UpdateTenantRoleMenuAsync(ISqlSugarClient tx, long? operatorId, long tenantId, List<long> menuIds)
+    private async Task UpdateTenantRoleMenuAsync(ISqlSugarClient tx, long? operatorId, long tenantId, List<long?> menuIds)
     {
         var scope = TenantScope.Of(tenantId);
         var roles = await tx.TenantQueryable<RoleDO>(scope).OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
@@ -244,6 +244,8 @@ internal sealed class TenantManageService(
         {
             throw new InvalidOperationException($"角色租户不匹配（TenantServiceImpl#updateTenantRoleMenu Assert），租户 {tenantId}");
         }
+        // 其它角色取与套餐菜单的交集（CollUtil.intersectionDistinct）：角色菜单里没有 null，交集不含 null；
+        // 租户管理员角色直接分配套餐菜单，含 null 时 AssignRoleMenuAsync 按系统异常整体回滚
         var allowed = menuIds.ToHashSet();
         foreach (var role in roles)
         {
@@ -253,7 +255,7 @@ internal sealed class TenantManageService(
                 continue;
             }
             var current = await PermissionAssignService.RoleMenuIdsAsync(tx, scope, role.Id).ConfigureAwait(false);
-            var kept = current.Where(allowed.Contains).Distinct().ToList();
+            var kept = current.Where(id => allowed.Contains(id)).Distinct().Select(id => (long?)id).ToList();
             await permissionAssignService.AssignRoleMenuAsync(tx, scope, operatorId, role.Id, kept).ConfigureAwait(false);
         }
     }
@@ -281,7 +283,8 @@ internal sealed class TenantManageService(
 
     private static async Task ValidTenantNameDuplicateAsync(ISqlSugarClient db, string name, long? id)
     {
-        var found = await FirstAsync(db.QueryableNoTenant<TenantDO>().Where(it => it.Name == name)).ConfigureAwait(false);
+        var found = await SelectOneAsync(db.QueryableNoTenant<TenantDO>().Where(it => it.Name == name), "租户名")
+            .ConfigureAwait(false);
         if (found is not null && (id is null || found.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.TenantNameDuplicate, name);
@@ -354,7 +357,7 @@ internal sealed class TenantManageService(
             Name = request.Name!,
             Status = request.Status!.Value,
             Remark = request.Remark,
-            MenuIds = JsonLongSet.Format(menuIds),
+            MenuIds = JsonLongSet.FormatWithNulls(menuIds),
         };
         return await db.InsertAsync(row, clock.Now(), operatorId, request.Id).ConfigureAwait(false);
     }
@@ -372,7 +375,7 @@ internal sealed class TenantManageService(
             var menuIds = RequestMenuIds(request);
             var name = request.Name!;
             var status = request.Status!.Value;
-            var text = JsonLongSet.Format(menuIds);
+            var text = JsonLongSet.FormatWithNulls(menuIds);
             var update = tx.UpdateableNoTenant<TenantPackageDO>()
                 .SetColumns(it => it.Name == name)
                 .SetColumns(it => it.Status == status)
@@ -383,9 +386,9 @@ internal sealed class TenantManageService(
             }
             await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
             // CollUtil.isEqualList：库里的菜单为 null（空白文本）与非 null 不相等；都非 null 时按 HashSet 遍历顺序逐个比较
-            // （历史数据里的 null 成员参与比较：新菜单不含 null，所以不相等，照 Java 重新同步各租户角色）
+            // （null 成员参与比较：历史数据含 null、新菜单不含时不相等，照 Java 重新同步各租户角色；新菜单含 null 时同样参与顺序比较）
             var oldMenuIds = JsonLongSet.ParseWithNulls(old.MenuIds) is { } parsed ? HashSetUtils.OrderWithNulls(parsed) : null;
-            if (oldMenuIds is not null && oldMenuIds.SequenceEqual(menuIds.Select(id => (long?)id)))
+            if (oldMenuIds is not null && oldMenuIds.SequenceEqual(menuIds))
             {
                 return true;
             }
@@ -475,7 +478,8 @@ internal sealed class TenantManageService(
         {
             return;
         }
-        var found = await FirstAsync(db.QueryableNoTenant<TenantPackageDO>().Where(it => it.Name == name)).ConfigureAwait(false);
+        var found = await SelectOneAsync(db.QueryableNoTenant<TenantPackageDO>().Where(it => it.Name == name), "套餐名")
+            .ConfigureAwait(false);
         if (found is not null && (id is null || found.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.TenantPackageNameDuplicate);
@@ -491,26 +495,32 @@ internal sealed class TenantManageService(
     }
 
     /// <summary>
-    /// 请求里的菜单编号，按 Java HashSet 的遍历顺序。null 成员：Java 会把 null 存进 JSON 列，这里不保存 null 成员，按系统异常拒绝
-    /// （与 Go 参照、角色数据权限部门一致，见差异记录）。
+    /// 请求里的菜单编号，按 Java HashSet 的遍历顺序。null 成员照 Java 保留：JacksonTypeHandler 把 null 原样存进 JSON 列（如 <c>[1,null]</c>，
+    /// TenantPackageDO.java:51），之后给租户管理员角色授权时才因 menu_id 为 NULL 失败。
     /// </summary>
-    private static List<long> RequestMenuIds(TenantPackageSaveReqVO request)
-    {
-        var menuIds = request.MenuIds!;
-        if (menuIds.Any(id => id is null))
-        {
-            throw new InvalidOperationException("menuIds 含 null 成员（不保存 null）");
-        }
-        return HashSetUtils.Order(menuIds.Select(id => id!.Value));
-    }
+    private static List<long?> RequestMenuIds(TenantPackageSaveReqVO request) => HashSetUtils.OrderWithNulls(request.MenuIds!);
 
-    /// <summary>套餐的菜单（JacksonTypeHandler 读成 HashSet；列为空白时 Java 为 null，assignRoleMenu 按空集合处理）。</summary>
-    private static List<long> MenuIdsOf(TenantPackageDO package) =>
-        JsonLongSet.Parse(package.MenuIds) is { } ids ? HashSetUtils.Order(ids) : [];
+    /// <summary>套餐的菜单（JacksonTypeHandler 读成 HashSet，历史 null 成员保留；列为空白时 Java 为 null，assignRoleMenu 按空集合处理）。</summary>
+    private static List<long?> MenuIdsOf(TenantPackageDO package) =>
+        JsonLongSet.ParseWithNulls(package.MenuIds) is { } ids ? HashSetUtils.OrderWithNulls(ids) : [];
 
     private static async Task<T?> FirstAsync<T>(ISugarQueryable<T> query) where T : class
     {
         var rows = await query.OrderBy("id").Take(1).ToListAsync().ConfigureAwait(false);
         return rows.Count == 0 ? null : rows[0];
+    }
+
+    /// <summary>
+    /// BaseMapperX#selectOne：多于一行时 MyBatis 抛 TooManyResultsException，按系统异常（原表没有名称唯一索引，历史数据可能同名）。
+    /// </summary>
+    private static async Task<T?> SelectOneAsync<T>(ISugarQueryable<T> query, string what) where T : class
+    {
+        var rows = await query.OrderBy("id").Take(2).ToListAsync().ConfigureAwait(false);
+        return rows.Count switch
+        {
+            0 => null,
+            1 => rows[0],
+            _ => throw new InvalidOperationException(what + " 对应多行（selectOne 期望一行）"),
+        };
     }
 }

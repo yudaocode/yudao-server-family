@@ -13,6 +13,15 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode ConfigCanNotDeleteSystemType = new(1_001_000_003, "不能删除类型为系统内置的参数配置");
     public static readonly ErrorCode ConfigGetValueErrorIfVisible = new(1_001_000_004, "获取参数配置失败，原因：不允许获取不可见配置");
 
+    // ========== 定时任务 1-001-001-000 ==========
+    public static readonly ErrorCode JobNotExists = new(1_001_001_000, "定时任务不存在");
+    public static readonly ErrorCode JobHandlerExists = new(1_001_001_001, "定时任务的处理器已经存在");
+    public static readonly ErrorCode JobChangeStatusInvalid = new(1_001_001_002, "只允许修改为开启或者关闭状态");
+    public static readonly ErrorCode JobChangeStatusEquals = new(1_001_001_003, "定时任务已经处于该状态，无需修改");
+    public static readonly ErrorCode JobUpdateOnlyNormalStatus = new(1_001_001_004, "只有开启状态的任务，才可以修改");
+    public static readonly ErrorCode JobCronExpressionValid = new(1_001_001_005, "CRON 表达式不正确");
+    public static readonly ErrorCode JobHandlerBeanNotExists = new(1_001_001_006, "定时任务的处理器 Bean 不存在，注意 Bean 默认首字母小写");
+
     // ========== API 错误日志 1-001-002-000 ==========
     public static readonly ErrorCode ApiErrorLogNotFound = new(1_001_002_000, "API 错误日志不存在");
     public static readonly ErrorCode ApiErrorLogProcessed = new(1_001_002_001, "API 错误日志已处理");

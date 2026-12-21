@@ -17,6 +17,10 @@
     <PackageReference Include="Npgsql" />
     <!-- 代码生成：Codegen/Templates 下的模板 -->
     <PackageReference Include="Scriban" />
+    <!-- 外置文件存储：S3 协议（AWSSDK.S3）、FTP（FluentFTP）、SFTP（SSH.NET），见 File/Client -->
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="FluentFTP" />
+    <PackageReference Include="SSH.NET" />
   </ItemGroup>
 
   <ItemGroup>

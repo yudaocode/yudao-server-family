@@ -176,13 +176,9 @@ internal sealed class OAuth2ClientService(DbFactory dbFactory, AppClock clock) :
         return rows.Count == 0 ? null : rows[0];
     }
 
-    /// <summary>OAuth2ClientMapper#selectByClientId：库里同一 client_id 有多行时取编号最小的一行（Java selectOne 报系统异常）。</summary>
-    private static async Task<OAuth2ClientDO?> SelectByClientIdAsync(ISqlSugarClient db, string clientId)
-    {
-        var rows = await db.QueryableNoTenant<OAuth2ClientDO>().Where(it => it.ClientId == clientId).OrderBy(it => it.Id).Take(1)
-            .ToListAsync().ConfigureAwait(false);
-        return rows.Count == 0 ? null : rows[0];
-    }
+    /// <summary>OAuth2ClientMapper#selectByClientId：selectOne，库里同一 client_id 有多行时按系统异常。</summary>
+    private static Task<OAuth2ClientDO?> SelectByClientIdAsync(ISqlSugarClient db, string clientId) =>
+        db.QueryableNoTenant<OAuth2ClientDO>().Where(it => it.ClientId == clientId).OrderBy(it => it.Id).SelectOneAsync("OAuth2 客户端 clientId");
 
     /// <summary>OAuth2ClientServiceImpl#validateClientIdExists：查到另一条（或新建时查到任何一条）即报编号已存在。</summary>
     private static async Task ValidateClientIdExistsAsync(ISqlSugarClient db, long? id, string clientId)

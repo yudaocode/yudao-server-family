@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
@@ -8,7 +9,7 @@ namespace Yudao.Module.System.Dict;
 
 [ApiController]
 [Route("admin-api/system/dict-type")]
-public sealed class DictTypeController(IDictTypeService dictTypeService) : ControllerBase
+public sealed class DictTypeController(IDictTypeService dictTypeService, ExcelExporter excel) : ControllerBase
 {
     [HttpPost("create")]
     [PreAuthorize("system:dict:create")]
@@ -49,6 +50,16 @@ public sealed class DictTypeController(IDictTypeService dictTypeService) : Contr
     public async Task<CommonResult<DictTypeRespVO?>> GetDictTypeAsync([RequestParam("id")] long id) =>
         CommonResult.Success<DictTypeRespVO?>(await dictTypeService.GetDictTypeAsync(id));
 
+    /// <summary>权限码按 Java 原样是 system:dict:query（不是 export）。</summary>
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:dict:query")]
+    public async Task<IActionResult> ExportDictTypeExcelAsync([FromQueryObject] DictTypePageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await dictTypeService.GetDictTypePageAsync(exportReqVO)).List;
+        return excel.Download(DictTypeExcel.FileName, DictTypeExcel.SheetName, DictTypeExcel.Columns, list);
+    }
+
     /// <summary>无需权限码，前端全局都需要；只要求登录。</summary>
     [HttpGet("list-all-simple")]
     [HttpGet("simple-list")]
@@ -58,7 +69,7 @@ public sealed class DictTypeController(IDictTypeService dictTypeService) : Contr
 
 [ApiController]
 [Route("admin-api/system/dict-data")]
-public sealed class DictDataController(IDictDataService dictDataService) : ControllerBase
+public sealed class DictDataController(IDictDataService dictDataService, ExcelExporter excel) : ControllerBase
 {
     [HttpPost("create")]
     [PreAuthorize("system:dict:create")]
@@ -99,6 +110,15 @@ public sealed class DictDataController(IDictDataService dictDataService) : Contr
     [PreAuthorize("system:dict:query")]
     public async Task<CommonResult<PageResult<DictDataRespVO>>> GetDictTypePageAsync([FromQueryObject] DictDataPageReqVO pageReqVO) =>
         CommonResult.Success(await dictDataService.GetDictDataPageAsync(pageReqVO));
+
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:dict:export")]
+    public async Task<IActionResult> ExportDictDataExcelAsync([FromQueryObject] DictDataPageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await dictDataService.GetDictDataPageAsync(exportReqVO)).List;
+        return excel.Download(DictDataExcel.FileName, DictDataExcel.SheetName, DictDataExcel.Columns, list);
+    }
 
     [HttpGet("get")]
     [PreAuthorize("system:dict:query")]

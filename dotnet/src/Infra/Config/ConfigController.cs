@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
@@ -8,7 +9,7 @@ namespace Yudao.Module.Infra.Config;
 
 [ApiController]
 [Route("admin-api/infra/config")]
-public sealed class ConfigController(IConfigService configService) : ControllerBase
+public sealed class ConfigController(IConfigService configService, ExcelExporter excel) : ControllerBase
 {
     [HttpPost("create")]
     [PreAuthorize("infra:config:create")]
@@ -53,4 +54,14 @@ public sealed class ConfigController(IConfigService configService) : ControllerB
     [PreAuthorize("infra:config:query")]
     public async Task<CommonResult<PageResult<ConfigRespVO>>> GetConfigPageAsync([FromQueryObject] ConfigPageReqVO pageReqVO) =>
         CommonResult.Success(await configService.GetConfigPageAsync(pageReqVO));
+
+    /// <summary>ConfigController#exportConfig 的 ConfigPageReqVO 没有 @Valid：分页参数不校验。</summary>
+    [HttpGet("export-excel")]
+    [PreAuthorize("infra:config:export")]
+    public async Task<IActionResult> ExportConfigExcelAsync([FromQueryObject(Validate = false)] ConfigPageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await configService.GetConfigPageAsync(exportReqVO)).List;
+        return excel.Download(ConfigExcel.FileName, ConfigExcel.SheetName, ConfigExcel.Columns, list);
+    }
 }

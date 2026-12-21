@@ -21,13 +21,17 @@ public sealed class WebSocketSession : IDisposable
     private readonly CancellationTokenSource _readAbort = new();
     private int _closing;
 
-    internal WebSocketSession(string id, System.Net.WebSockets.WebSocket socket, LoginUser user, string? clientId)
+    internal WebSocketSession(string id, System.Net.WebSockets.WebSocket socket, LoginUser user, string? clientId, string token)
     {
         Id = id;
         _socket = socket;
         User = user;
         ClientId = clientId;
+        Token = token;
     }
+
+    /// <summary>建连时的令牌（访问令牌或刷新令牌），凭据复核用（<see cref="Security.PushCredentialRecheckService"/>）。</summary>
+    internal string Token { get; }
 
     /// <summary>会话编号。</summary>
     public string Id { get; }

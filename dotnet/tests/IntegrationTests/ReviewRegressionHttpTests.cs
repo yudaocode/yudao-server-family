@@ -15,6 +15,10 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
     private const string A = "2026-01-01 00:00:00";
     private const string B = "2026-01-02 00:00:00";
 
+    /// <summary>VO 里 <c>@DateTimeFormat</c> 写在 <c>@Schema</c> 前面的分页（其余分页先 <c>@Schema</c>）。</summary>
+    private static readonly HashSet<string> DateFormatFirstPages =
+        ["/system/dict-type/page", "/system/tenant/page", "/system/tenant-package/page", "/infra/api-error-log/page"];
+
     private Task<JsonElement> CallAsync(HttpMethod method, string url, string token, object? json = null, long tenantId = 1) =>
         AdminSeed.CallAsync(fixture, method, url, token, json, tenantId);
 
@@ -118,9 +122,13 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
             AdminSeed.AssertInvalid(await CallAsync(HttpMethod.Get, prefix + $"{name}={Q($"{A},{B},bad")}", token),
                 $"Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime[]' for property '{name}'; "
                 + $"Failed to convert from type [java.lang.String] to type [java.time.LocalDateTime] for value [{A},{B},bad]");
+            // 下标写法的目标类型按 VO 字段的注解声明顺序回显（Spring 6.2.19 实跑 hand_datetime_java_probe.tsv，同 E2E test_system_compat）
+            const string schema = "@io.swagger.v3.oas.annotations.media.Schema";
+            const string date = "@org.springframework.format.annotation.DateTimeFormat";
+            var annotations = DateFormatFirstPages.Contains(page) ? $"{date} {schema}" : $"{schema} {date}";
             AdminSeed.AssertInvalid(await CallAsync(HttpMethod.Get, prefix + $"{name}%5B0%5D={Q(A)}&{name}%5B1%5D={Q(B)}&{name}%5B2%5D=bad", token),
                 $"Failed to convert property value of type 'java.lang.String' to required type 'java.time.LocalDateTime' for property '{name}[2]'; "
-                + "Failed to convert from type [java.lang.String] to type [@org.springframework.format.annotation.DateTimeFormat java.time.LocalDateTime] for value [bad]");
+                + $"Failed to convert from type [java.lang.String] to type [{annotations} java.time.LocalDateTime] for value [bad]");
             // 下标越界是 BeanWrapper 的非绑定异常
             AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Get, prefix + $"{name}%5B256%5D={Q(A)}", token));
         }
@@ -330,9 +338,10 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
             Http.AssertError(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token, Body(999_999_999_999L, ids)), 1_002_002_000, "角色不存在");
             Http.AssertError(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token, Body(builtIn, ids)), 1_002_002_003, "不能操作类型为系统内置的角色");
         }
-        // 有效的自定义角色含 null：仍按已登记差异拒绝，且不写库
-        AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token, Body(custom, [null])));
-        Assert.Equal("1|[7]", await ScopeAsync(custom));
+        // 有效的自定义角色含 null：照 Java 把 null 存进 JSON 列（RoleDO 的 Set<Long> 由 JacksonTypeHandler 写出），内置角色不变
+        Assert.True(Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token, Body(custom, [null])))
+            .GetBoolean());
+        Assert.Equal("2|[null]", await ScopeAsync(custom));
         Assert.Equal("1|[7]", await ScopeAsync(builtIn));
     }
 

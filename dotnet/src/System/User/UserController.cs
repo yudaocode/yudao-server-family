@@ -1,14 +1,17 @@
 using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
+using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
+using Yudao.Framework.Web.Multipart;
 
 namespace Yudao.Module.System.User;
 
 [ApiController]
 [Route("admin-api/system/user")]
-public sealed class UserController(IUserService userService) : ControllerBase
+public sealed class UserController(IUserService userService, ExcelExporter excel, DictConverter dicts) : ControllerBase
 {
     [HttpPost("create")]
     [PreAuthorize("system:user:create")]
@@ -78,6 +81,41 @@ public sealed class UserController(IUserService userService) : ControllerBase
     [PreAuthorize("system:user:query")]
     public async Task<CommonResult<UserRespVO?>> GetUserAsync([RequestParam("id")] long id) =>
         CommonResult.Success<UserRespVO?>(await userService.GetUserAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), id));
+
+    [HttpGet("export-excel")]
+    [PreAuthorize("system:user:export")]
+    public async Task<IActionResult> ExportUserListAsync([FromQueryObject] UserPageReqVO exportReqVO)
+    {
+        exportReqVO.PageSize = PageParam.PageSizeNone;
+        var list = (await userService.GetUserPageAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(), exportReqVO)).List;
+        return excel.Download(UserExcel.ExportFileName, UserExcel.ExportSheetName, UserExcel.ExportColumns, list);
+    }
+
+    /// <summary>只要求登录。</summary>
+    [HttpGet("get-import-template")]
+    public IActionResult ImportTemplate() =>
+        excel.Download(UserExcel.TemplateFileName, UserExcel.TemplateSheetName, UserExcel.TemplateColumns, UserExcel.TemplateRows());
+
+    /// <summary>
+    /// file 必填（multipart）；updateSupport 可在查询串或表单字段。先读完整个工作簿再入库：读取失败（损坏、不支持的格式、Long 列无法转换）
+    /// 是系统异常，没有任何行入库。
+    /// </summary>
+    [HttpPost("import")]
+    [PreAuthorize("system:user:import")]
+    public async Task<CommonResult<UserImportRespVO>> ImportExcelAsync(
+        [RequestParam("updateSupport", Required = false, DefaultValue = "false")] bool updateSupport)
+    {
+        var form = await ServletMultipart.GetAsync(HttpContext);
+        var file = form?.GetFile("file") ?? throw ServiceException.MissingParam("file");
+        IReadOnlyList<UserImportExcelVO> list;
+        var content = file.OpenRead();
+        await using (content)
+        {
+            list = await UserExcel.ReadAsync(XlsxReader.Read(content), dicts, HttpContext.RequestAborted);
+        }
+        return CommonResult.Success(await userService.ImportUserListAsync(HttpContext.GetTenantScope(), await HttpContext.GetDataScopeAsync(),
+            HttpContext.GetLoginUserId(), list, updateSupport));
+    }
 
     /// <summary>只要求登录。</summary>
     [HttpGet("get-simple")]

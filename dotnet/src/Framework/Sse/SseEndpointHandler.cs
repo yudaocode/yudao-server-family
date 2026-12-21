@@ -52,7 +52,10 @@ public sealed partial class SseEndpointHandler
             return;
         }
         var connection = new SseConnection(user.TenantId, user.UserType, user.Id, string.IsNullOrEmpty(clientId) ? null : clientId,
-            user.ExpiresTime, response, _options.SendTimeout, _clock.NowMillis());
+            user.ExpiresTime, response, _options.SendTimeout, _clock.NowMillis())
+        {
+            Token = await context.ObtainAuthorizationAsync().ConfigureAwait(false),
+        };
         await connection.LockAsync().ConfigureAwait(false);
         if (!await _manager.RegisterAsync(connection).ConfigureAwait(false))
         {

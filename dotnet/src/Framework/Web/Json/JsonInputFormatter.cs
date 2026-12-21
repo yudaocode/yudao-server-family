@@ -36,8 +36,15 @@ internal sealed class JsonInputFormatter : InputFormatter, IInputFormatterExcept
         var request = context.HttpContext.Request;
         if (!IsJson(request.ContentType))
         {
+            var noContentType = string.IsNullOrEmpty(request.ContentType);
+            // AbstractMessageConverterMethodArgumentResolver#readWithMessageConverters：没有 Content-Type 且没有请求体时按请求体缺失
+            // （@RequestBody 必填，HttpMessageNotReadableException），有请求体时才是 415
+            if (noContentType && !await HasBodyAsync(request, context.HttpContext.RequestAborted).ConfigureAwait(false))
+            {
+                throw new ServiceException(GlobalErrorCodes.BadRequest.Code, "请求参数类型错误: request body 缺失");
+            }
             // Spring 对缺失的 Content-Type 按 application/octet-stream 处理
-            var shown = string.IsNullOrEmpty(request.ContentType) ? "application/octet-stream" : request.ContentType;
+            var shown = noContentType ? "application/octet-stream" : request.ContentType;
             throw new ServiceException(GlobalErrorCodes.BadRequest.Code, $"请求类型不正确:Content-Type '{shown}' is not supported");
         }
         if (request.ContentLength > MaxBodyBytes)
@@ -61,6 +68,17 @@ internal sealed class JsonInputFormatter : InputFormatter, IInputFormatterExcept
 
     public override Task<InputFormatterResult> ReadRequestBodyAsync(InputFormatterContext context) =>
         throw new NotSupportedException("由 ReadAsync 处理");
+
+    /// <summary>EmptyBodyCheckingHttpInputMessage：Content-Length 为 0 时没有请求体，否则试读一个字节（之后不再读这个请求体）。</summary>
+    private static async Task<bool> HasBodyAsync(Microsoft.AspNetCore.Http.HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (request.ContentLength == 0)
+        {
+            return false;
+        }
+        var probe = new byte[1];
+        return await request.Body.ReadAsync(probe, cancellationToken).ConfigureAwait(false) > 0;
+    }
 
     private static bool IsJson(string? contentType)
     {

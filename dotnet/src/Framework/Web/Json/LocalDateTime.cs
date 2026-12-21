@@ -9,7 +9,9 @@ namespace Yudao.Framework.Web.Json;
 /// <list type="number">
 /// <item>Hutool StrUtil.isBlank 为 null；否则按 Java String#trim。</item>
 /// <item><c>-?\d+</c>（ASCII 数字）按毫秒时间戳，换算为配置时区的墙上时间。</item>
-/// <item>含大写 <c>T</c> 按 ISO_DATE_TIME：<c>yyyy-MM-ddTHH:mm[:ss[.1~9 位小数]]</c>，可带 <c>Z</c> 或 <c>±HH:mm[:ss]</c> 偏移；
+/// <item>含大写 <c>T</c> 按 ISO_DATE_TIME（解析器不区分大小写，所以日期与时间之间可以是小写 <c>t</c>，文本里另有大写 T 如区域名
+/// <c>Tokyo</c> 时才进这个分支）：<c>yyyy-MM-ddTHH:mm[:ss[.1~9 位小数]]</c>，可带 <c>Z</c> 或 <c>±HH:mm[:ss]</c> 偏移，偏移后可再带
+/// <c>[区域ID]</c>（只有区域没有偏移不行；区域区分大小写，必须是有效 ID，与偏移冲突时偏移优先，Parsed.resolveInstant）；
 /// 带偏移时先换成时刻，再换算为配置时区的墙上时间。</item>
 /// <item>其它按 Hutool DateUtil.parse 的常用格式子集：<c>yyyy-MM-dd HH:mm:ss</c>、<c>yyyy-MM-dd HH:mm</c>、<c>yyyy-MM-dd</c>、
 /// <c>yyyy/MM/dd HH:mm:ss</c>、<c>yyyy/MM/dd</c>。</item>
@@ -32,7 +34,7 @@ internal static partial class LocalDateTime
     private static partial Regex TimestampPattern();
 
     [GeneratedRegex(
-        "^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,9}))?)?(?:([Zz])|([+-])([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?$",
+        "^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,9}))?)?(?:(?:([Zz])|([+-])([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)(?:\\[([^\\]]*)\\])?)?$",
         RegexOptions.CultureInvariant)]
     private static partial Regex IsoDateTimePattern();
 
@@ -117,6 +119,11 @@ internal static partial class LocalDateTime
         {
             return local;
         }
+        // [区域] 只能跟在偏移之后（ISO_DATE_TIME 把它嵌在偏移的可选段里）；区域名必须有效，偏移与区域冲突时偏移优先、区域不参与换算
+        if (match.Groups[13].Success && !IsValidZoneId(match.Groups[13].Value))
+        {
+            throw Invalid(path);
+        }
         DateTime utc;
         try
         {
@@ -127,6 +134,43 @@ internal static partial class LocalDateTime
             throw Invalid(path);
         }
         return DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(utc, timeZone), DateTimeKind.Unspecified);
+    }
+
+    [GeneratedRegex("^[A-Za-z][A-Za-z0-9~/._+-]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex ZoneRegionIdPattern();
+
+    [GeneratedRegex("^(?:UTC|GMT|UT)(?:[+-][0-9]{1,2}(?::?[0-9]{2}(?::?[0-9]{2})?)?)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex PrefixedOffsetZonePattern();
+
+    /// <summary>
+    /// ISO_DATE_TIME 的 <c>appendZoneRegionId</c>（区分大小写）：<c>Z</c>、<c>UTC</c> / <c>GMT</c> / <c>UT</c> 加可选偏移，或 tzdb 里的区域 ID。
+    /// 区域名取系统 tzdata（<see cref="TimeZoneInfo.FindSystemTimeZoneById"/>，IANA），不在其中或段首不是大写（如 <c>utc</c>、<c>asia/tokyo</c>）都失败；
+    /// 段内其它位置的大小写错误（<c>ASIA/TOKYO</c>）只在大小写敏感的文件系统上失败，与 JDK 的 tzdb 不完全相同。
+    /// </summary>
+    private static bool IsValidZoneId(string id)
+    {
+        if (id == "Z" || PrefixedOffsetZonePattern().IsMatch(id))
+        {
+            return true;
+        }
+        if (!ZoneRegionIdPattern().IsMatch(id))
+        {
+            return false;
+        }
+        // tzdb 的区域 ID 每一段都以大写 ASCII 字母开头；macOS 等大小写不敏感的文件系统会放过 asia/tokyo，这里补上 Java 的大小写区分
+        if (id.Split('/').Any(segment => segment.Length == 0 || segment[0] is < 'A' or > 'Z'))
+        {
+            return false;
+        }
+        try
+        {
+            TimeZoneInfo.FindSystemTimeZoneById(id);
+            return true;
+        }
+        catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException)
+        {
+            return false;
+        }
     }
 
     private static InvalidOperationException Invalid(string path) =>

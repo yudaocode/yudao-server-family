@@ -123,12 +123,15 @@ internal sealed class PostService(DbFactory dbFactory, PostRepository repository
         {
             await ValidatePostExistsAsync(db, tenant, value).ConfigureAwait(false);
         }
-        var byName = await repository.SelectFirstAsync(db, tenant, it => it.Name == name).ConfigureAwait(false);
+        // PostMapper#selectByName、selectByCode：selectOne，多行按系统异常
+        var byName = await db.TenantQueryable<PostDO>(tenant).Where(it => it.Name == name).OrderBy(it => it.Id).SelectOneAsync("岗位名称")
+            .ConfigureAwait(false);
         if (byName is not null && (id is null || byName.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.PostNameDuplicate);
         }
-        var byCode = await repository.SelectFirstAsync(db, tenant, it => it.Code == code).ConfigureAwait(false);
+        var byCode = await db.TenantQueryable<PostDO>(tenant).Where(it => it.Code == code).OrderBy(it => it.Id).SelectOneAsync("岗位编码")
+            .ConfigureAwait(false);
         if (byCode is not null && (id is null || byCode.Id != id))
         {
             throw ServiceException.Of(ErrorCodeConstants.PostCodeDuplicate);
@@ -152,7 +155,7 @@ internal sealed class PostRepository
     public async Task<PostDO?> SelectByIdAsync(ISqlSugarClient db, TenantScope tenant, long id) =>
         await SelectFirstAsync(db, tenant, it => it.Id == id).ConfigureAwait(false);
 
-    /// <summary>按条件取第一行（selectOne 多于一行时 Java 报错，管理侧查重这里取第一行，见差异记录）。</summary>
+    /// <summary>按条件取第一行（只用于按主键查询；按名称、编码查重走 <see cref="SelectOneQueries"/>）。</summary>
     public async Task<PostDO?> SelectFirstAsync(ISqlSugarClient db, TenantScope tenant, global::System.Linq.Expressions.Expression<Func<PostDO, bool>> where)
     {
         var rows = await db.TenantQueryable<PostDO>(tenant).Where(where).OrderBy(it => it.Id).Take(1).ToListAsync().ConfigureAwait(false);

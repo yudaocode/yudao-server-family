@@ -93,15 +93,25 @@ public sealed class MailSmtpTests
 
     /// <summary>
     /// 取消时立即关闭连接；QUIT 不应答时按较短的时限收尾，结果仍是成功。服务端 5 秒后才断开、单步时限 5 秒，3 秒内结束即说明取消与 QUIT
-    /// 时限生效（留出机器繁忙时的余量）。
+    /// 时限生效（留出机器繁忙时的余量）。取消在服务端收到 DATA、停住之后发出（固定 100 毫秒后取消时，机器繁忙会落在认证阶段）。
     /// </summary>
     [Fact]
     public async Task CancelAndQuit()
     {
-        await using (var server = FakeSmtpServer.Start(s => s.Stall = "DATA"))
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        await using (var server = FakeSmtpServer.Start(s =>
         {
-            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-            cancel.CancelAfter(TimeSpan.FromMilliseconds(100));
+            s.Stall = "DATA";
+            s.OnCommand = line =>
+            {
+                if (line.StartsWith("DATA", StringComparison.OrdinalIgnoreCase))
+                {
+                    cancel.CancelAfter(TimeSpan.FromMilliseconds(100));
+                }
+                return Task.CompletedTask;
+            };
+        }))
+        {
             var watch = Stopwatch.StartNew();
             var error = await Assert.ThrowsAsync<MailSendException>(() => SendWithTokenAsync(Account(server.Port, 5000), cancel.Token));
             Assert.Equal("SMTP 投递失败：发送已取消", error.Message);

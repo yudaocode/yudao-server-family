@@ -547,17 +547,18 @@ internal sealed partial class HutoolValue
     internal static long WrapInt64(BigInteger value) => unchecked((long)(ulong)(value & ulong.MaxValue));
 
     // ---------- Hutool Convert.toLocalDateTime ----------
+    // 下面两个正则里 Hutool 的未转义 "." 在 Java 默认模式下不匹配 \n、\r、\u0085、\u2028、\u2029，.NET 的 "." 只排除 \n，所以写成显式字符类。
 
     [GeneratedRegex(@"\A[0-9]{1,2}:[0-9]{1,2}(:[0-9]{1,2})?\z", RegexOptions.CultureInvariant)]
     private static partial Regex TimePattern();
 
-    [GeneratedRegex(@"\A[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([\t\n\f\r ][0-9]{1,2}:[0-9]{1,2}(:[0-9]{1,2})?(.[0-9]{1,6})?)?\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([\t\n\f\r ][0-9]{1,2}:[0-9]{1,2}(:[0-9]{1,2})?([^\n\r\u0085\u2028\u2029][0-9]{1,6})?)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex NormPattern();
 
     [GeneratedRegex(@"\A([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})T([0-9]{1,2}):([0-9]{1,2})(?::([0-9]{1,2}))?(?:\.([0-9]{1,6}))?", RegexOptions.CultureInvariant)]
     private static partial Regex IsoPattern();
 
-    [GeneratedRegex(@"\A([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:[\t\n\f\r ]([0-9]{1,2}):([0-9]{1,2})(?::([0-9]{1,2}))?(?:.([0-9]{1,6}))?)?", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:[\t\n\f\r ]([0-9]{1,2}):([0-9]{1,2})(?::([0-9]{1,2}))?(?:[^\n\r\u0085\u2028\u2029]([0-9]{1,6}))?)?", RegexOptions.CultureInvariant)]
     private static partial Regex NormParts();
 
     private static int AtoiLoose(string text) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : 0;

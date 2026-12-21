@@ -5,11 +5,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yudao.Framework.Common.Util.Time;
+using Yudao.Framework.Excel;
+using Yudao.Framework.Job;
 using Yudao.Framework.OperateLog;
 using Yudao.Framework.Security;
 using Yudao.Module.System.Auth;
 using Yudao.Module.System.Dept;
 using Yudao.Module.System.Dict;
+using Yudao.Module.System.Job;
 using Yudao.Module.System.Logger;
 using Yudao.Module.System.Mail;
 using Yudao.Module.System.Notice;
@@ -91,6 +94,8 @@ public static class SystemModule
         services.AddSingleton<IOperateLogWriter>(provider => provider.GetRequiredService<OperateLogService>());
         services.AddSingleton<OperateLogDispatcher>();
         services.AddSingleton<Framework.Dict.IDictDataValueSource, DictDataValueSource>();
+        services.AddScoped<Framework.Excel.IDictDataSource, ExcelDictDataSource>();
+        services.AddExcel();
         services.AddSingleton<UserService>();
         services.AddSingleton<IUserService>(provider => provider.GetRequiredService<UserService>());
         services.AddSingleton<TenantManageService>();
@@ -109,6 +114,7 @@ public static class SystemModule
         services.AddSingleton<SocialService>();
         services.AddSingleton<ISocialClientService>(provider => provider.GetRequiredService<SocialService>());
         services.AddSingleton<ISocialUserService>(provider => provider.GetRequiredService<SocialService>());
+        services.AddSingleton<AuthQrcodeService>();
         services.AddSingleton<IAuthService, AuthService>();
         services.AddSingleton<ISecurityBackend, SystemSecurityBackend>();
         services.AddSingleton<NoticeRepository>();
@@ -132,6 +138,11 @@ public static class SystemModule
         services.AddHostedService(provider => provider.GetRequiredService<MailSendQueue>());
         services.AddSingleton<MailService>();
         services.AddSingleton<IMailService>(provider => provider.GetRequiredService<MailService>());
+        // 定时任务的处理器（Java module/system/job）：由 Infra 的调度器按名字调用
+        services.AddSingleton<TokenCleanRepository>();
+        services.AddSingleton<IJobHandler, TokenCleanJob>();
+        services.AddSingleton<DemoJobRepository>();
+        services.AddSingleton<IJobHandler, DemoJob>();
         return services;
     }
 }

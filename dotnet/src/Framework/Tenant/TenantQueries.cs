@@ -66,10 +66,15 @@ public static class TenantQueries
     /// <summary>
     /// 逻辑删除：MyBatis-Plus 3.5 对继承 BaseDO 的实体执行 deleteById / deleteByIds 时生成
     /// <c>SET updater=?, update_time=?, deleted=1 ... AND deleted=0</c>（Go 实测，见 go/internal/framework/db.MarkDeletedBy）。
-    /// update 已带好未删除、租户与主键条件，返回受影响的行数。
+    /// 填充列无条件出现在 SET 里：匿名请求（operatorId 为 null）把 updater 写为 SQL NULL（Java 9be291b8 双库实跑：过期刷新令牌的
+    /// deleteById，同 Go MarkDeletedBy）。update 已带好未删除、租户与主键条件，返回受影响的行数。
     /// </summary>
-    public static Task<int> MarkDeletedAsync<T>(this IUpdateable<T> update, DateTime now, long? operatorId) where T : BaseDO, new() =>
-        update.SetColumns(it => it.Deleted == true).UpdateFill(now, operatorId).ExecuteCommandAsync();
+    public static Task<int> MarkDeletedAsync<T>(this IUpdateable<T> update, DateTime now, long? operatorId) where T : BaseDO, new()
+    {
+        var updater = operatorId?.ToString(CultureInfo.InvariantCulture);
+        return update.SetColumns(it => it.Deleted == true).SetColumns(it => it.UpdateTime == now)
+            .SetColumns(it => it.Updater == updater).ExecuteCommandAsync();
+    }
 
     /// <summary>
     /// 按条件的逻辑删除：MyBatis-Plus 的 delete(Wrapper) 只生成 <c>SET deleted=1 ... AND deleted=0</c>，不补 updater、update_time
@@ -84,14 +89,27 @@ public static class TenantQueries
     /// 带租户的表由调用方先写好 TenantId。MySQL 用自增列；PostgreSQL 的表没有默认值，先取序列（<see cref="SequenceName"/>）的 nextval
     /// 写进主键再插入（Java 在 PostgreSQL 上的 <c>IdType.INPUT</c> + <c>@KeySequence</c>）。
     /// </summary>
-    public static async Task<long> InsertAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId) where T : BaseDO, new()
+    public static Task<long> InsertAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId) where T : BaseDO, new() =>
+        InsertCoreAsync(db, row, now, operatorId, nullAudit: false);
+
+    /// <summary>
+    /// 同 <see cref="InsertAsync{T}(ISqlSugarClient, T, DateTime, long?)"/>，但 creator、updater 无条件写进 INSERT：匿名请求写 SQL NULL，
+    /// 不取列默认值空串。只用于 Java 9be291b8 双库实跑确认写 NULL 的表：登录日志（e2e test_auth_regressions
+    /// test_login_audit_fields_and_ip_width）与两种 OAuth2 令牌（test_token_audit_fields），同 Go db.InsertRowFilled。
+    /// 其余匿名写入（API 访问日志 test_infra_apilog、注册用户 test_auth_register_qrcode）取列默认值空串。
+    /// </summary>
+    public static Task<long> InsertWithNullAuditAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId) where T : BaseDO, new() =>
+        InsertCoreAsync(db, row, now, operatorId, nullAudit: true);
+
+    private static async Task<long> InsertCoreAsync<T>(ISqlSugarClient db, T row, DateTime now, long? operatorId, bool nullAudit)
+        where T : BaseDO, new()
     {
         Fill(row, now, operatorId);
         if (db.IsPostgreSql())
         {
-            return await InsertWithSequenceAsync(db, row).ConfigureAwait(false);
+            return await InsertWithSequenceAsync(db, row, nullAudit).ConfigureAwait(false);
         }
-        return await db.Insertable(row).IgnoreColumns(ignoreNullColumn: true).ExecuteReturnBigIdentityAsync().ConfigureAwait(false);
+        return await NullSkippingInsertable(db, row, offIdentity: false, nullAudit).ExecuteReturnBigIdentityAsync().ConfigureAwait(false);
     }
 
     /// <summary>
@@ -109,7 +127,24 @@ public static class TenantQueries
         }
         Fill(row, now, operatorId);
         await ExplicitIdInsertable(db, row).ExecuteCommandAsync().ConfigureAwait(false);
+        ThrowIfGeneratedKeyOverflows(id);
         return id;
+    }
+
+    /// <summary>
+    /// MySQL 上显式写入负数主键：INSERT 成功后 Connector/J 把生成键按 BIGINT UNSIGNED 回填，MyBatis 3.5 取 Long 时越界抛异常（系统异常），
+    /// 插入语句已执行：行留在库里，在事务里（调用方 <c>InTransactionAsync</c>）的路由随事务回滚，没有事务的路由（Java 的 createDept、
+    /// createPost、createDictType、createDictData 等没有 @Transactional）行已提交。再用同一负数创建时 INSERT 本身报主键冲突。
+    /// 依据 Java 9be291b8 实跑（MyBatis-Plus 3.5.18.1 + MySQL 8.4），e2e test_system_explicit_id.ExplicitIdTest。
+    /// 只有 MySQL 走这里（PostgreSQL 的请求编号不生效，见 <see cref="InsertWithSequenceAsync{T}"/>）。
+    /// </summary>
+    internal static void ThrowIfGeneratedKeyOverflows(long id)
+    {
+        if (id < 0)
+        {
+            throw new InvalidOperationException(
+                $"显式主键 {id.ToString(CultureInfo.InvariantCulture)} 为负数：Connector/J 回填生成键（BIGINT UNSIGNED）越界，行已写入（MyBatis getGeneratedKeys 失败）");
+        }
     }
 
     private static void Fill<T>(T row, DateTime now, long? operatorId) where T : BaseDO
@@ -133,21 +168,39 @@ public static class TenantQueries
         ["system_oauth2_refresh_token"] = "system_oauth2_access_token_seq",
     };
 
-    private static async Task<long> InsertWithSequenceAsync<T>(ISqlSugarClient db, T row) where T : BaseDO, new()
+    private static async Task<long> InsertWithSequenceAsync<T>(ISqlSugarClient db, T row, bool nullAudit = false) where T : BaseDO, new()
     {
         var entity = db.EntityMaintenance.GetEntityInfo<T>();
         var key = entity.Columns.Single(column => column.IsPrimarykey);
         var id = await db.Ado.GetLongAsync("SELECT nextval('" + SequenceName(entity.DbTableName) + "')").ConfigureAwait(false);
         var keyType = Nullable.GetUnderlyingType(key.PropertyInfo.PropertyType) ?? key.PropertyInfo.PropertyType;
         key.PropertyInfo.SetValue(row, Convert.ChangeType(id, keyType, CultureInfo.InvariantCulture));
-        await ExplicitIdInsertable(db, row).ExecuteCommandAsync().ConfigureAwait(false);
+        await NullSkippingInsertable(db, row, offIdentity: true, nullAudit).ExecuteCommandAsync().ConfigureAwait(false);
         return id;
     }
 
-    /// <summary>
-    /// 带主键列、跳过 null 列的插入。SqlSugar 的 IgnoreColumns(ignoreNullColumn) 会按它的 isOffIdentity 参数（默认 false）
-    /// 重置 OffIdentity，所以由这个参数一并打开，不能先调 OffIdentity()。
-    /// </summary>
+    /// <summary>带主键列、跳过 null 列的插入。</summary>
     internal static IInsertable<T> ExplicitIdInsertable<T>(ISqlSugarClient db, T row) where T : BaseDO, new() =>
-        db.Insertable(row).IgnoreColumns(ignoreNullColumn: true, isOffIdentity: true);
+        NullSkippingInsertable(db, row, offIdentity: true, nullAudit: false);
+
+    /// <summary>
+    /// 跳过值为 null 的列（MyBatis-Plus 默认的 NOT_NULL 插入策略），取列默认值。nullAudit 为 true 时 creator、updater 例外，
+    /// 无条件写进 INSERT（见 <see cref="InsertWithNullAuditAsync{T}"/>）。不用 SqlSugar 的 IgnoreColumns(ignoreNullColumn)，它分不出这两列。
+    /// </summary>
+    internal static IInsertable<T> NullSkippingInsertable<T>(ISqlSugarClient db, T row, bool offIdentity, bool nullAudit) where T : BaseDO, new()
+    {
+        var entity = db.EntityMaintenance.GetEntityInfo<T>();
+        var ignored = entity.Columns
+            .Where(column => !column.IsIgnore && !(offIdentity && column.IsPrimarykey)
+                && !(nullAudit && column.PropertyName is (nameof(BaseDO.Creator) or nameof(BaseDO.Updater)))
+                && column.PropertyInfo.GetValue(row) is null)
+            .Select(column => column.PropertyName)
+            .ToArray();
+        var insert = db.Insertable(row);
+        if (ignored.Length > 0)
+        {
+            insert = insert.IgnoreColumns(ignored);
+        }
+        return offIdentity ? insert.OffIdentity() : insert;
+    }
 }

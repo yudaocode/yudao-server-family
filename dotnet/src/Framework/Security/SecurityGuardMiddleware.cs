@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Tenant;
 using Yudao.Framework.Web;
+using Yudao.Framework.Web.Multipart;
 
 namespace Yudao.Framework.Security;
 
@@ -59,6 +60,7 @@ internal sealed partial class SecurityGuardMiddleware(
         }
         if (endpoint.Metadata.GetMetadata<NonApiEndpointAttribute>() is { } nonApi)
         {
+            await ServletMultipart.CheckAsync(context).ConfigureAwait(false);
             ApiLogState.EnterDispatcher(context, endpoint);
             if (nonApi.VisitTenant && state.User is not null)
             {
@@ -69,6 +71,8 @@ internal sealed partial class SecurityGuardMiddleware(
         }
         var tenantIgnore = endpoint.Metadata.GetMetadata<TenantIgnoreAttribute>() is not null;
         await CheckTenantAsync(context, state, tenantIgnore, path).ConfigureAwait(false);
+        // DispatcherServlet#checkMultipart：multipart 解析失败在查找处理器之前报错（免登录接口同样触发）
+        await ServletMultipart.CheckAsync(context).ConfigureAwait(false);
         // 过滤器阶段到此为止：之后切换租户（拦截器）与 Action 的异常由 GlobalExceptionHandler 处理
         ApiLogState.EnterDispatcher(context, endpoint);
         if (state.User is not null)
@@ -93,12 +97,16 @@ internal sealed partial class SecurityGuardMiddleware(
         {
             await CheckTenantAsync(context, state, IsTenantIgnorePath(path), path).ConfigureAwait(false);
         }
+        // DispatcherServlet#checkMultipart 先于查找处理器：multipart 解析失败时不再返回 404、405，也不做切换租户的校验
+        await ServletMultipart.CheckAsync(context).ConfigureAwait(false);
         // 404、405 由 DispatcherServlet 抛出、GlobalExceptionHandler 处理，没有处理器
         ApiLogState.EnterDispatcher(context, null);
         if (notFound)
         {
             await VisitTenantAsync(context, state, path).ConfigureAwait(false);
-            throw new ServiceException(GlobalErrorCodes.NotFound.Code, "请求地址不存在:" + path.TrimStart('/'));
+            // 资源路径取自 /** 映射内的路径（PathPattern#extractPathWithinPattern），去掉首尾的 /；
+            // Java 实跑 GET /admin-api/system/tenant/simple-list/ 得到「请求地址不存在:admin-api/system/tenant/simple-list」
+            throw new ServiceException(GlobalErrorCodes.NotFound.Code, "请求地址不存在:" + path.Trim('/'));
         }
         throw new ServiceException(GlobalErrorCodes.MethodNotAllowed.Code,
             $"请求方法不正确:Request method '{context.Request.Method}' is not supported");

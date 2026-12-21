@@ -20,6 +20,10 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
 {
     private const string Table = "it_codegen_date";
 
+    private static readonly string?[] NullTableName = [null];
+
+    private static readonly string[] EmptyTableName = [""];
+
     private static readonly string[] CsFiles = ["ItDateDO.cs", "ItDateDtos.cs", "ItDateService.cs", "ItDateController.cs", "ItDateErrorCodes.cs"];
 
     private Task<JsonElement> CallAsync(HttpMethod method, string url, string token, object? json = null) =>
@@ -118,6 +122,36 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
     private static string LocalDateMismatch(string type, string value) =>
         $"Failed to convert property value of type 'java.lang.String' to required type '{type}' for property '{(type.EndsWith("[]", StringComparison.Ordinal) ? "visitDate" : "birthday")}'; "
         + $"Failed to convert from type [java.lang.String] to type [{(type.EndsWith("[]", StringComparison.Ordinal) ? "" : "@io.swagger.v3.oas.annotations.media.Schema ")}java.time.LocalDate] for value [{value}]";
+
+    /// <summary>
+    /// 导入时 <c>tableNames</c> 的 null、空串成员照 Java <c>DatabaseTableServiceImpl#getTable</c>：<c>StrUtil.isNotEmpty(name)</c> 不成立时不加 include、
+    /// 改加列表的 exclude，取排除系统表后按名排序的第一张（即 <c>db/table/list</c> 的第一项）；再按空串导入时报「表定义已经存在」，不新增行。
+    /// </summary>
+    [Fact]
+    public async Task BlankTableNameImportsFirstListedTable()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        var first = Http.AssertSuccess(await CallAsync(HttpMethod.Get, "/infra/codegen/db/table/list?dataSourceConfigId=0", token))[0]
+            .GetProperty("name").GetString()!;
+        const string ImportedIds = "SELECT id FROM infra_codegen_table WHERE table_name = @name";
+        await AdminSeed.ExecuteAsync(fixture, $"DELETE FROM infra_codegen_column WHERE table_id IN ({ImportedIds})", new { name = first });
+        await AdminSeed.ExecuteAsync(fixture, "DELETE FROM infra_codegen_table WHERE table_name = @name", new { name = first });
+        try
+        {
+            var ids = Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/infra/codegen/create-list", token,
+                new { dataSourceConfigId = 0, tableNames = NullTableName }));
+            Assert.Equal(first, await AdminSeed.ScalarTextAsync(fixture, "SELECT table_name FROM infra_codegen_table WHERE id = @id",
+                new { id = AdminSeed.AssertJavaLong(ids[0]) }));
+            Http.AssertError(await CallAsync(HttpMethod.Post, "/infra/codegen/create-list", token,
+                new { dataSourceConfigId = 0, tableNames = EmptyTableName }), 1_001_004_002, "表定义已经存在");
+            Assert.Equal(1, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_codegen_table WHERE table_name = @name", new { name = first }));
+        }
+        finally
+        {
+            await AdminSeed.ExecuteAsync(fixture, $"DELETE FROM infra_codegen_column WHERE table_id IN ({ImportedIds})", new { name = first });
+            await AdminSeed.ExecuteAsync(fixture, "DELETE FROM infra_codegen_table WHERE table_name = @name", new { name = first });
+        }
+    }
 
     [Fact]
     public async Task GeneratedDateQueriesOnRealController()

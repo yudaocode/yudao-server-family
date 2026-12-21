@@ -1,0 +1,173 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using Xunit;
+using Yudao.Framework.Common.Exceptions;
+using Yudao.Framework.Common.Util.Time;
+using Yudao.Framework.Db;
+using Yudao.Framework.Job;
+using Yudao.Framework.Web.Binding;
+using Yudao.Module.Infra.Enums;
+using Yudao.Module.Infra.Job;
+
+namespace Yudao.UnitTests.Job;
+
+/// <summary>
+/// <see cref="JobService"/> 不碰库就能核对的部分：校验顺序（先于任何读写）、下一次触发的计算、写库错误的分类、清理任务的 SQL。
+/// 读写库的路径由集成测试与 E2E 覆盖。
+/// </summary>
+public class JobServiceTests
+{
+    private sealed class NoopLogs : IJobLogSink
+    {
+        public Task<long> CreateJobLogAsync(long jobId, DateTimeOffset beginTime, string handlerName, string? handlerParam, int executeIndex,
+            CancellationToken cancellationToken) => Task.FromResult(1L);
+
+        public Task UpdateJobLogResultAsync(long logId, DateTimeOffset endTime, int duration, bool success, string? result,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private static JobService NewService(ManualTime? time = null)
+    {
+        var provider = time ?? new ManualTime();
+        var zone = TimeZoneInfo.Utc;
+        var scheduler = new JobScheduler([], new NoopLogs(), zone, NullLogger<JobScheduler>.Instance, provider);
+        // 连接串不会被用到：这里的用例都在读写库之前结束
+        return new JobService(new DbFactory("Server=127.0.0.1;Database=none"), new AppClock(zone, provider), scheduler,
+            NullLogger<JobService>.Instance);
+    }
+
+    private static JobSaveReqVO Request(string cron) => new()
+    {
+        Name = "n",
+        HandlerName = "h",
+        CronExpression = cron,
+        RetryCount = 0,
+        RetryInterval = 0,
+    };
+
+    [Fact]
+    public void CreateRejectsInvalidCronBeforeAnyDbAccess()
+    {
+        using var service = NewService();
+        var error = Assert.Throws<ServiceException>(() => { _ = service.CreateJobAsync(null, Request("not a cron"), CancellationToken.None); });
+        Assert.Equal(ErrorCodeConstants.JobCronExpressionValid.Code, error.Code);
+        Assert.Equal("CRON 表达式不正确", error.Message);
+    }
+
+    [Fact]
+    public void UpdateRejectsInvalidCronBeforeAnyDbAccess()
+    {
+        using var service = NewService();
+        var request = Request("not a cron");
+        request.Id = 1;
+        var error = Assert.Throws<ServiceException>(() => { _ = service.UpdateJobAsync(null, request, CancellationToken.None); });
+        Assert.Equal(ErrorCodeConstants.JobCronExpressionValid.Code, error.Code);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(-1)]
+    public void UpdateStatusOnlyAcceptsNormalOrStop(int status)
+    {
+        using var service = NewService();
+        var error = Assert.Throws<ServiceException>(() => { _ = service.UpdateJobStatusAsync(null, 1, status, CancellationToken.None); });
+        Assert.Equal(ErrorCodeConstants.JobChangeStatusInvalid.Code, error.Code);
+    }
+
+    [Fact]
+    public void DeleteListWithoutIdsIsSystemError()
+    {
+        using var service = NewService();
+        Assert.Throws<InvalidOperationException>(() => { _ = service.DeleteJobListAsync(null, new LongList([], -1), CancellationToken.None); });
+    }
+
+    [Fact]
+    public async Task DeleteListWithOnlyNullMemberDoesNothing()
+    {
+        using var service = NewService();
+        await service.DeleteJobListAsync(null, new LongList([], 0), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CanceledTokenFailsBeforeLockedWork()
+    {
+        using var service = NewService();
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.TriggerJobAsync(1, canceled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.SyncJobAsync(canceled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.DeleteJobAsync(null, 1, canceled.Token));
+    }
+
+    [Fact]
+    public void NextTimesStepsByCronFromNow()
+    {
+        using var service = NewService(); // 手动时钟固定在 2026-12-15T00:00:00Z
+        var times = service.NextTimes("0 0 12 * * ?", 5);
+        Assert.Equal(5, times.Count);
+        Assert.Equal(new DateTime(2026, 12, 15, 12, 0, 0), times[0]);
+        for (var i = 1; i < times.Count; i++)
+        {
+            Assert.Equal(TimeSpan.FromDays(1), times[i] - times[i - 1]);
+        }
+    }
+
+    [Fact]
+    public void NextTimesStopsWhenExhausted()
+    {
+        using var service = NewService();
+        Assert.Equal([new DateTime(2027, 1, 1)], service.NextTimes("0 0 0 1 1 ? 2027", 5));
+    }
+
+    [Fact]
+    public void NextTimesZeroCountIsEmpty() => Assert.Empty(NewServiceNextTimes("0 0 12 * * ?", 0));
+
+    [Theory]
+    [InlineData("0 0 12 * * ?", -1)]
+    [InlineData("0 0 12 * * ?", 10_001)]
+    [InlineData("bad", 5)]
+    public void NextTimesRejectsBadArguments(string expression, int count)
+    {
+        using var service = NewService();
+        Assert.Throws<InvalidOperationException>(() => service.NextTimes(expression, count));
+    }
+
+    [Fact]
+    public void ValidateWillFireRejectsPastSchedule()
+    {
+        using var service = NewService();
+        Assert.Throws<InvalidOperationException>(() => service.ValidateWillFire("0 0 0 1 1 ? 2000"));
+        var plan = service.ValidateWillFire("0 0 12 * * ?");
+        Assert.Equal(new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero), plan.First);
+    }
+
+    private static List<DateTime> NewServiceNextTimes(string expression, int count)
+    {
+        using var service = NewService();
+        return service.NextTimes(expression, count);
+    }
+
+    [Fact]
+    public void ServerErrorsAreNotWritten()
+    {
+        var server = new PostgresException("duplicate key", "ERROR", "ERROR", "23505");
+        Assert.True(JobWriteErrors.IsNotWritten(server));
+        Assert.True(JobWriteErrors.IsNotWritten(new InvalidOperationException("wrap", new InvalidOperationException("wrap2", server))));
+    }
+
+    [Fact]
+    public void ClientSideErrorsMayHaveBeenWritten()
+    {
+        Assert.False(JobWriteErrors.IsNotWritten(null));
+        Assert.False(JobWriteErrors.IsNotWritten(new TimeoutException("timeout")));
+        Assert.False(JobWriteErrors.IsNotWritten(new InvalidOperationException("x", new IOException("reset"))));
+    }
+
+    [Fact]
+    public void CleanDeleteSqlFollowsDialect()
+    {
+        Assert.Equal("DELETE FROM t WHERE c < @before LIMIT @limit", CleanQueries.DeleteBatchSql(false, "t", "c"));
+        Assert.Equal("DELETE FROM t WHERE id IN (SELECT id FROM t WHERE c < @before LIMIT @limit)", CleanQueries.DeleteBatchSql(true, "t", "c"));
+    }
+}

@@ -65,6 +65,13 @@ internal static class JsonLongSet
         return result;
     }
 
+    /// <summary>
+    /// 写入含 null 成员的 Set&lt;Long&gt;：Jackson 把 null 成员写成 <c>null</c>，形如 <c>[1,null]</c>（Java TenantPackageDO.java:51、RoleDO.java:75
+    /// 的 JacksonTypeHandler 原样存进 JSON 列）。
+    /// </summary>
+    public static string FormatWithNulls(IEnumerable<long?> ids) =>
+        "[" + string.Join(",", ids.Select(id => id is { } value ? value.ToString(global::System.Globalization.CultureInfo.InvariantCulture) : "null")) + "]";
+
     /// <summary>写入：Jackson 序列化 Set&lt;Long&gt;，形如 <c>[1,2]</c>。</summary>
     public static string Format(IEnumerable<long> ids) => "[" + string.Join(",", ids.Select(id => id.ToString(global::System.Globalization.CultureInfo.InvariantCulture))) + "]";
 }

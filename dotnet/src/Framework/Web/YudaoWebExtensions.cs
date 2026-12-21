@@ -8,6 +8,7 @@ using Yudao.Framework.Common.Util.Time;
 using Yudao.Framework.Security;
 using Yudao.Framework.Web.Exceptions;
 using Yudao.Framework.Web.Json;
+using Yudao.Framework.WebSocket;
 
 namespace Yudao.Framework.Web;
 
@@ -60,14 +61,17 @@ public static class YudaoWebExtensions
     }
 
     /// <summary>
-    /// 中间件顺序：CORS → API 访问日志 → 异常 → WebSocket 升级 → 路由 → 令牌认证 → 登录与租户守卫 → Controllers（模型校验 → 权限码 → Action）。
-    /// WebSocket 不主动发 ping（Tomcat 默认不发）；握手校验与消息处理在 <c>/infra/ws</c> 的 Controller 里。
+    /// 中间件顺序：Connection: close 的整包写出 → CORS → 请求 URI 防火墙 → API 访问日志 → 异常 → WebSocket 升级 → 路由 → 令牌认证 → 登录与租户守卫 → Controllers（模型校验 → 权限码 → Action）。
+    /// WebSocket 不主动发 ping（Tomcat 默认不发）；握手校验与消息处理在 <c>/infra/ws</c> 的 Controller 里，升级前换上补无效 UTF-8 关闭原因的升级流。
     /// </summary>
     public static void UseYudaoWeb(this WebApplication app)
     {
+        app.UseMiddleware<ConnectionCloseMiddleware>();
         app.UseMiddleware<CorsMiddleware>();
+        app.UseMiddleware<RequestFirewallMiddleware>();
         app.UseMiddleware<ApiLogMiddleware>();
         app.UseMiddleware<ExceptionMiddleware>();
+        app.UseMiddleware<InvalidUtf8CloseReasonMiddleware>();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.Zero });
         app.UseRouting();
         app.UseAuthentication();

@@ -76,6 +76,40 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     }
 
     /// <summary>
+    /// 注册用户。Java：AuthController#register，@PermitAll。
+    /// </summary>
+    [HttpPost("register")]
+    [PermitAll]
+    public async Task<CommonResult<AuthLoginRespVO>> RegisterAsync([FromBody] AuthRegisterReqVO registerReqVO) =>
+        CommonResult.Success(await authService.RegisterAsync(HttpContext.GetTenantScope(), ClientOf(), registerReqVO));
+
+    /// <summary>
+    /// 生成扫码登录二维码。Java：AuthController#createAuthQrcode，@PermitAll，访问日志不记请求与响应（ApiRoutes 的 RequestDisabled）。
+    /// </summary>
+    [HttpPost("create-qrcode")]
+    [PermitAll]
+    public async Task<CommonResult<AuthQrcodeCreateRespVO>> CreateAuthQrcodeAsync() =>
+        CommonResult.Success(await authService.CreateQrcodeAsync(HttpContext.GetTenantScope()));
+
+    /// <summary>
+    /// 手机确认扫码登录，绑定当前登录用户。Java：AuthController#confirmAuthQrcode（需要登录）。
+    /// </summary>
+    [HttpPost("confirm-qrcode")]
+    public async Task<CommonResult<bool>> ConfirmAuthQrcodeAsync([FromBody] AuthQrcodeConfirmReqVO reqVO)
+    {
+        await authService.ConfirmQrcodeAsync(HttpContext.GetTenantScope(), reqVO.QrcodeId!, HttpContext.GetRequiredLoginUser().Id);
+        return CommonResult.Success(true);
+    }
+
+    /// <summary>
+    /// 电脑轮询领取扫码登录结果。Java：AuthController#qrcodeLogin，@PermitAll，访问日志不记请求与响应。
+    /// </summary>
+    [HttpPost("qrcode-login")]
+    [PermitAll]
+    public async Task<CommonResult<AuthQrcodePollRespVO>> QrcodeLoginAsync([FromBody] AuthQrcodePollReqVO reqVO) =>
+        CommonResult.Success(await authService.QrcodeLoginAsync(HttpContext.GetTenantScope(), ClientOf(), reqVO));
+
+    /// <summary>
     /// 发送手机验证码。Java：AuthController#sendLoginSmsCode，@PermitAll。
     /// </summary>
     [HttpPost("send-sms-code")]

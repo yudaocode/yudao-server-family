@@ -214,8 +214,10 @@ public sealed class RolePermissionHttpTests(ServerFixture fixture)
 
         AdminSeed.AssertInvalid(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token,
             new { roleId, dataScope = 9 }), "数据范围必须是 [1, 2, 3, 4, 5]");
-        AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token,
-            new { roleId, dataScope = 2, dataScopeDeptIds = new long?[] { null } }));
+        // null 成员照 Java（Jackson 照收进 HashSet、JacksonTypeHandler 写出 null）存成 [null]，同 e2e test_system_binding 的 test_null_members
+        Assert.True(Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token,
+            new { roleId, dataScope = 2, dataScopeDeptIds = new long?[] { null } })).GetBoolean());
+        Assert.Equal("2|[null]", await ColumnAsync());
         Http.AssertError(await CallAsync(HttpMethod.Post, "/system/permission/assign-role-data-scope", token,
             new { roleId = 999_999_999_999L, dataScope = 1 }), 1_002_002_000, "角色不存在");
     }

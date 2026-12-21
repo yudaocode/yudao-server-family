@@ -17,4 +17,10 @@ public static class GlobalErrorCodes
     public static readonly ErrorCode MethodNotAllowed = new(405, "请求方法不正确");
     public static readonly ErrorCode InternalServerError = new(500, "系统异常");
     public static readonly ErrorCode NotImplemented = new(501, "功能未实现/未开启");
+
+    /// <summary>TOO_MANY_REQUESTS：限流拒绝（protection ratelimiter）。</summary>
+    public static readonly ErrorCode TooManyRequests = new(429, "请求过于频繁，请稍后重试");
+
+    /// <summary>REPEATED_REQUESTS：幂等拒绝（protection idempotent）。</summary>
+    public static readonly ErrorCode RepeatedRequests = new(900, "重复请求，请稍后重试");
 }

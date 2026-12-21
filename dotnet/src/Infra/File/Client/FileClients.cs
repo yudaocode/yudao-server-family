@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using SqlSugar;
@@ -11,8 +12,8 @@ using Yudao.Module.Infra.Enums;
 namespace Yudao.Module.Infra.File.Client;
 
 /// <summary>
-/// 文件存储器，对应 Java FileClient。首版只有 DB 与 LOCAL 的实现；S3、FTP、SFTP 的配置可以管理，读写按系统异常
-/// （<see cref="UnsupportedFileClient"/>，dotnet/AGENTS.md 第 13 节）。
+/// 文件存储器，对应 Java FileClient，有 DB、LOCAL、FTP（<see cref="FtpFileClient"/>）、SFTP（<see cref="SftpFileClient"/>）、
+/// S3（<see cref="S3FileClient"/>）五种实现。
 /// </summary>
 internal interface IFileClient
 {
@@ -218,29 +219,34 @@ internal sealed class LocalFileClient(long configId, string basePath, string? do
 }
 
 /// <summary>
-/// S3、FTP、SFTP：首版只管理配置，读写、预签名与测试上传都按系统异常（未实现，不声明支持）。
+/// 按配置构造客户端（FileClientFactoryImpl#createOrUpdateFileClient）。DB、LOCAL、FTP、SFTP 的客户端只是配置的持有者（FTP、SFTP 每次操作
+/// 才新建连接），每次按当前配置新建；S3 的 SDK 客户端有构造成本，按配置编号缓存，配置内容变了才重建（Java 同样每个配置各留一个客户端，
+/// 配置变更时重新初始化）。配置不合法（FTP 的 <c>mode</c>、S3 的 endpoint 与区域等）时抛 <see cref="InvalidOperationException"/>，
+/// 调用方按系统异常返回，同 Java 的 <c>init()</c> 失败。
 /// </summary>
-internal sealed class UnsupportedFileClient(long configId, int storage) : IFileClient
-{
-    public long Id => configId;
-
-    private NotSupportedException Unsupported() => new($"存储器 {storage} 首版未实现文件读写");
-
-    public Task<string> UploadAsync(Stream content, string path, string type, long? operatorId, CancellationToken cancellationToken) =>
-        throw Unsupported();
-
-    public Task DeleteAsync(string path, CancellationToken cancellationToken) => throw Unsupported();
-
-    public Task<Stream?> OpenAsync(string path, CancellationToken cancellationToken) => throw Unsupported();
-}
-
-/// <summary>按配置构造客户端（FileClientFactoryImpl#createOrUpdateFileClient），不缓存。</summary>
 internal sealed class FileClientFactory(DbFactory dbFactory, AppClock clock)
 {
+    private readonly ConcurrentDictionary<long, (string Fingerprint, S3FileClient Client)> _s3Clients = new();
+
     public IFileClient Create(long configId, FileClientConfig config) => config.Storage switch
     {
         FileStorage.Db => new DbFileClient(dbFactory, clock, configId, config.Str("domain")),
         FileStorage.Local => new LocalFileClient(configId, config.Str("basePath") ?? "", config.Str("domain")),
-        _ => new UnsupportedFileClient(configId, config.Storage),
+        FileStorage.Ftp => new FtpFileClient(configId, config),
+        FileStorage.Sftp => new SftpFileClient(configId, config),
+        FileStorage.S3 => CreateS3(configId, config),
+        _ => throw new InvalidOperationException($"未知的文件存储器 {config.Storage}"),
     };
+
+    private S3FileClient CreateS3(long configId, FileClientConfig config)
+    {
+        var fingerprint = config.ToJson();
+        if (_s3Clients.TryGetValue(configId, out var cached) && cached.Fingerprint == fingerprint)
+        {
+            return cached.Client;
+        }
+        var client = new S3FileClient(configId, config);
+        _s3Clients[configId] = (fingerprint, client);
+        return client;
+    }
 }
