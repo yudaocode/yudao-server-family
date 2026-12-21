@@ -33,14 +33,16 @@
 | 支持情况 | ✅                   | ✅                 | ✅               | ✅                   | ✅                   | ✅                   | ✅                 |
 | MVC  | Spring MVC          | Axum              | Gin             | NestJS + Express    | FastAPI             | ASP.NET Core        | ThinkPHP          |
 | ORM  | MyBatis Plus        | SeaORM            | GORM            | TypeORM             | SQLAlchemy          | SqlSugar            | ThinkORM          |
-| 数据库  | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL  | MySQL           | MySQL               | MySQL               | MySQL               | MySQL             |
+| 数据库 | MySQL、PostgreSQL、Oracle、SQL Server 等 | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL | MySQL、PostgreSQL |
 | Redis | Redisson            | redis-rs          | go-redis        | node-redis          | redis-py            | StackExchange.Redis | phpredis          |
-| 定时任务 | Quartz              | croner + 进程内调度     | 待选型             | 待实现                 | 待实现                 | 待实现                 | 待实现               |
-| 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | 可选 feature：`ws-redis`、`mq-kafka`、`mq-rabbitmq`、`mq-rocketmq` | 待选型 | 暂无 | 暂无 | 暂无 | 暂无 |
-| 实时通信 | Spring WebSocket    | WebSocket + SSE   | WebSocket + SSE | 待实现                 | 待实现                 | 待实现                 | Workerman（样板）     |
+| 定时任务 | Quartz | croner + 本地调度 | Quartz Cron 移植 + 本地调度 | Quartz Cron 移植 + 本地调度 | Quartz Cron 移植 + 本地调度 | Quartz Cron 移植 + 本地调度 | Quartz Cron 移植 + Workerman |
+| 消息队列 | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event、Redis、RabbitMQ、Kafka、RocketMQ | Event | Event | Event | Event | Event、Workerman Channel |
+| 实时通信 | Spring WebSocket | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | WebSocket + SSE | Workerman WebSocket + SSE |
 | 参数校验 | Hibernate Validator | validator         | validator       | class-validator     | Pydantic            | DataAnnotations     | ThinkValidate     |
-| 接口文档 | Springdoc           | utoipa            | swaggo（待接入）      | @nestjs/swagger（待接入） | FastAPI OpenAPI     | AspNetCore.OpenApi（待接入） | swagger-php（待接入） |
+| 接口文档 | Springdoc | utoipa 注解（未统一发布） | swaggo（待接入） | @nestjs/swagger（待接入） | FastAPI OpenAPI | AspNetCore.OpenApi（待接入） | swagger-php（待接入） |
 | 单元测试 | JUnit + Mockito     | cargo test        | go test         | Vitest              | pytest              | xUnit               | PHPUnit           |
+
+六种实现均按单节点调度。Go、Node.js、Python、.NET、PHP 移植 Quartz 2.5.2 的 Cron 表达式解析逻辑，不提供 Quartz 集群调度。
 
 ## 🐯 平台简介
 
@@ -53,14 +55,11 @@
 * 管理后台的电脑端：Vue3 提供 `element-plus`、`vben(ant-design-vue)` 两个版本，Vue2 提供 `element-ui` 版本
 * 管理后台的移动端：采用 `uni-app` 方案，一份代码多终端适配，同时支持 APP、小程序、H5！
 * 多语言后端：Rust、Go、Node.js、Python、.NET、PHP 六种实现，六个目录直接放在仓库根下，各自管理依赖、构建与发布，每套都可以独立运行
-* 数据库可使用 MySQL，Rust 另可使用 PostgreSQL（Oracle、SQL Server、MariaDB 及达梦、人大金仓、瀚高等国产数据库为芋道 Java 版能力），详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
-* 消息队列可使用 Redis、RabbitMQ、Kafka、RocketMQ 等（Rust 可选 feature）
+* 数据库可使用 MySQL、PostgreSQL（Oracle、SQL Server、MariaDB 及达梦、人大金仓、瀚高等国产数据库为芋道 Java 版能力），详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
+* 六种语言通过进程内 Event 分发邮件发送任务。Rust 跨实例推送可选 `ws-redis`、`mq-rabbitmq`、`mq-kafka`、`mq-rocketmq`。PHP 用 Workerman Channel 连接本机进程，其余实现默认本地投递
 * 权限认证使用 Token & Redis，支持多终端、多种用户的认证系统，支持 SSO 单点登录
 * 支持加载动态权限菜单，按钮级别权限控制，Redis 缓存提升性能
 * 支持 SaaS 多租户，可自定义每个租户的权限，提供透明化的多租户底层封装
-* 高效率开发，使用代码生成器可以一键生成前后端代码、SQL 脚本，支持单表、树表、主子表（Rust 沿用 Java 原版模板；Go 生成 Go 后端，支持单表与子表）
-* 实时通信，采用 WebSocket + SSE 实现，内置 Token 身份校验，支持 WebSocket 集群（Rust 可选 feature）
-* 集成微信小程序、微信公众号、企业微信、钉钉等三方登陆，集成支付宝、微信等支付与退款（三方登陆 Rust 已实现，支付为芋道 Java 版能力）
 * 集成阿里云、腾讯云等短信渠道，集成 MinIO 等 S3 云存储服务
 * 接口契约：沿用 [yudao-boot-mini `master-jdk17` @ `9be291b8`](https://gitee.com/yudaocode/yudao-boot-mini/commit/9be291b8976509ce2e5efd57f71c51f6abb2a510)，管理端对照 [yudao-ui-admin-vue3 @ `09932226`](https://gitee.com/yudaocode/yudao-ui-admin-vue3/commit/09932226b1a2350dabbbad4b2e9ea52855a1d86d)
 
