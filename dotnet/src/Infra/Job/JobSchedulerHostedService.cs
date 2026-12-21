@@ -13,7 +13,7 @@ namespace Yudao.Module.Infra.Job;
 /// 本服务在 Web 服务器之前注册，所以 .NET 主机按注册的逆序停止时它晚于 Web 服务器。
 /// </summary>
 internal sealed partial class JobSchedulerHostedService(JobService jobService, JobScheduler scheduler, IHostApplicationLifetime lifetime,
-    ILogger<JobSchedulerHostedService> logger) : IHostedService
+    ILogger<JobSchedulerHostedService> logger, JobCluster? cluster = null) : IHostedService
 {
     /// <summary>等处理器结束的时限，到期取消处理器的令牌。</summary>
     internal static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
@@ -25,6 +25,10 @@ internal sealed partial class JobSchedulerHostedService(JobService jobService, J
             scheduler.Standby();
             LogStandby(logger);
         });
+        if (cluster is not null)
+        {
+            scheduler.EnableCluster(cluster, jobService.IsCurrentAsync, jobService.RefreshAsync);
+        }
         await jobService.StartAsync(cancellationToken).ConfigureAwait(false);
     }
 

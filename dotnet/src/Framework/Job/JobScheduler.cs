@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace Yudao.Framework.Job;
 
 /// <summary>
-/// 本地模式的调度器（dotnet/AGENTS.md 第 9 节，语义同 Go <c>framework/job.Scheduler</c>）：只运行一个调度实例，不读写 qrtz_*，
+/// 任务调度器（dotnet/AGENTS.md 第 9 节，语义同 Go <c>framework/job.Scheduler</c>）：默认单实例，集群模式使用 Redis 认领，不读写 qrtz_*，
 /// 不需要额外的表，调度状态保存在内存。
 /// <list type="bullet">
 /// <item>每个调度中的任务一个计时循环，按 Cron 与服务时区算出下一次触发，到点在线程池里执行处理器，计时不会被处理器卡住。
@@ -294,7 +294,7 @@ public sealed partial class JobScheduler : IDisposable
                     return;
                 }
                 last = next;
-                if (!FireIf(entry.Definition, entry))
+                if (!FireIf(entry.Definition, entry, next))
                 {
                     return;
                 }
@@ -348,7 +348,7 @@ public sealed partial class JobScheduler : IDisposable
     /// 同 <see cref="Fire"/>；<paramref name="entry"/> 不为 null 时先在锁内确认它仍是该任务当前的 entry（计时与替换、暂停、删除并发时，
     /// 可能先等到已到点的计时），不是时不执行并返回 false，计时随之结束。
     /// </summary>
-    internal bool FireIf(JobDefinition definition, Entry? entry)
+    internal bool FireIf(JobDefinition definition, Entry? entry, DateTimeOffset? planned = null)
     {
         SemaphoreSlim semaphore;
         lock (_gate)
@@ -356,6 +356,11 @@ public sealed partial class JobScheduler : IDisposable
             if (_stopping || (entry is not null && !(_entries.TryGetValue(definition.Id, out var current) && ReferenceEquals(current, entry))))
             {
                 return false;
+            }
+            if (_cluster is not null)
+            {
+                QueueCluster(definition, planned);
+                return true;
             }
             semaphore = SemaphoreLocked(definition.HandlerName);
             if (!semaphore.Wait(0))
@@ -393,6 +398,11 @@ public sealed partial class JobScheduler : IDisposable
         {
             if (_stopping)
             {
+                return;
+            }
+            if (_cluster is not null)
+            {
+                QueueCluster(definition, null);
                 return;
             }
             semaphore = SemaphoreLocked(definition.HandlerName);
@@ -476,17 +486,19 @@ public sealed partial class JobScheduler : IDisposable
     /// 写日志失败时不执行处理器、按失败处理（Java 的 createJobLog 在同一个 try 里）。
     /// 停止开始后不再开始新的尝试（含第一次：到点或出队之后、写日志之前停止的同样不执行）。
     /// </summary>
-    internal async Task ExecuteAsync(JobDefinition definition, int retryCount, int retryInterval)
+    internal async Task ExecuteAsync(JobDefinition definition, int retryCount, int retryInterval, JobLease? lease = null)
     {
+        using var stop = lease is null ? null : CancellationTokenSource.CreateLinkedTokenSource(_stoppedCts.Token, lease.Token);
+        var stopping = stop?.Token ?? _stoppedCts.Token;
         try
         {
             for (var refireCount = 0; ; refireCount++)
             {
-                if (IsStopping())
+                if (IsStopping() || stopping.IsCancellationRequested)
                 {
                     return;
                 }
-                var success = await AttemptAsync(definition, refireCount + 1).ConfigureAwait(false);
+                var success = await AttemptAsync(definition, refireCount + 1, lease).ConfigureAwait(false);
                 if (success || refireCount >= retryCount)
                 {
                     return;
@@ -495,7 +507,7 @@ public sealed partial class JobScheduler : IDisposable
                 {
                     try
                     {
-                        await Task.Delay(TimeSpan.FromMilliseconds(retryInterval), _time, _stoppedCts.Token).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromMilliseconds(retryInterval), _time, stopping).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
@@ -512,7 +524,7 @@ public sealed partial class JobScheduler : IDisposable
         }
     }
 
-    private async Task<bool> AttemptAsync(JobDefinition definition, int executeIndex)
+    private async Task<bool> AttemptAsync(JobDefinition definition, int executeIndex, JobLease? lease)
     {
         var begin = _time.GetUtcNow();
         long logId = 0;
@@ -537,13 +549,13 @@ public sealed partial class JobScheduler : IDisposable
         if (error is null)
         {
             // 写日志期间停止已到期（处理器的令牌已取消）：不再开始处理器，按失败记结果
-            if (_handlerCts.IsCancellationRequested)
+            if (_handlerCts.IsCancellationRequested || (lease is not null && !await lease.RenewAsync().ConfigureAwait(false)))
             {
-                error = new OperationCanceledException(_handlerCts.Token);
+                error = new OperationCanceledException(lease?.Token ?? _handlerCts.Token);
             }
             else
             {
-                (result, error) = await InvokeAsync(definition).ConfigureAwait(false);
+                (result, error) = await InvokeAsync(definition, lease?.Token ?? _handlerCts.Token).ConfigureAwait(false);
             }
         }
         var end = _time.GetUtcNow();
@@ -576,7 +588,7 @@ public sealed partial class JobScheduler : IDisposable
     }
 
     /// <summary>执行处理器；未登记时同 Java <c>applicationContext.getBean</c> 的异常，处理器抛出的异常记为失败。</summary>
-    private async Task<(string? Result, Exception? Error)> InvokeAsync(JobDefinition definition)
+    private async Task<(string? Result, Exception? Error)> InvokeAsync(JobDefinition definition, CancellationToken token)
     {
         if (!_handlers.TryGetValue(definition.HandlerName, out var handler))
         {
@@ -584,7 +596,7 @@ public sealed partial class JobScheduler : IDisposable
         }
         try
         {
-            return (await handler.ExecuteAsync(definition.HandlerParam, _handlerCts.Token).ConfigureAwait(false), null);
+            return (await handler.ExecuteAsync(definition.HandlerParam, token).ConfigureAwait(false), null);
         }
 #pragma warning disable CA1031 // 处理器的任何异常都记为失败，不影响调度
         catch (Exception exception)

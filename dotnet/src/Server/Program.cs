@@ -46,6 +46,10 @@ var captcha = CaptchaEngine.Create(config.CaptchaType, config.CaptchaWaterMark, 
 
 builder.Services.AddSingleton(dbFactory);
 builder.Services.AddSingleton(redis);
+if (config.JobClusterEnable)
+{
+    builder.Services.AddSingleton(new Yudao.Framework.Job.JobCluster(redis));
+}
 builder.Services.AddSingleton(new RedisAdminConnection(config.RedisUrl));
 builder.Services.AddSingleton(new FieldEncryptor(config.EncryptorPassword));
 builder.Services.AddSingleton(captcha);

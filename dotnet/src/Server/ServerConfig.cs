@@ -22,6 +22,8 @@ internal sealed record ServerConfig
 
     public required string RedisUrl { get; init; }
 
+    public bool JobClusterEnable { get; init; }
+
     public required string ServerAddr { get; init; }
 
     public required TimeZoneInfo TimeZone { get; init; }
@@ -88,6 +90,7 @@ internal sealed record ServerConfig
         return new ServerConfig
         {
             DatabaseUrl = Required("YUDAO_DATABASE_URL"),
+            JobClusterEnable = ParseBool("YUDAO_JOB_CLUSTER_ENABLE", env("YUDAO_JOB_CLUSTER_ENABLE"), false),
             RedisUrl = Required("YUDAO_REDIS_URL"),
             ServerAddr = Optional("YUDAO_SERVER_ADDR", "127.0.0.1:48080"),
             TimeZone = TimeZoneInfo.FindSystemTimeZoneById(Optional("YUDAO_TIME_ZONE", "Asia/Shanghai")),

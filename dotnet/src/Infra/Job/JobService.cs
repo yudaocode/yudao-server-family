@@ -117,7 +117,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
     /// <summary>
     /// 按 infra_job 全量对齐调度：开启的重新调度，暂停的与库里已没有的停止调度。读库失败时不改动当前调度、返回错误。
     /// </summary>
-    private Task<int> ReconcileAllAsync(bool scheduleUnknown, CancellationToken cancellationToken) =>
+    private Task<int> ReconcileAllAsync(bool scheduleUnknown, CancellationToken cancellationToken, bool polling = false) =>
         WithLockAsync(cancellationToken, async () =>
         {
             List<JobDO> rows;
@@ -143,6 +143,11 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             var count = 0;
             foreach (var row in rows)
             {
+                if (polling && row.Status == JobStatus.Normal &&
+                    (scheduler.Matches(DefinitionOf(row)) || !scheduler.HasHandler(row.HandlerName)))
+                {
+                    continue;
+                }
                 if (Apply(row.Id, row, scheduleUnknown))
                 {
                     count++;
@@ -183,6 +188,14 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             return Apply(id, row, true);
         }
         return scheduler.ScheduleFirst(DefinitionOf(row), plan.First);
+    }
+
+    internal Task RefreshAsync(CancellationToken token) => ReconcileAllAsync(false, token, polling: true);
+
+    internal async Task<bool> IsCurrentAsync(JobDefinition definition, bool manual)
+    {
+        var row = await FirstAsync(dbFactory.Create(), it => it.Id == definition.Id).ConfigureAwait(false);
+        return row is not null && (manual || row.Status == JobStatus.Normal) && DefinitionOf(row) == definition;
     }
 
     private static JobDefinition DefinitionOf(JobDO row) =>
