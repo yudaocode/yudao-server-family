@@ -430,18 +430,40 @@ mod tests {
             "+ 解码为空格"
         );
         let mismatch = |source: &str, target: &str, cause: &str| -> String {
-            let name = if target == "java.util.List" { "ids" } else { "id" };
-            format!("请求参数类型错误:Method parameter '{name}': Failed to convert value of type '{source}' to required type '{target}'; {cause}")
+            let name = if target == "java.util.List" {
+                "ids"
+            } else {
+                "id"
+            };
+            format!(
+                "请求参数类型错误:Method parameter '{name}': Failed to convert value of type '{source}' to required type '{target}'; {cause}"
+            )
         };
         let long_mismatch =
             |cause: &str| Err(mismatch("java.lang.String", "java.lang.Long", cause));
         assert_eq!(long("id=%2B"), long_mismatch("For input string: \"+\""));
         assert_eq!(long("id=abc"), long_mismatch("For input string: \"abc\""));
-        assert_eq!(long("id=0x1g"), long_mismatch("For input string: \"1g\" under radix 16"));
-        assert_eq!(long("id=-%231g"), long_mismatch("For input string: \"-1g\" under radix 16"));
-        assert_eq!(long("id=0x-1"), long_mismatch("Sign character in wrong position"));
+        assert_eq!(
+            long("id=0x1g"),
+            long_mismatch("For input string: \"1g\" under radix 16")
+        );
+        assert_eq!(
+            long("id=-%231g"),
+            long_mismatch("For input string: \"-1g\" under radix 16")
+        );
+        assert_eq!(
+            long("id=0x-1"),
+            long_mismatch("Sign character in wrong position")
+        );
         assert_eq!(long("id=-0x8000000000000000"), Ok(i64::MIN));
-        assert_eq!(long("id=x&id=1"), Err(mismatch("java.lang.String[]", "java.lang.Long", "For input string: \"x\"")));
+        assert_eq!(
+            long("id=x&id=1"),
+            Err(mismatch(
+                "java.lang.String[]",
+                "java.lang.Long",
+                "For input string: \"x\""
+            ))
+        );
         let list = |query: &str| {
             RequestParams::from_query(query)
                 .required_long_list("ids")
@@ -454,9 +476,30 @@ mod tests {
         assert_eq!(list("ids=1&ids=&ids=2"), Ok(vec![Some(1), None, Some(2)]));
         assert_eq!(list("ids=1&ids=2"), Ok(vec![Some(1), Some(2)]));
         assert_eq!(list("x=1"), Err("请求参数缺失:ids".to_owned()));
-        assert_eq!(list("ids=1,a"), Err(mismatch("java.lang.String", "java.util.List", "For input string: \"1,a\"")));
-        assert_eq!(list("ids=1,%20x%20,2"), Err(mismatch("java.lang.String", "java.util.List", "For input string: \"1,x,2\"")));
-        assert_eq!(list("ids=1&ids=a"), Err(mismatch("java.lang.String[]", "java.util.List", "For input string: \"a\"")));
+        assert_eq!(
+            list("ids=1,a"),
+            Err(mismatch(
+                "java.lang.String",
+                "java.util.List",
+                "For input string: \"1,a\""
+            ))
+        );
+        assert_eq!(
+            list("ids=1,%20x%20,2"),
+            Err(mismatch(
+                "java.lang.String",
+                "java.util.List",
+                "For input string: \"1,x,2\""
+            ))
+        );
+        assert_eq!(
+            list("ids=1&ids=a"),
+            Err(mismatch(
+                "java.lang.String[]",
+                "java.util.List",
+                "For input string: \"a\""
+            ))
+        );
     }
 
     #[test]

@@ -447,7 +447,10 @@ pub(super) async fn get_mail_log_page<C: ConnectionTrait>(
         select = select.filter(Column::SendStatus.eq(send_status));
     }
     select = select.filter(between(Column::SendTime, query.send_time));
-    if let Some(to_mail) = query.to_mail.filter(|mail| !mail.chars().all(is_hutool_blank)) {
+    if let Some(to_mail) = query
+        .to_mail
+        .filter(|mail| !mail.chars().all(is_hutool_blank))
+    {
         select = select.filter(find_in_set(db.get_database_backend(), "to_mails", to_mail));
     }
     paginate(select.order_by_desc(Column::Id), db, page).await

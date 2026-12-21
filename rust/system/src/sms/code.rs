@@ -161,11 +161,9 @@ pub(crate) async fn send_sms_code(
     let tenant = *tenant;
     let mobile = mobile.to_string();
     let create_ip = create_ip.to_string();
-    tokio::spawn(async move {
-        send_sms_code_task(&ctx, &tenant, &mobile, scene, &create_ip).await
-    })
-    .await
-    .map_err(Error::internal)?
+    tokio::spawn(async move { send_sms_code_task(&ctx, &tenant, &mobile, scene, &create_ip).await })
+        .await
+        .map_err(Error::internal)?
 }
 
 async fn send_sms_code_task(

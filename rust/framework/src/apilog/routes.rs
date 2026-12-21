@@ -112,14 +112,20 @@ const FAMILY_SANITIZE_KEYS: [(&str, &[&str]); 14] = [
     ("/admin-api/infra/config/update", &["value"]),
     ("/admin-api/infra/file/create", &["url"]),
     ("/app-api/infra/file/create", &["url"]),
-    ("/admin-api/system/auth/login", &["socialCode", "socialState"]),
+    (
+        "/admin-api/system/auth/login",
+        &["socialCode", "socialState"],
+    ),
     ("/admin-api/system/auth/social-login", &["code", "state"]),
     ("/admin-api/system/social-user/bind", &["code", "state"]),
     ("/admin-api/system/social-client/create", &["clientSecret"]),
     ("/admin-api/system/social-client/update", &["clientSecret"]),
     ("/admin-api/system/oauth2-client/create", &["secret"]),
     ("/admin-api/system/oauth2-client/update", &["secret"]),
-    ("/admin-api/system/oauth2-token/delete-list", &["accessTokens"]),
+    (
+        "/admin-api/system/oauth2-token/delete-list",
+        &["accessTokens"],
+    ),
     ("/admin-api/system/auth/sms-login", &["code"]),
     ("/admin-api/system/auth/reset-password", &["code"]),
 ];
@@ -172,26 +178,50 @@ mod tests {
     #[test]
     fn table_sorted_and_unique() {
         assert_eq!(JAVA_ROUTES.len(), 333);
-        assert!(JAVA_ROUTES.windows(2).all(|pair| pair[0].0.as_bytes() < pair[1].0.as_bytes()));
+        assert!(
+            JAVA_ROUTES
+                .windows(2)
+                .all(|pair| pair[0].0.as_bytes() < pair[1].0.as_bytes())
+        );
     }
 
     #[test]
     fn lookup_by_method_and_pattern() {
         let info = lookup(&Method::GET, "/admin-api/system/auth/get-permission-info").unwrap();
-        assert_eq!((info.module, info.name), ("管理后台 - 认证", "获取登录用户的权限信息"));
+        assert_eq!(
+            (info.module, info.name),
+            ("管理后台 - 认证", "获取登录用户的权限信息")
+        );
         // HEAD 按 GET 查，操作分类按实际方法推断
         let head = lookup(&Method::HEAD, "/admin-api/system/auth/get-permission-info");
         assert_eq!(head, Some(info));
-        assert_eq!(operate_type_of(head, &Method::HEAD), super::super::operate_type::OTHER);
+        assert_eq!(
+            operate_type_of(head, &Method::HEAD),
+            super::super::operate_type::OTHER
+        );
         assert!(lookup(&Method::PUT, "/admin-api/system/auth/get-permission-info").is_none());
         // 结尾的 `{*path}` 对应 Spring `/**`，不带尾段的路由同样按 `/**` 查
-        let download = lookup(&Method::GET, "/admin-api/infra/file/{config_id}/get/{*path}").unwrap();
-        assert_eq!(lookup(&Method::GET, "/admin-api/infra/file/{configId}/get"), Some(download));
+        let download = lookup(
+            &Method::GET,
+            "/admin-api/infra/file/{config_id}/get/{*path}",
+        )
+        .unwrap();
+        assert_eq!(
+            lookup(&Method::GET, "/admin-api/infra/file/{configId}/get"),
+            Some(download)
+        );
         // 注解指定的开关与操作分类
-        let unread = lookup(&Method::GET, "/admin-api/system/notify-message/get-unread-count").unwrap();
+        let unread = lookup(
+            &Method::GET,
+            "/admin-api/system/notify-message/get-unread-count",
+        )
+        .unwrap();
         assert!(unread.disabled);
         let export = lookup(&Method::GET, "/admin-api/system/user/export-excel").unwrap();
-        assert_eq!(operate_type_of(Some(export), &Method::GET), super::super::operate_type::EXPORT);
+        assert_eq!(
+            operate_type_of(Some(export), &Method::GET),
+            super::super::operate_type::EXPORT
+        );
         let register = lookup(&Method::POST, "/admin-api/system/auth/register").unwrap();
         assert!(!register.request_disabled);
         let qr = lookup(&Method::POST, "/admin-api/system/auth/create-qrcode").unwrap();
@@ -200,8 +230,14 @@ mod tests {
 
     #[test]
     fn family_keys_by_clean_path() {
-        assert_eq!(family_sanitize_keys("/admin-api/infra/config/create"), ["value"]);
-        assert_eq!(family_sanitize_keys("//admin-api/infra/./config/create/"), ["value"]);
+        assert_eq!(
+            family_sanitize_keys("/admin-api/infra/config/create"),
+            ["value"]
+        );
+        assert_eq!(
+            family_sanitize_keys("//admin-api/infra/./config/create/"),
+            ["value"]
+        );
         assert_eq!(family_sanitize_keys("/app-api/infra/file/create"), ["url"]);
         assert!(family_sanitize_keys("/admin-api/infra/config/get").is_empty());
         assert_eq!(clean_path("/a/b/../c"), "/a/c");
@@ -210,9 +246,15 @@ mod tests {
     #[test]
     fn tenant_ignore_paths() {
         // TenantController 的三个 @TenantIgnore 接口；不分方法、不匹配多余的尾斜杠
-        assert!(is_tenant_ignore_path("/admin-api/system/tenant/simple-list"));
-        assert!(is_tenant_ignore_path("/admin-api/system/tenant/get-id-by-name"));
-        assert!(!is_tenant_ignore_path("/admin-api/system/tenant/simple-list/"));
+        assert!(is_tenant_ignore_path(
+            "/admin-api/system/tenant/simple-list"
+        ));
+        assert!(is_tenant_ignore_path(
+            "/admin-api/system/tenant/get-id-by-name"
+        ));
+        assert!(!is_tenant_ignore_path(
+            "/admin-api/system/tenant/simple-list/"
+        ));
         assert!(!is_tenant_ignore_path("/admin-api/system/tenant/page"));
         // 文件下载 `/{configId}/get/**`
         assert!(is_tenant_ignore_path("/admin-api/infra/file/1/get/a/b.png"));

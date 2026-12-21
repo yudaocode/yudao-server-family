@@ -141,8 +141,8 @@ async fn guard(access: Access, mut request: Request, next: Next) -> Response {
         .extensions()
         .get::<RequestPath>()
         .map_or_else(|| request.uri().path(), |original| original.0.as_str());
-    let permit_all = access.permit_all
-        && (request.method() != Method::HEAD || is_path_permit(path));
+    let permit_all =
+        access.permit_all && (request.method() != Method::HEAD || is_path_permit(path));
     if !permit_all && user.is_none() {
         return filter_reject(Error::service(global::UNAUTHORIZED));
     }
@@ -633,13 +633,22 @@ mod tests {
         };
         let rejected = send(Method::HEAD, "/admin-api/open").await;
         assert_eq!(
-            rejected.extensions().get::<TenantContext>().unwrap().tenant_id,
+            rejected
+                .extensions()
+                .get::<TenantContext>()
+                .unwrap()
+                .tenant_id,
             Some(173)
         );
         assert!(rejected.extensions().get::<ResultMeta>().is_none());
         assert!(rejected.extensions().get::<HandlerResolved>().is_none());
         // Axum 在路由返回时清空 HEAD 响应体，业务码在路由清空之前验证。
-        assert!(axum::body::to_bytes(rejected.into_body(), 1024).await.unwrap().is_empty());
+        assert!(
+            axum::body::to_bytes(rejected.into_body(), 1024)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         use tower::Layer;
         let service = from_fn(|request: Request, next: Next| {
             guard(Access::PERMIT_ALL_TENANT_IGNORE, request, next)
@@ -648,7 +657,13 @@ mod tests {
             Ok::<_, std::convert::Infallible>("unexpected")
         }));
         let response = service
-            .oneshot(Request::builder().method(Method::HEAD).uri("/admin-api/open").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .method(Method::HEAD)
+                    .uri("/admin-api/open")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         let body = axum::body::to_bytes(response.into_body(), 1024)

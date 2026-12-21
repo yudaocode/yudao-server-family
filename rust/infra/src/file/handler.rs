@@ -115,14 +115,18 @@ async fn upload_file(
             let filename = field
                 .headers()
                 .get(header::CONTENT_DISPOSITION)
-                .and_then(|value| disposition::filename(&String::from_utf8_lossy(value.as_bytes())));
+                .and_then(|value| {
+                    disposition::filename(&String::from_utf8_lossy(value.as_bytes()))
+                });
             match name.as_deref() {
                 Some("file") if filename.is_some() => {
                     // spring.servlet.multipart.max-file-size：单个部分最多 16 MiB
                     let mut content = Vec::new();
                     while let Some(chunk) = field.chunk().await.map_err(failed)? {
                         if content.len() + chunk.len() > MAX_FILE_BYTES {
-                            return Err(Error::bad_request("上传文件过大，请调整后重试".to_owned()));
+                            return Err(Error::bad_request(
+                                "上传文件过大，请调整后重试".to_owned(),
+                            ));
                         }
                         content.extend_from_slice(&chunk);
                     }
@@ -257,7 +261,11 @@ async fn get_file_content(
     }
     // Tomcat/Spring 在进入控制器前拒绝编码斜杠与 `.`、`..` 路径段，直接 HTTP 400（无响应体）
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("%2f") || raw.split('/').any(|segment| segment == "." || segment == "..") {
+    if lower.contains("%2f")
+        || raw
+            .split('/')
+            .any(|segment| segment == "." || segment == "..")
+    {
         return Ok(StatusCode::BAD_REQUEST.into_response());
     }
     let path = decode_url_path(raw);

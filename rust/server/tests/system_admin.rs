@@ -471,7 +471,10 @@ async fn operate_logs_and_token_revocation() {
     let detail = admin
         .get(
             &app,
-            &format!("/admin-api/system/operate-log/get?id={}", as_id(&latest["id"])),
+            &format!(
+                "/admin-api/system/operate-log/get?id={}",
+                as_id(&latest["id"])
+            ),
         )
         .await;
     assert_eq!(ok(&detail)["id"], latest["id"]);

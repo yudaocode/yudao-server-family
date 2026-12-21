@@ -36,7 +36,10 @@ fn config_map<'de, D: serde::Deserializer<'de>>(
             f.write_str("a JSON object")
         }
 
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut access: A,
+        ) -> Result<Self::Value, A::Error> {
             let mut map = serde_json::Map::new();
             while let Some((key, value)) = access.next_entry::<String, serde_json::Value>()? {
                 map.insert(key, value);

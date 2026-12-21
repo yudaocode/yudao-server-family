@@ -893,11 +893,14 @@ mod tests {
             .route_layer(axum::middleware::from_fn(resolve))
             .method_not_allowed_fallback(crate::security::method_not_allowed)
             // 日志旁路只记录下游实际读取的字节。模拟下游读取，再检查各分支的脱敏结果。
-            .layer(axum::middleware::from_fn(|request: Request, next: Next| async move {
-                let (parts, body) = request.into_parts();
-                let bytes = axum::body::to_bytes(body, 1024).await.unwrap();
-                next.run(Request::from_parts(parts, Body::from(bytes))).await
-            }))
+            .layer(axum::middleware::from_fn(
+                |request: Request, next: Next| async move {
+                    let (parts, body) = request.into_parts();
+                    let bytes = axum::body::to_bytes(body, 1024).await.unwrap();
+                    next.run(Request::from_parts(parts, Body::from(bytes)))
+                        .await
+                },
+            ))
             .layer(axum::middleware::from_fn_with_state(state, api_log));
         let send = |method: Method, uri: &str, reject: bool, body: &str| {
             let mut request = Request::builder()
@@ -916,14 +919,54 @@ mod tests {
         };
         let config = r#"{"key":"k","value":"fixture-config-value"}"#;
         for (method, uri, reject, body) in [
-            (Method::GET, "/admin-api/system/auth/get-permission-info", false, ""),
-            (Method::HEAD, "/admin-api/system/auth/get-permission-info?h", false, ""),
-            (Method::GET, "/admin-api/system/auth/get-permission-info?r", true, ""),
-            (Method::POST, "/admin-api/system/auth/create-qrcode", false, "{}"),
-            (Method::GET, "/admin-api/system/notify-message/get-unread-count", false, ""),
-            (Method::POST, "/admin-api/infra/config/create", false, config),
-            (Method::POST, "/admin-api/infra/config/create?r", true, config),
-            (Method::PUT, "/admin-api/infra/config/create?m", false, config),
+            (
+                Method::GET,
+                "/admin-api/system/auth/get-permission-info",
+                false,
+                "",
+            ),
+            (
+                Method::HEAD,
+                "/admin-api/system/auth/get-permission-info?h",
+                false,
+                "",
+            ),
+            (
+                Method::GET,
+                "/admin-api/system/auth/get-permission-info?r",
+                true,
+                "",
+            ),
+            (
+                Method::POST,
+                "/admin-api/system/auth/create-qrcode",
+                false,
+                "{}",
+            ),
+            (
+                Method::GET,
+                "/admin-api/system/notify-message/get-unread-count",
+                false,
+                "",
+            ),
+            (
+                Method::POST,
+                "/admin-api/infra/config/create",
+                false,
+                config,
+            ),
+            (
+                Method::POST,
+                "/admin-api/infra/config/create?r",
+                true,
+                config,
+            ),
+            (
+                Method::PUT,
+                "/admin-api/infra/config/create?m",
+                false,
+                config,
+            ),
             (Method::GET, "/admin-api/missing", false, ""),
         ] {
             send(method, uri, reject, body).await.unwrap();
@@ -957,17 +1000,69 @@ mod tests {
         assert_eq!(
             summary,
             vec![
-                ("POST", "/admin-api/infra/config/create", config_module, Some("创建参数配置"), Some(2), true),
-                ("PUT", "/admin-api/infra/config/create?m", None, None, None, true),
-                ("POST", "/admin-api/infra/config/create?r", None, None, None, true),
+                (
+                    "POST",
+                    "/admin-api/infra/config/create",
+                    config_module,
+                    Some("创建参数配置"),
+                    Some(2),
+                    true
+                ),
+                (
+                    "PUT",
+                    "/admin-api/infra/config/create?m",
+                    None,
+                    None,
+                    None,
+                    true
+                ),
+                (
+                    "POST",
+                    "/admin-api/infra/config/create?r",
+                    None,
+                    None,
+                    None,
+                    true
+                ),
                 ("GET", "/admin-api/missing", None, None, None, true),
-                ("POST", "/admin-api/system/auth/create-qrcode", auth, Some("生成扫码登录二维码"), Some(2), false),
-                ("GET", "/admin-api/system/auth/get-permission-info", auth, info, Some(1), true),
-                ("HEAD", "/admin-api/system/auth/get-permission-info?h", auth, info, Some(0), true),
-                ("GET", "/admin-api/system/auth/get-permission-info?r", None, None, None, true),
+                (
+                    "POST",
+                    "/admin-api/system/auth/create-qrcode",
+                    auth,
+                    Some("生成扫码登录二维码"),
+                    Some(2),
+                    false
+                ),
+                (
+                    "GET",
+                    "/admin-api/system/auth/get-permission-info",
+                    auth,
+                    info,
+                    Some(1),
+                    true
+                ),
+                (
+                    "HEAD",
+                    "/admin-api/system/auth/get-permission-info?h",
+                    auth,
+                    info,
+                    Some(0),
+                    true
+                ),
+                (
+                    "GET",
+                    "/admin-api/system/auth/get-permission-info?r",
+                    None,
+                    None,
+                    None,
+                    true
+                ),
             ]
         );
-        for log in stored.iter().filter(|log| log.request_url.ends_with("/config/create")) {
+        for log in stored
+            .iter()
+            .filter(|log| log.request_url.ends_with("/config/create"))
+        {
             let params = log.request_params.as_deref().unwrap();
             assert!(!params.contains("fixture-config-value"), "{params}");
             assert!(params.contains(r#"\"key\":\"k\""#), "{params}");

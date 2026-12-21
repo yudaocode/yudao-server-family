@@ -957,8 +957,7 @@ pub(super) async fn receive_sms_status(
                     id,
                     serial_no: Some(_),
                 } = find_receipt_target(db, channel_code, log_id, Some(serial_no)).await?
-                    && apply_receipt(db, id, channel_code, Some(serial_no), &receipt, false)
-                        .await?
+                    && apply_receipt(db, id, channel_code, Some(serial_no), &receipt, false).await?
                 {
                     clear_applied_receipt(redis, &key, &value, channel_code, id, serial_no).await;
                 }
