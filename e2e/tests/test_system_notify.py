@@ -308,6 +308,21 @@ class NotifyPageParamTest(unittest.TestCase):
         self.assertEqual(ids(createTime=["2021-01-01 00:00:00", "2021-12-31 23:59:59"]), [second])
         self.assertEqual(ids(createTime=["2022-01-01 00:00:00"]), [third])
 
+    def test_member_and_admin_pages_with_same_user_id(self):
+        """Java NotifyMessageController 的 my-page 固定为 ADMIN，管理端 page 按 userType 筛选。"""
+        uid, _, username, password = granted_user(self.tenant, [])
+        token = login_token(self.tenant, username, password)
+        member = seed_message(self.tenant, uid, user_type=1)
+        admin = seed_message(self.tenant, uid, user_type=2)
+        # 同一个数字 ID 可同时属于会员与管理员。切换查询时不应串读，也不能依赖先执行哪种查询。
+        for user_type, expected in ((1, member), (2, admin), (1, member)):
+            managed = self.get("/system/notify-message/page", userId=uid, userType=user_type,
+                               pageNo=1, pageSize=10)
+            mine = self.get("/system/notify-message/my-page", token, pageNo=1, pageSize=10)
+            for body, message_id in ((managed, expected), (mine, admin)):
+                self.assertEqual(body["code"], 0, body)
+                self.assertEqual([item["id"] for item in body["data"]["list"]], [message_id])
+
     def test_my_page_filters(self):
         tenant = self.tenant
         uid, _, username, password = granted_user(tenant, [])
