@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from e2e_support import (create_tenant, create_user, is_postgres, request, root_admin, run_sql, server_bool, server_env,
                           sql_string)
 from test_auth_login import bearer
-from test_infra_sse import Stream, compact, connected_id, new_admin
+from test_infra_sse import Stream, compact, connected_id, event_frame, new_admin
 from test_system_admin import (SYSTEM_ERROR, api, count, create_dept, error, granted_user, invalid, login_token, ok,
                                tag)
 from test_system_compat import bad_time_ranges
@@ -476,13 +476,13 @@ class SseBracketParamTest(Base):
         connected_id(self, first)
         second = Stream(token, {"clientId": "e2e-bracket"})
         second_id = connected_id(self, second)
-        self.assertEqual(first.next(), "event:close\ndata:" + compact({
+        self.assertEqual(event_frame(first), "event:close\ndata:" + compact({
             "reason": "REPLACED", "reconnect": False, "message": "同一客户端重新连接，旧连接被替换"}) + "\n\n")
         first.expect_end(self)
 
         # connectionId[] 关闭自己的连接
         self.assertEqual(close({"connectionId[]": second_id}), ok(True))
-        self.assertEqual(second.next(), "event:close\ndata:" + compact({
+        self.assertEqual(event_frame(second), "event:close\ndata:" + compact({
             "reason": "CLIENT_CLOSE", "reconnect": False, "message": "客户端主动关闭"}) + "\n\n")
         second.expect_end(self)
 
