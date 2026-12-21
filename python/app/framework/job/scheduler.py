@@ -380,6 +380,12 @@ class Scheduler:
         lease = Lease(cluster, definition)
         while not self._stopping:
             status = await lease.claim(planned)
+            if not manual and status == "outside":
+                # 到点时 Redis 时钟可能还没跨秒，稍后由同一脚本复核原计划一次。
+                await asyncio.sleep(0.1)
+                if self._stopping:
+                    return
+                status = await lease.claim(planned)
             if status == "ok":
                 break
             if not manual or status != "busy":

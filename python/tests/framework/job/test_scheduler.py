@@ -8,6 +8,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -18,6 +19,7 @@ from app.framework.job import (
     Scheduler,
     root_cause_message,
 )
+from app.framework.job.cluster import JobCluster
 from app.framework.job.scheduler import HandlerCancelledError
 
 ZONE = ZoneInfo("Asia/Shanghai")
@@ -434,3 +436,39 @@ def test_root_cause_message_masks_sensitive_values() -> None:
 def test_no_such_bean_message_is_exact_and_not_masked() -> None:
     error = NoSuchBeanDefinitionException("e2eMissing1a2b")
     assert root_cause_message(error) == "NoSuchBeanDefinitionException: No bean named 'e2eMissing1a2b' available"
+
+
+@pytest.mark.parametrize(
+    ("replies", "expected"),
+    [(["outside", "ok"], 1), (["outside", "outside"], 0), (["busy"], 0), (["duplicate"], 0)],
+)
+async def test_cluster_rechecks_only_outside_once(replies: list[str], expected: int) -> None:
+    redis = AsyncMock()
+    cluster = JobCluster(redis, AsyncMock(return_value=True), AsyncMock())
+    scheduler, logs = make([FuncHandler("h", ok)])
+    attempts = []
+
+    async def evaluate(script: str, *args: object) -> str | int:
+        if script == cluster.owner_script:
+            return 1
+        attempts.append((time.monotonic(), args))
+        return replies[len(attempts) - 1]
+
+    redis.eval.side_effect = evaluate
+    await scheduler._run_cluster(cluster, definition(), 123000)
+    assert len(logs.rows) == expected
+    assert len(attempts) == len(replies)
+    if len(attempts) == 2:
+        assert attempts[1][0] - attempts[0][0] >= 0.095
+        assert attempts[1][1] == attempts[0][1]
+        assert attempts[0][1][3] == "123"
+
+
+async def test_cluster_does_not_retry_redis_failure() -> None:
+    redis = AsyncMock()
+    redis.eval.side_effect = ConnectionError
+    scheduler, logs = make([FuncHandler("h", ok)])
+    with pytest.raises(ConnectionError):
+        await scheduler._run_cluster(JobCluster(redis, AsyncMock(), AsyncMock()), definition(), 123000)
+    redis.eval.assert_awaited_once()
+    assert not logs.rows
