@@ -1,10 +1,15 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Res } from '@nestjs/common';
+import type { Response } from 'express';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { invalidParam } from '../../framework/common/exception/service-exception.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import type { ExcelWriteContext } from '../../framework/excel/excel-column.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { checkMaxLength, DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
-import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
+import { AUTHENTICATED, PERMIT_ALL, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
@@ -20,12 +25,25 @@ import {
   dictTypeSimple,
   type DictTypeSimpleRespVO,
 } from './dict.dto.js';
+import { exportDictDataExcel, exportDictTypeExcel } from './dict.excel.js';
+import type { DictDataPageQuery, DictTypePageQuery } from './dict.repository.js';
 import { DictService } from './dict.service.js';
 
-/** 字典类型、字典数据是 @TenantIgnore 的表，接口仍按租户鉴权（请求要带租户）。导出 Excel 在 Excel 阶段实现。 */
+export interface AppDictDataRespVO {
+  id: bigint;
+  label: string;
+  value: string;
+  dictType: string;
+}
+
+/** 字典类型、字典数据是 @TenantIgnore 的表，接口仍按租户鉴权（请求要带租户）。 */
 @Controller()
 export class DictController {
-  constructor(@Inject(DictService) private readonly dicts: DictService) {}
+  constructor(
+    @Inject(DictService) private readonly dicts: DictService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   // ---------- 字典类型 ----------
 
@@ -61,6 +79,21 @@ export class DictController {
   /** DictTypePageReqVO（@Valid）。 */
   @Route('GET', '/system/dict-type/page', requirePermission('system:dict:query'))
   async getDictTypePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<DictTypeRespVO>>> {
+    const query = this.dictTypePageQuery(ctx);
+    await ctx.authorize();
+    const result = await this.dicts.getDictTypePage(query);
+    return success({ list: result.list.map(dictTypeResp), total: result.total });
+  }
+
+  /** DictTypeController#export（@Valid DictTypePageReqVO，权限 system:dict:query）。 */
+  @Route('GET', '/system/dict-type/export-excel', requirePermission('system:dict:query'))
+  async exportDictTypeExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.dictTypePageQuery(ctx);
+    await ctx.authorize();
+    sendExcel(response, await exportDictTypeExcel(this.dicts, query, this.excelContext()));
+  }
+
+  private dictTypePageQuery(ctx: WebContext): DictTypePageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const name = query.string('name');
@@ -69,9 +102,11 @@ export class DictController {
     const createTime = query.timeRange('createTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.validate(() => checkMaxLength(type, 100, '字典类型类型长度不能超过100个字符'));
     query.done();
-    await ctx.authorize();
-    const result = await this.dicts.getDictTypePage({ page, name, type, status, createTime });
-    return success({ list: result.list.map(dictTypeResp), total: result.total });
+    return { page, name, type, status, createTime };
+  }
+
+  private excelContext(): ExcelWriteContext {
+    return { dicts: this.dictUtils.session(), clock: this.clock };
   }
 
   @Route('GET', '/system/dict-type/get', requirePermission('system:dict:query'))
@@ -141,9 +176,35 @@ export class DictController {
     return success((await this.dicts.getDictDataList(CommonStatus.ENABLE, null)).map(dictDataSimple));
   }
 
+  /**
+   * AppDictDataController#getDictDataListByType：@PermitAll，仍校验租户；只返回启用的数据，AppDictDataRespVO 为
+   * {id, label, value, dictType}。
+   */
+  @Route('GET', '/app-api/system/dict-data/type', PERMIT_ALL, { api: false })
+  async getAppDictDataListByType(@Ctx() ctx: WebContext): Promise<CommonResult<AppDictDataRespVO[]>> {
+    const type = ctx.requiredString('type');
+    const list = await this.dicts.getDictDataList(CommonStatus.ENABLE, type);
+    return success(list.map((row) => ({ id: row.id, label: row.label, value: row.value, dictType: row.dictType })));
+  }
+
   /** DictDataPageReqVO（@Valid）。 */
   @Route('GET', '/system/dict-data/page', requirePermission('system:dict:query'))
   async getDictDataPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<DictDataRespVO>>> {
+    const query = this.dictDataPageQuery(ctx);
+    await ctx.authorize();
+    const result = await this.dicts.getDictDataPage(query);
+    return success({ list: result.list.map(dictDataResp), total: result.total });
+  }
+
+  /** DictDataController#export（@Valid DictDataPageReqVO，权限 system:dict:export）。 */
+  @Route('GET', '/system/dict-data/export-excel', requirePermission('system:dict:export'))
+  async exportDictDataExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.dictDataPageQuery(ctx);
+    await ctx.authorize();
+    sendExcel(response, await exportDictDataExcel(this.dicts, query, this.excelContext()));
+  }
+
+  private dictDataPageQuery(ctx: WebContext): DictDataPageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const label = query.string('label');
@@ -157,9 +218,7 @@ export class DictController {
       }
     });
     query.done();
-    await ctx.authorize();
-    const result = await this.dicts.getDictDataPage({ page, label, dictType, status });
-    return success({ list: result.list.map(dictDataResp), total: result.total });
+    return { page, label, dictType, status };
   }
 
   @Route('GET', '/system/dict-data/get', requirePermission('system:dict:query'))

@@ -3,6 +3,9 @@ import type { Request, Response } from 'express';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { exception0, GlobalErrorCodes } from '../../framework/common/exception/service-exception.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
 import { type BoundWithMap, JsonBodyWithJavaMap } from '../../framework/web/binding/map-body.js';
 import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { bodyMissing } from '../../framework/web/json/json-decode.js';
@@ -25,6 +28,8 @@ import {
   type SmsTemplateSimpleRespVO,
   templateResp,
 } from './sms.dto.js';
+import { exportSmsLogExcel, exportSmsTemplateExcel } from './sms.excel.js';
+import type { SmsLogPageQuery, SmsTemplatePageQuery } from './sms.repository.js';
 import { SmsService } from './sms.service.js';
 
 @Controller()
@@ -102,7 +107,11 @@ export class SmsChannelController {
 
 @Controller()
 export class SmsTemplateController {
-  constructor(@Inject(SmsService) private readonly sms: SmsService) {}
+  constructor(
+    @Inject(SmsService) private readonly sms: SmsService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   @Route('POST', '/system/sms-template/create', requirePermission('system:sms-template:create'))
   async createSmsTemplate(@Ctx() ctx: WebContext, @JsonBody(SmsTemplateSaveReqVO) req: SmsTemplateSaveReqVO): Promise<CommonResult<bigint>> {
@@ -144,6 +153,21 @@ export class SmsTemplateController {
   /** SmsTemplatePageReqVO（@Valid）。 */
   @Route('GET', '/system/sms-template/page', requirePermission('system:sms-template:query'))
   async getSmsTemplatePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<SmsTemplateRespVO>>> {
+    const query = this.smsTemplatePageQuery(ctx);
+    await ctx.authorize();
+    const result = await this.sms.getSmsTemplatePage(query);
+    return success({ list: result.list.map(templateResp), total: result.total });
+  }
+
+  /** SmsTemplateController#exportSmsTemplateExcel（@Valid SmsTemplatePageReqVO，权限 system:sms-template:export）。 */
+  @Route('GET', '/system/sms-template/export-excel', requirePermission('system:sms-template:export'))
+  async exportSmsTemplateExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.smsTemplatePageQuery(ctx);
+    await ctx.authorize();
+    sendExcel(response, await exportSmsTemplateExcel(this.sms, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private smsTemplatePageQuery(ctx: WebContext): SmsTemplatePageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const type = query.int('type');
@@ -154,9 +178,7 @@ export class SmsTemplateController {
     const channelId = query.long('channelId');
     const createTime = query.timeRange('createTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.done();
-    await ctx.authorize();
-    const result = await this.sms.getSmsTemplatePage({ page, type, status, code, content, apiTemplateId, channelId, createTime });
-    return success({ list: result.list.map(templateResp), total: result.total });
+    return { page, type, status, code, content, apiTemplateId, channelId, createTime };
   }
 
   @Route('GET', '/system/sms-template/list-all-simple', AUTHENTICATED)
@@ -189,7 +211,11 @@ export class SmsTemplateController {
 
 @Controller()
 export class SmsLogController {
-  constructor(@Inject(SmsService) private readonly sms: SmsService) {}
+  constructor(
+    @Inject(SmsService) private readonly sms: SmsService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   /**
    * SmsLogPageReqVO（@Valid）。响应里的 templateParams 是 `Map<String, Object>`，按 Jackson 的文本写出，所以分页与详情用
@@ -197,6 +223,21 @@ export class SmsLogController {
    */
   @Route('GET', '/system/sms-log/page', requirePermission('system:sms-log:query'))
   async getSmsLogPage(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
+    const query = this.smsLogPageQuery(ctx);
+    await ctx.authorize();
+    const result = await this.sms.getSmsLogPage(query);
+    sendSuccessJson(request, response, { list: result.list.map(logResp), total: result.total });
+  }
+
+  /** SmsLogController#exportSmsLogExcel（@Valid SmsLogPageReqVO，权限 system:sms-log:export）。 */
+  @Route('GET', '/system/sms-log/export-excel', requirePermission('system:sms-log:export'))
+  async exportSmsLogExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.smsLogPageQuery(ctx);
+    await ctx.authorize();
+    sendExcel(response, await exportSmsLogExcel(this.sms, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private smsLogPageQuery(ctx: WebContext): SmsLogPageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const channelId = query.long('channelId');
@@ -207,9 +248,7 @@ export class SmsLogController {
     const receiveStatus = query.int('receiveStatus');
     const receiveTime = query.timeRange('receiveTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     query.done();
-    await ctx.authorize();
-    const result = await this.sms.getSmsLogPage({ page, channelId, templateId, mobile, sendStatus, sendTime, receiveStatus, receiveTime });
-    sendSuccessJson(request, response, { list: result.list.map(logResp), total: result.total });
+    return { page, channelId, templateId, mobile, sendStatus, sendTime, receiveStatus, receiveTime };
   }
 
   @Route('GET', '/system/sms-log/get', requirePermission('system:sms-log:query'))

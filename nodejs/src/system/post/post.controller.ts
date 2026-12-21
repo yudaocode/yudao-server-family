@@ -1,17 +1,26 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Res } from '@nestjs/common';
+import type { Response } from 'express';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { postResp, type PostRespVO, PostSaveReqVO, postSimple, type PostSimpleRespVO } from './post.dto.js';
+import { exportPostExcel } from './post.excel.js';
+import type { PostPageQuery } from './post.repository.js';
 import { PostService } from './post.service.js';
 
-/** 导出 Excel 在 Excel 阶段实现。 */
 @Controller()
 export class PostController {
-  constructor(@Inject(PostService) private readonly posts: PostService) {}
+  constructor(
+    @Inject(PostService) private readonly posts: PostService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   @Route('POST', '/system/post/create', requirePermission('system:post:create'))
   async createPost(@Ctx() ctx: WebContext, @JsonBody(PostSaveReqVO) req: PostSaveReqVO): Promise<CommonResult<bigint>> {
@@ -68,14 +77,27 @@ export class PostController {
   /** PostPageReqVO（@Validated）。 */
   @Route('GET', '/system/post/page', requirePermission('system:post:query'))
   async getPostPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<PostRespVO>>> {
+    const query = this.postPageQuery(ctx);
+    const ts = await ctx.tenantScope();
+    const result = await this.posts.getPostPage(ts, query);
+    return success({ list: result.list.map(postResp), total: result.total });
+  }
+
+  /** PostController#export（@Validated PostPageReqVO，权限 system:post:export）。 */
+  @Route('GET', '/system/post/export-excel', requirePermission('system:post:export'))
+  async exportPost(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.postPageQuery(ctx);
+    const ts = await ctx.tenantScope();
+    sendExcel(response, await exportPostExcel(this.posts, ts, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private postPageQuery(ctx: WebContext): PostPageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const code = query.string('code');
     const name = query.string('name');
     const status = query.int('status');
     query.done();
-    const ts = await ctx.tenantScope();
-    const result = await this.posts.getPostPage(ts, { page, code, name, status });
-    return success({ list: result.list.map(postResp), total: result.total });
+    return { page, code, name, status };
   }
 }

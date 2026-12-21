@@ -10,7 +10,7 @@ import { DataSource } from 'typeorm';
 import { CaptchaEngine } from '../../framework/captcha/captcha-engine.js';
 import { DataPermissionScope } from '../../framework/datapermission/data-permission.js';
 import { transaction } from '../../framework/db/database.js';
-import { exception, invalidParam } from '../../framework/common/exception/service-exception.js';
+import { exception, invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
 import { getLogger } from '../../framework/config/logger.js';
 import type { OperateLogRecord, OperateLogRequest } from '../../framework/operatelog/operate-log.js';
 import { UserType } from '../../framework/common/enums/user-type.js';
@@ -272,8 +272,11 @@ export class AuthService {
     throw exception(ErrorCodes.AUTH_LOGIN_CAPTCHA_CODE_ERROR, result.message);
   }
 
-  /** AdminAuthServiceImpl#authenticate。 */
-  private async authenticate(scope: TenantScope, client: ClientInfo, username: string, password: string): Promise<AdminUser> {
+  /**
+   * AdminAuthServiceImpl#authenticate（OAuth2 password 授权同样调用）。password 为 null 只会来自 OAuth2 password 授权的缺省参数：
+   * 用户存在时 BCryptPasswordEncoder#matches(null, …) 抛 IllegalArgumentException，Java 按系统异常（500）。
+   */
+  async authenticate(scope: TenantScope, client: ClientInfo, username: string, password: string | null): Promise<AdminUser> {
     const found = await this.users.getUserByUsername(scope, username);
     if (found === null) {
       await this.createLoginLog(
@@ -286,6 +289,9 @@ export class AuthService {
         LoginResult.BAD_CREDENTIALS,
       );
       throw exception(ErrorCodes.AUTH_LOGIN_BAD_CREDENTIALS);
+    }
+    if (password === null) {
+      throw new SystemError('rawPassword cannot be null');
     }
     if (!(await this.users.isPasswordMatch(password, found.password))) {
       await this.createLoginLog(

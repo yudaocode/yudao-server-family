@@ -1,18 +1,27 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Res } from '@nestjs/common';
+import type { Response } from 'express';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { roleResp, type RoleRespVO, RoleSaveReqVO } from './role.dto.js';
+import { exportRoleExcel } from './role.excel.js';
+import type { RolePageQuery } from './role.repository.js';
 import { RoleService } from './role.service.js';
 
-/** 导出 Excel 在 Excel 阶段实现。 */
 @Controller()
 export class RoleController {
-  constructor(@Inject(RoleService) private readonly roles: RoleService) {}
+  constructor(
+    @Inject(RoleService) private readonly roles: RoleService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   @Route('POST', '/system/role/create', requirePermission('system:role:create'))
   async createRole(@Ctx() ctx: WebContext, @JsonBody(RoleSaveReqVO) req: RoleSaveReqVO): Promise<CommonResult<bigint>> {
@@ -54,16 +63,29 @@ export class RoleController {
   /** RolePageReqVO（接口参数没有 @Valid）。 */
   @Route('GET', '/system/role/page', requirePermission('system:role:query'))
   async getRolePage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<RoleRespVO>>> {
+    const query = this.rolePageQuery(ctx, false);
+    const ts = await ctx.tenantScope();
+    const result = await this.roles.getRolePage(ts, query);
+    return success({ list: result.list.map(roleResp), total: result.total });
+  }
+
+  /** RoleController#export（@Validated RolePageReqVO，权限 system:role:export）：与分页接口不同，页码、页大小要通过校验。 */
+  @Route('GET', '/system/role/export-excel', requirePermission('system:role:export'))
+  async exportRole(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.rolePageQuery(ctx, true);
+    const ts = await ctx.tenantScope();
+    sendExcel(response, await exportRoleExcel(this.roles, ts, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private rolePageQuery(ctx: WebContext, validate: boolean): RolePageQuery {
     const query = ctx.query();
-    const page = query.page(false);
+    const page = query.page(validate);
     const name = query.string('name');
     const code = query.string('code');
     const status = query.int('status');
     const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
-    const ts = await ctx.tenantScope();
-    const result = await this.roles.getRolePage(ts, { page, name, code, status, createTime });
-    return success({ list: result.list.map(roleResp), total: result.total });
+    return { page, name, code, status, createTime };
   }
 
   @Route('GET', '/system/role/list-all-simple', AUTHENTICATED)

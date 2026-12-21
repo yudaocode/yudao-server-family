@@ -92,7 +92,8 @@ export class OAuth2TokenService {
 
   /** 签发前在事务里锁住用户行并复核状态（只对管理员）；用户已删除或停用时返回 false。 */
   private async lockActiveUser(manager: EntityManager, scope: TenantScope, userId: bigint, userType: number): Promise<boolean> {
-    if (userType !== UserType.ADMIN) {
+    // client_credentials 授权的用户编号为 0，没有用户行（Java buildUserInfo 对 userId <= 0 同样跳过）
+    if (userType !== UserType.ADMIN || userId <= 0n) {
       return true;
     }
     const user = await this.users.lockForToken(manager, scope, userId);
@@ -101,7 +102,8 @@ export class OAuth2TokenService {
 
   /**
    * Java createAccessToken：同一事务内先插入刷新令牌再插入访问令牌，提交后写 Redis。事务内锁住用户行复核状态，
-   * 与并发的禁用、删除串行；此时用户已被禁用则返回「登录失败，账号被禁用」。
+   * 与并发的禁用、删除串行；此时用户已被禁用则返回「登录失败，账号被禁用」。scopes 按 JacksonTypeHandler 存成 JSON 数组，
+   * 账号密码登录等不带授权范围时为 NULL。
    */
   async createAccessToken(
     scope: TenantScope,
@@ -109,6 +111,7 @@ export class OAuth2TokenService {
     userType: number,
     clientId: string,
     operator: bigint | null,
+    scopes: ReadonlyArray<string | null> | null = null,
   ): Promise<OAuth2AccessToken> {
     const client = await this.clients.validOAuthClient(clientId);
     const tenantId = scope.insertId();
@@ -121,7 +124,7 @@ export class OAuth2TokenService {
         refreshToken: generateToken(),
         userType,
         clientId: client.clientId,
-        scopes: null,
+        scopes: scopes === null ? null : JSON.stringify(scopes),
         expiresTime: new Date(Date.now() + client.refreshTokenValiditySeconds * 1000),
         tenantId,
       };
@@ -325,7 +328,7 @@ export class OAuth2TokenService {
     const tokens = new Set<string>();
     for (let start = 0; start < ids.length; start += REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE) {
       const batch = ids.slice(start, start + REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE);
-      await this.repository.deleteCodesByAdmins(manager, scope, batch, operator);
+      await this.repository.deleteCodesByAdmins(manager, batch, operator);
       let refreshTokens = await this.repository.selectRefreshTokensByAdmins(manager, scope, batch);
       if (refreshTokens.length > 0) {
         refreshTokens = await this.repository.selectRefreshTokensByIdsForUpdate(

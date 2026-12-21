@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { execute, type GenColumnInput, type GenFile, type GenTableInput } from './engine/engine.js';
+import { execute, type GenColumnInput, type GenFile, type GenSubInput, type GenTableInput } from './engine/engine.js';
 
 interface FixtureCase {
   name: string;
@@ -102,6 +102,78 @@ function aliasCase(base: FixtureCase): FixtureCase {
     throw new Error('夹具缺少 creator 列');
   }
   return { name: 'alias', table: base.table, columns: [...columns, aliasColumn('creator', 'v_one'), aliasColumn('normalPrice', 'v_dollar')] };
+}
+
+interface ExtraCase {
+  name: string;
+  table: GenTableInput;
+  columns: GenColumnInput[];
+  subs: GenSubInput[];
+}
+
+/** 以第一个夹具（单表，id 101 为主键，id 102 是字符串字段 name）为底，补一个 Long 字段（关联字段、树表父编号）。 */
+function longColumn(base: FixtureCase, id: number, columnName: string, javaField: string): GenColumnInput {
+  return {
+    ...base.columns[1]!,
+    id,
+    columnName,
+    columnComment: '编号字段',
+    javaType: 'Long',
+    javaField,
+    dictType: '',
+    htmlType: 'input',
+    listOperationCondition: '=',
+    nullable: false,
+    primaryKey: false,
+  };
+}
+
+/**
+ * 树表（父编号字段叫 parentId 与 pid 各一个）与三种主子表（普通、ERP、内嵌；一对多与一对一的子表各一张，内嵌再换一次顺序）。
+ * 子表关联字段是 Long（生成的后端按 Long 关联）。
+ */
+function extraCases(base: FixtureCase): ExtraCase[] {
+  const parentMenuId = base.table.parentMenuId === null ? null : BigInt(base.table.parentMenuId);
+  const master = (templateType: number, extra: Partial<GenTableInput>): GenTableInput =>
+    ({ ...base.table, parentMenuId, frontType: 20, templateType, ...extra }) as GenTableInput;
+  const tree = (javaField: string, columnName: string, id: number): ExtraCase => ({
+    name: `tree-${javaField}`,
+    table: master(2, { treeParentColumnId: id, treeNameColumnId: 102 }),
+    columns: [...base.columns, longColumn(base, id, columnName, javaField)],
+    subs: [],
+  });
+  const sub = (index: number, className: string, many: boolean): GenSubInput => {
+    const joinId = 99100 + index;
+    return {
+      table: {
+        ...base.table,
+        parentMenuId,
+        id: 9100 + index,
+        frontType: 20,
+        templateType: 15,
+        className,
+        classComment: `${className}注释`,
+        masterTableId: 9000,
+        subJoinColumnId: joinId,
+        subJoinMany: many,
+      } as GenTableInput,
+      columns: [...base.columns, longColumn(base, joinId, 'master_id', 'masterId')],
+    };
+  };
+  const masterCase = (name: string, templateType: number, subs: GenSubInput[]): ExtraCase => ({
+    name,
+    table: master(templateType, {}),
+    columns: base.columns,
+    subs,
+  });
+  return [
+    tree('parentId', 'parent_id', 99200),
+    tree('pid', 'pid', 99201),
+    masterCase('master-normal', 10, [sub(0, 'InfraDemoCourse', true), sub(1, 'InfraDemoProfile', false)]),
+    masterCase('master-erp', 11, [sub(0, 'InfraDemoCourse', true), sub(1, 'InfraDemoProfile', false)]),
+    masterCase('master-inner', 12, [sub(0, 'InfraDemoCourse', true), sub(1, 'InfraDemoProfile', false)]),
+    masterCase('master-inner-reversed', 12, [sub(0, 'InfraDemoProfile', false), sub(1, 'InfraDemoCourse', true)]),
+  ];
 }
 
 afterAll(() => {
@@ -237,6 +309,20 @@ describe('生成的 TypeScript 后端代码', () => {
       }
     });
     expect(count).toBeGreaterThanOrEqual(6 * 50);
+    // 树表（6 个后端文件）与主子表（6 个加每张子表一个 repository）一并检查
+    let extra = 0;
+    extraCases(fixtures()[0]!).forEach((c, index) => {
+      for (const file of execute('MYSQL', c.table, c.columns, c.subs)) {
+        if (!file.path.startsWith('nodejs/src/')) {
+          continue;
+        }
+        const target = join(CHECK_DIR, `x${String(index).padStart(2, '0')}`, file.path.split('/').slice(-2).join('/'));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, file.code.replaceAll("from '../../framework/", "from '../../../framework/"));
+        extra++;
+      }
+    });
+    expect(extra).toBe(2 * 6 + 4 * 8);
     writeFileSync(TSCONFIG, JSON.stringify({ extends: './tsconfig.json', include: [`src/${CHECK_NAME}`] }));
     const run = (bin: string, args: string[]): string => {
       try {

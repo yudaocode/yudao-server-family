@@ -1,8 +1,16 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 
+import { missingParam } from '../../framework/common/exception/service-exception.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { javaTrim } from '../../framework/common/util/string/string.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import type { ExcelWriteContext } from '../../framework/excel/excel-column.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
+import { formFile } from '../../framework/web/binding/multipart.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
+import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
@@ -11,6 +19,8 @@ import { DictTypes } from '../enums/index.js';
 import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { AdminUserService } from './admin-user.service.js';
+import { UserImportService } from './user-import.service.js';
+import { exportUserExcel, exportUserImportTemplate, readUserImportExcel } from './user.excel.js';
 import {
   userResp,
   type UserRespVO,
@@ -21,12 +31,17 @@ import {
   UserUpdateStatusReqVO,
 } from './user.dto.js';
 
-/** 导入、导出 Excel 在 Excel 阶段实现。 */
+/** UserPageReqVO（含 deptId、roleId，数据权限范围由 service 补充）。 */
+type UserPageQuery = Parameters<AdminUserService['getUserPage']>[2];
+
 @Controller()
 export class UserController {
   constructor(
     @Inject(AdminUserService) private readonly users: AdminUserService,
     @Inject(DictService) private readonly dicts: DictService,
+    @Inject(UserImportService) private readonly userImports: UserImportService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
   @Route('POST', '/system/user/create', requirePermission('system:user:create'))
@@ -83,6 +98,18 @@ export class UserController {
   /** UserPageReqVO（@Valid）。 */
   @Route('GET', '/system/user/page', requirePermission('system:user:query'))
   async getUserPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<UserRespVO>>> {
+    const query = this.userPageQuery(ctx);
+    const ts = await ctx.tenantScope();
+    const ds = await ctx.dataScope();
+    const result = await this.users.getUserPage(ts, ds, query);
+    if (result.list.length === 0) {
+      return success({ list: [], total: result.total });
+    }
+    const depts = await this.users.deptMap(ts, ds, result.list);
+    return success({ list: result.list.map((user) => userResp(user, depts)), total: result.total });
+  }
+
+  private userPageQuery(ctx: WebContext): UserPageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const username = query.string('username');
@@ -92,14 +119,43 @@ export class UserController {
     const deptId = query.long('deptId');
     const roleId = query.long('roleId');
     query.done();
+    return { page, username, mobile, status, createTime, deptId, roleId };
+  }
+
+  private excelContext(): ExcelWriteContext {
+    return { dicts: this.dictUtils.session(), clock: this.clock };
+  }
+
+  /** UserController#exportUserList（@Validated UserPageReqVO，权限 system:user:export）。 */
+  @Route('GET', '/system/user/export-excel', requirePermission('system:user:export'))
+  async exportUserList(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.userPageQuery(ctx);
     const ts = await ctx.tenantScope();
     const ds = await ctx.dataScope();
-    const result = await this.users.getUserPage(ts, ds, { page, username, mobile, status, createTime, deptId, roleId });
-    if (result.list.length === 0) {
-      return success({ list: [], total: result.total });
+    sendExcel(response, await exportUserExcel(this.users, ts, ds, query, this.excelContext()));
+  }
+
+  /** UserController#importTemplate：没有 @PreAuthorize，只要求登录。 */
+  @Route('GET', '/system/user/get-import-template', AUTHENTICATED)
+  async importTemplate(@Res() response: Response): Promise<void> {
+    sendExcel(response, await exportUserImportTemplate(this.excelContext()));
+  }
+
+  /**
+   * UserController#importExcel：`@RequestParam("file") MultipartFile` 必填，`updateSupport` 缺省 false；先绑定参数，再判定权限。
+   * 响应的 failureUsernames 按插入顺序写出，用 sendSuccessJson。
+   */
+  @Route('POST', '/system/user/import', requirePermission('system:user:import'))
+  async importExcel(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
+    const file = formFile(request, 'file');
+    if (file === null) {
+      throw missingParam('file');
     }
-    const depts = await this.users.deptMap(ts, ds, result.list);
-    return success({ list: result.list.map((user) => userResp(user, depts)), total: result.total });
+    const updateSupport = ctx.optionalBool('updateSupport') ?? false;
+    const ts = await ctx.tenantScope();
+    const ds = await ctx.dataScope();
+    const rows = await readUserImportExcel(file.content, this.dictUtils.session());
+    sendSuccessJson(request, response, await this.userImports.importUserList(ctx.client().operator, ts, ds, rows, updateSupport));
   }
 
   /** null 成员按 IN (NULL) 匹配不到行。 */

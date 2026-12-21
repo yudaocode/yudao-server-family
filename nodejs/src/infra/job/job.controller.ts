@@ -1,12 +1,18 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Res } from '@nestjs/common';
+import type { Response } from 'express';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { jobLogResp, type JobLogRespVO, jobResp, type JobRespVO, JobSaveReqVO } from './job.dto.js';
+import { exportJobExcel, exportJobLogExcel } from './job.excel.js';
+import type { JobLogPageQuery, JobPageQuery } from './job.repository.js';
 import { JobService } from './job.service.js';
 import { JobLogService } from './job-log.service.js';
 
@@ -15,7 +21,11 @@ const DEFAULT_NEXT_TIMES = 5;
 
 @Controller()
 export class JobController {
-  constructor(@Inject(JobService) private readonly jobs: JobService) {}
+  constructor(
+    @Inject(JobService) private readonly jobs: JobService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   @Route('POST', '/infra/job/create', requirePermission('infra:job:create'))
   async createJob(@Ctx() ctx: WebContext, @JsonBody(JobSaveReqVO) req: JobSaveReqVO): Promise<CommonResult<bigint>> {
@@ -80,15 +90,28 @@ export class JobController {
 
   @Route('GET', '/infra/job/page', requirePermission('infra:job:query'))
   async getJobPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<JobRespVO>>> {
+    const query = this.jobPageQuery(ctx);
+    await ctx.authorize();
+    const result = await this.jobs.getJobPage(query);
+    return success({ list: result.list.map(jobResp), total: result.total });
+  }
+
+  /** JobController#exportJobExcel（@Valid JobPageReqVO，权限 infra:job:export）。 */
+  @Route('GET', '/infra/job/export-excel', requirePermission('infra:job:export'))
+  async exportJobExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.jobPageQuery(ctx);
+    await ctx.authorize();
+    sendExcel(response, await exportJobExcel(this.jobs, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private jobPageQuery(ctx: WebContext): JobPageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const name = query.string('name');
     const status = query.int('status');
     const handlerName = query.string('handlerName');
     query.done();
-    await ctx.authorize();
-    const result = await this.jobs.getJobPage({ page, name, status, handlerName });
-    return success({ list: result.list.map(jobResp), total: result.total });
+    return { page, name, status, handlerName };
   }
 
   @Route('GET', '/infra/job/get_next_times', requirePermission('infra:job:query'))
@@ -102,7 +125,11 @@ export class JobController {
 
 @Controller()
 export class JobLogController {
-  constructor(@Inject(JobLogService) private readonly logs: JobLogService) {}
+  constructor(
+    @Inject(JobLogService) private readonly logs: JobLogService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   @Route('GET', '/infra/job-log/get', requirePermission('infra:job:query'))
   async getJobLog(@Ctx() ctx: WebContext): Promise<CommonResult<JobLogRespVO | null>> {
@@ -114,6 +141,21 @@ export class JobLogController {
 
   @Route('GET', '/infra/job-log/page', requirePermission('infra:job:query'))
   async getJobLogPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<JobLogRespVO>>> {
+    const query = this.jobLogPageQuery(ctx);
+    await ctx.authorize();
+    const result = await this.logs.getJobLogPage(query);
+    return success({ list: result.list.map(jobLogResp), total: result.total });
+  }
+
+  /** JobLogController#exportJobLogExcel（@Valid JobLogPageReqVO，权限 infra:job:export，Java 如此）。 */
+  @Route('GET', '/infra/job-log/export-excel', requirePermission('infra:job:export'))
+  async exportJobLogExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.jobLogPageQuery(ctx);
+    await ctx.authorize();
+    sendExcel(response, await exportJobLogExcel(this.logs, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private jobLogPageQuery(ctx: WebContext): JobLogPageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const jobId = query.long('jobId');
@@ -122,8 +164,6 @@ export class JobLogController {
     const endTime = query.time('endTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     const status = query.int('status');
     query.done();
-    await ctx.authorize();
-    const result = await this.logs.getJobLogPage({ page, jobId, handlerName, beginTime, endTime, status });
-    return success({ list: result.list.map(jobLogResp), total: result.total });
+    return { page, jobId, handlerName, beginTime, endTime, status };
   }
 }

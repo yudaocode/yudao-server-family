@@ -2,10 +2,11 @@
  * 代码生成引擎，对应 Java CodegenEngine（Velocity 模板）。模板改写成 TypeScript 函数（templates-*.ts），逐行输出 Velocity
  * 2 按行吞掉控制指令（space gobbling lines）之后的文本。
  *
- * 首版只支持 Vue3 Element Plus（frontType 20）与单表（ONE）、子表单独生成（SUB）两种模板类型；Java 配置固定为
+ * 只支持 Vue3 Element Plus（frontType 20）；模板类型支持单表（ONE）、树表（TREE）、主子表的三种主表（MASTER_NORMAL、
+ * MASTER_ERP、MASTER_INNER）与子表单独生成（SUB）；其它前端类型按「功能未实现」返回（家族范围，同 Go）。Java 配置固定为
  * deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO（yudao-server 的 application.yaml），
- * 模板按这组取值展开。后端生成本仓库 NestJS 风格的 TypeScript 代码代替 Java 代码；sql/sql.sql 与三个 Vue 文件与 Java
- * 逐字节一致（testdata 对照 Java 实跑，与 Go 共用同一份夹具与基准）。
+ * 模板按这组取值展开。后端生成本仓库 NestJS 风格的 TypeScript 代码代替 Java 代码；sql/sql.sql 与 Vue 文件与 Java
+ * 逐字节一致（单表、子表的夹具与 Go 共用，对照 Java 实跑；主子表的夹具与基准取自 PHP 端，同样是 Java 实跑的 SHA-256）。
  */
 import { CodegenFrontType } from '../../enums/codegen-front-type.js';
 import { CodegenScene } from '../../enums/codegen-scene.js';
@@ -14,13 +15,17 @@ import { countOf, equalsIgnoreCase, lowerFirst, removeLineContains, removePrefix
 import { nodeFiles } from '../templates/templates-node.js';
 import { sqlTemplate } from '../templates/templates-sql.js';
 import { apiTemplate, formTemplate, indexTemplate } from '../templates/templates-vue3.js';
+import { formSubErpTemplate, formSubNormalTemplate, listSubTemplate } from '../templates/templates-vue3-sub.js';
 
-/** 首版不支持的前端类型或模板类型，按「功能未实现」返回。 */
+/** 不支持的前端类型或模板类型，按「功能未实现」返回。 */
 export class UnsupportedTemplateError extends Error {
   constructor() {
-    super('代码生成首版只支持 Vue3 Element Plus 的单表与子表模板');
+    super('代码生成只支持 Vue3 Element Plus 的单表、树表、子表与主子表模板');
   }
 }
+
+/** 数据库编号：运行时是 bigint，夹具里是数字。 */
+export type GenId = bigint | number;
 
 /** 生成用到的表定义字段（CodegenTableDO 的子集）。 */
 export interface GenTableInput {
@@ -33,10 +38,25 @@ export interface GenTableInput {
   templateType: number;
   frontType: number;
   parentMenuId: bigint | null;
+  /** 子表：与主表关联的字段编号（subJoinColumnId）。 */
+  subJoinColumnId?: GenId | null;
+  /** 子表：是否一对多（subJoinMany，null 按 false）。 */
+  subJoinMany?: boolean | null;
+  /** 树表：父编号字段、名字字段的编号（treeParentColumnId、treeNameColumnId）。 */
+  treeParentColumnId?: GenId | null;
+  treeNameColumnId?: GenId | null;
+}
+
+/** 主子表的一张子表：表定义与字段（对应 execute 的 subTables、subColumnsList 的一组）。 */
+export interface GenSubInput {
+  table: GenTableInput;
+  columns: readonly GenColumnInput[];
 }
 
 /** 生成用到的字段定义（CodegenColumnDO 的子集）。 */
 export interface GenColumnInput {
+  /** 字段编号：树表的父、名字字段与子表的关联字段按它认定。 */
+  id?: GenId | null;
   columnName: string;
   columnComment: string;
   javaType: string;
@@ -60,6 +80,8 @@ export interface GenFile {
 
 /** 字段与模板里由 CodegenHelper 计算的派生值。 */
 export interface GenColumn {
+  /** 字段编号的文本（模板里 `$column.id == $subJoinColumn.id` 按值比较）；没有编号为 null。 */
+  readonly id: string | null;
   readonly columnName: string;
   readonly columnComment: string;
   readonly javaType: string;
@@ -90,11 +112,43 @@ export interface GenFunction {
   readonly count: number;
 }
 
+/**
+ * 主子表的一张子表，对应 initBindingMap 的 subTables、subColumnsList、subPrimaryColumns、subJoinColumns、
+ * subJoinColumn_strikeCases、subSimpleClassNames、subClassNameVars、simpleClassNameUnderlineCases、
+ * subSimpleClassName_strikeCases 的同一个下标。
+ */
+export interface GenSub {
+  readonly table: GenTableInput;
+  readonly columns: readonly GenColumn[];
+  readonly primaryColumn: GenColumn | null;
+  /** 关联字段（subJoinColumns）。 */
+  readonly joinColumn: GenColumn;
+  /** 关联字段的 strike case（subJoinColumn_strikeCases）。 */
+  readonly joinStrikeCase: string;
+  /** 关联字段首字母大写（模板里的 SubJoinColumnName）。 */
+  readonly joinName: string;
+  /** 是否一对多（subJoinMany，null 按 false）。 */
+  readonly many: boolean;
+  /** 子表规范化类名：只去掉模块名前缀（subSimpleClassNames）。 */
+  readonly simpleClassName: string;
+  readonly classNameVar: string;
+  readonly simpleClassNameUnderlineCase: string;
+  readonly simpleClassNameStrikeCase: string;
+  /** 主表 SaveReqVO、TS 接口里的子表属性名：一对多时加 s。 */
+  readonly fieldName: string;
+}
+
 /** 模板上下文，对应 Java CodegenEngine#initBindingMap 用到的变量。 */
 export interface GenContext {
   readonly table: GenTableInput;
   readonly columns: readonly GenColumn[];
   readonly primaryColumn: GenColumn | null;
+  /** 树表：父编号字段（treeParentColumn），其它模板类型为 null。 */
+  readonly treeParentColumn: GenColumn | null;
+  /** 树表：名字字段（treeNameColumn），其它模板类型为 null。 */
+  readonly treeNameColumn: GenColumn | null;
+  /** 主子表的各子表（subTables 为空时是空数组）。 */
+  readonly subs: readonly GenSub[];
   readonly simpleClassName: string;
   readonly simpleClassNameUnderlineCase: string;
   readonly classNameVar: string;
@@ -126,6 +180,7 @@ function genColumn(column: GenColumnInput): GenColumn {
   }
   const dictType = column.dictType ?? '';
   return {
+    id: column.id === undefined || column.id === null ? null : column.id.toString(),
     columnName: column.columnName,
     columnComment: column.columnComment,
     javaType,
@@ -172,8 +227,66 @@ const FUNCTIONS: readonly GenFunction[] = [
   { name: '导出', op: 'export', count: 5 },
 ];
 
-/** CodegenEngine#initBindingMap（单表、子表单独生成）。 */
-export function genContext(dbType: string, table: GenTableInput, columns: readonly GenColumnInput[]): GenContext {
+/**
+ * 子表字段：表单组件（form_sub_*）对新增、修改字段计算 `$javaField.substring(0,1)`，MASTER_ERP、MASTER_INNER 的列表组件
+ * （list_sub_*）对列表展示字段计算；MASTER_NORMAL 没有子表的列表组件。
+ */
+function usesSubAttrName(column: GenColumn, masterTemplateType: number): boolean {
+  return (
+    column.createOperation || column.updateOperation || (column.listOperationResult && masterTemplateType !== CodegenTemplateType.MASTER_NORMAL)
+  );
+}
+
+function sameId(a: string | null, b: GenId | null | undefined): boolean {
+  return a !== null && b !== null && b !== undefined && a === b.toString();
+}
+
+/**
+ * initBindingMap 里一张子表的派生值：关联字段按 subJoinColumnId 找（找不到时 Java 空指针，整次生成失败），api.ts 与
+ * 子表组件对它计算 `javaField.substring(0,1)`，属性名为空时 Java 抛 StringIndexOutOfBoundsException。
+ */
+function genSub(sub: GenSubInput, masterTemplateType: number): GenSub {
+  const { table } = sub;
+  const columns = sub.columns.map((column) => {
+    const built = genColumn(column);
+    if (built.javaField === '' && usesSubAttrName(built, masterTemplateType)) {
+      throw new Error(`字段 ${column.columnName} 的 Java 属性名为空，无法生成代码`);
+    }
+    return built;
+  });
+  const joinColumn = columns.find((column) => sameId(column.id, table.subJoinColumnId));
+  if (joinColumn === undefined) {
+    throw new Error(`子表 ${table.tableName} 的关联字段不存在，无法生成代码`);
+  }
+  if (joinColumn.javaField === '') {
+    throw new Error(`子表 ${table.tableName} 的关联字段的 Java 属性名为空，无法生成代码`);
+  }
+  const simpleClassName = removePrefix(table.className, upperFirst(table.moduleName));
+  const many = table.subJoinMany === true;
+  const classNameVar = lowerFirst(simpleClassName);
+  return {
+    table,
+    columns,
+    primaryColumn: columns.find((column) => column.primaryKey) ?? null,
+    joinColumn,
+    joinStrikeCase: toSymbolCase(joinColumn.javaField, '-'),
+    joinName: upperFirst(joinColumn.javaField),
+    many,
+    simpleClassName,
+    classNameVar,
+    simpleClassNameUnderlineCase: toUnderlineCase(simpleClassName),
+    simpleClassNameStrikeCase: toSymbolCase(simpleClassName, '-'),
+    fieldName: classNameVar + (many ? 's' : ''),
+  };
+}
+
+/** CodegenEngine#initBindingMap（单表、树表、子表单独生成与主子表）。 */
+export function genContext(
+  dbType: string,
+  table: GenTableInput,
+  columns: readonly GenColumnInput[],
+  subTables: readonly GenSubInput[] = [],
+): GenContext {
   const genColumns = columns.map((column) => {
     const built = genColumn(column);
     if (built.javaField === '' && usesAttrName(built)) {
@@ -183,10 +296,26 @@ export function genContext(dbType: string, table: GenTableInput, columns: readon
   });
   const simpleClassName = simpleClassNameOf(table.className, table.moduleName);
   const strikeCase = toSymbolCase(simpleClassName, '-');
+  // 特殊：树表专属逻辑，父、名字字段找不到时 Java 空指针（treeParentColumn.getJavaField()）
+  let treeParentColumn: GenColumn | null = null;
+  let treeNameColumn: GenColumn | null = null;
+  if (table.templateType === CodegenTemplateType.TREE) {
+    treeParentColumn = genColumns.find((column) => sameId(column.id, table.treeParentColumnId)) ?? null;
+    treeNameColumn = genColumns.find((column) => sameId(column.id, table.treeNameColumnId)) ?? null;
+    if (treeParentColumn === null) {
+      throw new Error(`树表 ${table.tableName} 的父编号字段不存在，无法生成代码`);
+    }
+    if (treeNameColumn === null) {
+      throw new Error(`树表 ${table.tableName} 的名字字段不存在，无法生成代码`);
+    }
+  }
   return {
     table,
     columns: genColumns,
     primaryColumn: genColumns.find((column) => column.primaryKey) ?? null,
+    treeParentColumn,
+    treeNameColumn,
+    subs: subTables.map((sub) => genSub(sub, table.templateType)),
     simpleClassName,
     simpleClassNameUnderlineCase: toUnderlineCase(simpleClassName),
     classNameVar: lowerFirst(simpleClassName),
@@ -199,11 +328,20 @@ export function genContext(dbType: string, table: GenTableInput, columns: readon
   };
 }
 
-/** 首版支持的组合：Vue3 Element Plus，单表或子表单独生成。 */
+/** 支持的组合：Vue3 Element Plus，单表、树表、子表单独生成与主子表的三种主表。 */
 export function supportsTemplate(table: Pick<GenTableInput, 'frontType' | 'templateType'>): boolean {
   return (
     table.frontType === CodegenFrontType.VUE3_ELEMENT_PLUS &&
-    (table.templateType === CodegenTemplateType.ONE || table.templateType === CodegenTemplateType.SUB)
+    (
+      [
+        CodegenTemplateType.ONE,
+        CodegenTemplateType.TREE,
+        CodegenTemplateType.MASTER_NORMAL,
+        CodegenTemplateType.MASTER_ERP,
+        CodegenTemplateType.MASTER_INNER,
+        CodegenTemplateType.SUB,
+      ] as readonly number[]
+    ).includes(table.templateType)
   );
 }
 
@@ -221,7 +359,7 @@ interface VmTemplate {
 
 const SQL_TEMPLATE: VmTemplate = { vmPath: 'codegen/sql/sql.vm', path: () => 'sql/sql.sql', render: sqlTemplate };
 
-const VUE3_TEMPLATES: readonly VmTemplate[] = [
+const VUE3_INDEX_TEMPLATES: readonly VmTemplate[] = [
   {
     vmPath: 'codegen/vue3/views/index.vue.vm',
     path: (ctx) => `${vue3Root(ctx)}views/${ctx.table.moduleName}/${ctx.table.businessName}/index.vue`,
@@ -232,25 +370,84 @@ const VUE3_TEMPLATES: readonly VmTemplate[] = [
     path: (ctx) => `${vue3Root(ctx)}views/${ctx.table.moduleName}/${ctx.table.businessName}/${ctx.simpleClassName}Form.vue`,
     render: formTemplate,
   },
+];
+
+const VUE3_API_TEMPLATE: VmTemplate = {
+  vmPath: 'codegen/vue3/api/api.ts.vm',
+  path: (ctx) => `${vue3Root(ctx)}api/${ctx.table.moduleName}/${ctx.table.businessName}/index.ts`,
+  render: apiTemplate,
+};
+
+/** 主子表的子表组件模板（generateSubCode：逐个子表生成，模板按主表的模板类型过滤）。 */
+interface SubVmTemplate {
+  readonly vmPath: string;
+  readonly suffix: string;
+  /** 主表的哪些模板类型生成这个模板。 */
+  readonly types: readonly number[];
+  render(ctx: GenContext, sub: GenSub): string;
+}
+
+/** FRONT_TEMPLATES 里 VUE3_ELEMENT_PLUS 的顺序：form_sub_normal、form_sub_inner、form_sub_erp、list_sub_inner、list_sub_erp。 */
+const VUE3_SUB_TEMPLATES: readonly SubVmTemplate[] = [
   {
-    vmPath: 'codegen/vue3/api/api.ts.vm',
-    path: (ctx) => `${vue3Root(ctx)}api/${ctx.table.moduleName}/${ctx.table.businessName}/index.ts`,
-    render: apiTemplate,
+    vmPath: 'codegen/vue3/views/components/form_sub_normal.vue.vm',
+    suffix: 'Form.vue',
+    types: [CodegenTemplateType.MASTER_NORMAL],
+    render: formSubNormalTemplate,
+  },
+  {
+    // form_sub_inner.vue.vm 只有 `#parse` form_sub_normal：与普通模式相同的表单
+    vmPath: 'codegen/vue3/views/components/form_sub_inner.vue.vm',
+    suffix: 'Form.vue',
+    types: [CodegenTemplateType.MASTER_INNER],
+    render: formSubNormalTemplate,
+  },
+  {
+    vmPath: 'codegen/vue3/views/components/form_sub_erp.vue.vm',
+    suffix: 'Form.vue',
+    types: [CodegenTemplateType.MASTER_ERP],
+    render: formSubErpTemplate,
+  },
+  {
+    // list_sub_inner.vue.vm 只有 `#parse` list_sub_erp：模板里按 templateType 区分分页与增删改
+    vmPath: 'codegen/vue3/views/components/list_sub_inner.vue.vm',
+    suffix: 'List.vue',
+    types: [CodegenTemplateType.MASTER_INNER],
+    render: listSubTemplate,
+  },
+  {
+    vmPath: 'codegen/vue3/views/components/list_sub_erp.vue.vm',
+    suffix: 'List.vue',
+    types: [CodegenTemplateType.MASTER_ERP],
+    render: listSubTemplate,
   },
 ];
 
-/** CodegenEngine#execute：先后端（TypeScript 代替 Java）与 sql/sql.sql，再前端。 */
-export function execute(dbType: string, table: GenTableInput, columns: readonly GenColumnInput[]): GenFile[] {
+/**
+ * CodegenEngine#execute：先后端（TypeScript 代替 Java）与 sql/sql.sql，再前端。
+ *
+ * @param subTables 子表及其字段，当且仅当主子表时使用（Java 的 subTables、subColumnsList）
+ */
+export function execute(dbType: string, table: GenTableInput, columns: readonly GenColumnInput[], subTables: readonly GenSubInput[] = []): GenFile[] {
   if (!supportsTemplate(table)) {
     throw new UnsupportedTemplateError();
   }
-  const ctx = genContext(dbType, table, columns);
+  const ctx = genContext(dbType, table, columns, subTables);
+  const views = `${vue3Root(ctx)}views/${table.moduleName}/${table.businessName}/`;
   const files: GenFile[] = [
     ...nodeFiles(ctx),
-    ...[SQL_TEMPLATE, ...VUE3_TEMPLATES].map((template) => ({
+    ...[SQL_TEMPLATE, ...VUE3_INDEX_TEMPLATES].map((template) => ({
       path: template.path(ctx),
       code: prettyCode(template.render(ctx), template.vmPath),
     })),
+    // 特殊：主子表专属逻辑（没有子表时不生成）
+    ...VUE3_SUB_TEMPLATES.filter((template) => template.types.includes(table.templateType)).flatMap((template) =>
+      ctx.subs.map((sub) => ({
+        path: `${views}components/${sub.simpleClassName}${template.suffix}`,
+        code: prettyCode(template.render(ctx, sub), template.vmPath),
+      })),
+    ),
+    { path: VUE3_API_TEMPLATE.path(ctx), code: prettyCode(VUE3_API_TEMPLATE.render(ctx), VUE3_API_TEMPLATE.vmPath) },
   ];
   // CodegenEngine#registerGeneratedSource：路径重复时报错
   const seen = new Set<string>();

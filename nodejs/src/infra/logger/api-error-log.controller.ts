@@ -1,17 +1,27 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Res } from '@nestjs/common';
+import type { Response } from 'express';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import { apiErrorLogResp, type ApiErrorLogRespVO } from './api-log.dto.js';
+import { exportApiErrorLogExcel } from './api-log.excel.js';
+import type { ApiErrorLogPageQuery } from './api-log.repository.js';
 import { ApiLogService } from './api-log.service.js';
 
-/** ApiErrorLogController：管理后台 - API 错误日志。导出 Excel 在 Excel 阶段实现。 */
+/** ApiErrorLogController：管理后台 - API 错误日志。 */
 @Controller()
 export class ApiErrorLogController {
-  constructor(@Inject(ApiLogService) private readonly logs: ApiLogService) {}
+  constructor(
+    @Inject(ApiLogService) private readonly logs: ApiLogService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   /** 标记处理状态：id、processStatus 都是必填的查询参数，状态值不校验。 */
   @Route('PUT', '/infra/api-error-log/update-status', requirePermission('infra:api-error-log:update-status'))
@@ -34,6 +44,21 @@ export class ApiErrorLogController {
   /** ApiErrorLogPageReqVO（@Valid）。 */
   @Route('GET', '/infra/api-error-log/page', requirePermission('infra:api-error-log:query'))
   async getApiErrorLogPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<ApiErrorLogRespVO>>> {
+    const query = this.errorLogPageQuery(ctx);
+    const scope = await ctx.tenantScope();
+    const result = await this.logs.getErrorLogPage(scope, query);
+    return success({ list: result.list.map(apiErrorLogResp), total: result.total });
+  }
+
+  /** ApiErrorLogController#exportApiErrorLogExcel（@Valid ApiErrorLogPageReqVO，权限 infra:api-error-log:export）。 */
+  @Route('GET', '/infra/api-error-log/export-excel', requirePermission('infra:api-error-log:export'))
+  async exportApiErrorLogExcel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.errorLogPageQuery(ctx);
+    const scope = await ctx.tenantScope();
+    sendExcel(response, await exportApiErrorLogExcel(this.logs, scope, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private errorLogPageQuery(ctx: WebContext): ApiErrorLogPageQuery {
     const query = ctx.query();
     const page = query.page(true);
     const userId = query.long('userId');
@@ -43,16 +68,6 @@ export class ApiErrorLogController {
     const exceptionTime = query.timeRange('exceptionTime', DATE_TIME_FORMAT_THEN_SCHEMA);
     const processStatus = query.int('processStatus');
     query.done();
-    const scope = await ctx.tenantScope();
-    const result = await this.logs.getErrorLogPage(scope, {
-      page,
-      userId,
-      userType,
-      applicationName,
-      requestUrl,
-      exceptionTime,
-      processStatus,
-    });
-    return success({ list: result.list.map(apiErrorLogResp), total: result.total });
+    return { page, userId, userType, applicationName, requestUrl, exceptionTime, processStatus };
   }
 }

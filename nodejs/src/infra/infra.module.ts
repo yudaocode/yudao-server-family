@@ -15,6 +15,7 @@ import { ConfigService } from './config/config.service.js';
 import { DataSourceConfigController } from './datasource/data-source-config.controller.js';
 import { DataSourceConfigRepository } from './datasource/data-source-config.repository.js';
 import { DataSourceConfigService } from './datasource/data-source-config.service.js';
+import { DemoModule } from './demo/demo.module.js';
 import { FileConfigController } from './file/file-config.controller.js';
 import { FileConfigService } from './file/file-config.service.js';
 import { FileController } from './file/file.controller.js';
@@ -30,6 +31,7 @@ import { RedisController } from './redis/redis.controller.js';
 /** 全局导出 infra/api 的入口（ConfigApi），system 不导入本模块（第 3 节）。 */
 @Global()
 @Module({
+  imports: [DemoModule],
   controllers: [
     ConfigController,
     DataSourceConfigController,

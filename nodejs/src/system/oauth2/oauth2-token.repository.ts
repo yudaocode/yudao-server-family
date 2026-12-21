@@ -257,14 +257,15 @@ export class OAuth2TokenRepository {
 
   /**
    * 逻辑删除这些管理员的授权码（Java 先按用户查出主键再 OAuth2CodeMapper#deleteByIds，填充审计列；这里按同样的条件直接
-   * 更新，结果相同）。
+   * 更新，结果相同）。OAuth2CodeDO 继承 BaseDO 而非 TenantBaseDO，多租户拦截器不加租户条件（授权码写入时 tenant_id
+   * 恒为 0），这里同样不按租户过滤。
    */
-  async deleteCodesByAdmins(manager: EntityManager, scope: TenantScope, userIds: readonly bigint[], operator: bigint | null): Promise<void> {
+  async deleteCodesByAdmins(manager: EntityManager, userIds: readonly bigint[], operator: bigint | null): Promise<void> {
     const query = manager
       .createQueryBuilder()
       .update(Tables.OAUTH2_CODE)
       .where('user_id IN (:...userIds) AND user_type = :userType', { userIds: sqlValue(userIds), userType: UserType.ADMIN });
-    await markDeleted(applyTenant(query, scope), this.deleteAudit(operator));
+    await markDeleted(query, this.deleteAudit(operator));
   }
 
   /**

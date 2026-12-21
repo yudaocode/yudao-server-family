@@ -9,6 +9,10 @@ import { DataSource } from 'typeorm';
 import { CaptchaEngine } from './framework/captcha/captcha-engine.js';
 import { Encryptor } from './framework/db/encryptor.js';
 import { ZoneClock } from './framework/db/zone-clock.js';
+import { IDEMPOTENT_STORE, RedisIdempotentStore } from './framework/protection/idempotent/idempotent-store.js';
+import { IdempotentInterceptor } from './framework/protection/idempotent/idempotent.interceptor.js';
+import { RATE_LIMITER_STORE, RedisRateLimiterStore } from './framework/protection/ratelimiter/rate-limiter-store.js';
+import { RateLimiterInterceptor } from './framework/protection/ratelimiter/rate-limiter.interceptor.js';
 import { REDIS_CLIENT, type RedisClient } from './framework/redis/redis.js';
 import { GlobalExceptionFilter, WireInterceptor } from './framework/web/exception/exception-filter.js';
 import { PendingPermissionInterceptor, SecurityGuard } from './framework/web/security-guard.js';
@@ -18,6 +22,7 @@ import { JobModule } from './infra/job/job.module.js';
 import { SseModule, type SseModuleConfig } from './infra/sse/sse.module.js';
 import { WebSocketModule, type WebSocketModuleConfig } from './infra/websocket/websocket.module.js';
 import { CAPTCHA_ENABLE } from './system/auth/auth.service.js';
+import { DictFrameworkModule } from './system/dict/dict-framework.module.js';
 import { SMS_CODE_CONFIG, type SmsCodeConfig } from './system/sms/code/sms-code.config.js';
 import { SOCIAL_API_BASE_OVERRIDE } from './system/social/social.service.js';
 import { SystemModule } from './system/system.module.js';
@@ -55,6 +60,9 @@ class CoreModule {
       { provide: MASTER_DATABASE_URL, useValue: resources.databaseUrl },
       { provide: SOCIAL_API_BASE_OVERRIDE, useValue: resources.socialApiBaseOverride },
       { provide: SMS_CODE_CONFIG, useValue: resources.smsCode },
+      // @RateLimiter、@Idempotent 的 Redis 存储（yudao-spring-boot-starter-protection）
+      { provide: RATE_LIMITER_STORE, useValue: new RedisRateLimiterStore(resources.redis) },
+      { provide: IDEMPOTENT_STORE, useValue: new RedisIdempotentStore(resources.redis) },
     ];
     return { module: CoreModule, providers, exports: providers.map((provider) => provider.provide) };
   }
@@ -70,6 +78,7 @@ export class AppModule {
         WebSocketModule.forRoot(resources.websocket),
         SseModule.forRoot(resources.sse),
         JobModule,
+        DictFrameworkModule,
         InfraModule,
         SystemModule,
       ],
@@ -77,6 +86,9 @@ export class AppModule {
         { provide: APP_GUARD, useClass: SecurityGuard },
         { provide: APP_FILTER, useClass: GlobalExceptionFilter },
         { provide: APP_INTERCEPTOR, useClass: PendingPermissionInterceptor },
+        // 限流（RateLimiterAspect @Before）先于幂等（IdempotentAspect @Around），都在权限判定之后
+        { provide: APP_INTERCEPTOR, useClass: RateLimiterInterceptor },
+        { provide: APP_INTERCEPTOR, useClass: IdempotentInterceptor },
         { provide: APP_INTERCEPTOR, useClass: WireInterceptor },
       ],
     };

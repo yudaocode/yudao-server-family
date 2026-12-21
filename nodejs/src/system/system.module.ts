@@ -32,9 +32,19 @@ import { NotifyTemplateController } from './notify/notify-template.controller.js
 import { NotifyTemplateRepository } from './notify/notify-template.repository.js';
 import { SystemJobHandlers } from './job/system-job.handlers.js';
 import { NotifyTemplateService } from './notify/notify-template.service.js';
+import { OAuth2ApproveRepository } from './oauth2/oauth2-approve.repository.js';
+import { OAuth2ApproveService } from './oauth2/oauth2-approve.service.js';
 import { OAuth2ClientController } from './oauth2/oauth2-client.controller.js';
 import { OAuth2ClientRepository } from './oauth2/oauth2-client.repository.js';
 import { OAuth2ClientService } from './oauth2/oauth2-client.service.js';
+import { OAuth2CodeRepository } from './oauth2/oauth2-code.repository.js';
+import { OAuth2CodeService } from './oauth2/oauth2-code.service.js';
+import { OAuth2GrantService } from './oauth2/oauth2-grant.service.js';
+import { OAuth2OpenClientService } from './oauth2/oauth2-open-client.service.js';
+import { OAuth2OpenController } from './oauth2/oauth2-open.controller.js';
+import { OAuth2OpenService } from './oauth2/oauth2-open.service.js';
+import { OAuth2UserController } from './oauth2/oauth2-user.controller.js';
+import { OAuth2UserService } from './oauth2/oauth2-user.service.js';
 import { OAuth2TokenController } from './oauth2/oauth2-token.controller.js';
 import { OAuth2TokenRepository } from './oauth2/oauth2-token.repository.js';
 import { OAuth2TokenService } from './oauth2/oauth2-token.service.js';
@@ -55,9 +65,13 @@ import { SmsCallbackController, SmsChannelController, SmsLogController, SmsTempl
 import { SmsRepository } from './sms/sms.repository.js';
 import { SMS_CLIENT_OPTIONS, SmsService } from './sms/sms.service.js';
 import { SmsCodeService } from './sms/code/sms-code.service.js';
+import { SocialClientSubscribeController } from './social/social-client-subscribe.controller.js';
 import { SocialClientController } from './social/social-client.controller.js';
 import { socialPlatformProvider } from './social/social-platform.provider.js';
 import { SocialUserController } from './social/social-user.controller.js';
+import { SocialWxaRepository } from './social/social-wxa.repository.js';
+import { SocialWxaService } from './social/social-wxa.service.js';
+import { wxaClientProvider, wxaOptionsProvider } from './social/social-wxa.provider.js';
 import { SocialRepository } from './social/social.repository.js';
 import { SocialService } from './social/social.service.js';
 import { TenantController } from './tenant/tenant.controller.js';
@@ -69,6 +83,7 @@ import { TenantService } from './tenant/tenant.service.js';
 import { AdminUserRepository } from './user/admin-user.repository.js';
 import { AdminUserService } from './user/admin-user.service.js';
 import { UserController } from './user/user.controller.js';
+import { UserImportService } from './user/user-import.service.js';
 import { UserProfileController } from './user/user-profile.controller.js';
 import { UserRepository } from './user/user.repository.js';
 import { UserService } from './user/user.service.js';
@@ -89,7 +104,9 @@ import { UserService } from './user/user.service.js';
     NotifyMessageController,
     NotifyTemplateController,
     OAuth2ClientController,
+    OAuth2OpenController,
     OAuth2TokenController,
+    OAuth2UserController,
     OperateLogController,
     PermissionController,
     PostController,
@@ -99,6 +116,7 @@ import { UserService } from './user/user.service.js';
     SmsLogController,
     SmsTemplateController,
     SocialClientController,
+    SocialClientSubscribeController,
     SocialUserController,
     TenantController,
     TenantPackageController,
@@ -128,10 +146,18 @@ import { UserService } from './user/user.service.js';
     NotifySendService,
     NotifyTemplateRepository,
     NotifyTemplateService,
+    OAuth2ApproveRepository,
+    OAuth2ApproveService,
     OAuth2ClientRepository,
     OAuth2ClientService,
+    OAuth2CodeRepository,
+    OAuth2CodeService,
+    OAuth2GrantService,
+    OAuth2OpenClientService,
+    OAuth2OpenService,
     OAuth2TokenRepository,
     OAuth2TokenService,
+    OAuth2UserService,
     OperateLogService,
     PermissionRepository,
     PermissionService,
@@ -146,13 +172,18 @@ import { UserService } from './user/user.service.js';
     { provide: SMS_CLIENT_OPTIONS, useValue: {} },
     SocialRepository,
     SocialService,
+    SocialWxaRepository,
+    SocialWxaService,
     socialPlatformProvider,
+    wxaClientProvider,
+    wxaOptionsProvider,
     SystemJobHandlers,
     SystemSecurityBackend,
     TenantAdminRepository,
     TenantAdminService,
     TenantRepository,
     TenantService,
+    UserImportService,
     UserRepository,
     UserService,
   ],

@@ -10,8 +10,9 @@
  * update_time、deleted、tenant_id，按物理列认定，列配置里改了 Java 属性名也照样由框架读写），主键一律按 Long。
  */
 import { CodegenScene } from '../../enums/codegen-scene.js';
-import type { GenColumn, GenContext, GenFile } from '../engine/engine.js';
-import { toUnderlineCase, upperFirst } from '../meta/naming.js';
+import { CodegenTemplateType } from '../../enums/codegen-template-type.js';
+import type { GenColumn, GenContext, GenFile, GenSub } from '../engine/engine.js';
+import { lowerFirst, toUnderlineCase, upperFirst } from '../meta/naming.js';
 
 type Kind = 'long' | 'int' | 'string' | 'bool' | 'time' | 'date' | 'decimal';
 
@@ -143,8 +144,8 @@ function dtoField(c: NodeColumn): { kind: string; type: string } {
 }
 
 /** 请求字段写入库的值。 */
-function toColumnValue(c: NodeColumn): string {
-  const value = member('req', c.column.javaField);
+function toColumnValue(c: NodeColumn, object = 'req'): string {
+  const value = member(object, c.column.javaField);
   if (c.collection) {
     return `jsonArrayText(${value})`;
   }
@@ -349,16 +350,208 @@ function imports(body: string, groups: ReadonlyArray<readonly [string, readonly 
 
 const FRAMEWORK = '../../framework';
 
-function repositoryFile(ctx: GenContext, n: Names): string {
+/** 主表的一张子表在生成物里的名字（子表的 repository 单独成文件，主表 service、controller 引用）。 */
+interface SubInfo {
+  readonly sub: GenSub;
+  readonly ctx: GenContext;
+  readonly n: Names;
+  /** 子表类型名（DO）。 */
+  readonly s: string;
+  readonly repoVar: string;
+  /** 子表文件的前缀：`{业务}.{子表 strike case}`。 */
+  readonly base: string;
+  /** 请求里的子表数据类型与解析函数。 */
+  readonly item: string;
+  readonly parseItems: string;
+  readonly resp: string;
+  readonly respVO: string;
+  readonly join: string;
+  /** 主表 service、controller 里子表方法名的中缀：子表规范化类名。 */
+  readonly name: string;
+  readonly valuesMethod: string;
+}
+
+/** 子表当作一张单表计算名字：沿用 {@link namesOf}，只替换表与列。 */
+function subContext(ctx: GenContext, sub: GenSub): GenContext {
+  return {
+    ...ctx,
+    table: sub.table,
+    columns: sub.columns,
+    primaryColumn: sub.primaryColumn,
+    treeParentColumn: null,
+    treeNameColumn: null,
+    subs: [],
+    simpleClassName: sub.simpleClassName,
+    simpleClassNameUnderlineCase: sub.simpleClassNameUnderlineCase,
+    classNameVar: sub.classNameVar,
+    simpleClassNameStrikeCase: sub.simpleClassNameStrikeCase,
+  };
+}
+
+function subInfos(ctx: GenContext): SubInfo[] {
+  return ctx.subs.map((sub) => {
+    const subCtx = subContext(ctx, sub);
+    const n = namesOf(subCtx);
+    const s = n.struct;
+    const lower = lowerFirst(s);
+    return {
+      sub,
+      ctx: subCtx,
+      n,
+      s,
+      repoVar: `${lower}Repository`,
+      base: `${ctx.table.businessName}.${sub.simpleClassNameStrikeCase}`,
+      item: `${s}Item`,
+      parseItems: sub.many ? `parse${s}Items` : `parse${s}Item`,
+      resp: `${lower}Resp`,
+      respVO: `${s}RespVO`,
+      join: sub.joinName,
+      name: upperFirst(sub.simpleClassName.replace(/[^A-Za-z0-9_$]/g, '_')),
+      valuesMethod: `${lower}Values`,
+    };
+  });
+}
+
+/** 表访问文件的角色：单表（含主表），树表（列表、父级查询），主子表的子表（按关联字段查询、删除）。 */
+type RepoRole = { readonly kind: 'plain' } | { readonly kind: 'tree'; readonly parent: GenColumn; readonly name: GenColumn } | { readonly kind: 'sub'; readonly sub: GenSub; readonly erp: boolean };
+
+function repositoryFile(ctx: GenContext, n: Names, role: RepoRole = { kind: 'plain' }): string {
   const s = n.struct;
   const f = n.fixed;
   const columns = [n.pkColumn, ...n.model.map((c) => c.column.columnName), 'tenant_id', 'creator', 'create_time', 'updater', 'update_time', 'deleted'];
   const pageFields = n.page.map((c) => `  ${key(c.column.javaField)}: ${pageQuery(c).type};\n`).join('');
-  const conditions = n.page
-    .map((c) => pageQuery(c).condition)
-    .filter((condition) => condition !== '')
-    .map((condition) => `        ${condition}\n`)
-    .join('');
+  const pkOrder = `[[${sqlColumn(n.pkColumn)}, 'DESC']]`;
+  let queryBlock: string;
+  let methods: string;
+  if (role.kind === 'sub') {
+    // Mapper：selectListBy / selectBy（一对一）/ selectPage(page, join)（ERP）/ deleteBy / deleteBys
+    const join = role.sub.joinName;
+    const joinColumn = role.sub.joinColumn.columnName;
+    const eq = `\`\${${sqlColumn(joinColumn)}} = :joinId\``;
+    queryBlock = '';
+    methods = `
+  /** selectListBy${join}：关联字段等于 joinId 的全部子表记录。 */
+  async selectListBy${join}(manager: EntityManager, clock: ZoneClock, ts: TenantScope, joinId: bigint): Promise<${s}[]> {
+    const rows = await this.select(manager, ts)
+      .select(selectColumnsAs(manager, 't', COLUMNS))
+      .andWhere(${eq}, { joinId: sqlValue(joinId) })
+      .getRawMany<Row>();
+    return rows.map((row) => to${s}(row, clock));
+  }
+
+  /** selectBy${join}：一对一时按关联字段取一条。 */
+  async selectBy${join}(manager: EntityManager, clock: ZoneClock, ts: TenantScope, joinId: bigint): Promise<${s} | null> {
+    const rows = await this.select(manager, ts)
+      .select(selectColumnsAs(manager, 't', COLUMNS))
+      .andWhere(${eq}, { joinId: sqlValue(joinId) })
+      .limit(1)
+      .getRawMany<Row>();
+    const row = rows[0];
+    return row === undefined ? null : to${s}(row, clock);
+  }
+${
+  role.erp
+    ? `
+  /** selectPage(reqVO, ${comment(role.sub.joinColumn.javaField)})：ERP 子表按关联字段分页，按编号倒序。 */
+  selectPageBy${join}(manager: EntityManager, clock: ZoneClock, ts: TenantScope, page: PageParam, joinId: bigint): Promise<PageResult<${s}>> {
+    return selectPage(
+      () => this.select(manager, ts).andWhere(${eq}, { joinId: sqlValue(joinId) }),
+      selectColumnsAs(manager, 't', COLUMNS),
+      ${pkOrder},
+      page,
+      (row) => to${s}(row, clock),
+    );
+  }
+`
+    : ''
+}
+  /** deleteBy${join}：按关联字段逻辑删除（Wrapper 删除，不填充审计列）。 */
+  deleteBy${join}(manager: EntityManager, ts: TenantScope, joinId: bigint): Promise<number> {
+    const query = applyTenant(manager.createQueryBuilder().update(${n.tableConst}), ts);
+    return markDeleted(query.andWhere(\`\${quoteIdentifier(manager, ${str(joinColumn)})} = :joinId\`, { joinId: sqlValue(joinId) }));
+  }
+
+  /** deleteBy${join}s：按一批关联字段逻辑删除；空集合不执行。 */
+  deleteBy${join}s(manager: EntityManager, ts: TenantScope, joinIds: readonly bigint[]): Promise<number> {
+    if (joinIds.length === 0) {
+      return Promise.resolve(0);
+    }
+    const query = applyTenant(manager.createQueryBuilder().update(${n.tableConst}), ts);
+    return markDeleted(query.andWhere(\`\${quoteIdentifier(manager, ${str(joinColumn)})} IN (:...joinIds)\`, { joinIds: sqlValue(joinIds) }));
+  }
+`;
+  } else {
+    const conditions = n.page
+      .map((c) => pageQuery(c).condition)
+      .filter((condition) => condition !== '')
+      .map((condition) => `        ${condition}\n`)
+      .join('');
+    if (role.kind === 'tree') {
+      const parent = role.parent.columnName;
+      const parentField = upperFirst(role.parent.javaField);
+      const nameField = upperFirst(role.name.javaField);
+      queryBlock = `/** ${comment(ctx.table.classComment)}列表查询条件（树表没有分页）。 */
+${pageFields === '' ? `export type ${s}ListQuery = Record<string, never>;` : `export interface ${s}ListQuery {\n${pageFields}}`}
+
+`;
+      methods = `
+  /** 列表（树表不分页），按编号倒序。 */
+  async selectList(manager: EntityManager, clock: ZoneClock, ts: TenantScope, ${conditions === '' ? '_req' : 'req'}: ${s}ListQuery): Promise<${s}[]> {
+    const query = this.select(manager, ts);
+${conditions}    const rows = await query
+      .select(selectColumnsAs(manager, 't', COLUMNS))
+      .orderBy(${sqlColumn(n.pkColumn)}, 'DESC')
+      .getRawMany<Row>();
+    return rows.map((row) => to${s}(row, clock));
+  }
+
+  /** selectCountBy${parentField}：子${comment(ctx.table.classComment)}数量。 */
+  selectCountBy${parentField}(manager: EntityManager, ts: TenantScope, parentId: bigint): Promise<bigint> {
+    return selectCount(this.select(manager, ts).andWhere(\`\${${sqlColumn(parent)}} = :parentId\`, { parentId: sqlValue(parentId) }));
+  }
+
+  /** selectBy${parentField}And${nameField}：同一父级下按名字取一条。 */
+  async selectBy${parentField}And${nameField}(
+    manager: EntityManager,
+    clock: ZoneClock,
+    ts: TenantScope,
+    parentId: bigint,
+    name: string,
+  ): Promise<${s} | null> {
+    const rows = await this.select(manager, ts)
+      .select(selectColumnsAs(manager, 't', COLUMNS))
+      .andWhere(\`\${${sqlColumn(parent)}} = :parentId\`, { parentId: sqlValue(parentId) })
+      .andWhere(\`\${${sqlColumn(role.name.columnName)}} = :name\`, { name })
+      .limit(1)
+      .getRawMany<Row>();
+    const row = rows[0];
+    return row === undefined ? null : to${s}(row, clock);
+  }
+`;
+    } else {
+      queryBlock = `/** ${comment(ctx.table.classComment)}分页查询条件。 */
+export interface ${s}PageQuery {
+  ${f.page}: PageParam;
+${pageFields}}
+
+`;
+      methods = `
+  /** 分页，按编号倒序。 */
+  selectPage(manager: EntityManager, clock: ZoneClock, ts: TenantScope, req: ${s}PageQuery): Promise<PageResult<${s}>> {
+    return selectPage(
+      () => {
+        const query = this.select(manager, ts);
+${conditions}        return query;
+      },
+      selectColumnsAs(manager, 't', COLUMNS),
+      ${pkOrder},
+      req.${f.page},
+      (row) => to${s}(row, clock),
+    );
+  }
+`;
+    }
+  }
   const body = `export const ${n.tableConst} = ${str(ctx.table.tableName)};
 
 type Row = Record<string, unknown>;
@@ -389,12 +582,7 @@ ${n.model.map((c) => `    ${key(c.column.javaField)}: ${fromRow(c)},\n`).join(''
   };
 }
 
-/** ${comment(ctx.table.classComment)}分页查询条件。 */
-export interface ${s}PageQuery {
-  ${f.page}: PageParam;
-${pageFields}}
-
-@Injectable()
+${queryBlock}@Injectable()
 export class ${s}Repository {
   private select(manager: EntityManager, ts: TenantScope): SelectQueryBuilder<ObjectLiteral> {
     return notDeleted(applyTenant(manager.createQueryBuilder().from(${n.tableConst}, 't'), ts, 't'), 't');
@@ -410,20 +598,7 @@ export class ${s}Repository {
     return row === undefined ? null : to${s}(row, clock);
   }
 
-  /** 分页，按编号倒序。 */
-  selectPage(manager: EntityManager, clock: ZoneClock, ts: TenantScope, req: ${s}PageQuery): Promise<PageResult<${s}>> {
-    return selectPage(
-      () => {
-        const query = this.select(manager, ts);
-${conditions}        return query;
-      },
-      selectColumnsAs(manager, 't', COLUMNS),
-      [[${sqlColumn(n.pkColumn)}, 'DESC']],
-      req.${f.page},
-      (row) => to${s}(row, clock),
-    );
-  }
-
+${methods}
   insert(manager: EntityManager, values: Record<string, unknown>): Promise<bigint> {
     return insertRow(manager, ${n.tableConst}, values);
   }
@@ -479,6 +654,7 @@ ${conditions}        return query;
           'likeIfPresent',
           'localDateLikeIfPresent',
           'localDateTimeLikeIfPresent',
+          'selectCount',
           'selectPage',
         ],
       ],
@@ -494,89 +670,462 @@ ${conditions}        return query;
   );
 }
 
-function serviceFile(ctx: GenContext, n: Names): string {
+/** 方法体：需要事务时放进 `transaction(this.dataSource, async (manager) => {...})`（Java 的 @Transactional），否则用 `this.manager`。 */
+function inManager(tx: boolean, build: (manager: string) => string): string {
+  if (!tx) {
+    return build('this.manager');
+  }
+  const inner = build('manager').replace(/^(?=.)/gm, '  ');
+  return `    return transaction(this.dataSource, async (manager) => {\n${inner}    });\n`;
+}
+
+/** 子表的列值写入（子表一行的请求数据 → 待写入的列）。 */
+function subValuesMethod(si: SubInfo): string {
+  return `
+  private ${si.valuesMethod}(item: ${si.item}): Record<string, unknown> {
+    const values: Record<string, unknown> = {};
+${si.n.model.map((c) => `    setIfNotNull(values, ${str(c.column.columnName)}, ${toColumnValue(c, 'item')});\n`).join('')}    return values;
+  }
+`;
+}
+
+/** 非 ERP 主子表：子表数据随主表保存（serviceImpl.vm 的 create/update/deleteXxxList、deleteXxxByYyy）。 */
+function cascadeSubMethods(si: SubInfo): string {
+  const { sub, n, item, repoVar, join, name } = si;
+  const pk = member('item', n.pkField);
+  const joinColumn = str(sub.joinColumn.columnName);
+  const operatorArgs = 'manager: EntityManager, ts: TenantScope, operator: bigint | null, joinId: bigint';
+  const common = `  /** 新增${comment(sub.table.classComment)}一行：关联字段取主表编号。 */
+  private async insert${name}(${operatorArgs}, item: ${item}): Promise<void> {
+    const values: Record<string, unknown> = { tenant_id: ts.insertId(), ...insertAudit(this.clock.format(new Date()), operator), ...this.${si.valuesMethod}(item) };
+    values[${joinColumn}] = joinId;
+    if (${pk} !== null && ${pk} !== 0n) {
+      values[${str(n.pkColumn)}] = ${pk};
+    }
+    await this.${repoVar}.insert(manager, values);
+  }
+
+  /** 更新${comment(sub.table.classComment)}一行（按子表编号）。 */
+  private async update${name}Row(${operatorArgs}, id: bigint, item: ${item}): Promise<void> {
+    const values: Record<string, unknown> = { ...updateAudit(this.clock.format(new Date()), operator), ...this.${si.valuesMethod}(item) };
+    values[${joinColumn}] = joinId;
+    await this.${repoVar}.updateById(manager, ts, id, values);
+  }
+`;
+  if (sub.many) {
+    // createXxxList / updateXxxList：旧数据与新数据按编号比较（diffList），新增、修改、删除
+    return `${common}
+  private async create${name}List(${operatorArgs}, items: readonly ${item}[]): Promise<void> {
+    for (const item of items) {
+      await this.insert${name}(manager, ts, operator, joinId, item);
+    }
+  }
+
+  /** updateXxxList：编号匹配的更新，没有匹配的新增，旧数据里没有出现的删除。 */
+  private async update${name}List(${operatorArgs}, items: readonly ${item}[]): Promise<void> {
+    const olds = await this.${repoVar}.selectListBy${join}(manager, this.clock, ts, joinId);
+    const oldIds = new Set(olds.map((old) => old.${n.fixed.id}));
+    const keptIds = new Set<bigint>();
+    for (const item of items) {
+      const id = ${pk};
+      if (id !== null && oldIds.has(id)) {
+        keptIds.add(id);
+        await this.update${name}Row(manager, ts, operator, joinId, id, item);
+      } else {
+        await this.insert${name}(manager, ts, operator, joinId, item);
+      }
+    }
+    const removed = olds.map((old) => old.${n.fixed.id}).filter((id) => !keptIds.has(id));
+    await this.${repoVar}.deleteByIds(manager, ts, removed, updateAudit(this.clock.format(new Date()), operator));
+  }
+`;
+  }
+  // 一对一：createXxx 为空时不处理；updateXxx 是 insertOrUpdate
+  return `${common}
+  private async create${name}(${operatorArgs}, item: ${item} | null): Promise<void> {
+    if (item === null) {
+      return;
+    }
+    await this.insert${name}(manager, ts, operator, joinId, item);
+  }
+
+  /** updateXxx：insertOrUpdate，子表编号存在则更新，否则新增。 */
+  private async update${name}(${operatorArgs}, item: ${item} | null): Promise<void> {
+    if (item === null) {
+      return;
+    }
+    const id = ${pk};
+    if (id !== null && (await this.${repoVar}.selectById(manager, this.clock, ts, id)) !== null) {
+      await this.update${name}Row(manager, ts, operator, joinId, id, item);
+    } else {
+      await this.insert${name}(manager, ts, operator, joinId, item);
+    }
+  }
+`;
+}
+
+/** ERP 主子表：子表的分页与单条增删改查（serviceImpl.vm 的 templateType == 11 分支）。 */
+function erpSubMethods(si: SubInfo): string {
+  const { sub, n, item, repoVar, join, name, s } = si;
+  const subComment = comment(sub.table.classComment);
+  const upper = n.errorCode.replace(/_NOT_EXISTS$/, '');
+  const pk = member('req', n.pkField);
+  // 一对一时保证只有一条，不能重复插入
+  const exists = sub.many
+    ? ''
+    : `    // 校验是否已经存在
+    const joinId = ${member('req', sub.joinColumn.javaField)};
+    if (joinId !== null && (await this.${repoVar}.selectBy${join}(this.manager, this.clock, ts, joinId)) !== null) {
+      throw exception(ErrorCodes.${upper}_EXISTS);
+    }
+`;
+  return `  /** 获得${subComment}分页，按编号倒序。 */
+  get${name}Page(ts: TenantScope, page: PageParam, joinId: bigint): Promise<PageResult<${s}>> {
+    return this.${repoVar}.selectPageBy${join}(this.manager, this.clock, ts, page, joinId);
+  }
+
+  /** 创建${subComment}。 */
+  async create${name}(ts: TenantScope, operator: bigint | null, req: ${item}): Promise<bigint> {
+${exists}    const values: Record<string, unknown> = { tenant_id: ts.insertId(), ...insertAudit(this.clock.format(new Date()), operator), ...this.${si.valuesMethod}(req) };
+    if (${pk} !== null && ${pk} !== 0n) {
+      values[${str(n.pkColumn)}] = ${pk};
+    }
+    return insertedId(${pk}, await this.${repoVar}.insert(this.manager, values));
+  }
+
+  /** 更新${subComment}。 */
+  async update${name}(ts: TenantScope, operator: bigint | null, req: ${item}): Promise<void> {
+    const id = await this.validate${name}Exists(ts, ${pk});
+    const values: Record<string, unknown> = { ...updateAudit(this.clock.format(new Date()), operator), ...this.${si.valuesMethod}(req) };
+    await this.${repoVar}.updateById(this.manager, ts, id, values);
+  }
+
+  /** 删除${subComment}。 */
+  async delete${name}(ts: TenantScope, operator: bigint | null, id: bigint): Promise<void> {
+    await this.${repoVar}.deleteByIds(this.manager, ts, [id], updateAudit(this.clock.format(new Date()), operator));
+  }
+
+  /** 批量删除${subComment}：不校验是否存在。 */
+  async delete${name}List(ts: TenantScope, operator: bigint | null, ids: readonly bigint[]): Promise<void> {
+    await this.${repoVar}.deleteByIds(this.manager, ts, ids, updateAudit(this.clock.format(new Date()), operator));
+  }
+
+  /** 获得${subComment}。 */
+  get${name}(ts: TenantScope, id: bigint): Promise<${s} | null> {
+    return this.${repoVar}.selectById(this.manager, this.clock, ts, id);
+  }
+
+  private async validate${name}Exists(ts: TenantScope, id: bigint | null): Promise<bigint> {
+    if (id === null || (await this.get${name}(ts, id)) === null) {
+      throw exception(ErrorCodes.${upper}_NOT_EXISTS);
+    }
+    return id;
+  }
+`;
+}
+
+function serviceFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
   const s = n.struct;
   const pk = member('req', n.pkField);
   const setValues = n.save.map((c) => `    setIfNotNull(values, ${str(c.column.columnName)}, ${toColumnValue(c)});\n`).join('');
+  const classComment = comment(ctx.table.classComment);
+  const upper = n.errorCode.replace(/_NOT_EXISTS$/, '');
+  const erp = ctx.table.templateType === CodegenTemplateType.MASTER_ERP;
+  // 非 ERP 主子表：创建、更新在事务里带着子表；任何主子表的删除都级联子表
+  const cascade = subs.length > 0 && !erp;
+  const tree = ctx.treeParentColumn !== null && ctx.treeNameColumn !== null ? { parent: ctx.treeParentColumn, name: ctx.treeNameColumn } : null;
+  const treeParent = tree === null ? '' : upperFirst(tree.parent.javaField);
+  const treeName = tree === null ? '' : upperFirst(tree.name.javaField);
+  const parses = cascade
+    ? subs.map((si, index) => `    const items${index} = ${si.parseItems}(${member('req', si.sub.fieldName)}, ${str(si.sub.fieldName)});\n`).join('')
+    : '';
+  const treeCheck = (id: string): string =>
+    tree === null
+      ? ''
+      : `    // 校验${comment(tree.parent.columnComment)}的有效性
+    await this.validateParent${s}(ts, ${id}, ${member('req', tree.parent.javaField)});
+    // 校验${comment(tree.name.columnComment)}的唯一性
+    await this.validate${s}${treeName}Unique(ts, ${id}, ${member('req', tree.parent.javaField)}, ${member('req', tree.name.javaField)});
+`;
+  const subCall = (method: 'create' | 'update'): string =>
+    subs.map((si, i) => `    await this.${method}${si.name}${si.sub.many ? 'List' : ''}(manager, ts, operator, id, items${i});\n`).join('');
+  const deleteSubs = (suffix: string, id: string): string =>
+    subs.map((si) => `    await this.${si.repoVar}.deleteBy${si.join}${suffix}(manager, ts, ${id});\n`).join('');
+  const creating = inManager(cascade, (m) => {
+    const insert = `insertedId(${pk}, await this.repository.insert(${m}, values))`;
+    return `${parses}${treeCheck('null')}    const values: Record<string, unknown> = { tenant_id: ts.insertId(), ...insertAudit(this.clock.format(new Date()), operator) };
+    if (${pk} !== null && ${pk} !== 0n) {
+      values[${str(n.pkColumn)}] = ${pk};
+    }
+${setValues}${cascade ? `    const id = ${insert};\n${subCall('create')}    return id;\n` : `    return ${insert};\n`}`;
+  });
+  const updating = inManager(
+    cascade,
+    (m) => `    const id = await this.validate${s}Exists(ts, ${pk});
+${parses}${treeCheck('id')}    const values: Record<string, unknown> = { ...updateAudit(this.clock.format(new Date()), operator) };
+${setValues}    await this.repository.updateById(${m}, ts, id, values);
+${cascade ? subCall('update') : ''}`,
+  );
+  const deleting = inManager(
+    subs.length > 0,
+    (m) => `    await this.validate${s}Exists(ts, id);
+${
+  tree === null
+    ? ''
+    : `    // 校验是否有子${classComment}
+    if ((await this.repository.selectCountBy${treeParent}(${m}, ts, id)) > 0n) {
+      throw exception(ErrorCodes.${upper}_EXITS_CHILDREN);
+    }
+`
+}    await this.repository.deleteByIds(${m}, ts, [id], updateAudit(this.clock.format(new Date()), operator));
+${deleteSubs('', 'id')}`,
+  );
+  const deletingList = inManager(
+    subs.length > 0,
+    (m) => `    await this.repository.deleteByIds(${m}, ts, ids, updateAudit(this.clock.format(new Date()), operator));
+${deleteSubs('s', 'ids')}`,
+  );
+  // 树表没有批量删除
+  const deleteList =
+    tree === null
+      ? `
+  /** 批量删除${classComment}：不校验是否存在，空集合什么都不做。 */
+  ${subs.length > 0 ? '' : 'async '}delete${s}List(ts: TenantScope, operator: bigint | null, ids: readonly bigint[]): Promise<void> {
+${deletingList}  }
+`
+      : '';
+  const reading =
+    tree === null
+      ? `  /** 获得${classComment}分页，按编号倒序。 */
+  get${s}Page(ts: TenantScope, req: ${s}PageQuery): Promise<PageResult<${s}>> {
+    return this.repository.selectPage(this.manager, this.clock, ts, req);
+  }
+`
+      : `  /** 获得${classComment}列表（树表不分页），按编号倒序。 */
+  get${s}List(ts: TenantScope, req: ${s}ListQuery): Promise<${s}[]> {
+    return this.repository.selectList(this.manager, this.clock, ts, req);
+  }
+`;
+  const treeMethods =
+    tree === null
+      ? ''
+      : `
+  /** validateParentXxx：父级可以是根（0），不能是自己，必须存在，且不能是自己的子孙（避免环路）。 */
+  private async validateParent${s}(ts: TenantScope, id: bigint | null, parentId: bigint | null): Promise<void> {
+    if (parentId === null || parentId === 0n) {
+      return;
+    }
+    // 1. 不能设置自己为父${classComment}
+    if (id === parentId) {
+      throw exception(ErrorCodes.${upper}_PARENT_ERROR);
+    }
+    // 2. 父${classComment}不存在
+    let parent = await this.get${s}(ts, parentId);
+    if (parent === null) {
+      throw exception(ErrorCodes.${upper}_PARENT_NOT_EXITS);
+    }
+    // 3. 递归校验父${classComment}，如果父${classComment}是自己的子${classComment}，则报错，避免形成环路
+    if (id === null) {
+      return;
+    }
+    for (let i = 0; i < 32767; i++) {
+      const next = ${member('parent', tree.parent.javaField)};
+      if (id === next) {
+        throw exception(ErrorCodes.${upper}_PARENT_IS_CHILD);
+      }
+      if (next === null || next === 0n) {
+        break;
+      }
+      parent = await this.get${s}(ts, next);
+      if (parent === null) {
+        break;
+      }
+    }
+  }
+
+  /** validateXxxYyyUnique：同一父级下名字不能重复。 */
+  private async validate${s}${treeName}Unique(ts: TenantScope, id: bigint | null, parentId: bigint | null, name: string | null): Promise<void> {
+    if (parentId === null || name === null) {
+      return;
+    }
+    const existing = await this.repository.selectBy${treeParent}And${treeName}(this.manager, this.clock, ts, parentId, name);
+    if (existing === null) {
+      return;
+    }
+    // 如果 id 为空，说明不用比较是否为相同 id 的${classComment}
+    if (id === null || existing.${n.fixed.id} !== id) {
+      throw exception(ErrorCodes.${upper}_${toUnderlineCase(tree.name.javaField).toUpperCase()}_DUPLICATE);
+    }
+  }
+`;
+  const subReads = subs
+    .map((si) => {
+      const head = `
+  // ==================== 子表（${comment(si.sub.table.classComment)}） ====================
+`;
+      if (erp) {
+        return `${head}\n${erpSubMethods(si)}${subValuesMethod(si)}`;
+      }
+      const getter = si.sub.many
+        ? `  /** 获得${comment(si.sub.table.classComment)}列表。 */
+  get${si.name}ListBy${si.join}(ts: TenantScope, joinId: bigint): Promise<${si.s}[]> {
+    return this.${si.repoVar}.selectListBy${si.join}(this.manager, this.clock, ts, joinId);
+  }
+`
+        : `  /** 获得${comment(si.sub.table.classComment)}。 */
+  get${si.name}By${si.join}(ts: TenantScope, joinId: bigint): Promise<${si.s} | null> {
+    return this.${si.repoVar}.selectBy${si.join}(this.manager, this.clock, ts, joinId);
+  }
+`;
+      return `${head}\n${getter}\n${cascadeSubMethods(si)}${subValuesMethod(si)}`;
+    })
+    .join('');
   const body = `@Injectable()
 export class ${s}Service {
   constructor(
     @Inject(DataSource) private readonly dataSource: DataSource,
     @Inject(${s}Repository) private readonly repository: ${s}Repository,
-    @Inject(ZoneClock) private readonly clock: ZoneClock,
+${subs.map((si) => `    @Inject(${si.s}Repository) private readonly ${si.repoVar}: ${si.s}Repository,\n`).join('')}    @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
   private get manager(): EntityManager {
     return this.dataSource.manager;
   }
 
-  /** 创建${comment(ctx.table.classComment)}：请求里的编号非 null、非 0 时照写；null 字段不写（取列默认值）。 */
-  async create${s}(ts: TenantScope, operator: bigint | null, req: ${s}SaveReqVO): Promise<bigint> {
-    const values: Record<string, unknown> = { tenant_id: ts.insertId(), ...insertAudit(this.clock.format(new Date()), operator) };
-    if (${pk} !== null && ${pk} !== 0n) {
-      values[${str(n.pkColumn)}] = ${pk};
-    }
-${setValues}    return insertedId(${pk}, await this.repository.insert(this.manager, values));
-  }
+  /** 创建${classComment}：请求里的编号非 null、非 0 时照写；null 字段不写（取列默认值）。 */
+  ${cascade ? '' : 'async '}create${s}(ts: TenantScope, operator: bigint | null, req: ${s}SaveReqVO): Promise<bigint> {
+${creating}  }
 
-  /** 更新${comment(ctx.table.classComment)}：只写非 null 的字段。 */
-  async update${s}(ts: TenantScope, operator: bigint | null, req: ${s}SaveReqVO): Promise<void> {
-    const id = await this.validate${s}Exists(ts, ${pk});
-    const values: Record<string, unknown> = { ...updateAudit(this.clock.format(new Date()), operator) };
-${setValues}    await this.repository.updateById(this.manager, ts, id, values);
-  }
+  /** 更新${classComment}：只写非 null 的字段。 */
+  ${cascade ? '' : 'async '}update${s}(ts: TenantScope, operator: bigint | null, req: ${s}SaveReqVO): Promise<void> {
+${updating}  }
 
-  /** 删除${comment(ctx.table.classComment)}。 */
-  async delete${s}(ts: TenantScope, operator: bigint | null, id: bigint): Promise<void> {
-    await this.validate${s}Exists(ts, id);
-    await this.repository.deleteByIds(this.manager, ts, [id], updateAudit(this.clock.format(new Date()), operator));
-  }
-
-  /** 批量删除${comment(ctx.table.classComment)}：不校验是否存在，空集合什么都不做。 */
-  async delete${s}List(ts: TenantScope, operator: bigint | null, ids: readonly bigint[]): Promise<void> {
-    await this.repository.deleteByIds(this.manager, ts, ids, updateAudit(this.clock.format(new Date()), operator));
-  }
-
-  /** 获得${comment(ctx.table.classComment)}。 */
+  /** 删除${classComment}。 */
+  ${subs.length > 0 ? '' : 'async '}delete${s}(ts: TenantScope, operator: bigint | null, id: bigint): Promise<void> {
+${deleting}  }
+${deleteList}
+  /** 获得${classComment}。 */
   get${s}(ts: TenantScope, id: bigint): Promise<${s} | null> {
     return this.repository.selectById(this.manager, this.clock, ts, id);
   }
 
-  /** 获得${comment(ctx.table.classComment)}分页，按编号倒序。 */
-  get${s}Page(ts: TenantScope, req: ${s}PageQuery): Promise<PageResult<${s}>> {
-    return this.repository.selectPage(this.manager, this.clock, ts, req);
-  }
-
+${reading}
   private async validate${s}Exists(ts: TenantScope, id: bigint | null): Promise<bigint> {
     if (id === null || (await this.get${s}(ts, id)) === null) {
       throw exception(ErrorCodes.${n.errorCode});
     }
     return id;
   }
-}
+${treeMethods}${subReads}}
 `;
   return (
-    `/**\n * ${comment(ctx.table.classComment)} Service，由代码生成器生成。\n */\n` +
+    `/**\n * ${classComment} Service，由代码生成器生成。\n */\n` +
     imports(body, [
       ['@nestjs/common', ['Inject', 'Injectable']],
       ['typeorm', ['DataSource', 'type EntityManager']],
       [`${FRAMEWORK}/db/columns.js`, ['insertAudit', 'insertedId', 'jsonArrayText', 'setIfNotNull', 'updateAudit']],
+      [`${FRAMEWORK}/db/database.js`, ['transaction']],
       [`${FRAMEWORK}/db/zone-clock.js`, ['ZoneClock']],
       [`${FRAMEWORK}/common/exception/service-exception.js`, ['exception']],
+      [`${FRAMEWORK}/common/pojo/page-param.js`, ['type PageParam']],
       [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['type TenantScope']],
       [`${FRAMEWORK}/web/json/json-decode.js`, ['localDateTimeText']],
-      [`./${n.business}.dto.js`, [`type ${s}SaveReqVO`]],
+      [`./${n.business}.dto.js`, [`type ${s}SaveReqVO`, ...subs.flatMap((si) => [`type ${si.item}`, si.parseItems])]],
       [`./${n.business}.error-code.js`, ['ErrorCodes']],
-      [`./${n.business}.repository.js`, [`type ${s}`, `type ${s}PageQuery`, `${s}Repository`]],
+      [`./${n.business}.repository.js`, [`type ${s}`, `type ${s}ListQuery`, `type ${s}PageQuery`, `${s}Repository`]],
+      ...subs.map((si): [string, string[]] => [`./${si.base}.repository.js`, [`type ${si.s}`, `${si.s}Repository`]]),
     ]) +
     '\n' +
     body
   );
 }
 
-function dtoFile(ctx: GenContext, n: Names): string {
+/** 子表一行的请求数据与响应（Java 直接用 XxxDO）：类（字段按列类型绑定）、从请求体里的 JSON 值解析的函数、响应 VO。 */
+function subDtoSection(si: SubInfo): string {
+  const { n, s, item } = si;
+  const pkKey = key(n.pkField);
+  const fields = n.model
+    .map((c) => {
+      const { kind, type } = dtoField(c);
+      return `\n  /** ${comment(c.column.columnComment)} */\n  @Field(${str(kind)})\n  ${key(c.column.javaField)}!: ${type} | null;\n`;
+    })
+    .join('');
+  const read = (name: string, kind: string): string =>
+    `coerceField(${str(kind)}, ${member('source', name)} ?? null, \`\${path}.${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`').replaceAll('$', '\\$')}\`)`;
+  const parsed = [
+    `    ${pkKey}: ${read(n.pkField, 'long')} as bigint | null,\n`,
+    ...n.model.map((c) => {
+      const { kind, type } = dtoField(c);
+      return `    ${key(c.column.javaField)}: ${read(c.column.javaField, kind)} as ${type} | null,\n`;
+    }),
+  ].join('');
+  // 响应：编号、业务字段与 BaseDO 的审计字段（物理列认定，同主表）
+  const primaryEntry: Array<[NodeColumn, boolean]> =
+    si.ctx.primaryColumn === null ? [] : [[{ column: si.ctx.primaryColumn, kind: 'long', collection: false, fixed: true }, true]];
+  const resp: Array<[NodeColumn, boolean]> = [
+    ...primaryEntry,
+    ...n.model.map((c): [NodeColumn, boolean] => [c, false]),
+    ...si.ctx.columns
+      .filter((column) => BASE_COLUMNS.has(column.columnName.toLowerCase()) && column.columnName.toLowerCase() !== 'deleted')
+      .map((column): [NodeColumn, boolean] => [{ column, kind: kindOf(column.javaType), collection: column.isCollection, fixed: true }, false]),
+  ];
+  const respFields = resp.map(([c, primary]) => `  /** ${comment(c.column.columnComment)} */\n  ${key(c.column.javaField)}: ${respField(c, primary, n).type};\n`).join('');
+  const respValues = resp.map(([c, primary]) => `    ${key(c.column.javaField)}: ${respField(c, primary, n).value},\n`).join('');
+  const parseOne = `/** 解析请求体里的${comment(si.sub.table.classComment)}一行（Jackson 按 DO 绑定，字段不校验）。 */
+function parse${s}Row(value: unknown, path: string): ${item} {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || value instanceof JsonNumber) {
+    throw typeMismatch(path);
+  }
+  const source = value as Record<string, JsonValue>;
+  return {
+${parsed}  };
+}`;
+  const parseMany = si.sub.many
+    ? `/** 解析请求体里的${comment(si.sub.table.classComment)}列表；缺省按空列表。 */
+export function parse${s}Items(value: unknown, path: string): ${item}[] {
+  if (value === null || value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw typeMismatch(path);
+  }
+  return value.map((row, index) => parse${s}Row(row, \`\${path}[\${index}]\`));
+}`
+    : `/** 解析请求体里的${comment(si.sub.table.classComment)}（一对一）；缺省为 null。 */
+export function parse${s}Item(value: unknown, path: string): ${item} | null {
+  return value === null || value === undefined ? null : parse${s}Row(value, path);
+}`;
+  return `
+/** ${comment(si.sub.table.classComment)}（子表）一行的请求数据。 */
+export class ${item} {
+  @Field('long')
+  ${pkKey}!: bigint | null;
+${fields}}
+
+${parseOne}
+
+${parseMany}
+
+/** ${comment(si.sub.table.classComment)}（子表）Response VO。 */
+export interface ${si.respVO} {
+${respFields}}
+
+export function ${si.resp}(row: ${s}): ${si.respVO} {
+  return {
+${respValues}  };
+}
+`;
+}
+
+function dtoFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
   const s = n.struct;
+  const erp = ctx.table.templateType === CodegenTemplateType.MASTER_ERP;
+  const subFields = erp
+    ? ''
+    : subs
+        .map((si) => `\n  /** ${comment(si.sub.table.classComment)}（子表）：${si.sub.many ? '列表' : '一对一'}，保存时随主表一起写入。 */\n  @Field('any')\n  ${key(si.sub.fieldName)}!: unknown;\n`)
+        .join('');
   const fields = n.save
     .map((c) => {
       const { kind, type } = dtoField(c);
@@ -601,7 +1150,7 @@ function dtoFile(ctx: GenContext, n: Names): string {
 export class ${s}SaveReqVO {
   @Field('long')
   ${key(n.pkField)}!: bigint | null;
-${fields}}
+${fields}${subFields}}
 
 /** ${comment(ctx.table.classComment)} Response VO。 */
 ${respFields === '' ? `export type ${s}RespVO = Record<string, never>;` : `export interface ${s}RespVO {\n${respFields}}`}
@@ -610,21 +1159,105 @@ export function ${s.charAt(0).toLowerCase()}${s.slice(1)}Resp(${respFields === '
   return {
 ${respValues}  };
 }
-`;
+${subs.map(subDtoSection).join('')}`;
   return (
     imports(body, [
+      [`${FRAMEWORK}/common/exception/service-exception.js`, ['typeMismatch']],
       [`${FRAMEWORK}/common/util/date/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/web/binding/dto.js`, ['Field', 'notEmpty', 'notNull']],
-      [`${FRAMEWORK}/web/json/json-decode.js`, ['type DateTimeInput']],
+      [`${FRAMEWORK}/web/json/json-decode.js`, ['coerceField', 'type DateTimeInput', 'JsonNumber', 'type JsonValue']],
       [`./${n.business}.repository.js`, [`type ${s}`]],
+      ...subs.map((si): [string, string[]] => [`./${si.base}.repository.js`, [`type ${si.s}`]]),
     ]).replace(/^\n/, '') +
     '\n' +
     body
   );
 }
 
-function controllerFile(ctx: GenContext, n: Names): string {
+/** 主表控制器里的子表接口（controller.vm 的子表段）：ERP 是分页与单条增删改查，其它是按关联字段取列表（一对多）或一条（一对一）。 */
+function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: string, op: string) => string): string {
+  const { sub, name, item, resp, respVO, join } = si;
+  const strike = sub.simpleClassNameStrikeCase;
+  const joinName = sub.joinColumn.javaField;
+  const joinStrike = sub.joinStrikeCase;
+  const head = `
+  // ==================== 子表（${comment(sub.table.classComment)}） ====================
+`;
+  if (!erp) {
+    return sub.many
+      ? `${head}
+  ${route('GET', `/${strike}/list-by-${joinStrike}`, 'query')}
+  async get${name}ListBy${join}(@Ctx() ctx: WebContext): Promise<CommonResult<${respVO}[]>> {
+    const joinId = ctx.requiredLong(${str(joinName)});
+    const ts = await ctx.tenantScope();
+    return success((await this.service.get${name}ListBy${join}(ts, joinId)).map(${resp}));
+  }
+`
+      : `${head}
+  ${route('GET', `/${strike}/get-by-${joinStrike}`, 'query')}
+  async get${name}By${join}(@Ctx() ctx: WebContext): Promise<CommonResult<${respVO} | null>> {
+    const joinId = ctx.requiredLong(${str(joinName)});
+    const ts = await ctx.tenantScope();
+    const row = await this.service.get${name}By${join}(ts, joinId);
+    return success(row === null ? null : ${resp}(row));
+  }
+`;
+  }
+  return `${head}
+  ${route('GET', `/${strike}/page`, 'query')}
+  async get${name}Page(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<${respVO}>>> {
+    const joinId = ctx.requiredLong(${str(joinName)});
+    const query = ctx.query();
+    const page = query.page(false);
+    query.done();
+    const ts = await ctx.tenantScope();
+    const result = await this.service.get${name}Page(ts, page, joinId);
+    return success({ list: result.list.map(${resp}), total: result.total });
+  }
+
+  ${route('POST', `/${strike}/create`, 'create')}
+  async create${name}(@Ctx() ctx: WebContext, @JsonBody(${item}) req: ${item}): Promise<CommonResult<bigint>> {
+    const ts = await ctx.tenantScope();
+    return success(await this.service.create${name}(ts, ctx.client().operator, req));
+  }
+
+  ${route('PUT', `/${strike}/update`, 'update')}
+  async update${name}(@Ctx() ctx: WebContext, @JsonBody(${item}) req: ${item}): Promise<CommonResult<boolean>> {
+    const ts = await ctx.tenantScope();
+    await this.service.update${name}(ts, ctx.client().operator, req);
+    return success(true);
+  }
+
+  ${route('DELETE', `/${strike}/delete`, 'delete')}
+  async delete${name}(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const id = ctx.requiredLong('id');
+    const ts = await ctx.tenantScope();
+    await this.service.delete${name}(ts, ctx.client().operator, id);
+    return success(true);
+  }
+
+  ${route('DELETE', `/${strike}/delete-list`, 'delete')}
+  async delete${name}List(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
+    const ids = ctx.requiredLongList('ids');
+    const ts = await ctx.tenantScope();
+    await this.service.delete${name}List(ts, ctx.client().operator, ids.values);
+    return success(true);
+  }
+
+  ${route('GET', `/${strike}/get`, 'query')}
+  async get${name}(@Ctx() ctx: WebContext): Promise<CommonResult<${respVO} | null>> {
+    const id = ctx.requiredLong('id');
+    const ts = await ctx.tenantScope();
+    const row = await this.service.get${name}(ts, id);
+    return success(row === null ? null : ${resp}(row));
+  }
+`;
+}
+
+function controllerFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
   const s = n.struct;
+  const tree = ctx.treeParentColumn !== null;
+  const erp = ctx.table.templateType === CodegenTemplateType.MASTER_ERP;
   const resp = `${s.charAt(0).toLowerCase()}${s.slice(1)}Resp`;
   const app = ctx.table.scene === CodegenScene.APP;
   const route = (method: string, path: string, op: string): string =>
@@ -657,7 +1290,10 @@ export class ${s}Controller {
     return success(true);
   }
 
-  ${route('DELETE', '/delete-list', 'delete')}
+${
+  tree
+    ? ''
+    : `  ${route('DELETE', '/delete-list', 'delete')}
   async delete${s}List(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
     const ts = await ctx.tenantScope();
@@ -665,7 +1301,8 @@ export class ${s}Controller {
     return success(true);
   }
 
-  ${route('GET', '/get', 'query')}
+`
+}  ${route('GET', '/get', 'query')}
   async get${s}(@Ctx() ctx: WebContext): Promise<CommonResult<${s}RespVO | null>> {
     const id = ctx.requiredLong('id');
     const ts = await ctx.tenantScope();
@@ -673,7 +1310,20 @@ export class ${s}Controller {
     return success(row === null ? null : ${resp}(row));
   }
 
-  ${route('GET', '/page', 'query')}
+${
+  tree
+    ? `  ${route('GET', '/list', 'query')}
+  async get${s}List(@Ctx() ctx: WebContext): Promise<CommonResult<${s}RespVO[]>> {
+    const query = ctx.query();
+    const req: ${s}ListQuery = {
+${binds}    };
+    query.done();
+    const ts = await ctx.tenantScope();
+    const list = await this.service.get${s}List(ts, req);
+    return success(list.map(${resp}));
+  }
+`
+    : `  ${route('GET', '/page', 'query')}
   async get${s}Page(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<${s}RespVO>>> {
     const query = ctx.query();
     const req: ${s}PageQuery = {
@@ -684,7 +1334,8 @@ ${binds}    };
     const result = await this.service.get${s}Page(ts, req);
     return success({ list: result.list.map(${resp}), total: result.total });
   }
-}
+`
+}${subs.map((si) => subRoutes(si, erp, route)).join('')}}
 `;
   return (
     `/** 导出 Excel（/export-excel）在 Excel 阶段补充。 */\n` +
@@ -696,8 +1347,11 @@ ${binds}    };
       [`${FRAMEWORK}/web/binding/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS', 'SCHEMA_THEN_DATE_TIME_FORMAT']],
       [`${FRAMEWORK}/web/route.js`, ['AUTHENTICATED', 'requirePermission', 'Route']],
       [`${FRAMEWORK}/web/web-context.js`, ['Ctx', 'type WebContext']],
-      [`./${n.business}.dto.js`, [resp, `type ${s}RespVO`, `${s}SaveReqVO`]],
-      [`./${n.business}.repository.js`, [`type ${s}PageQuery`]],
+      [
+        `./${n.business}.dto.js`,
+        [resp, `type ${s}RespVO`, `${s}SaveReqVO`, ...subs.flatMap((si) => [si.resp, `type ${si.respVO}`, si.item])],
+      ],
+      [`./${n.business}.repository.js`, [`type ${s}ListQuery`, `type ${s}PageQuery`]],
       [`./${n.business}.service.js`, [`${s}Service`]],
     ]) +
     '\n' +
@@ -705,8 +1359,10 @@ ${binds}    };
   );
 }
 
-function moduleFile(ctx: GenContext, n: Names): string {
+function moduleFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
   const s = n.struct;
+  const subImports = subs.map((si) => `import { ${si.s}Repository } from './${si.base}.repository.js';\n`).join('');
+  const subProviders = subs.map((si) => `${si.s}Repository, `).join('');
   // 同 Java 照常生成（DO 里重复声明同名属性，编译不过）：生成物同样编译不过，这里写明原因，不略过任何一列
   const duplicates = n.duplicates
     .map(([field, columnNames]) => `\n *\n * 注意：属性名 ${comment(field)} 重复（字段 ${comment(columnNames.join('、'))}），一个 JSON 键带不了两个值，生成物不能通过编译，请调整字段的 Java 属性名。`)
@@ -720,18 +1376,39 @@ function moduleFile(ctx: GenContext, n: Names): string {
 import { Module } from '@nestjs/common';
 
 import { ${s}Controller } from './${n.business}.controller.js';
-import { ${s}Repository } from './${n.business}.repository.js';
+${subImports}import { ${s}Repository } from './${n.business}.repository.js';
 import { ${s}Service } from './${n.business}.service.js';
 
 @Module({
   controllers: [${s}Controller],
-  providers: [${s}Repository, ${s}Service],
+  providers: [${s}Repository, ${subProviders}${s}Service],
 })
 export class ${s}Module {}
 `;
 }
 
-function errorCodeFile(ctx: GenContext, n: Names): string {
+function errorCodeFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
+  const upper = n.errorCode.replace(/_NOT_EXISTS$/, '');
+  const code = (name: string, msg: string): string => `  ${name}: { code: 1_000_000_000 /* TODO 补充编号 */, msg: ${str(msg)} },\n`;
+  const classComment = ctx.table.classComment;
+  // errorcode.vm：树表的 5 个错误码；ERP 主子表每张子表的 _NOT_EXISTS，一对一再加 _EXISTS
+  const tree =
+    ctx.treeNameColumn === null
+      ? ''
+      : code(`${upper}_EXITS_CHILDREN`, `存在存在子${classComment}，无法删除`) +
+        code(`${upper}_PARENT_NOT_EXITS`, `父级${classComment}不存在`) +
+        code(`${upper}_PARENT_ERROR`, `不能设置自己为父${classComment}`) +
+        code(`${upper}_${toUnderlineCase(ctx.treeNameColumn.javaField).toUpperCase()}_DUPLICATE`, `已经存在该${ctx.treeNameColumn.columnComment}的${classComment}`) +
+        code(`${upper}_PARENT_IS_CHILD`, `不能设置自己的子${ctx.table.className}为父${ctx.table.className}`);
+  const erpSubs =
+    ctx.table.templateType === CodegenTemplateType.MASTER_ERP
+      ? subs
+          .map((si) => {
+            const subUpper = si.n.errorCode.replace(/_NOT_EXISTS$/, '');
+            return code(`${subUpper}_NOT_EXISTS`, `${si.sub.table.classComment}不存在`) + (si.sub.many ? '' : code(`${subUpper}_EXISTS`, `${si.sub.table.classComment}已存在`));
+          })
+          .join('')
+      : '';
   return `/**
  * TODO 待办：请把下面的错误码移到本模块的 error-code.ts（对应 Java ErrorCodeConstants），并给「TODO 补充编号」设置错误码编号！！！
  */
@@ -740,20 +1417,31 @@ import type { ErrorCode } from '${FRAMEWORK}/common/exception/service-exception.
 export const ErrorCodes = {
   // ========== ${comment(ctx.table.classComment)} TODO 补充编号 ==========
   ${n.errorCode}: { code: 1_000_000_000 /* TODO 补充编号 */, msg: ${str(`${ctx.table.classComment}不存在`)} },
-} as const satisfies Record<string, ErrorCode>;
+${tree}${erpSubs}} as const satisfies Record<string, ErrorCode>;
 `;
 }
 
-/** 后端文件：repository、service、dto、controller、module、错误码。 */
+/**
+ * 后端文件：repository、service、dto、controller、module、错误码；主子表每张子表再加一个 repository（子表的增删改查都在主表的
+ * service、controller 里，同 Java 的主子表控制器）。
+ */
 export function nodeFiles(ctx: GenContext): GenFile[] {
   const n = namesOf(ctx);
   const dir = `nodejs/src/${ctx.table.moduleName}/${n.business}/${n.business}`;
+  const subs = subInfos(ctx);
+  const erp = ctx.table.templateType === CodegenTemplateType.MASTER_ERP;
+  const role: RepoRole =
+    ctx.treeParentColumn !== null && ctx.treeNameColumn !== null ? { kind: 'tree', parent: ctx.treeParentColumn, name: ctx.treeNameColumn } : { kind: 'plain' };
   return [
-    { path: `${dir}.repository.ts`, code: repositoryFile(ctx, n) },
-    { path: `${dir}.service.ts`, code: serviceFile(ctx, n) },
-    { path: `${dir}.dto.ts`, code: dtoFile(ctx, n) },
-    { path: `${dir}.controller.ts`, code: controllerFile(ctx, n) },
-    { path: `${dir}.module.ts`, code: moduleFile(ctx, n) },
-    { path: `${dir}.error-code.ts`, code: errorCodeFile(ctx, n) },
+    { path: `${dir}.repository.ts`, code: repositoryFile(ctx, n, role) },
+    ...subs.map((si) => ({
+      path: `nodejs/src/${ctx.table.moduleName}/${n.business}/${si.base}.repository.ts`,
+      code: repositoryFile(si.ctx, si.n, { kind: 'sub', sub: si.sub, erp }),
+    })),
+    { path: `${dir}.service.ts`, code: serviceFile(ctx, n, subs) },
+    { path: `${dir}.dto.ts`, code: dtoFile(ctx, n, subs) },
+    { path: `${dir}.controller.ts`, code: controllerFile(ctx, n, subs) },
+    { path: `${dir}.module.ts`, code: moduleFile(ctx, n, subs) },
+    { path: `${dir}.error-code.ts`, code: errorCodeFile(ctx, n, subs) },
   ];
 }

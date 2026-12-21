@@ -410,7 +410,7 @@ export class CodegenService {
 
   /**
    * CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成代码
-   * （engine.ts）。数据源不存在时 Java 取 getUrl 空指针，按系统异常。首版不支持的前端与模板类型在这些校验之后返回
+   * （engine.ts）。数据源不存在时 Java 取 getUrl 空指针，按系统异常。不支持的前端类型（非 Vue3 Element Plus）与未知模板类型在这些校验之后返回
    * 「功能未实现」。重复的 Java 属性名同 Java 照常生成（生成物编译不过，模块说明里写明，见 templates-node.ts）。
    */
   async generationCodes(tableId: bigint): Promise<GenFile[]> {
@@ -423,6 +423,8 @@ export class CodegenService {
       throw exception(ErrorCodes.CODEGEN_COLUMN_NOT_EXISTS);
     }
     let subTables: CodegenTable[] = [];
+    // 主子表：子表及其字段交给引擎（initBindingMap 的 subTables、subColumnsList）
+    const subs: Array<{ table: CodegenTable; columns: CodegenColumn[] }> = [];
     if (isMasterTemplate(table.templateType)) {
       subTables = await this.repository.selectSubTables(this.manager, this.clock, tableId);
       if (subTables.length === 0) {
@@ -433,6 +435,7 @@ export class CodegenService {
         if (!subColumns.some((column) => column.id === sub.subJoinColumnId)) {
           throw exception(ErrorCodes.CODEGEN_SUB_COLUMN_NOT_EXISTS, sub.id);
         }
+        subs.push({ table: sub, columns: subColumns });
       }
     }
     const config = await this.dataSources.getDataSourceConfig(table.dataSourceConfigId);
@@ -443,7 +446,7 @@ export class CodegenService {
       validateMasterSymbols(table, columns, subTables);
     }
     try {
-      return execute(dbTypeOfUrl(config.url), table, columns);
+      return execute(dbTypeOfUrl(config.url), table, columns, subs);
     } catch (error) {
       if (error instanceof UnsupportedTemplateError) {
         throw exception(GlobalErrorCodes.NOT_IMPLEMENTED);

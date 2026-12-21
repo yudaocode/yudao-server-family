@@ -57,16 +57,19 @@ describe('代码生成与 Java 对照', () => {
     expect(got).toEqual(want?.files);
   });
 
-  it('首版之外的前端类型与模板类型', () => {
+  // 树表（2）与主子表的主表（10、11、12）已支持（见 engine-tree.spec.ts、engine-master.spec.ts）；仍不支持的是其它前端类型
+  // 与未知的模板类型（家族范围，同 Go：只做 Vue3 Element Plus）
+  it('不支持的前端类型与模板类型', () => {
     const base = fixtures[0]!;
     for (const [frontType, templateType] of [
       [10, 1],
       [30, 1],
       [40, 1],
-      [20, 2],
-      [20, 10],
-      [20, 11],
-      [20, 12],
+      [10, 2],
+      [30, 10],
+      [40, 11],
+      [50, 12],
+      [20, 99],
     ] as const) {
       expect(() => execute('MYSQL', { ...tableOf(base), frontType, templateType }, base.columns)).toThrow(UnsupportedTemplateError);
     }

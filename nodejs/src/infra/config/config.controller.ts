@@ -1,7 +1,11 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Res } from '@nestjs/common';
+import type { Response } from 'express';
 
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
+import { sendExcel } from '../../framework/excel/excel-response.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
@@ -9,12 +13,18 @@ import { type CommonResult, success } from '../../framework/common/pojo/common-r
 import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { ErrorCodes } from '../enums/error-code.js';
 import { configResp, type ConfigRespVO, ConfigSaveReqVO } from './config.dto.js';
+import { exportConfigExcel } from './config.excel.js';
+import type { ConfigPageQuery } from './config.repository.js';
 import { ConfigService } from './config.service.js';
 
-/** 参数配置是 @TenantIgnore 的表，接口仍按租户鉴权（请求要带租户）。导出 Excel 在 Excel 阶段实现。 */
+/** 参数配置是 @TenantIgnore 的表，接口仍按租户鉴权（请求要带租户）。 */
 @Controller()
 export class ConfigController {
-  constructor(@Inject(ConfigService) private readonly configs: ConfigService) {}
+  constructor(
+    @Inject(ConfigService) private readonly configs: ConfigService,
+    @Inject(DictFrameworkUtils) private readonly dictUtils: DictFrameworkUtils,
+    @Inject(ZoneClock) private readonly clock: ZoneClock,
+  ) {}
 
   @Route('POST', '/infra/config/create', requirePermission('infra:config:create'))
   async createConfig(@Ctx() ctx: WebContext, @JsonBody(ConfigSaveReqVO) req: ConfigSaveReqVO): Promise<CommonResult<bigint>> {
@@ -70,15 +80,28 @@ export class ConfigController {
   /** ConfigPageReqVO（@Valid）。 */
   @Route('GET', '/infra/config/page', requirePermission('infra:config:query'))
   async getConfigPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<ConfigRespVO>>> {
+    const query = this.configPageQuery(ctx, true);
+    await ctx.authorize();
+    const result = await this.configs.getConfigPage(query);
+    return success({ list: result.list.map(configResp), total: result.total });
+  }
+
+  /** ConfigController#exportConfig（ConfigPageReqVO 没有 @Valid，pageNo=0 照常导出；权限 infra:config:export）。 */
+  @Route('GET', '/infra/config/export-excel', requirePermission('infra:config:export'))
+  async exportConfig(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
+    const query = this.configPageQuery(ctx, false);
+    await ctx.authorize();
+    sendExcel(response, await exportConfigExcel(this.configs, query, { dicts: this.dictUtils.session(), clock: this.clock }));
+  }
+
+  private configPageQuery(ctx: WebContext, validate: boolean): ConfigPageQuery {
     const query = ctx.query();
-    const page = query.page(true);
+    const page = query.page(validate);
     const name = query.string('name');
     const key = query.string('key');
     const type = query.int('type');
     const createTime = query.timeRange('createTime', SCHEMA_THEN_DATE_TIME_FORMAT);
     query.done();
-    await ctx.authorize();
-    const result = await this.configs.getConfigPage({ page, name, key, type, createTime });
-    return success({ list: result.list.map(configResp), total: result.total });
+    return { page, name, key, type, createTime };
   }
 }
