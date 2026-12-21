@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace app\framework\excel;
+namespace app\framework\dict;
 
 /**
  * Excel 字典列的数据来源（Java DictFrameworkUtils，业务层实现）：某个字典类型全部状态的数据，按 sort 排序后取第一条匹配。

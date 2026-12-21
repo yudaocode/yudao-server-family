@@ -11,7 +11,7 @@ use app\framework\captcha\CaptchaStore;
 use app\framework\config\LoggerFactory;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
-use app\framework\excel\DictLookup;
+use app\framework\dict\DictLookup;
 use app\framework\job\JobHandlerRegistry;
 use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;

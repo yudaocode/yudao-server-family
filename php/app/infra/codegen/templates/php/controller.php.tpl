@@ -8,12 +8,14 @@ namespace <?= $ctx->php->namespace ?>;
 use app\framework\common\pojo\PageResult;
 <?php endif ?>
 use app\framework\config\YudaoConfig;
+<?php if ($ctx->php->excelHasDict): ?>
+use app\framework\dict\DictLookup;
+<?php endif ?>
 <?php if ($ctx->php->excelHasPlain): ?>
 use app\framework\excel\Cell;
 <?php endif ?>
 <?php if ($ctx->php->excelHasDict): ?>
 use app\framework\excel\DictConvert;
-use app\framework\excel\DictLookup;
 <?php endif ?>
 use app\framework\excel\ExcelResponses;
 use app\framework\excel\Sheet;

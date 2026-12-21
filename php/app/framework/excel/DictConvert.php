@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\excel;
 
+use app\framework\dict\DictLookup;
+
 /**
  * Java DictConvert（@DictFormat 字段的 Excel 转换器）。
  */

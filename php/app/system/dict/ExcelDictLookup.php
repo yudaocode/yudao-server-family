@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace app\system\dict;
 
-use app\framework\excel\DictLookup;
+use app\framework\dict\DictLookup;
 use think\db\ConnectionInterface;
 
 /**

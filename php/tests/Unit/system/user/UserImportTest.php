@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\system\user;
 
-use app\framework\excel\DictLookup;
+use app\framework\dict\DictLookup;
 use app\framework\excel\XlsxReader;
 use app\system\user\UserImportExcelVO;
 use app\system\user\UserImportRespVO;

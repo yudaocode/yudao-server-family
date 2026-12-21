@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace tests\Unit\framework\excel;
 
+use app\framework\dict\DictLookup;
 use app\framework\excel\Cell;
 use app\framework\excel\DictConvert;
-use app\framework\excel\DictLookup;
 use app\framework\excel\enums\CellKind;
 use app\framework\excel\ExcelException;
 use PHPUnit\Framework\TestCase;
