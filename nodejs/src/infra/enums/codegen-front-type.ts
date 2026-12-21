@@ -1,4 +1,4 @@
-/** CodegenFrontTypeEnum：代码生成的前端类型。生成引擎首版只实现 VUE3_ELEMENT_PLUS。 */
+/** CodegenFrontTypeEnum：代码生成的前端类型。 */
 export const CodegenFrontType = {
   /** Vue2 Element UI 标准模版。 */
   VUE2_ELEMENT_UI: 10,

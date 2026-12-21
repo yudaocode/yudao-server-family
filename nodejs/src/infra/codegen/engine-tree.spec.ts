@@ -7,8 +7,7 @@ import { execute, type GenColumnInput, type GenFile, type GenSubInput, type GenT
 /**
  * 树表与主子表后端（NestJS）的生成结果。
  *
- * 基准说明：Vue3 与 SQL 的主子表输出与 Java 实跑的逐字节对照在 engine-master.spec.ts；树表在 Java、PHP、Go 侧都没有可用的实跑基准，
- * 这里的树表前端断言来自对 tree 分支的 .vm 逐行阅读（index.vue.vm、form.vue.vm、api.ts.vm 的 templateType == 2 分支），不是 Java 实跑。
+ * Vue3 与 SQL 的树表、主子表输出按 Java 实跑逐字节对照，见 engine.spec.ts、engine-master.spec.ts。
  * 后端是 NestJS，没有 Java 对应物，断言按 serviceImpl.vm、controller.vm、errorcode.vm 的结构与逻辑。
  */
 interface FixtureCase {
@@ -67,7 +66,7 @@ const code = (files: GenFile[] | Map<string, string>, suffix: string): string =>
   return found![1];
 };
 
-describe('树表代码生成（前端按 .vm 阅读，非 Java 实跑基准）', () => {
+describe('树表代码生成', () => {
   const files = treeFiles();
   const vue = 'yudao-ui-admin-vue3/src/views/infra/demo01contact/';
 

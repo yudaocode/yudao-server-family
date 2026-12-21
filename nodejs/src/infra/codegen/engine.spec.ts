@@ -42,6 +42,31 @@ describe('代码生成与 Java 对照', () => {
     expect([...golden.values()].some((item) => item.error === true)).toBe(true);
   });
 
+  const extra = JSON.parse(readFileSync(new URL('./testdata/vben2-golden.json', import.meta.url), 'utf8')) as { cases: GoldenCase[] };
+  const fixturesByName = new Map(fixtures.map((c) => [c.name, c]));
+  it.each(extra.cases)('Vben2 与 Element Plus 树表：$case', (want) => {
+    const tree = want.case === 'tree';
+    const c = fixturesByName.get(tree ? 'one' : want.case)!;
+    const table = tree
+      ? { ...tableOf(c), templateType: 2, treeParentColumnId: 999, treeNameColumnId: 102 }
+      : { ...tableOf(c), frontType: 30 };
+    const columns = [...c.columns];
+    if (tree) {
+      columns.splice(2, 0, {
+        ...c.columns[1]!, id: 999, columnName: 'parent_id', columnComment: '父编号',
+        javaType: 'Long', javaField: 'parentId', listOperationCondition: '=',
+      });
+    }
+    const generate = (): string[][] => execute(c.dbType ?? 'MYSQL', table, columns)
+      .filter((file) => file.path === 'sql/sql.sql' || file.path.startsWith('yudao-ui-'))
+      .map((file) => [file.path, createHash('sha256').update(file.code, 'utf8').digest('hex')]);
+    if (want.error) {
+      expect(generate).toThrow();
+    } else {
+      expect(generate()).toEqual(want.files);
+    }
+  });
+
   // sql/sql.sql 与 Vue3 Element Plus 的三个文件与 Java 实跑逐字节一致（SHA-256）；Java 报错的夹具同样报错
   it.each(fixtures.map((c) => [c.name, c] as const))('%s', (_name, c) => {
     const want = golden.get(c.name);
@@ -57,16 +82,13 @@ describe('代码生成与 Java 对照', () => {
     expect(got).toEqual(want?.files);
   });
 
-  // 树表（2）与主子表的主表（10、11、12）已支持（见 engine-tree.spec.ts、engine-master.spec.ts）；仍不支持的是其它前端类型
-  // 与未知的模板类型（家族范围，同 Go：只做 Vue3 Element Plus）
   it('不支持的前端类型与模板类型', () => {
     const base = fixtures[0]!;
     for (const [frontType, templateType] of [
       [10, 1],
-      [30, 1],
       [40, 1],
       [10, 2],
-      [30, 10],
+      [30, 99],
       [40, 11],
       [50, 12],
       [20, 99],

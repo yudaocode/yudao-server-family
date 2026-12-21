@@ -2,7 +2,7 @@
  * 代码生成引擎，对应 Java CodegenEngine（Velocity 模板）。模板改写成 TypeScript 函数（templates-*.ts），逐行输出 Velocity
  * 2 按行吞掉控制指令（space gobbling lines）之后的文本。
  *
- * 只支持 Vue3 Element Plus（frontType 20）；模板类型支持单表（ONE）、树表（TREE）、主子表的三种主表（MASTER_NORMAL、
+ * 支持 Vue3 Element Plus（20）与 Vben2（30）；模板类型支持单表（ONE）、树表（TREE）、主子表的三种主表（MASTER_NORMAL、
  * MASTER_ERP、MASTER_INNER）与子表单独生成（SUB）；其它前端类型按「功能未实现」返回（家族范围，同 Go）。Java 配置固定为
  * deleteBatchEnable=true、importEnable=false、unitTestEnable=false、voType=VO（yudao-server 的 application.yaml），
  * 模板按这组取值展开。后端生成本仓库 NestJS 风格的 TypeScript 代码代替 Java 代码；sql/sql.sql 与 Vue 文件与 Java
@@ -14,13 +14,14 @@ import { CodegenTemplateType } from '../../enums/codegen-template-type.js';
 import { countOf, equalsIgnoreCase, lowerFirst, removeLineContains, removePrefix, toSymbolCase, toUnderlineCase, upperFirst } from '../meta/naming.js';
 import { nodeFiles } from '../templates/templates-node.js';
 import { sqlTemplate } from '../templates/templates-sql.js';
+import * as vben2 from '../templates/templates-vben2.js';
 import { apiTemplate, formTemplate, indexTemplate } from '../templates/templates-vue3.js';
 import { formSubErpTemplate, formSubNormalTemplate, listSubTemplate } from '../templates/templates-vue3-sub.js';
 
 /** 不支持的前端类型或模板类型，按「功能未实现」返回。 */
 export class UnsupportedTemplateError extends Error {
   constructor() {
-    super('代码生成只支持 Vue3 Element Plus 的单表、树表、子表与主子表模板');
+    super('暂不支持该前端类型或模板类型');
   }
 }
 
@@ -328,10 +329,10 @@ export function genContext(
   };
 }
 
-/** 支持的组合：Vue3 Element Plus，单表、树表、子表单独生成与主子表的三种主表。 */
+/** 支持的组合：Vue3 Element Plus、Vben2，单表、树表、子表单独生成与主子表的三种主表。 */
 export function supportsTemplate(table: Pick<GenTableInput, 'frontType' | 'templateType'>): boolean {
   return (
-    table.frontType === CodegenFrontType.VUE3_ELEMENT_PLUS &&
+    (table.frontType === CodegenFrontType.VUE3_ELEMENT_PLUS || table.frontType === CodegenFrontType.VUE3_VBEN2_ANTD_SCHEMA) &&
     (
       [
         CodegenTemplateType.ONE,
@@ -345,9 +346,11 @@ export function supportsTemplate(table: Pick<GenTableInput, 'frontType' | 'templ
   );
 }
 
-/** CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-vue3/src/`（admin 或 app）。 */
+/** CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-{vue3|vben}/src/`（admin 或 app）。 */
 function vue3Root(ctx: GenContext): string {
-  return ctx.table.scene === CodegenScene.APP ? 'yudao-ui-app-vue3/src/' : 'yudao-ui-admin-vue3/src/';
+  const scene = ctx.table.scene === CodegenScene.APP ? 'app' : 'admin';
+  const ui = ctx.table.frontType === CodegenFrontType.VUE3_VBEN2_ANTD_SCHEMA ? 'vben' : 'vue3';
+  return `yudao-ui-${scene}-${ui}/src/`;
 }
 
 /** 一个 Vue 或 SQL 模板：Java 的模板路径（prettyCode 按它判断）、输出路径与内容。 */
@@ -423,6 +426,32 @@ const VUE3_SUB_TEMPLATES: readonly SubVmTemplate[] = [
   },
 ];
 
+function frontendFiles(ctx: GenContext): GenFile[] {
+  const { table } = ctx;
+  const views = `${vue3Root(ctx)}views/${table.moduleName}/${table.businessName}/`;
+  if (table.frontType === CodegenFrontType.VUE3_VBEN2_ANTD_SCHEMA) {
+    const api = `${vue3Root(ctx)}api/${table.moduleName}/${table.businessName}/index.ts`;
+    return [
+      { path: `${views}${ctx.classNameVar}.data.ts`, code: prettyCode(vben2.dataTemplate(ctx), 'codegen/vue3_vben/views/data.ts.vm') },
+      { path: `${views}index.vue`, code: prettyCode(vben2.indexTemplate(ctx), 'codegen/vue3_vben/views/index.vue.vm') },
+      { path: `${views}${ctx.simpleClassName}Modal.vue`, code: prettyCode(vben2.formTemplate(ctx), 'codegen/vue3_vben/views/form.vue.vm') },
+      { path: api, code: prettyCode(vben2.apiTemplate(ctx), 'codegen/vue3_vben/api/api.ts.vm') },
+    ];
+  }
+  const render = (template: VmTemplate): GenFile => ({ path: template.path(ctx), code: prettyCode(template.render(ctx), template.vmPath) });
+  return [
+    ...VUE3_INDEX_TEMPLATES.map(render),
+    // 特殊：主子表专属逻辑（没有子表时不生成）
+    ...VUE3_SUB_TEMPLATES.filter((template) => template.types.includes(table.templateType)).flatMap((template) =>
+      ctx.subs.map((sub) => ({
+        path: `${views}components/${sub.simpleClassName}${template.suffix}`,
+        code: prettyCode(template.render(ctx, sub), template.vmPath),
+      })),
+    ),
+    render(VUE3_API_TEMPLATE),
+  ];
+}
+
 /**
  * CodegenEngine#execute：先后端（TypeScript 代替 Java）与 sql/sql.sql，再前端。
  *
@@ -433,22 +462,8 @@ export function execute(dbType: string, table: GenTableInput, columns: readonly 
     throw new UnsupportedTemplateError();
   }
   const ctx = genContext(dbType, table, columns, subTables);
-  const views = `${vue3Root(ctx)}views/${table.moduleName}/${table.businessName}/`;
-  const files: GenFile[] = [
-    ...nodeFiles(ctx),
-    ...[SQL_TEMPLATE, ...VUE3_INDEX_TEMPLATES].map((template) => ({
-      path: template.path(ctx),
-      code: prettyCode(template.render(ctx), template.vmPath),
-    })),
-    // 特殊：主子表专属逻辑（没有子表时不生成）
-    ...VUE3_SUB_TEMPLATES.filter((template) => template.types.includes(table.templateType)).flatMap((template) =>
-      ctx.subs.map((sub) => ({
-        path: `${views}components/${sub.simpleClassName}${template.suffix}`,
-        code: prettyCode(template.render(ctx, sub), template.vmPath),
-      })),
-    ),
-    { path: VUE3_API_TEMPLATE.path(ctx), code: prettyCode(VUE3_API_TEMPLATE.render(ctx), VUE3_API_TEMPLATE.vmPath) },
-  ];
+  const sql = { path: SQL_TEMPLATE.path(ctx), code: prettyCode(SQL_TEMPLATE.render(ctx), SQL_TEMPLATE.vmPath) };
+  const files: GenFile[] = [...nodeFiles(ctx), sql, ...frontendFiles(ctx)];
   // CodegenEngine#registerGeneratedSource：路径重复时报错
   const seen = new Set<string>();
   for (const file of files) {
