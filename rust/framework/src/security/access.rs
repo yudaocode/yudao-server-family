@@ -136,8 +136,13 @@ pub(crate) async fn tenant_filter(
 async fn guard(access: Access, mut request: Request, next: Next) -> Response {
     let user = request.extensions().get::<LoginUser>().cloned();
     // HEAD 由 GET 处理器响应，但 `@PermitAll` 只放行映射的方法
+    // nest 会去掉 /admin-api，路径放行规则按进入路由前的完整地址判断。
+    let path = request
+        .extensions()
+        .get::<RequestPath>()
+        .map_or_else(|| request.uri().path(), |original| original.0.as_str());
     let permit_all = access.permit_all
-        && (request.method() != Method::HEAD || is_path_permit(request.uri().path()));
+        && (request.method() != Method::HEAD || is_path_permit(path));
     if !permit_all && user.is_none() {
         return filter_reject(Error::service(global::UNAUTHORIZED));
     }
@@ -600,12 +605,13 @@ mod tests {
     #[tokio::test]
     async fn head_needs_login_unless_path_permit() {
         let app = Router::new()
-            .merge(
+            .nest(
+                "/admin-api",
                 Access::PERMIT_ALL_TENANT_IGNORE.apply(
                     Router::new()
-                        .route("/admin-api/open", axum::routing::get(async || "ok"))
+                        .route("/open", axum::routing::get(async || "ok"))
                         .route(
-                            "/admin-api/infra/file/{id}/get/{*path}",
+                            "/infra/file/{id}/get/{*path}",
                             axum::routing::get(async || "file"),
                         ),
                 ),
@@ -618,6 +624,7 @@ mod tests {
                     Request::builder()
                         .method(method)
                         .uri(uri)
+                        .extension(RequestPath(uri.to_owned()))
                         .body(Body::empty())
                         .unwrap(),
                 )

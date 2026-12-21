@@ -536,12 +536,12 @@ async fn receive(ctx: &Ctx, channel: &str, body: &str) -> Result<CommonResult<bo
 /// Java `ServletUtils.getBody(request)`：空请求体交给解析（报文不合法，系统异常）。
 #[utoipa::path(post, path = "/admin-api/system/sms/callback/aliyun", tag = "管理后台 - 短信回调", summary = "阿里云短信的回调", request_body = String)]
 async fn receive_aliyun(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
-    receive(&ctx, sms_channel::ALIYUN, &body.0).await
+    receive(&ctx, sms_channel::ALIYUN, body.servlet_body()).await
 }
 
 #[utoipa::path(post, path = "/admin-api/system/sms/callback/tencent", tag = "管理后台 - 短信回调", summary = "腾讯云短信的回调", request_body = String)]
 async fn receive_tencent(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
-    receive(&ctx, sms_channel::TENCENT, &body.0).await
+    receive(&ctx, sms_channel::TENCENT, body.servlet_body()).await
 }
 
 /// Java `@RequestBody String`：空请求体报 400。
