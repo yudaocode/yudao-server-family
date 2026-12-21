@@ -34,6 +34,8 @@ SCRIPT
   done
   docker_cmd exec -u opengauss "$CONTAINER_ID" "${admin[@]}" -d postgres \
     -c "CREATE DATABASE $DB_NAME OWNER $DB_USER ENCODING 'UTF8' DBCOMPATIBILITY 'PG' TEMPLATE template0"
+  # 保持独立库时区与应用时区不同，验证删除审计时间的来源。
+  docker_cmd exec -u opengauss "$CONTAINER_ID" "${admin[@]}" -d postgres -c "ALTER DATABASE $DB_NAME SET timezone TO 'UTC'"
   docker_cmd exec -u opengauss "$CONTAINER_ID" "${admin[@]}" -d "$DB_NAME" -c "GRANT ALL ON SCHEMA public TO $DB_USER"
   (
     export PGPASSWORD="$DB_PASSWORD"
