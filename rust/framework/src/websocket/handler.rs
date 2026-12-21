@@ -1,9 +1,12 @@
 //! WebSocket 握手、连接循环与客户端帧分发，对应 Java `LoginUserHandshakeInterceptor`、
 //! `JsonWebSocketMessageHandler` 与 `WebSocketMessageListener`。
 
+use crate::web::RequestParams;
 use axum::Extension;
+use axum::extract::State;
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::http::header;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -11,7 +14,7 @@ use serde::Deserialize;
 use super::sender::{WebSocketMessageSender, WsOut};
 use crate::security::{LoginUser, Security};
 use crate::websocket::connection::{
-    ConnectQuery, Connection, Credential, check_ticker, connection, valid_client_id,
+    Connection, Credential, check_ticker, connection, valid_client_id,
 };
 
 /// WebSocket 因令牌失效关闭时的关闭码（自定义区间，Java 的 `REPLACED` 为 4001）。
@@ -25,23 +28,74 @@ pub trait WebSocketMessageListener: Send + Sync + 'static {
     fn on_message(&self, sender: &WebSocketMessageSender, from: &Connection, content: &str);
 }
 
-/// 握手：没有登录用户时拒绝（Java 拦截器返回 false）。
+/// 通过认证和租户校验后处理握手。
 pub(super) async fn ws_upgrade(
     State(sender): State<WebSocketMessageSender>,
-    user: Option<Extension<LoginUser>>,
+    Extension(user): Extension<LoginUser>,
     security: Option<Extension<Security>>,
     headers: HeaderMap,
     uri: Uri,
-    Query(query): Query<ConnectQuery>,
-    upgrade: WebSocketUpgrade,
+    query: RequestParams,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    let Some(Extension(user)) = user else {
-        return StatusCode::UNAUTHORIZED.into_response();
+    let upgrade = match upgrade {
+        Ok(upgrade) => upgrade,
+        Err(error) => return rejected_handshake(error),
     };
-    let client_id = query.client_id.filter(|id| valid_client_id(id));
+    // LoginUserHandshakeInterceptor 使用 getParameter，取同名参数第一个。
+    let client_id = query
+        .all("clientId")
+        .first()
+        .filter(|id| valid_client_id(id))
+        .map(|id| (*id).to_owned());
     let who = connection(&user, client_id);
     let credential = Credential::new(security, &headers, &uri, &user);
-    upgrade.on_upgrade(move |socket| run_ws(sender, who, credential, socket))
+    // Tomcat 按 UTF-16 码元限制文本，UTF-8 最多每个码元 3 字节。
+    upgrade
+        .max_message_size(TEXT_LIMIT * 3)
+        .on_upgrade(move |socket| run_ws(sender, who, credential, socket))
+}
+
+/// Spring AbstractHandshakeHandler 返回 HTTP 状态和原始响应体，不写 JSON 或 Content-Type。
+fn rejected_handshake(error: WebSocketUpgradeRejection) -> Response {
+    use WebSocketUpgradeRejection as Rejection;
+    let mut response = StatusCode::BAD_REQUEST.into_response();
+    match error {
+        Rejection::MethodNotGet(_) | Rejection::MethodNotConnect(_) => {
+            *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+            response.headers_mut().insert(
+                header::ALLOW,
+                axum::http::HeaderValue::from_static("GET,CONNECT"),
+            );
+        }
+        Rejection::InvalidConnectionHeader(_) => {
+            *response.body_mut() = axum::body::Body::from("\"Connection\" must be \"upgrade\".")
+        }
+        Rejection::InvalidUpgradeHeader(_) => {
+            *response.body_mut() = axum::body::Body::from("Can \"Upgrade\" only to \"WebSocket\".")
+        }
+        Rejection::InvalidWebSocketVersionHeader(_) => {
+            *response.status_mut() = StatusCode::UPGRADE_REQUIRED;
+            response.headers_mut().insert(
+                header::SEC_WEBSOCKET_VERSION,
+                axum::http::HeaderValue::from_static("13"),
+            );
+        }
+        Rejection::WebSocketKeyHeaderMissing(_) => {}
+        other => return other.into_response(),
+    }
+    response
+}
+
+const TEXT_LIMIT: usize = 8192;
+const TOO_BIG: &str = "The decoded text message was too big for the output buffer and the endpoint does not support partial messages";
+const INVALID_UTF8: &str = "A WebSocket text frame was received that could not be decoded to UTF-8 because it contained invalid byte sequences";
+
+fn close(code: u16, reason: &'static str) -> Message {
+    Message::Close(Some(CloseFrame {
+        code,
+        reason: reason.into(),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -68,10 +122,26 @@ async fn run_ws(
                 }
             }
             incoming = socket.recv() => {
-                let Some(Ok(message)) = incoming else { break };
+                let message=match incoming{
+                    None=>break,
+                    Some(Ok(message))=>message,
+                    Some(Err(error))=>{
+                        use tungstenite::Error as FrameError;
+                        match error.into_inner().downcast_ref::<FrameError>(){
+                            Some(FrameError::Utf8(_))=>{let _=socket.send(close(1007,INVALID_UTF8)).await;}
+                            Some(FrameError::Capacity(_))=>{let _=socket.send(close(1009,TOO_BIG)).await;}
+                            _=>{}
+                        }
+                        break;
+                    }
+                };
                 match message {
                     Message::Text(text) => {
                         let text = text.as_str();
+                        if text.encode_utf16().count()>TEXT_LIMIT {
+                            let _=socket.send(close(1009,TOO_BIG)).await;
+                            break;
+                        }
                         if text.is_empty() {
                             continue;
                         }
@@ -82,6 +152,10 @@ async fn run_ws(
                             continue;
                         }
                         dispatch(&sender, &who, text);
+                    }
+                    Message::Binary(_)=>{
+                        let _=socket.send(close(1003,"Binary messages not supported")).await;
+                        break;
                     }
                     Message::Close(_) => break,
                     _ => {}
@@ -110,11 +184,11 @@ async fn run_ws(
 /// 按 `type` 分发；JSON 不合法、类型为空或未知时只记日志（Java 同样不回帧）。
 fn dispatch(sender: &WebSocketMessageSender, who: &Connection, text: &str) {
     let Ok(frame) = serde_json::from_str::<ClientFrame>(text) else {
-        tracing::warn!(text, "[WebSocket] 消息不是合法的 JSON");
+        tracing::warn!("[WebSocket] 消息不是合法的 JSON");
         return;
     };
     let Some(message_type) = frame.r#type.filter(|t| !t.is_empty()) else {
-        tracing::warn!(text, "[WebSocket] 消息类型为空");
+        tracing::warn!("[WebSocket] 消息类型为空");
         return;
     };
     match sender.inner.listeners.get(message_type.as_str()) {

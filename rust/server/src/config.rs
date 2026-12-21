@@ -4,6 +4,7 @@
 use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use yudao_framework::config::{ConfigError, RuntimeConfig, bool_value, optional};
 use yudao_framework::sse::SseConfig;
@@ -106,6 +107,57 @@ fn u32_value(name: &'static str, default: u32) -> Result<u32, ConfigError> {
     }
 }
 
+/// 推送间隔。纯数字表示毫秒，带单位时支持 1m30s、500ms 等组合。
+fn parse_interval(value: &str) -> Option<Duration> {
+    let mut rest = value;
+    let mut millis = 0u64;
+    while !rest.is_empty() {
+        let n = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let number = rest[..n].parse::<u64>().ok()?;
+        let unit = &rest[n..];
+        let (factor, next) = if unit.is_empty() && rest == value {
+            (1, "")
+        } else if let Some(next) = unit.strip_prefix("ms") {
+            (1, next)
+        } else if let Some(next) = unit.strip_prefix('s') {
+            (1000, next)
+        } else if let Some(next) = unit.strip_prefix('m') {
+            (60_000, next)
+        } else if let Some(next) = unit.strip_prefix('h') {
+            (3_600_000, next)
+        } else {
+            return None;
+        };
+        millis = millis.checked_add(number.checked_mul(factor)?)?;
+        rest = next;
+    }
+    let duration = Duration::from_millis(millis);
+    if millis == 0 {
+        return None;
+    }
+    std::time::Instant::now().checked_add(duration)?;
+    Some(duration)
+}
+
+fn interval(name: &'static str, default: Duration) -> Result<Duration, ConfigError> {
+    match optional(name) {
+        Some(value) => parse_interval(&value).ok_or(ConfigError::Invalid { name, value }),
+        None => Ok(default),
+    }
+}
+
+#[test]
+fn push_interval_units_and_invalid_values() {
+    assert_eq!(parse_interval("25"), Some(Duration::from_millis(25)));
+    assert_eq!(
+        parse_interval("1m2s500ms"),
+        Some(Duration::from_millis(62500))
+    );
+    for value in ["0", "0s", "5s12", "-1", "123abc", "18446744073709551615h"] {
+        assert_eq!(parse_interval(value), None, "{value}");
+    }
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         let runtime = RuntimeConfig::from_env()?;
@@ -163,6 +215,12 @@ impl Config {
             rabbitmq_url: optional(RABBITMQ_URL_ENV),
             rocketmq_name_server: optional(ROCKETMQ_NAME_SERVER_ENV),
         };
+        let websocket = WebSocketConfig::default();
+        let sse = SseConfig::default();
+        let recheck = interval(
+            "YUDAO_PUSH_RECHECK_INTERVAL",
+            websocket.credential_check_interval,
+        )?;
         Ok(Self {
             runtime,
             server_addr,
@@ -172,13 +230,23 @@ impl Config {
                 enable: bool_value(WEBSOCKET_ENABLE_ENV, true)?,
                 sender: sender_type(WEBSOCKET_SENDER_TYPE_ENV)?,
                 names: sender_names(WEBSOCKET_SENDER_PREFIX, SenderNames::websocket_default()),
-                ..WebSocketConfig::default()
+                credential_check_interval: interval(
+                    "YUDAO_WEBSOCKET_CREDENTIAL_CHECK_INTERVAL",
+                    recheck,
+                )?,
+                ..websocket
             },
             sse: SseConfig {
                 enable: bool_value(SSE_ENABLE_ENV, false)?,
                 sender: sender_type(SSE_SENDER_TYPE_ENV)?,
                 names: sender_names(SSE_SENDER_PREFIX, SenderNames::sse_default()),
-                ..SseConfig::default()
+                credential_check_interval: recheck,
+                heartbeat_interval: interval(
+                    "YUDAO_SSE_HEARTBEAT_INTERVAL",
+                    sse.heartbeat_interval,
+                )?,
+                retry_interval: interval("YUDAO_SSE_RETRY_INTERVAL", sse.retry_interval)?,
+                ..sse
             },
             sender_brokers,
             encryptor_password: optional(ENCRYPTOR_PASSWORD_ENV).unwrap_or_else(|| {

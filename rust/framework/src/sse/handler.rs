@@ -2,13 +2,14 @@
 
 use std::convert::Infallible;
 
+use crate::web::RequestParams;
 use axum::Extension;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 
 use super::close_reason::SseCloseReason;
@@ -18,7 +19,7 @@ use crate::common::exception::global::FORBIDDEN;
 use crate::common::pojo::CommonResult;
 use crate::security::{LoginUser, Security};
 use crate::websocket::connection::{
-    ConnectQuery, Connection, Credential, check_ticker, connection, valid_client_id,
+    Connection, Credential, check_ticker, connection, valid_client_id,
 };
 use crate::{Error, Result};
 
@@ -38,11 +39,11 @@ pub(super) async fn sse_connect(
     security: Option<Extension<Security>>,
     headers: HeaderMap,
     uri: Uri,
-    Query(query): Query<ConnectQuery>,
+    query: RequestParams,
 ) -> Response {
     // Java：`StrUtil.isNotEmpty(clientId) && !matches` 时 `ResponseEntity.badRequest().build()`，
     // 即 HTTP 400、空响应体；空串按未传
-    let client_id = match query.client_id.filter(|id| !id.is_empty()) {
+    let client_id = match query.optional("clientId").filter(|id| !id.is_empty()) {
         Some(id) if !valid_client_id(&id) => {
             return StatusCode::BAD_REQUEST.into_response();
         }
@@ -83,6 +84,7 @@ pub(super) async fn sse_connect(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-cache, no-transform"),
     );
+    headers.insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
     headers.insert("X-Accel-Buffering", HeaderValue::from_static("no"));
     response
 }
@@ -205,21 +207,13 @@ fn sse_stream(
     })
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct CloseQuery {
-    connection_id: Option<String>,
-}
-
 /// `POST {path}/close`：只能关闭本人的连接。
 pub(super) async fn sse_close(
     State(sender): State<SseMessageSender>,
     Extension(user): Extension<LoginUser>,
-    Query(query): Query<CloseQuery>,
+    query: RequestParams,
 ) -> Result<CommonResult<bool>> {
-    let Some(connection_id) = query.connection_id else {
-        return Err(Error::missing_param("connectionId"));
-    };
+    let connection_id = query.required("connectionId")?;
     let mut sessions = sender.inner.sessions.lock();
     let Some(session) = sessions.get(&connection_id) else {
         return Ok(CommonResult::success(Some(false)));

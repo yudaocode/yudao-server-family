@@ -3,8 +3,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::security::LoginUser;
 use axum::Router;
-use axum::routing::get;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::middleware::{Next, from_fn};
+use axum::response::IntoResponse;
+use axum::routing::any;
 use serde::Serialize;
 use tokio::sync::mpsc;
 
@@ -114,11 +119,19 @@ impl WebSocketMessageSender {
         if !config.enable {
             return Router::new();
         }
-        Access::PERMIT_ALL.apply(
+        let router = Access::PERMIT_ALL.apply(
             Router::new()
-                .route(&config.path, get(ws_upgrade))
+                .route(&config.path, any(ws_upgrade))
                 .with_state(self.clone()),
-        )
+        );
+        // 匿名握手与 LoginUserHandshakeInterceptor 一样直接结束，没有升级也没有 JSON。
+        // 已认证的连接仍校验租户状态、租户归属和访问权限。
+        router.route_layer(from_fn(|request: Request, next: Next| async move {
+            if request.extensions().get::<LoginUser>().is_none() {
+                return StatusCode::OK.into_response();
+            }
+            next.run(request).await
+        }))
     }
 
     /// 投递给本实例匹配的连接，返回投递数。发送队列满或已关闭的连接从表中移除。

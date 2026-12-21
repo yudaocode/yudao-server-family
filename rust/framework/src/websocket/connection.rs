@@ -9,7 +9,6 @@ use std::time::Duration;
 use axum::Extension;
 use axum::http::{HeaderMap, Uri};
 use chrono::NaiveDateTime;
-use serde::Deserialize;
 use tokio::sync::mpsc;
 
 use crate::Error;
@@ -173,12 +172,6 @@ impl<O> SessionTable<O> {
         }
         sent
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ConnectQuery {
-    pub(crate) client_id: Option<String>,
 }
 
 pub(crate) fn connection(user: &LoginUser, client_id: Option<String>) -> Connection {

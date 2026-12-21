@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::http::Method;
 use common::{Fixture, TestApp};
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
@@ -556,4 +556,56 @@ async fn websocket_disabled_keeps_sse() {
         sse.buffer
     );
     fixture.cleanup(&app.db).await;
+}
+
+/// 实际握手并发送非法帧，不依赖数据库。
+#[tokio::test]
+async fn websocket_protocol_boundaries() {
+    use tokio_tungstenite::tungstenite::{
+        Error,
+        protocol::frame::{
+            Frame,
+            coding::{Data, OpCode},
+        },
+    };
+    use yudao_framework::{security::LoginUser, websocket::WebSocketMessageSender};
+    let sender = WebSocketMessageSender::new(WebSocketConfig::default(), vec![]);
+    let user = LoginUser {
+        id: 1,
+        user_type: 2,
+        tenant_id: 1,
+        scopes: vec![],
+        expires_time: yudao_framework::common::util::time::now() + Duration::from_secs(60),
+        info: vec![],
+        visit_tenant_id: None,
+    };
+    let app = sender
+        .router()
+        .nest("/auth", sender.router().layer(axum::Extension(user)));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let anonymous = tokio_tungstenite::connect_async(format!("ws://{addr}/infra/ws")).await;
+    assert!(
+        matches!(anonymous,Err(Error::Http(response)) if response.status()==200 && !response.headers().contains_key("content-type"))
+    );
+    for (message, code) in [
+        (Message::Binary(vec![1].into()), 1003),
+        (
+            Message::Frame(Frame::message(vec![0xff], OpCode::Data(Data::Text), true)),
+            1007,
+        ),
+        (Message::Text("😀".repeat(4097).into()), 1009),
+    ] {
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/auth/infra/ws"))
+            .await
+            .unwrap();
+        ws.send(message).await.unwrap();
+        let frame = ws_next(&mut ws, 3000).await;
+        assert!(
+            matches!(&frame,Some(Message::Close(Some(close))) if u16::from(close.code)==code),
+            "{code}: {frame:?}"
+        );
+    }
+    server.abort();
 }

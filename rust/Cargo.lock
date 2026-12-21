@@ -7186,6 +7186,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tungstenite",
  "utoipa",
  "uuid",
  "validator",
