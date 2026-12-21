@@ -20,6 +20,19 @@ fn keys(name: &str, id: i64) -> (String, String) {
     (format!("{prefix}:{id}:last"), format!("{prefix}:lock"))
 }
 
+// Redis 的秒边界可能略晚于调度器，等 100 毫秒后仅复核一次原计划。
+async fn claim_with_skew<F: Future<Output = redis::RedisResult<String>>>(
+    planned: Option<i64>,
+    mut eval: impl FnMut(Option<i64>) -> F,
+) -> redis::RedisResult<String> {
+    let status = eval(planned).await?;
+    if status == "outside" && planned.is_some() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        return eval(planned).await;
+    }
+    Ok(status)
+}
+
 impl Lease {
     pub(super) fn new(redis: RedisConnection, model: &job::Model) -> Self {
         let (last, lock) = keys(&model.handler_name, model.id);
@@ -31,8 +44,12 @@ impl Lease {
         }
     }
 
-    /// 手动触发排队等锁，自动触发只认领一次。
+    /// 自动触发允许时钟偏差，手动触发由调用方排队等锁。
     pub(super) async fn claim(&self, planned: Option<i64>) -> redis::RedisResult<String> {
+        claim_with_skew(planned, |at| self.eval_claim(at)).await
+    }
+
+    async fn eval_claim(&self, planned: Option<i64>) -> redis::RedisResult<String> {
         redis::cmd("EVAL")
             .arg(include_str!("claim.lua"))
             .arg(2)
@@ -84,6 +101,28 @@ impl Lease {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn only_automatic_outside_gets_one_recheck() {
+        for (at, status, count) in [
+            (Some(42), "outside", 2),
+            (None, "outside", 1),
+            (Some(42), "busy", 1),
+            (Some(42), "duplicate", 1),
+            (Some(42), "ok", 1),
+        ] {
+            let mut calls = 0;
+            let result = super::claim_with_skew(at, |planned| {
+                calls += 1;
+                assert_eq!(planned, at);
+                std::future::ready(Ok(status.to_owned()))
+            })
+            .await
+            .unwrap();
+            assert_eq!(result, status);
+            assert_eq!(calls, count);
+        }
+    }
+
     #[test]
     fn lease_keys_match_other_runtimes() {
         let (last, lock) = super::keys("demoJob", 42);
