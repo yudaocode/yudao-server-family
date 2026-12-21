@@ -657,7 +657,7 @@ func (s *Service) GetUserListByStatus(ctx context.Context, ts tenant.Scope, ds d
 // GetUserListByNickname AdminUserMapper#selectListByNickname。
 func (s *Service) GetUserListByNickname(ctx context.Context, ts tenant.Scope, ds datapermission.Scope, nickname string) ([]model.AdminUser, error) {
 	var rows []model.AdminUser
-	err := db.LikeIfPresent(s.scoped(ctx, s.db, ts, ds), "nickname", &nickname).Order("id").Find(&rows).Error
+	err := s.scoped(ctx, s.db, ts, ds).Where("nickname LIKE ?", "%"+nickname+"%").Order("id").Find(&rows).Error
 	return rows, err
 }
 

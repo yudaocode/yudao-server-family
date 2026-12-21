@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	commonenums "yudao-server-family/go/internal/framework/common/enums"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -256,7 +257,7 @@ func (h *Handler) getSimple(c *gin.Context) {
 	web.Respond(c, &resp, err)
 }
 
-// listByNickname 昵称为空白时返回空列表，否则去掉首尾空白后模糊匹配。
+// listByNickname 按昵称模糊搜索用户精简信息。
 func (h *Handler) listByNickname(c *gin.Context) {
 	nickname, err := web.RequestParam(c, "nickname")
 	if err != nil {
@@ -268,18 +269,27 @@ func (h *Handler) listByNickname(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	if strings.TrimSpace(nickname) == "" {
+	keyword, ok := nicknameKeyword(nickname)
+	if !ok {
 		web.Success(c, []UserSimpleRespVO{})
 		return
 	}
 	ctx := c.Request.Context()
-	rows, err := h.service.GetUserListByNickname(ctx, ts, ds, strings.TrimSpace(nickname))
+	rows, err := h.service.GetUserListByNickname(ctx, ts, ds, keyword)
 	if err != nil {
 		web.Fail(c, err)
 		return
 	}
 	depts, err := h.service.DeptMap(ctx, ts, ds, rows)
 	web.Respond(c, web.MapList(rows, func(row model.AdminUser) UserSimpleRespVO { return SimpleOf(row, depts) }), err)
+}
+
+// nicknameKeyword 判空用 StrUtil.isBlank，非空关键词只按 String.trim 去除首尾不大于 U+0020 的字符。
+func nicknameKeyword(nickname string) (string, bool) {
+	if str.IsBlank(nickname) {
+		return "", false
+	}
+	return strings.TrimFunc(nickname, func(r rune) bool { return r <= ' ' }), true
 }
 
 func (h *Handler) getProfile(c *gin.Context) {
