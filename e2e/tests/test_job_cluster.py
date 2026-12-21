@@ -5,7 +5,7 @@ import time
 import unittest
 
 from e2e_support import redis_get, request, server_env
-from test_auth_login import login
+from system_admin import root_token
 from test_infra_push_and_jobs import headers_of
 from test_job_binding import call, freed_handlers
 from test_job_schedule import create_job, job_logs, one_shot_cron, soft_delete, wait_logs
@@ -17,7 +17,7 @@ class JobClusterTest(unittest.TestCase):
     def test_one_fire_and_manual_trigger(self):
         second = os.environ["E2E_BASE_URL_2"]
         self.assertNotEqual(second, os.environ["E2E_BASE_URL"])
-        headers = headers_of(login()["data"]["accessToken"])
+        headers = headers_of(root_token())
         with freed_handlers("accessLogCleanJob"):
             cron = one_shot_cron(9)
             job_id = create_job(cronExpression=cron)
