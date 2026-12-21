@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/infra/model"
 )
@@ -126,22 +125,37 @@ func TestGoFieldsUniqueNoSkip(t *testing.T) {
 	}
 }
 
-// 同一 JSON 名不能映射到两列；Go 标识符的后缀不能消除 JSON 冲突。
+// TestGoFieldsSameJavaField 保留已有后缀与大小写不同的属性，重复名的后缀在前后端一致。
 func TestGoFieldsSameJavaField(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
-	for _, tc := range []struct{ column, field string }{
-		{"u1", "fee"}, {"id", "id"}, {"create_time", "createTime"},
-	} {
-		columns := []model.CodegenColumn{
-			fieldColumn(tc.column, tc.field, "Long", tc.column == "id"),
-			fieldColumn("x1", tc.field, "String", false),
-		}
-		files, err := execute("MYSQL", fixtures[0].Table, columns)
-		want := exception.InvalidParam("列 " + tc.column + " 和 x1 的属性名 " + tc.field + " 重复")
-		if e, ok := err.(*exception.ServiceError); !ok || *e != *want || len(files) > 0 {
-			t.Errorf("%s: 生成 %d 个文件，错误 %v，应为 %v", tc.field, len(files), err, want)
+	table := fixtures[0].Table
+	table.BusinessName, table.ClassName = "amount", "Amount"
+	columns := []model.CodegenColumn{
+		fieldColumn("id", "id", "Long", true),
+		fieldColumn("first_price", "fee", "String", false),
+		fieldColumn("second_price", "fee", "String", false),
+		fieldColumn("third_price", "fee_2", "String", false),
+		fieldColumn("last_price", "Fee", "String", false),
+	}
+	files, err := execute("MYSQL", table, columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := map[string]string{}
+	for _, file := range files {
+		code[filepath.Base(file.Path)] = file.Code
+	}
+	for _, file := range []string{"handler.go", "index.ts", "index.vue", "AmountForm.vue"} {
+		for _, name := range []string{"fee_2", "fee_3", "Fee"} {
+			if !strings.Contains(code[file], name) {
+				t.Errorf("%s 缺少 %s", file, name)
+			}
 		}
 	}
+	if columns[2].JavaField != "fee" {
+		t.Fatal("不应修改保存的字段名")
+	}
+	runGeneratedTests(t, code, "amount")
 }
 
 // TestGoFieldsImplicitPrimary 没有标主键的字段时 id 列按主键生成（model 的 ID 本来就对应 id 列），请求与详情里都有它，

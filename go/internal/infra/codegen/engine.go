@@ -299,13 +299,24 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 	if table.ParentMenuID != nil {
 		ctx.ParentMenuID = strconv.FormatInt(*table.ParentMenuID, 10)
 	}
-	fields := make(map[string]string, len(columns))
+	// Java 允许保存同名属性，生成的重复字段无法绑定。先保留所有用户命名，再按列序给重复项分配
+	// 尚未使用的后缀，Go 的 JSON 标签、查询参数与前端都使用同一份结果，不改保存的元数据。
+	names := make(map[string]int, len(columns))
 	for _, column := range columns {
-		c := newGenColumn(column)
-		if prev, ok := fields[c.JavaField]; ok {
-			return nil, exception.InvalidParam(fmt.Sprintf("列 %s 和 %s 的属性名 %s 重复", prev, c.ColumnName, c.JavaField))
+		names[column.JavaField] = 1
+	}
+	for _, column := range columns {
+		base := column.JavaField
+		if names[base] > 1 && base != "" {
+			for names[column.JavaField] != 0 {
+				column.JavaField = base + "_" + strconv.Itoa(names[base])
+				names[base]++
+			}
+			names[column.JavaField] = 1
+		} else {
+			names[base]++
 		}
-		fields[c.JavaField] = c.ColumnName
+		c := newGenColumn(column)
 		if c.JavaField == "" && c.usesAttrName() {
 			return nil, fmt.Errorf("字段 %s 的 Java 属性名为空，无法生成代码", column.ColumnName)
 		}
