@@ -348,7 +348,7 @@ async fn get_unread_list(
     caller: Caller,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<NotifyMessageRespVo>>> {
-    let size = params.prop_i32("size")?.unwrap_or(10);
+    let size = params.integer_or("size", 10)?;
     // Java `selectListLimitN` 对负数的 `limit` 抛 IllegalArgumentException（系统异常）
     let size =
         u64::try_from(size).map_err(|_| Error::internal(format!("size 不能为负数：{size}")))?;

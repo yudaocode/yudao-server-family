@@ -105,6 +105,33 @@ impl RequestParams {
         })
     }
 
+    /// `@RequestParam(defaultValue = ...) Integer`：重复参数先转首项，字面空串取默认值；
+    /// 首项仅含空白时，Spring 在数组转数字未得到结果后用逗号拼接的值重试。
+    pub fn integer_or(&self, name: &str, default: i32) -> Result<i32> {
+        let values = self.all(name);
+        let Some(&first) = values.first() else {
+            return Ok(default);
+        };
+        if first.is_empty() {
+            return Ok(default);
+        }
+        let parse = |raw: &str| {
+            parse_java_integer(raw, i32::from_str_radix).map_err(|cause| {
+                type_mismatch(
+                    name,
+                    super::super::page::source_type(values.len()),
+                    "java.lang.Integer",
+                    &cause,
+                )
+            })
+        };
+        match parse(first)? {
+            Some(value) => Ok(value),
+            None if values.len() > 1 => Ok(parse(&values.join(","))?.unwrap_or(default)),
+            None => Ok(default),
+        }
+    }
+
     /// 对应 `@RequestParam(required = false) Boolean name`：Spring `StringToBooleanConverter`，
     /// trim 后为空视同缺失；true/on/yes/1 与 false/off/no/0（忽略大小写）；其余为
     /// `请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Boolean'; Invalid boolean value '…'`。
@@ -213,7 +240,17 @@ fn type_mismatch(name: &str, source: &str, target: &str, cause: &str) -> Error {
 /// 去掉全部空白后为空返回 `None`；`0x`/`0X`/`#`（可带 `-`）按 `Long.decode` 十六进制；其余按 `Long.valueOf`
 /// 十进制（允许 `+`）。失败时返回 JDK 17 `NumberFormatException` 的消息（十六进制带 ` under radix 16`）。
 fn parse_java_long(raw: &str) -> std::result::Result<Option<i64>, String> {
-    let trimmed: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    parse_java_integer(raw, i64::from_str_radix)
+}
+
+fn parse_java_integer<T: std::str::FromStr>(
+    raw: &str,
+    parse_radix: fn(&str, u32) -> std::result::Result<T, std::num::ParseIntError>,
+) -> std::result::Result<Option<T>, String> {
+    let trimmed: String = raw
+        .chars()
+        .filter(|c| !crate::common::util::str::is_java_whitespace(*c))
+        .collect();
     if trimmed.is_empty() {
         return Ok(None);
     }
@@ -236,12 +273,12 @@ fn parse_java_long(raw: &str) -> std::result::Result<Option<i64>, String> {
             } else {
                 digits.to_owned()
             };
-            i64::from_str_radix(&text, 16)
+            parse_radix(&text, 16)
                 .map(Some)
                 .map_err(|_| format!("For input string: \"{text}\" under radix 16"))
         }
         None => trimmed
-            .parse::<i64>()
+            .parse::<T>()
             .map(Some)
             .map_err(|_| format!("For input string: \"{trimmed}\"")),
     }
@@ -349,6 +386,28 @@ mod tests {
             Error::Service { msg, .. } => msg.into_owned(),
             Error::Internal(source) => source.to_string(),
         }
+    }
+
+    #[test]
+    fn integer_param_with_default() {
+        let bind = |query| {
+            RequestParams::from_query(query)
+                .integer_or("size", 10)
+                .map_err(message)
+        };
+        for query in ["", "size=", "size=+", "size=&size=abc"] {
+            assert_eq!(bind(query), Ok(10));
+        }
+        assert_eq!(bind("size=2&size=abc"), Ok(2));
+        assert_eq!(bind("size=0x7fffffff"), Ok(i32::MAX));
+        assert!(
+            bind("size=2147483648")
+                .unwrap_err()
+                .contains("java.lang.Integer")
+        );
+        let error = bind("size=+&size=5").unwrap_err();
+        assert!(error.contains("java.lang.String[]"));
+        assert!(error.ends_with(r#"For input string: ",5""#));
     }
 
     #[test]

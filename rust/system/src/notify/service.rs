@@ -406,6 +406,7 @@ pub(super) async fn update_read<C: ConnectionTrait>(
     let mut update = notify_message::Entity::update_many()
         .col_expr(Column::ReadStatus, Expr::value(true))
         .col_expr(Column::ReadTime, Expr::value(now))
+        .col_expr(Column::Updater, Expr::value(user_id.to_string()))
         .col_expr(Column::UpdateTime, Expr::value(now))
         .filter(tenant.condition(Column::TenantId))
         .filter(not_deleted(notify_message::Entity))
