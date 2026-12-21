@@ -230,27 +230,44 @@ func NewHandler(service *Service, users UserGetter) *Handler {
 
 // Register 登记路由。精简列表另有 `simple-list` 别名。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/mail-account/create", web.RequirePermission("system:mail-account:create"), h.createAccount)
-	routes.Handle(http.MethodPut, "/system/mail-account/update", web.RequirePermission("system:mail-account:update"), h.updateAccount)
-	routes.Handle(http.MethodDelete, "/system/mail-account/delete", web.RequirePermission("system:mail-account:delete"), h.deleteAccount)
-	routes.Handle(http.MethodDelete, "/system/mail-account/delete-list", web.RequirePermission("system:mail-account:delete"), h.deleteAccountList)
-	routes.Handle(http.MethodGet, "/system/mail-account/get", web.RequirePermission("system:mail-account:query"), h.getAccount)
-	routes.Handle(http.MethodGet, "/system/mail-account/page", web.RequirePermission("system:mail-account:query"), h.accountPage)
+	routes.Handle(http.MethodPost, "/system/mail-account/create", web.RequirePermission("system:mail-account:create"), h.createAccount, web.JSONBody[MailAccountSaveReqVO]())
+	routes.Handle(http.MethodPut, "/system/mail-account/update", web.RequirePermission("system:mail-account:update"), h.updateAccount, web.JSONBody[MailAccountSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/system/mail-account/delete", web.RequirePermission("system:mail-account:delete"), h.deleteAccount, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/mail-account/delete-list", web.RequirePermission("system:mail-account:delete"), h.deleteAccountList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/mail-account/get", web.RequirePermission("system:mail-account:query"), h.getAccount, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/mail-account/page", web.RequirePermission("system:mail-account:query"), h.accountPage,
+		web.PageParams(),
+		web.QueryParam("mail", "string", false),
+		web.QueryParam("username", "string", false))
 	routes.Handle(http.MethodGet, "/system/mail-account/list-all-simple", web.Authenticated, h.simpleAccountList)
 	routes.Handle(http.MethodGet, "/system/mail-account/simple-list", web.Authenticated, h.simpleAccountList)
 
-	routes.Handle(http.MethodPost, "/system/mail-template/create", web.RequirePermission("system:mail-template:create"), h.createTemplate)
-	routes.Handle(http.MethodPut, "/system/mail-template/update", web.RequirePermission("system:mail-template:update"), h.updateTemplate)
-	routes.Handle(http.MethodDelete, "/system/mail-template/delete", web.RequirePermission("system:mail-template:delete"), h.deleteTemplate)
-	routes.Handle(http.MethodDelete, "/system/mail-template/delete-list", web.RequirePermission("system:mail-template:delete"), h.deleteTemplateList)
-	routes.Handle(http.MethodGet, "/system/mail-template/get", web.RequirePermission("system:mail-template:query"), h.getTemplate)
-	routes.Handle(http.MethodGet, "/system/mail-template/page", web.RequirePermission("system:mail-template:query"), h.templatePage)
+	routes.Handle(http.MethodPost, "/system/mail-template/create", web.RequirePermission("system:mail-template:create"), h.createTemplate, web.JSONBody[MailTemplateSaveReqVO]())
+	routes.Handle(http.MethodPut, "/system/mail-template/update", web.RequirePermission("system:mail-template:update"), h.updateTemplate, web.JSONBody[MailTemplateSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/system/mail-template/delete", web.RequirePermission("system:mail-template:delete"), h.deleteTemplate, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/mail-template/delete-list", web.RequirePermission("system:mail-template:delete"), h.deleteTemplateList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/mail-template/get", web.RequirePermission("system:mail-template:query"), h.getTemplate, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/mail-template/page", web.RequirePermission("system:mail-template:query"), h.templatePage,
+		web.PageParams(),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("code", "string", false),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("accountId", "integer", false),
+		web.QueryParam("createTime", "[]string", false))
 	routes.Handle(http.MethodGet, "/system/mail-template/list-all-simple", web.Authenticated, h.simpleTemplateList)
 	routes.Handle(http.MethodGet, "/system/mail-template/simple-list", web.Authenticated, h.simpleTemplateList)
-	routes.Handle(http.MethodPost, "/system/mail-template/send-mail", web.RequirePermission("system:mail-template:send-mail"), h.sendMail)
+	routes.Handle(http.MethodPost, "/system/mail-template/send-mail", web.RequirePermission("system:mail-template:send-mail"), h.sendMail, web.JSONBody[MailTemplateSendReqVO]())
 
-	routes.Handle(http.MethodGet, "/system/mail-log/page", web.RequirePermission("system:mail-log:query"), h.logPage)
-	routes.Handle(http.MethodGet, "/system/mail-log/get", web.RequirePermission("system:mail-log:query"), h.getLog)
+	routes.Handle(http.MethodGet, "/system/mail-log/page", web.RequirePermission("system:mail-log:query"), h.logPage,
+		web.PageParams(),
+		web.QueryParam("userId", "integer", false),
+		web.QueryParam("userType", "integer", false),
+		web.QueryParam("toMail", "string", false),
+		web.QueryParam("accountId", "integer", false),
+		web.QueryParam("templateId", "integer", false),
+		web.QueryParam("sendStatus", "integer", false),
+		web.QueryParam("sendTime", "[]string", false))
+	routes.Handle(http.MethodGet, "/system/mail-log/get", web.RequirePermission("system:mail-log:query"), h.getLog, web.QueryParam("id", "integer", true))
 }
 
 func (h *Handler) createAccount(c *gin.Context) {

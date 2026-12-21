@@ -47,11 +47,11 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/infra/data-source-config/create", web.RequirePermission("infra:data-source-config:create"), h.create)
-	routes.Handle(http.MethodPut, "/infra/data-source-config/update", web.RequirePermission("infra:data-source-config:update"), h.update)
-	routes.Handle(http.MethodDelete, "/infra/data-source-config/delete", web.RequirePermission("infra:data-source-config:delete"), h.delete)
-	routes.Handle(http.MethodDelete, "/infra/data-source-config/delete-list", web.RequirePermission("infra:data-source-config:delete"), h.deleteList)
-	routes.Handle(http.MethodGet, "/infra/data-source-config/get", web.RequirePermission("infra:data-source-config:query"), h.get)
+	routes.Handle(http.MethodPost, "/infra/data-source-config/create", web.RequirePermission("infra:data-source-config:create"), h.create, web.JSONBody[DataSourceConfigSaveReqVO]())
+	routes.Handle(http.MethodPut, "/infra/data-source-config/update", web.RequirePermission("infra:data-source-config:update"), h.update, web.JSONBody[DataSourceConfigSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/infra/data-source-config/delete", web.RequirePermission("infra:data-source-config:delete"), h.delete, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/infra/data-source-config/delete-list", web.RequirePermission("infra:data-source-config:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/infra/data-source-config/get", web.RequirePermission("infra:data-source-config:query"), h.get, web.QueryParam("id", "integer", true))
 	routes.Handle(http.MethodGet, "/infra/data-source-config/list", web.RequirePermission("infra:data-source-config:query"), h.list)
 }
 

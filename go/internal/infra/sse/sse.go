@@ -49,7 +49,7 @@ func NewHandler(config framework.Config, sender *framework.Sender) *Handler {
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/infra/sse/get-config", web.Authenticated, h.getConfig)
-	routes.Handle(http.MethodPost, "/infra/sse/send-demo", web.RequirePermission("infra:sse:send"), h.sendDemo)
+	routes.Handle(http.MethodPost, "/infra/sse/send-demo", web.RequirePermission("infra:sse:send"), h.sendDemo, web.JSONBody[SseDemoSendReqVO]())
 }
 
 // SseConfigRespVO 管理后台 - SSE 配置 Response VO。SSE 关闭时没有 SseProperties，路径与间隔为 null。

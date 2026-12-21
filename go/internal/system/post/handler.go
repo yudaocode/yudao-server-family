@@ -74,15 +74,23 @@ func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/post/export-excel", web.RequirePermission("system:post:export"), h.export)
-	routes.Handle(http.MethodPost, "/system/post/create", web.RequirePermission("system:post:create"), h.create)
-	routes.Handle(http.MethodPut, "/system/post/update", web.RequirePermission("system:post:update"), h.update)
-	routes.Handle(http.MethodDelete, "/system/post/delete", web.RequirePermission("system:post:delete"), h.delete)
-	routes.Handle(http.MethodDelete, "/system/post/delete-list", web.RequirePermission("system:post:delete"), h.deleteList)
-	routes.Handle(http.MethodGet, "/system/post/get", web.RequirePermission("system:post:query"), h.get)
+	routes.Handle(http.MethodGet, "/system/post/export-excel", web.RequirePermission("system:post:export"), h.export,
+		web.PageParams(),
+		web.QueryParam("code", "string", false),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("status", "integer", false))
+	routes.Handle(http.MethodPost, "/system/post/create", web.RequirePermission("system:post:create"), h.create, web.JSONBody[PostSaveReqVO]())
+	routes.Handle(http.MethodPut, "/system/post/update", web.RequirePermission("system:post:update"), h.update, web.JSONBody[PostSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/system/post/delete", web.RequirePermission("system:post:delete"), h.delete, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/post/delete-list", web.RequirePermission("system:post:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/post/get", web.RequirePermission("system:post:query"), h.get, web.QueryParam("id", "integer", true))
 	routes.Handle(http.MethodGet, "/system/post/list-all-simple", web.Authenticated, h.simpleList)
 	routes.Handle(http.MethodGet, "/system/post/simple-list", web.Authenticated, h.simpleList)
-	routes.Handle(http.MethodGet, "/system/post/page", web.RequirePermission("system:post:query"), h.page)
+	routes.Handle(http.MethodGet, "/system/post/page", web.RequirePermission("system:post:query"), h.page,
+		web.PageParams(),
+		web.QueryParam("code", "string", false),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("status", "integer", false))
 }
 
 func (h *Handler) create(c *gin.Context) {

@@ -194,9 +194,23 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/operate-log/export-excel", web.RequirePermission("system:operate-log:export"), h.export)
-	routes.Handle(http.MethodGet, "/system/operate-log/get", web.RequirePermission("system:operate-log:query"), h.get)
-	routes.Handle(http.MethodGet, "/system/operate-log/page", web.RequirePermission("system:operate-log:query"), h.page)
+	routes.Handle(http.MethodGet, "/system/operate-log/export-excel", web.RequirePermission("system:operate-log:export"), h.export,
+		web.PageParams(),
+		web.QueryParam("userId", "integer", false),
+		web.QueryParam("bizId", "integer", false),
+		web.QueryParam("type", "string", false),
+		web.QueryParam("subType", "string", false),
+		web.QueryParam("action", "string", false),
+		web.QueryParam("createTime", "[]string", false))
+	routes.Handle(http.MethodGet, "/system/operate-log/get", web.RequirePermission("system:operate-log:query"), h.get, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/operate-log/page", web.RequirePermission("system:operate-log:query"), h.page,
+		web.PageParams(),
+		web.QueryParam("userId", "integer", false),
+		web.QueryParam("bizId", "integer", false),
+		web.QueryParam("type", "string", false),
+		web.QueryParam("subType", "string", false),
+		web.QueryParam("action", "string", false),
+		web.QueryParam("createTime", "[]string", false))
 }
 
 // get Java OperateLogController#getOperateLog（没有 @TransMethodResult，userName 为 null）。

@@ -326,6 +326,7 @@ func TenantScope(c *gin.Context) (tenant.Scope, error) {
 // 忽略租户的路径另记一份，供未匹配路由与方法不匹配时按路径判断（Java TenantSecurityWebFilter 的 ignoreUrls
 // 由 @TenantIgnore 方法的路径收集，不区分 HTTP 方法）。
 type RouteGroup struct {
+	doc    *OpenAPI
 	group  *gin.RouterGroup
 	ignore *[]string
 	// permit 模块按路径放行（Access.PathPermitAll）的路径：Spring Security 按路径放行、不限方法，方法不匹配时匿名请求
@@ -342,7 +343,10 @@ func NewRouteGroup(group *gin.RouterGroup) RouteGroup {
 // 同一处理器、同样的权限码与租户规则，响应体由 net/http 丢弃；但 @PermitAll 只按映射登记的方法放行
 // （YudaoWebSecurityConfigurerAdapter#getPermitAllUrlsFromAnnotations 不含 HEAD），所以 HEAD 仍要登录，
 // 只有模块按路径放行的路由（Access.PathPermitAll）HEAD 也免登录。
-func (g RouteGroup) Handle(method, path string, access Access, handler gin.HandlerFunc) {
+func (g RouteGroup) Handle(method, path string, access Access, handler gin.HandlerFunc, opts ...OperationOption) {
+	if g.doc != nil {
+		g.doc.Add(method, joinPath(g.group.BasePath(), path), access, opts...)
+	}
 	g.group.Handle(method, path, Guard(access), handler)
 	if method == http.MethodGet {
 		head := access

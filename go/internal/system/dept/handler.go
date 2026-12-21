@@ -21,14 +21,16 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/dept/create", web.RequirePermission("system:dept:create"), h.create)
-	routes.Handle(http.MethodPut, "/system/dept/update", web.RequirePermission("system:dept:update"), h.update)
-	routes.Handle(http.MethodDelete, "/system/dept/delete", web.RequirePermission("system:dept:delete"), h.delete)
-	routes.Handle(http.MethodDelete, "/system/dept/delete-list", web.RequirePermission("system:dept:delete"), h.deleteList)
-	routes.Handle(http.MethodGet, "/system/dept/list", web.RequirePermission("system:dept:query"), h.list)
+	routes.Handle(http.MethodPost, "/system/dept/create", web.RequirePermission("system:dept:create"), h.create, web.JSONBody[DeptSaveReqVO]())
+	routes.Handle(http.MethodPut, "/system/dept/update", web.RequirePermission("system:dept:update"), h.update, web.JSONBody[DeptSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/system/dept/delete", web.RequirePermission("system:dept:delete"), h.delete, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/dept/delete-list", web.RequirePermission("system:dept:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/dept/list", web.RequirePermission("system:dept:query"), h.list,
+		web.QueryParam("name", "string", false),
+		web.QueryParam("status", "integer", false))
 	routes.Handle(http.MethodGet, "/system/dept/list-all-simple", web.Authenticated, h.simpleList)
 	routes.Handle(http.MethodGet, "/system/dept/simple-list", web.Authenticated, h.simpleList)
-	routes.Handle(http.MethodGet, "/system/dept/get", web.RequirePermission("system:dept:query"), h.get)
+	routes.Handle(http.MethodGet, "/system/dept/get", web.RequirePermission("system:dept:query"), h.get, web.QueryParam("id", "integer", true))
 }
 
 func (h *Handler) create(c *gin.Context) {

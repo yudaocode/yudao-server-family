@@ -80,6 +80,8 @@ internal/system/permission/
 
 ## 4. Handler、绑定与线格式
 
+- 接口文档默认关闭。`YUDAO_OPENAPI_ENABLE=true` 时允许匿名读取 `GET /v3/api-docs` 的 OpenAPI JSON。Web 路由在 `RouteGroup.Handle` 登记时用 swaggo/swag v2 解析参数。新增接口时同步声明查询参数、请求体及响应选项，JSON 字段取 DTO 的 `json` 和 `validate` 标签。登录链路描述了统一响应的数据结构，其他接口暂未逐个补齐响应 VO。
+
 - handler 只做三件事：取参、调用 service、包装响应。业务规则、数据库和 Redis 访问都不写在 handler 里。
 - Gin 的类型只出现在 `handler.go` 和 `framework/web`。service 与 repo 的签名里用 `context.Context`，没有 `*gin.Context`。
 - 请求体和查询参数用 `framework/web` 的 `BindJSON`、`BindQuery`，handler 不直接调用 Gin 自带的绑定。

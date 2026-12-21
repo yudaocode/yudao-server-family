@@ -77,7 +77,7 @@ func Run(ctx context.Context, cfg *Config) error {
 		logs.Close(closeCtx)
 	}()
 	slog.Info("API 访问日志", "enable", cfg.AccessLogEnable)
-	router := newRouter(systemModule, infraModule, web.APILogConfig{Dispatcher: logs, AccessLogEnable: cfg.AccessLogEnable})
+	router := newRouter(systemModule, infraModule, web.APILogConfig{Dispatcher: logs, AccessLogEnable: cfg.AccessLogEnable}, cfg.OpenAPIEnable)
 	// 推送连接的凭据复核（家族差异，见 security.TokenCheck）：WebSocket 在 serve 停止时、SSE 在 HTTP 停止开始时随
 	// 各自的 Shutdown 停止
 	check := security.BackendTokenCheck(systemModule.SecurityBackend())

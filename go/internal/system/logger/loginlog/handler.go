@@ -99,9 +99,19 @@ func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/login-log/export-excel", web.RequirePermission("system:login-log:export"), h.export)
-	routes.Handle(http.MethodGet, "/system/login-log/get", web.RequirePermission("system:login-log:query"), h.get)
-	routes.Handle(http.MethodGet, "/system/login-log/page", web.RequirePermission("system:login-log:query"), h.page)
+	routes.Handle(http.MethodGet, "/system/login-log/export-excel", web.RequirePermission("system:login-log:export"), h.export,
+		web.PageParams(),
+		web.QueryParam("userIp", "string", false),
+		web.QueryParam("username", "string", false),
+		web.QueryParam("status", "boolean", false),
+		web.QueryParam("createTime", "[]string", false))
+	routes.Handle(http.MethodGet, "/system/login-log/get", web.RequirePermission("system:login-log:query"), h.get, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/login-log/page", web.RequirePermission("system:login-log:query"), h.page,
+		web.PageParams(),
+		web.QueryParam("userIp", "string", false),
+		web.QueryParam("username", "string", false),
+		web.QueryParam("status", "boolean", false),
+		web.QueryParam("createTime", "[]string", false))
 }
 
 func (h *Handler) get(c *gin.Context) {

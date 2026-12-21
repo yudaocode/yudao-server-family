@@ -27,30 +27,42 @@ func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/role/export-excel", web.RequirePermission("system:role:export"), h.exportRole)
-	routes.Handle(http.MethodPost, "/system/role/create", web.RequirePermission("system:role:create"), h.createRole)
-	routes.Handle(http.MethodPut, "/system/role/update", web.RequirePermission("system:role:update"), h.updateRole)
-	routes.Handle(http.MethodDelete, "/system/role/delete", web.RequirePermission("system:role:delete"), h.deleteRole)
-	routes.Handle(http.MethodDelete, "/system/role/delete-list", web.RequirePermission("system:role:delete"), h.deleteRoleList)
-	routes.Handle(http.MethodGet, "/system/role/get", web.RequirePermission("system:role:query"), h.getRole)
-	routes.Handle(http.MethodGet, "/system/role/page", web.RequirePermission("system:role:query"), h.rolePage)
+	routes.Handle(http.MethodGet, "/system/role/export-excel", web.RequirePermission("system:role:export"), h.exportRole,
+		web.PageParams(),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("code", "string", false),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("createTime", "[]string", false))
+	routes.Handle(http.MethodPost, "/system/role/create", web.RequirePermission("system:role:create"), h.createRole, web.JSONBody[RoleSaveReqVO]())
+	routes.Handle(http.MethodPut, "/system/role/update", web.RequirePermission("system:role:update"), h.updateRole, web.JSONBody[RoleSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/system/role/delete", web.RequirePermission("system:role:delete"), h.deleteRole, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/role/delete-list", web.RequirePermission("system:role:delete"), h.deleteRoleList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/role/get", web.RequirePermission("system:role:query"), h.getRole, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/role/page", web.RequirePermission("system:role:query"), h.rolePage,
+		web.PageParams(),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("code", "string", false),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("createTime", "[]string", false))
 	routes.Handle(http.MethodGet, "/system/role/list-all-simple", web.Authenticated, h.simpleRoleList)
 	routes.Handle(http.MethodGet, "/system/role/simple-list", web.Authenticated, h.simpleRoleList)
 
-	routes.Handle(http.MethodPost, "/system/menu/create", web.RequirePermission("system:menu:create"), h.createMenu)
-	routes.Handle(http.MethodPut, "/system/menu/update", web.RequirePermission("system:menu:update"), h.updateMenu)
-	routes.Handle(http.MethodDelete, "/system/menu/delete", web.RequirePermission("system:menu:delete"), h.deleteMenu)
-	routes.Handle(http.MethodDelete, "/system/menu/delete-list", web.RequirePermission("system:menu:delete"), h.deleteMenuList)
-	routes.Handle(http.MethodGet, "/system/menu/list", web.RequirePermission("system:menu:query"), h.menuList)
+	routes.Handle(http.MethodPost, "/system/menu/create", web.RequirePermission("system:menu:create"), h.createMenu, web.JSONBody[MenuSaveVO]())
+	routes.Handle(http.MethodPut, "/system/menu/update", web.RequirePermission("system:menu:update"), h.updateMenu, web.JSONBody[MenuSaveVO]())
+	routes.Handle(http.MethodDelete, "/system/menu/delete", web.RequirePermission("system:menu:delete"), h.deleteMenu, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/menu/delete-list", web.RequirePermission("system:menu:delete"), h.deleteMenuList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/menu/list", web.RequirePermission("system:menu:query"), h.menuList,
+		web.QueryParam("name", "string", false),
+		web.QueryParam("status", "integer", false))
 	routes.Handle(http.MethodGet, "/system/menu/list-all-simple", web.Authenticated, h.simpleMenuList)
 	routes.Handle(http.MethodGet, "/system/menu/simple-list", web.Authenticated, h.simpleMenuList)
-	routes.Handle(http.MethodGet, "/system/menu/get", web.RequirePermission("system:menu:query"), h.getMenu)
+	routes.Handle(http.MethodGet, "/system/menu/get", web.RequirePermission("system:menu:query"), h.getMenu, web.QueryParam("id", "integer", true))
 
-	routes.Handle(http.MethodGet, "/system/permission/list-role-menus", web.RequirePermission("system:permission:assign-role-menu"), h.listRoleMenus)
-	routes.Handle(http.MethodPost, "/system/permission/assign-role-menu", web.RequirePermission("system:permission:assign-role-menu"), h.assignRoleMenu)
-	routes.Handle(http.MethodPost, "/system/permission/assign-role-data-scope", web.RequirePermission("system:permission:assign-role-data-scope"), h.assignRoleDataScope)
-	routes.Handle(http.MethodGet, "/system/permission/list-user-roles", web.RequirePermission("system:permission:assign-user-role"), h.listUserRoles)
-	routes.Handle(http.MethodPost, "/system/permission/assign-user-role", web.RequirePermission("system:permission:assign-user-role"), h.assignUserRole)
+	routes.Handle(http.MethodGet, "/system/permission/list-role-menus", web.RequirePermission("system:permission:assign-role-menu"), h.listRoleMenus, web.QueryParam("roleId", "integer", true))
+	routes.Handle(http.MethodPost, "/system/permission/assign-role-menu", web.RequirePermission("system:permission:assign-role-menu"), h.assignRoleMenu, web.JSONBody[PermissionAssignRoleMenuReqVO]())
+	routes.Handle(http.MethodPost, "/system/permission/assign-role-data-scope", web.RequirePermission("system:permission:assign-role-data-scope"), h.assignRoleDataScope, web.JSONBody[PermissionAssignRoleDataScopeReqVO]())
+	routes.Handle(http.MethodGet, "/system/permission/list-user-roles", web.RequirePermission("system:permission:assign-user-role"), h.listUserRoles, web.QueryParam("userId", "integer", true))
+	routes.Handle(http.MethodPost, "/system/permission/assign-user-role", web.RequirePermission("system:permission:assign-user-role"), h.assignUserRole, web.JSONBody[PermissionAssignUserRoleReqVO]())
 }
 
 // ---------- 角色 ----------

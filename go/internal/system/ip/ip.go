@@ -25,7 +25,7 @@ func NewHandler() *Handler {
 // Register 登记路由（只要求登录）。
 func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/system/area/tree", web.Authenticated, h.getAreaTree)
-	routes.Handle(http.MethodGet, "/system/area/get-by-ip", web.Authenticated, h.getAreaByIP)
+	routes.Handle(http.MethodGet, "/system/area/get-by-ip", web.Authenticated, h.getAreaByIP, web.QueryParam("ip", "string", true))
 }
 
 // RegisterApp 登记 /app-api 下的地区树（AppAreaController#getAreaTree）：@PermitAll 免登录，但仍过 TenantSecurityWebFilter

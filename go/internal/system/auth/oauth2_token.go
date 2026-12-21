@@ -42,9 +42,13 @@ func NewOAuth2TokenHandler(service *Service) *OAuth2TokenHandler {
 
 // Register 登记路由。
 func (h *OAuth2TokenHandler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/oauth2-token/page", web.RequirePermission("system:oauth2-token:page"), h.page)
-	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete", web.RequirePermission("system:oauth2-token:delete"), h.delete)
-	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete-list", web.RequirePermission("system:oauth2-token:delete"), h.deleteList)
+	routes.Handle(http.MethodGet, "/system/oauth2-token/page", web.RequirePermission("system:oauth2-token:page"), h.page,
+		web.PageParams(),
+		web.QueryParam("userId", "integer", false),
+		web.QueryParam("userType", "integer", false),
+		web.QueryParam("clientId", "string", false))
+	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete", web.RequirePermission("system:oauth2-token:delete"), h.delete, web.QueryParam("accessToken", "string", true))
+	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete-list", web.RequirePermission("system:oauth2-token:delete"), h.deleteList, web.QueryParam("accessTokens", "[]string", true))
 }
 
 func (h *OAuth2TokenHandler) page(c *gin.Context) {

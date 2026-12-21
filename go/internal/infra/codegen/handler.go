@@ -249,17 +249,25 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/infra/codegen/db/table/list", web.RequirePermission("infra:codegen:query"), h.databaseTableList)
-	routes.Handle(http.MethodGet, "/infra/codegen/table/list", web.RequirePermission("infra:codegen:query"), h.tableList)
-	routes.Handle(http.MethodGet, "/infra/codegen/table/page", web.RequirePermission("infra:codegen:query"), h.tablePage)
-	routes.Handle(http.MethodGet, "/infra/codegen/detail", web.RequirePermission("infra:codegen:query"), h.detail)
-	routes.Handle(http.MethodPost, "/infra/codegen/create-list", web.RequirePermission("infra:codegen:create"), h.createList)
-	routes.Handle(http.MethodPut, "/infra/codegen/update", web.RequirePermission("infra:codegen:update"), h.update)
-	routes.Handle(http.MethodPut, "/infra/codegen/sync-from-db", web.RequirePermission("infra:codegen:update"), h.syncFromDB)
-	routes.Handle(http.MethodDelete, "/infra/codegen/delete", web.RequirePermission("infra:codegen:delete"), h.delete)
-	routes.Handle(http.MethodDelete, "/infra/codegen/delete-list", web.RequirePermission("infra:codegen:delete"), h.deleteList)
-	routes.Handle(http.MethodGet, "/infra/codegen/preview", web.RequirePermission("infra:codegen:preview"), h.preview)
-	routes.Handle(http.MethodGet, "/infra/codegen/download", web.RequirePermission("infra:codegen:download"), h.download)
+	routes.Handle(http.MethodGet, "/infra/codegen/db/table/list", web.RequirePermission("infra:codegen:query"), h.databaseTableList,
+		web.QueryParam("dataSourceConfigId", "integer", true),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("comment", "string", false))
+	routes.Handle(http.MethodGet, "/infra/codegen/table/list", web.RequirePermission("infra:codegen:query"), h.tableList, web.QueryParam("dataSourceConfigId", "integer", true))
+	routes.Handle(http.MethodGet, "/infra/codegen/table/page", web.RequirePermission("infra:codegen:query"), h.tablePage,
+		web.PageParams(),
+		web.QueryParam("tableName", "string", false),
+		web.QueryParam("tableComment", "string", false),
+		web.QueryParam("className", "string", false),
+		web.QueryParam("createTime", "[]string", false))
+	routes.Handle(http.MethodGet, "/infra/codegen/detail", web.RequirePermission("infra:codegen:query"), h.detail, web.QueryParam("tableId", "integer", true))
+	routes.Handle(http.MethodPost, "/infra/codegen/create-list", web.RequirePermission("infra:codegen:create"), h.createList, web.JSONBody[CodegenCreateListReqVO]())
+	routes.Handle(http.MethodPut, "/infra/codegen/update", web.RequirePermission("infra:codegen:update"), h.update, web.JSONBody[CodegenUpdateReqVO]())
+	routes.Handle(http.MethodPut, "/infra/codegen/sync-from-db", web.RequirePermission("infra:codegen:update"), h.syncFromDB, web.QueryParam("tableId", "integer", true))
+	routes.Handle(http.MethodDelete, "/infra/codegen/delete", web.RequirePermission("infra:codegen:delete"), h.delete, web.QueryParam("tableId", "integer", true))
+	routes.Handle(http.MethodDelete, "/infra/codegen/delete-list", web.RequirePermission("infra:codegen:delete"), h.deleteList, web.QueryParam("tableIds", "[]integer", true))
+	routes.Handle(http.MethodGet, "/infra/codegen/preview", web.RequirePermission("infra:codegen:preview"), h.preview, web.QueryParam("tableId", "integer", true))
+	routes.Handle(http.MethodGet, "/infra/codegen/download", web.RequirePermission("infra:codegen:download"), h.download, web.QueryParam("tableId", "integer", true))
 }
 
 func (h *Handler) databaseTableList(c *gin.Context) {

@@ -19,7 +19,7 @@ func TestRegisteredRoutesHaveJavaMetadata(t *testing.T) {
 	sseConfig.Enable = true
 	infraModule := infra.New(nil, nil, infra.Config{SSE: sseConfig})
 	defer infraModule.SseHandler().Shutdown()
-	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{})
+	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{}, false)
 	routes := router.Routes()
 	if len(routes) == 0 {
 		t.Fatal("没有登记任何路由")

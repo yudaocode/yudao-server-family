@@ -109,20 +109,44 @@ func NewHandler(service *Service, logs *LogService, dicts dict.DictAPI) *Handler
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/infra/job/export-excel", web.RequirePermission("infra:job:export"), h.export)
-	routes.Handle(http.MethodGet, "/infra/job-log/export-excel", web.RequirePermission("infra:job:export"), h.exportLog)
-	routes.Handle(http.MethodPost, "/infra/job/create", web.RequirePermission("infra:job:create"), h.create)
-	routes.Handle(http.MethodPut, "/infra/job/update", web.RequirePermission("infra:job:update"), h.update)
-	routes.Handle(http.MethodPut, "/infra/job/update-status", web.RequirePermission("infra:job:update"), h.updateStatus)
-	routes.Handle(http.MethodDelete, "/infra/job/delete", web.RequirePermission("infra:job:delete"), h.delete)
-	routes.Handle(http.MethodDelete, "/infra/job/delete-list", web.RequirePermission("infra:job:delete"), h.deleteList)
-	routes.Handle(http.MethodPut, "/infra/job/trigger", web.RequirePermission("infra:job:trigger"), h.trigger)
+	routes.Handle(http.MethodGet, "/infra/job/export-excel", web.RequirePermission("infra:job:export"), h.export,
+		web.PageParams(),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("handlerName", "string", false))
+	routes.Handle(http.MethodGet, "/infra/job-log/export-excel", web.RequirePermission("infra:job:export"), h.exportLog,
+		web.PageParams(),
+		web.QueryParam("jobId", "integer", false),
+		web.QueryParam("handlerName", "string", false),
+		web.QueryParam("beginTime", "string", false),
+		web.QueryParam("endTime", "string", false),
+		web.QueryParam("status", "integer", false))
+	routes.Handle(http.MethodPost, "/infra/job/create", web.RequirePermission("infra:job:create"), h.create, web.JSONBody[JobSaveReqVO]())
+	routes.Handle(http.MethodPut, "/infra/job/update", web.RequirePermission("infra:job:update"), h.update, web.JSONBody[JobSaveReqVO]())
+	routes.Handle(http.MethodPut, "/infra/job/update-status", web.RequirePermission("infra:job:update"), h.updateStatus,
+		web.QueryParam("id", "integer", true),
+		web.QueryParam("status", "integer", true))
+	routes.Handle(http.MethodDelete, "/infra/job/delete", web.RequirePermission("infra:job:delete"), h.delete, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/infra/job/delete-list", web.RequirePermission("infra:job:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodPut, "/infra/job/trigger", web.RequirePermission("infra:job:trigger"), h.trigger, web.QueryParam("id", "integer", true))
 	routes.Handle(http.MethodPost, "/infra/job/sync", web.RequirePermission("infra:job:create"), h.sync)
-	routes.Handle(http.MethodGet, "/infra/job/get", web.RequirePermission("infra:job:query"), h.get)
-	routes.Handle(http.MethodGet, "/infra/job/page", web.RequirePermission("infra:job:query"), h.page)
-	routes.Handle(http.MethodGet, "/infra/job/get_next_times", web.RequirePermission("infra:job:query"), h.nextTimes)
-	routes.Handle(http.MethodGet, "/infra/job-log/get", web.RequirePermission("infra:job:query"), h.getLog)
-	routes.Handle(http.MethodGet, "/infra/job-log/page", web.RequirePermission("infra:job:query"), h.logPage)
+	routes.Handle(http.MethodGet, "/infra/job/get", web.RequirePermission("infra:job:query"), h.get, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/infra/job/page", web.RequirePermission("infra:job:query"), h.page,
+		web.PageParams(),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("handlerName", "string", false))
+	routes.Handle(http.MethodGet, "/infra/job/get_next_times", web.RequirePermission("infra:job:query"), h.nextTimes,
+		web.QueryParam("id", "integer", true),
+		web.QueryParam("count", "integer", false))
+	routes.Handle(http.MethodGet, "/infra/job-log/get", web.RequirePermission("infra:job:query"), h.getLog, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/infra/job-log/page", web.RequirePermission("infra:job:query"), h.logPage,
+		web.PageParams(),
+		web.QueryParam("jobId", "integer", false),
+		web.QueryParam("handlerName", "string", false),
+		web.QueryParam("beginTime", "string", false),
+		web.QueryParam("endTime", "string", false),
+		web.QueryParam("status", "integer", false))
 }
 
 func (h *Handler) create(c *gin.Context) {

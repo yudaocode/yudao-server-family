@@ -20,19 +20,42 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。AuthController 类上没有 @TenantIgnore：免登录接口也要求租户。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/auth/login", web.PermitAll, h.login)
-	routes.Handle(http.MethodPost, "/system/auth/logout", web.PermitAll, h.logout)
-	routes.Handle(http.MethodPost, "/system/auth/refresh-token", web.PermitAll, h.refreshToken)
-	routes.Handle(http.MethodGet, "/system/auth/get-permission-info", web.Authenticated, h.getPermissionInfo)
-	routes.Handle(http.MethodPost, "/system/auth/sms-login", web.PermitAll, h.smsLogin)
-	routes.Handle(http.MethodPost, "/system/auth/send-sms-code", web.PermitAll, h.sendSmsCode)
-	routes.Handle(http.MethodPost, "/system/auth/reset-password", web.PermitAll, h.resetPassword)
-	routes.Handle(http.MethodGet, "/system/auth/social-auth-redirect", web.PermitAll, h.socialAuthRedirect)
-	routes.Handle(http.MethodPost, "/system/auth/social-login", web.PermitAll, h.socialLogin)
-	routes.Handle(http.MethodPost, "/system/auth/register", web.PermitAll, h.register)
-	routes.Handle(http.MethodPost, "/system/auth/create-qrcode", web.PermitAll, h.createQrcode)
-	routes.Handle(http.MethodPost, "/system/auth/confirm-qrcode", web.Authenticated, h.confirmQrcode)
-	routes.Handle(http.MethodPost, "/system/auth/qrcode-login", web.PermitAll, h.qrcodeLogin)
+	routes.Handle(http.MethodPost, "/system/auth/login", web.PermitAll, h.login,
+		web.JSONBody[AuthLoginReqVO](),
+		web.Result[AuthLoginRespVO]())
+	routes.Handle(http.MethodPost, "/system/auth/logout", web.PermitAll, h.logout,
+		web.Result[bool](),
+		web.QueryParam("token", "string", false))
+	routes.Handle(http.MethodPost, "/system/auth/refresh-token", web.PermitAll, h.refreshToken,
+		web.Result[AuthLoginRespVO](),
+		web.QueryParam("refreshToken", "string", true))
+	routes.Handle(http.MethodGet, "/system/auth/get-permission-info", web.Authenticated, h.getPermissionInfo, web.Result[AuthPermissionInfoRespVO]())
+	routes.Handle(http.MethodPost, "/system/auth/sms-login", web.PermitAll, h.smsLogin,
+		web.JSONBody[AuthSmsLoginReqVO](),
+		web.Result[AuthLoginRespVO]())
+	routes.Handle(http.MethodPost, "/system/auth/send-sms-code", web.PermitAll, h.sendSmsCode,
+		web.JSONBody[AuthSmsSendReqVO](),
+		web.Result[bool]())
+	routes.Handle(http.MethodPost, "/system/auth/reset-password", web.PermitAll, h.resetPassword,
+		web.JSONBody[AuthResetPasswordReqVO](),
+		web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/auth/social-auth-redirect", web.PermitAll, h.socialAuthRedirect,
+		web.Result[string](),
+		web.QueryParam("type", "integer", true),
+		web.QueryParam("redirectUri", "string", true))
+	routes.Handle(http.MethodPost, "/system/auth/social-login", web.PermitAll, h.socialLogin,
+		web.JSONBody[AuthSocialLoginReqVO](),
+		web.Result[AuthLoginRespVO]())
+	routes.Handle(http.MethodPost, "/system/auth/register", web.PermitAll, h.register,
+		web.JSONBody[AuthRegisterReqVO](),
+		web.Result[AuthLoginRespVO]())
+	routes.Handle(http.MethodPost, "/system/auth/create-qrcode", web.PermitAll, h.createQrcode, web.Result[AuthQrcodeCreateRespVO]())
+	routes.Handle(http.MethodPost, "/system/auth/confirm-qrcode", web.Authenticated, h.confirmQrcode,
+		web.JSONBody[AuthQrcodeConfirmReqVO](),
+		web.Result[bool]())
+	routes.Handle(http.MethodPost, "/system/auth/qrcode-login", web.PermitAll, h.qrcodeLogin,
+		web.JSONBody[AuthQrcodePollReqVO](),
+		web.Result[AuthQrcodePollRespVO]())
 }
 
 // clientOf 请求方信息；请求带有效令牌时记下登录用户，作为审计字段的操作人。

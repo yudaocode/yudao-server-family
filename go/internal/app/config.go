@@ -18,6 +18,7 @@ import (
 
 // 环境变量名，与 Rust 实现一致，方便共用 E2E 入口；共享运行配置的变量在 framework/config。
 const (
+	envOpenAPIEnable    = "YUDAO_OPENAPI_ENABLE"
 	envJobCluster       = "YUDAO_JOB_CLUSTER_ENABLE"
 	envCaptchaEnable    = "YUDAO_CAPTCHA_ENABLE"
 	envCaptchaType      = "YUDAO_CAPTCHA_TYPE"
@@ -58,6 +59,7 @@ type Config struct {
 	// AccessLogEnable yudao.access-log.enable，默认 true（Java 缺省开启；固定 Java 的 local profile 设为 false）。
 	// 只控制 API 访问日志，API 错误日志总是记录。
 	AccessLogEnable bool
+	OpenAPIEnable   bool
 	// SSE yudao.sse.*，默认关闭（与 Java 一致）；时长写成 Go 的时长（如 25s、500ms）或毫秒整数。
 	SSE                        sse.Config
 	WebSocketSender, SseSender mq.Config
@@ -90,6 +92,10 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("%s 只能是 true 或 false", envAccessLogEnable)
 	}
 	cfg.AccessLogEnable = accessLog
+	cfg.OpenAPIEnable, err = strconv.ParseBool(config.EnvOr(envOpenAPIEnable, "false"))
+	if err != nil {
+		return nil, fmt.Errorf("%s 只能是 true 或 false", envOpenAPIEnable)
+	}
 	if cfg.JobCluster, err = strconv.ParseBool(config.EnvOr(envJobCluster, "false")); err != nil {
 		return nil, fmt.Errorf("%s 只能是 true 或 false", envJobCluster)
 	}

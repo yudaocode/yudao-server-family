@@ -27,23 +27,40 @@ func NewHandler(service *Service, dicts fwdict.DictAPI) *Handler {
 
 // Register 登记路由。登录前用到的三个接口在 Java 上是 @PermitAll + @TenantIgnore。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/tenant/export-excel", web.RequirePermission("system:tenant:export"), h.exportTenant)
-	routes.Handle(http.MethodGet, "/system/tenant/get-id-by-name", web.PermitAllTenantIgnore, h.getTenantIDByName)
+	routes.Handle(http.MethodGet, "/system/tenant/export-excel", web.RequirePermission("system:tenant:export"), h.exportTenant,
+		web.PageParams(),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("contactName", "string", false),
+		web.QueryParam("contactMobile", "string", false),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("createTime", "[]string", false))
+	routes.Handle(http.MethodGet, "/system/tenant/get-id-by-name", web.PermitAllTenantIgnore, h.getTenantIDByName, web.QueryParam("name", "string", true))
 	routes.Handle(http.MethodGet, "/system/tenant/simple-list", web.PermitAllTenantIgnore, h.getTenantSimpleList)
-	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getTenantByWebsite)
-	routes.Handle(http.MethodPost, "/system/tenant/create", web.RequirePermission("system:tenant:create"), h.createTenant)
-	routes.Handle(http.MethodPut, "/system/tenant/update", web.RequirePermission("system:tenant:update"), h.updateTenant)
-	routes.Handle(http.MethodDelete, "/system/tenant/delete", web.RequirePermission("system:tenant:delete"), h.deleteTenant)
-	routes.Handle(http.MethodDelete, "/system/tenant/delete-list", web.RequirePermission("system:tenant:delete"), h.deleteTenantList)
-	routes.Handle(http.MethodGet, "/system/tenant/get", web.RequirePermission("system:tenant:query"), h.getTenant)
-	routes.Handle(http.MethodGet, "/system/tenant/page", web.RequirePermission("system:tenant:query"), h.tenantPage)
+	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getTenantByWebsite, web.QueryParam("website", "string", true))
+	routes.Handle(http.MethodPost, "/system/tenant/create", web.RequirePermission("system:tenant:create"), h.createTenant, web.JSONBody[TenantSaveReqVO]())
+	routes.Handle(http.MethodPut, "/system/tenant/update", web.RequirePermission("system:tenant:update"), h.updateTenant, web.JSONBody[TenantSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/system/tenant/delete", web.RequirePermission("system:tenant:delete"), h.deleteTenant, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/tenant/delete-list", web.RequirePermission("system:tenant:delete"), h.deleteTenantList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/tenant/get", web.RequirePermission("system:tenant:query"), h.getTenant, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/tenant/page", web.RequirePermission("system:tenant:query"), h.tenantPage,
+		web.PageParams(),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("contactName", "string", false),
+		web.QueryParam("contactMobile", "string", false),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("createTime", "[]string", false))
 
-	routes.Handle(http.MethodPost, "/system/tenant-package/create", web.RequirePermission("system:tenant-package:create"), h.createPackage)
-	routes.Handle(http.MethodPut, "/system/tenant-package/update", web.RequirePermission("system:tenant-package:update"), h.updatePackage)
-	routes.Handle(http.MethodDelete, "/system/tenant-package/delete", web.RequirePermission("system:tenant-package:delete"), h.deletePackage)
-	routes.Handle(http.MethodDelete, "/system/tenant-package/delete-list", web.RequirePermission("system:tenant-package:delete"), h.deletePackageList)
-	routes.Handle(http.MethodGet, "/system/tenant-package/get", web.RequirePermission("system:tenant-package:query"), h.getPackage)
-	routes.Handle(http.MethodGet, "/system/tenant-package/page", web.RequirePermission("system:tenant-package:query"), h.packagePage)
+	routes.Handle(http.MethodPost, "/system/tenant-package/create", web.RequirePermission("system:tenant-package:create"), h.createPackage, web.JSONBody[TenantPackageSaveReqVO]())
+	routes.Handle(http.MethodPut, "/system/tenant-package/update", web.RequirePermission("system:tenant-package:update"), h.updatePackage, web.JSONBody[TenantPackageSaveReqVO]())
+	routes.Handle(http.MethodDelete, "/system/tenant-package/delete", web.RequirePermission("system:tenant-package:delete"), h.deletePackage, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodDelete, "/system/tenant-package/delete-list", web.RequirePermission("system:tenant-package:delete"), h.deletePackageList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodGet, "/system/tenant-package/get", web.RequirePermission("system:tenant-package:query"), h.getPackage, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/tenant-package/page", web.RequirePermission("system:tenant-package:query"), h.packagePage,
+		web.PageParams(),
+		web.QueryParam("name", "string", false),
+		web.QueryParam("status", "integer", false),
+		web.QueryParam("remark", "string", false),
+		web.QueryParam("createTime", "[]string", false))
 	routes.Handle(http.MethodGet, "/system/tenant-package/get-simple-list", web.Authenticated, h.simplePackageList)
 	routes.Handle(http.MethodGet, "/system/tenant-package/simple-list", web.Authenticated, h.simplePackageList)
 }
@@ -84,7 +101,7 @@ func (h *Handler) getTenantSimpleList(c *gin.Context) {
 
 // RegisterApp AppTenantController 的域名查询同时标注 @PermitAll 和 @TenantIgnore。
 func (h *Handler) RegisterApp(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getAppTenantByWebsite)
+	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getAppTenantByWebsite, web.QueryParam("website", "string", true))
 }
 
 func (h *Handler) getAppTenantByWebsite(c *gin.Context) {
