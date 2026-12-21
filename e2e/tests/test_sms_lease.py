@@ -7,6 +7,7 @@ import unittest
 import urllib.request
 
 from e2e_support import env, is_postgres, root_admin, run_sql, sql_string, wait_blocked_update
+from support.tidb import block_sms_insert
 from test_auth_login import tenant_headers
 from test_system_admin import HeldSession, granted_user, ok
 from test_system_sms import CODE_TOO_FAST, new_ip, new_mobile
@@ -60,7 +61,11 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
         run_sql(f"UPDATE system_users SET mobile = '{mobile}' WHERE username = {sql_string(username)};")
         marker = f"e2e-api-sms-gap-{time.time_ns()}"
         hold_seconds = OLD_LEASE_SECONDS + 4
-        if is_postgres():
+        if env("E2E_DB_KIND") == "tidb":
+            held = block_sms_insert(self, "system_sms_code", mobile, hold_seconds)
+            self.assertTrue(held.wait_locked(), "后台会话没有就绪")
+            holder = held.thread
+        elif is_postgres():
             # PostgreSQL 没有间隙锁：后台会话以 SHARE 模式锁表挡住 INSERT（同 e2e/tests 的 test_send_serialized_while_insert_is_slow）
             held = HeldSession(f"BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP({hold_seconds}); COMMIT;")
             self.addCleanup(held.join)
@@ -92,7 +97,7 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
 
         sender = threading.Thread(target=first_send)
         sender.start()
-        if is_postgres():
+        if is_postgres() or env("E2E_DB_KIND") == "tidb":
             wait_blocked_update("system_sms_code", timeout=10, statement="INSERT INTO")
         else:
             wait_until(lambda: current_row_lock_waits() > 0 or not sender.is_alive(), 10, "第一次签发没有在 INSERT 处等待")

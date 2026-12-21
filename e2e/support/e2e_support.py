@@ -48,20 +48,26 @@ def reused_ticket_code():
 class RowLock:
     """另一个会话加锁（默认锁住一行），直到 release：KILL 该会话，事务回滚、锁释放。
 
-    lock_sql 成功后再取一把命名锁作为「已持锁」的信号，IS_USED_LOCK 同时给出该会话的连接编号；该会话持锁至多 50 秒
+    lock_sql 成功后再取一把命名锁作为「已持锁」的信号，通过 IS_USED_LOCK 或 TiDB 的进程列表取得连接编号；该会话持锁至多 50 秒
     （之后自行提交退出）。lock_sql 为 "SELECT 1" 时只持有这把命名锁，可作闸门（test_system_admin.GatedSession）。
     """
 
     def __init__(self, table, row_id, lock_sql=None):
         self.name = "e2e_hold_" + secrets.token_hex(4)
         lock_sql = lock_sql or f"SELECT id FROM {table} WHERE id = {row_id} FOR UPDATE"
-        sql = f"BEGIN; {lock_sql}; DO GET_LOCK('{self.name}', 0); DO SLEEP(50); COMMIT;"
+        sleep = "DO SLEEP(50)"
+        probe = f"SELECT IFNULL(IS_USED_LOCK('{self.name}'), 0);"
+        if env("E2E_DB_KIND") == "tidb":
+            # TiDB 的 IS_USED_LOCK 只返回占用标志。用唯一的等待语句定位 KILL 所需的连接编号。
+            sleep += f" /* {self.name} */"
+            probe = f"SELECT IFNULL(MAX(ID), 0) FROM information_schema.processlist WHERE INFO = '{sleep}';"
+        sql = f"BEGIN; {lock_sql}; DO GET_LOCK('{self.name}', 0); {sleep}; COMMIT;"
         self.thread = threading.Thread(target=self._run, args=(sql,), daemon=True)
         self.thread.start()
         self.released = False
         deadline = time.monotonic() + 30
         while True:
-            holder = run_sql(f"SELECT IFNULL(IS_USED_LOCK('{self.name}'), 0);")[-1][0]
+            holder = run_sql(probe)[-1][0]
             if holder != "0":
                 self.connection = int(holder)
                 return
@@ -122,6 +128,8 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
     maria_row_lock = holder is not None and not metadata and env("E2E_DB_KIND") == "mariadb"
     if maria_row_lock:
         column = "r.trx_query"
+    elif env("E2E_DB_KIND") == "tidb":
+        column = "p.info"
     # 不同驱动可能拆行、加标识符引号，或使用 LOCK IN SHARE MODE。
     # 仍须同时匹配操作、实际表、加锁子句，以及下方校验的持锁会话。
     quote = '"' if is_postgres() else "`"
