@@ -45,6 +45,7 @@ class Config:
     max_open_conns: int
     # yudao.access-log.enable：默认开启（Java 缺省开启；固定 Java 的 local profile 关闭）；错误日志没有开关
     access_log_enable: bool = True
+    openapi_enable: bool = True
     ws_enable: bool = True
     ws_bus: SenderConfig | None = None
     sse_bus: SenderConfig | None = None
@@ -234,6 +235,7 @@ def load_config(env: Mapping[str, str]) -> Config:
         raise ConfigError(str(error)) from None
     ws_enable = _bool(env, "YUDAO_WEBSOCKET_ENABLE", True)
     return Config(
+        openapi_enable=_bool(env, "YUDAO_OPENAPI_ENABLE", True),
         ws_enable=ws_enable,
         ws_bus=ws_bus if ws_enable and ws_bus.kind != "local" else None,
         sse_bus=sse_bus if sse_bus.kind != "local" else None,

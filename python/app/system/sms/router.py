@@ -88,41 +88,63 @@ def register(routes: RouteGroup, service: SmsService, users: AdminUserService, d
 
 
 def _register_channel(routes: RouteGroup, service: SmsService) -> None:
-    @routes.route("POST", "/system/sms-channel/create", require_permission("system:sms-channel:create"))
+    @routes.route(
+        "POST", "/system/sms-channel/create", require_permission("system:sms-channel:create"), body=SmsChannelSaveReqVO
+    )
     async def create_sms_channel(request: Request) -> Response:
         req = await bind_json(request, SmsChannelSaveReqVO)
         await authorize(request)
         return success(await service.create_sms_channel(operator(request), req))
 
-    @routes.route("PUT", "/system/sms-channel/update", require_permission("system:sms-channel:update"))
+    @routes.route(
+        "PUT", "/system/sms-channel/update", require_permission("system:sms-channel:update"), body=SmsChannelSaveReqVO
+    )
     async def update_sms_channel(request: Request) -> Response:
         req = await bind_json(request, SmsChannelSaveReqVO)
         await authorize(request)
         await service.update_sms_channel(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/sms-channel/delete", require_permission("system:sms-channel:delete"))
+    @routes.route(
+        "DELETE", "/system/sms-channel/delete", require_permission("system:sms-channel:delete"), query={"id": int}
+    )
     async def delete_sms_channel(request: Request) -> Response:
         channel_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_sms_channel(operator(request), channel_id)
         return success(True)
 
-    @routes.route("DELETE", "/system/sms-channel/delete-list", require_permission("system:sms-channel:delete"))
+    @routes.route(
+        "DELETE",
+        "/system/sms-channel/delete-list",
+        require_permission("system:sms-channel:delete"),
+        query={"ids": list[int]},
+    )
     async def delete_sms_channel_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         await authorize(request)
         await service.delete_sms_channel_list(operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/sms-channel/get", require_permission("system:sms-channel:query"))
+    @routes.route("GET", "/system/sms-channel/get", require_permission("system:sms-channel:query"), query={"id": int})
     async def get_sms_channel(request: Request) -> Response:
         channel_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_sms_channel(channel_id)
         return success(SmsChannelRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/sms-channel/page", require_permission("system:sms-channel:query"))
+    @routes.route(
+        "GET",
+        "/system/sms-channel/page",
+        require_permission("system:sms-channel:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "status": int | None,
+            "signature": str | None,
+        },
+    )
     async def get_sms_channel_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -147,34 +169,51 @@ def _register_channel(routes: RouteGroup, service: SmsService) -> None:
 
 
 def _register_template(routes: RouteGroup, service: SmsService, users: AdminUserService, dicts: DictApi) -> None:
-    @routes.route("POST", "/system/sms-template/create", require_permission("system:sms-template:create"))
+    @routes.route(
+        "POST",
+        "/system/sms-template/create",
+        require_permission("system:sms-template:create"),
+        body=SmsTemplateSaveReqVO,
+    )
     async def create_sms_template(request: Request) -> Response:
         req = await bind_json(request, SmsTemplateSaveReqVO)
         await authorize(request)
         return success(await service.create_sms_template(operator(request), req))
 
-    @routes.route("PUT", "/system/sms-template/update", require_permission("system:sms-template:update"))
+    @routes.route(
+        "PUT",
+        "/system/sms-template/update",
+        require_permission("system:sms-template:update"),
+        body=SmsTemplateSaveReqVO,
+    )
     async def update_sms_template(request: Request) -> Response:
         req = await bind_json(request, SmsTemplateSaveReqVO)
         await authorize(request)
         await service.update_sms_template(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/sms-template/delete", require_permission("system:sms-template:delete"))
+    @routes.route(
+        "DELETE", "/system/sms-template/delete", require_permission("system:sms-template:delete"), query={"id": int}
+    )
     async def delete_sms_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_sms_template(operator(request), template_id)
         return success(True)
 
-    @routes.route("DELETE", "/system/sms-template/delete-list", require_permission("system:sms-template:delete"))
+    @routes.route(
+        "DELETE",
+        "/system/sms-template/delete-list",
+        require_permission("system:sms-template:delete"),
+        query={"ids": list[int]},
+    )
     async def delete_sms_template_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         await authorize(request)
         await service.delete_sms_template_list(operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/sms-template/get", require_permission("system:sms-template:query"))
+    @routes.route("GET", "/system/sms-template/get", require_permission("system:sms-template:query"), query={"id": int})
     async def get_sms_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -202,11 +241,41 @@ def _register_template(routes: RouteGroup, service: SmsService, users: AdminUser
         )
         return result.map(SmsTemplateRespVO.of)
 
-    @routes.route("GET", "/system/sms-template/page", require_permission("system:sms-template:query"))
+    @routes.route(
+        "GET",
+        "/system/sms-template/page",
+        require_permission("system:sms-template:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "type": int | None,
+            "status": int | None,
+            "code": str | None,
+            "content": str | None,
+            "apiTemplateId": str | None,
+            "channelId": int | None,
+            "createTime": list[str] | None,
+        },
+    )
     async def get_sms_template_page(request: Request) -> Response:
         return success((await template_page(request, False)).to_wire())
 
-    @routes.route("GET", "/system/sms-template/export-excel", require_permission("system:sms-template:export"))
+    @routes.route(
+        "GET",
+        "/system/sms-template/export-excel",
+        require_permission("system:sms-template:export"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "type": int | None,
+            "status": int | None,
+            "code": str | None,
+            "content": str | None,
+            "apiTemplateId": str | None,
+            "channelId": int | None,
+            "createTime": list[str] | None,
+        },
+    )
     async def export_sms_template_excel(request: Request) -> Response:
         """SmsTemplateController#exportSmsTemplateExcel：短信模板.xls，工作表「数据」。"""
         result = await template_page(request, True)
@@ -253,7 +322,12 @@ def _register_template(routes: RouteGroup, service: SmsService, users: AdminUser
     async def get_simple_sms_template_list(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("POST", "/system/sms-template/send-sms", require_permission("system:sms-template:send-sms"))
+    @routes.route(
+        "POST",
+        "/system/sms-template/send-sms",
+        require_permission("system:sms-template:send-sms"),
+        body=SmsTemplateSendReqVO,
+    )
     async def send_sms(request: Request) -> Response:
         """SmsTemplateController#sendSms：按管理员发送，userId 为 null（手机号为空时不按用户补取）。"""
         req = await bind_json(request, SmsTemplateSendReqVO)
@@ -301,11 +375,41 @@ def _register_log(routes: RouteGroup, service: SmsService, dicts: DictApi) -> No
         )
         return result.map(SmsLogRespVO.of)
 
-    @routes.route("GET", "/system/sms-log/page", require_permission("system:sms-log:query"))
+    @routes.route(
+        "GET",
+        "/system/sms-log/page",
+        require_permission("system:sms-log:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "receiveTime": list[str] | None,
+            "channelId": int | None,
+            "templateId": int | None,
+            "mobile": str | None,
+            "sendStatus": int | None,
+            "sendTime": list[str] | None,
+            "receiveStatus": int | None,
+        },
+    )
     async def get_sms_log_page(request: Request) -> Response:
         return success((await log_page(request, False)).to_wire())
 
-    @routes.route("GET", "/system/sms-log/export-excel", require_permission("system:sms-log:export"))
+    @routes.route(
+        "GET",
+        "/system/sms-log/export-excel",
+        require_permission("system:sms-log:export"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "receiveTime": list[str] | None,
+            "channelId": int | None,
+            "templateId": int | None,
+            "mobile": str | None,
+            "sendStatus": int | None,
+            "sendTime": list[str] | None,
+            "receiveStatus": int | None,
+        },
+    )
     async def export_sms_log_excel(request: Request) -> Response:
         """SmsLogController#exportSmsLogExcel：短信日志.xls，工作表「数据」。短信参数列是 JsonConvert
         （JsonUtils#toJsonString，null 不写单元格）；验证码模板的验证码与分页一样遮蔽。"""
@@ -341,7 +445,7 @@ def _register_log(routes: RouteGroup, service: SmsService, dicts: DictApi) -> No
             )
         return await write("短信日志.xls", sheet)
 
-    @routes.route("GET", "/system/sms-log/get", require_permission("system:sms-log:query"))
+    @routes.route("GET", "/system/sms-log/get", require_permission("system:sms-log:query"), query={"id": int})
     async def get_sms_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -378,5 +482,7 @@ def _register_callback(routes: RouteGroup, service: SmsService) -> None:
         ("huawei", CHANNEL_HUAWEI, True),
         ("qiniu", CHANNEL_QINIU, True),
     ):
-        register_callback = routes.route("POST", f"/system/sms/callback/{vendor}", PERMIT_ALL_TENANT_IGNORE)
+        register_callback = routes.route(
+            "POST", f"/system/sms/callback/{vendor}", PERMIT_ALL_TENANT_IGNORE, raw_required=required_body
+        )
         register_callback(callback(channel_code, required_body))

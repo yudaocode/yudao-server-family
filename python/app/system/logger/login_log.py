@@ -168,6 +168,14 @@ def register(routes: RouteGroup, service: LoginLogService, dicts: DictApi) -> No
         "/system/login-log/export-excel",
         require_permission("system:login-log:export"),
         summary="导出登录日志 Excel",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "status": bool | None,
+            "createTime": list[str] | None,
+            "userIp": str | None,
+            "username": str | None,
+        },
     )
     async def export_login_log(request: Request) -> Response:
         """LoginLogController#exportLoginLog：登录日志.xls，工作表「数据列表」。"""
@@ -186,7 +194,13 @@ def register(routes: RouteGroup, service: LoginLogService, dicts: DictApi) -> No
             )
         return await write("登录日志.xls", sheet)
 
-    @routes.route("GET", "/system/login-log/get", require_permission("system:login-log:query"), summary="获得登录日志")
+    @routes.route(
+        "GET",
+        "/system/login-log/get",
+        require_permission("system:login-log:query"),
+        summary="获得登录日志",
+        query={"id": int},
+    )
     async def get_login_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
@@ -194,7 +208,18 @@ def register(routes: RouteGroup, service: LoginLogService, dicts: DictApi) -> No
         return success(LoginLogRespVO.of(row) if row is not None else None)
 
     @routes.route(
-        "GET", "/system/login-log/page", require_permission("system:login-log:query"), summary="获得登录日志分页列表"
+        "GET",
+        "/system/login-log/page",
+        require_permission("system:login-log:query"),
+        summary="获得登录日志分页列表",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "status": bool | None,
+            "createTime": list[str] | None,
+            "userIp": str | None,
+            "username": str | None,
+        },
     )
     async def page_login_log(request: Request) -> Response:
         result = await login_log_page(request, False)

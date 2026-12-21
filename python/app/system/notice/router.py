@@ -52,7 +52,13 @@ def push_content(row: RowMapping) -> dict[str, Any]:
 def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSender, sse: SseSender | None) -> None:
     """sse 为 None 表示 SSE 关闭（yudao.sse.enable=false）：经 SSE 推送时不发送，仍返回成功。"""
 
-    @routes.route("POST", "/system/notice/push", require_permission("system:notice:update"), summary="推送通知公告")
+    @routes.route(
+        "POST",
+        "/system/notice/push",
+        require_permission("system:notice:update"),
+        summary="推送通知公告",
+        query={"id": int, "transport": str | None},
+    )
     async def push(request: Request) -> Response:
         """NoticeController#push：按 transport 经 WebSocket 或 SSE 发给当前租户全部在线的管理员。先查公告（不存在按
         系统异常），再判断推送方式；没有事务，查到即同步发送。"""
@@ -74,20 +80,38 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
             raise ServiceException(BAD_REQUEST.code, TRANSPORT_INVALID)
         return success(True)
 
-    @routes.route("POST", "/system/notice/create", require_permission("system:notice:create"), summary="创建通知公告")
+    @routes.route(
+        "POST",
+        "/system/notice/create",
+        require_permission("system:notice:create"),
+        summary="创建通知公告",
+        body=NoticeSaveReqVO,
+    )
     async def create_notice(request: Request) -> Response:
         req = await bind_json(request, NoticeSaveReqVO)
         scope = await tenant_scope(request)
         return success(await service.create_notice(scope, operator(request), req))
 
-    @routes.route("PUT", "/system/notice/update", require_permission("system:notice:update"), summary="修改通知公告")
+    @routes.route(
+        "PUT",
+        "/system/notice/update",
+        require_permission("system:notice:update"),
+        summary="修改通知公告",
+        body=NoticeSaveReqVO,
+    )
     async def update_notice(request: Request) -> Response:
         req = await bind_json(request, NoticeSaveReqVO)
         scope = await tenant_scope(request)
         await service.update_notice(scope, operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/notice/delete", require_permission("system:notice:delete"), summary="删除通知公告")
+    @routes.route(
+        "DELETE",
+        "/system/notice/delete",
+        require_permission("system:notice:delete"),
+        summary="删除通知公告",
+        query={"id": int},
+    )
     async def delete_notice(request: Request) -> Response:
         notice_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
@@ -95,7 +119,11 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/notice/delete-list", require_permission("system:notice:delete"), summary="批量删除通知公告"
+        "DELETE",
+        "/system/notice/delete-list",
+        require_permission("system:notice:delete"),
+        summary="批量删除通知公告",
+        query={"ids": list[int]},
     )
     async def delete_notice_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -103,7 +131,13 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         await service.delete_notice_list(scope, operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/notice/page", require_permission("system:notice:query"), summary="获取通知公告列表")
+    @routes.route(
+        "GET",
+        "/system/notice/page",
+        require_permission("system:notice:query"),
+        summary="获取通知公告列表",
+        query={"pageNo": int | None, "pageSize": int | None, "title": str | None, "status": int | None},
+    )
     async def get_notice_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -113,7 +147,13 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         result = await service.get_notice_page(scope, page, title, status)
         return success(result.map(NoticeRespVO.of).to_wire())
 
-    @routes.route("GET", "/system/notice/get", require_permission("system:notice:query"), summary="获得通知公告")
+    @routes.route(
+        "GET",
+        "/system/notice/get",
+        require_permission("system:notice:query"),
+        summary="获得通知公告",
+        query={"id": int},
+    )
     async def get_notice(request: Request) -> Response:
         notice_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)

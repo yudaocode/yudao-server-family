@@ -26,7 +26,19 @@ DELETE = require_permission("system:oauth2-token:delete")
 
 
 def register(routes: RouteGroup, tokens: OAuth2TokenService, auth: AdminAuthService) -> None:
-    @routes.route("GET", _PREFIX + "/page", require_permission("system:oauth2-token:page"), summary="获得访问令牌分页")
+    @routes.route(
+        "GET",
+        _PREFIX + "/page",
+        require_permission("system:oauth2-token:page"),
+        summary="获得访问令牌分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "userId": int | None,
+            "userType": int | None,
+            "clientId": str | None,
+        },
+    )
     async def get_access_token_page(request: Request) -> Response:
         """只返回有效期内的。"""
         binder = await QueryBinder.of(request)
@@ -39,14 +51,16 @@ def register(routes: RouteGroup, tokens: OAuth2TokenService, auth: AdminAuthServ
         result = await tokens.get_access_token_page(scope, page, filters)
         return success(result.map(OAuth2AccessTokenRespVO.of).to_wire())
 
-    @routes.route("DELETE", _PREFIX + "/delete", DELETE, summary="删除访问令牌")
+    @routes.route("DELETE", _PREFIX + "/delete", DELETE, summary="删除访问令牌", query={"accessToken": str})
     async def delete_access_token(request: Request) -> Response:
         """令牌不存在（或不属于请求租户）时照常成功。"""
         access_token = (await Params.of(request)).required_string("accessToken")
         await _logout(request, [access_token])
         return success(True)
 
-    @routes.route("DELETE", _PREFIX + "/delete-list", DELETE, summary="批量删除访问令牌")
+    @routes.route(
+        "DELETE", _PREFIX + "/delete-list", DELETE, summary="批量删除访问令牌", query={"accessTokens": list[str]}
+    )
     async def delete_access_token_list(request: Request) -> Response:
         """逐个登出；没有事务，前面的删除不因后面的失败回滚（同 Java）。"""
         access_tokens = (await Params.of(request)).required_string_list("accessTokens")

@@ -58,7 +58,13 @@ def register(routes: RouteGroup, config: SseConfig, sender: SseSender | None) ->
             )
         )
 
-    @routes.route("POST", "/infra/sse/send-demo", require_permission("infra:sse:send"), summary="发送 SSE 演示消息")
+    @routes.route(
+        "POST",
+        "/infra/sse/send-demo",
+        require_permission("infra:sse:send"),
+        summary="发送 SSE 演示消息",
+        body=SseDemoSendReqVO,
+    )
     async def send_demo(request: Request) -> Response:
         """SseController#sendDemoMessage：先校验请求体，再判权限码，SSE 关闭时 501；没有 toUserId 时发给当前租户
         全部管理员。返回事件编号。"""

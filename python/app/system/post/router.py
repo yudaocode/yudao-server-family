@@ -21,20 +21,26 @@ from app.system.post.service import PostService
 
 
 def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
-    @routes.route("POST", "/system/post/create", require_permission("system:post:create"), summary="创建岗位")
+    @routes.route(
+        "POST", "/system/post/create", require_permission("system:post:create"), summary="创建岗位", body=PostSaveReqVO
+    )
     async def create_post(request: Request) -> Response:
         req = await bind_json(request, PostSaveReqVO)
         scope = await tenant_scope(request)
         return success(await service.create_post(scope, operator(request), req))
 
-    @routes.route("PUT", "/system/post/update", require_permission("system:post:update"), summary="修改岗位")
+    @routes.route(
+        "PUT", "/system/post/update", require_permission("system:post:update"), summary="修改岗位", body=PostSaveReqVO
+    )
     async def update_post(request: Request) -> Response:
         req = await bind_json(request, PostSaveReqVO)
         scope = await tenant_scope(request)
         await service.update_post(scope, operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/post/delete", require_permission("system:post:delete"), summary="删除岗位")
+    @routes.route(
+        "DELETE", "/system/post/delete", require_permission("system:post:delete"), summary="删除岗位", query={"id": int}
+    )
     async def delete_post(request: Request) -> Response:
         post_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
@@ -42,7 +48,11 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/post/delete-list", require_permission("system:post:delete"), summary="批量删除岗位"
+        "DELETE",
+        "/system/post/delete-list",
+        require_permission("system:post:delete"),
+        summary="批量删除岗位",
+        query={"ids": list[int]},
     )
     async def delete_post_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -50,7 +60,9 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         await service.delete_post_list(scope, operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/post/get", require_permission("system:post:query"), summary="获得岗位信息")
+    @routes.route(
+        "GET", "/system/post/get", require_permission("system:post:query"), summary="获得岗位信息", query={"id": int}
+    )
     async def get_post(request: Request) -> Response:
         post_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
@@ -78,12 +90,36 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         scope = await tenant_scope(request)
         return await service.get_post_page(scope, export_page(page) if export else page, code, name, status)
 
-    @routes.route("GET", "/system/post/page", require_permission("system:post:query"), summary="获得岗位分页列表")
+    @routes.route(
+        "GET",
+        "/system/post/page",
+        require_permission("system:post:query"),
+        summary="获得岗位分页列表",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "code": str | None,
+            "name": str | None,
+            "status": int | None,
+        },
+    )
     async def get_post_page(request: Request) -> Response:
         result = await post_page(request, False)
         return success(result.map(PostRespVO.of).to_wire())
 
-    @routes.route("GET", "/system/post/export-excel", require_permission("system:post:export"), summary="岗位管理")
+    @routes.route(
+        "GET",
+        "/system/post/export-excel",
+        require_permission("system:post:export"),
+        summary="岗位管理",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "code": str | None,
+            "name": str | None,
+            "status": int | None,
+        },
+    )
     async def export_post(request: Request) -> Response:
         """PostController#export：岗位数据.xls，工作表「岗位列表」。"""
         result = await post_page(request, True)

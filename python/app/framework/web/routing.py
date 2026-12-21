@@ -14,9 +14,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, TypeAdapter
 from starlette.responses import Response
 
 from app.framework.security import Access, ant_match
+from app.framework.web.openapi import Schema, common_result, query_parameters, request_body, upload_body
 from app.framework.web.security import Guard
 
 Endpoint = Callable[..., Awaitable[Response]]
@@ -36,8 +38,15 @@ class RouteGroup:
         self.prefix = prefix
         # 与 Spring 6 一致不匹配尾斜杠（应用级同样关闭重定向）
         self.router = APIRouter(prefix=prefix, redirect_slashes=False)
+        self.models: dict[str, type[BaseModel]] = {}
         self.tenant_ignore_paths: list[str] = []
         self.permit_all_paths: list[str] = []
+
+    def _schema(self, model: type[Any]) -> Schema:
+        if not issubclass(model, BaseModel):
+            return TypeAdapter(model).json_schema()
+        self.models[model.__name__] = model
+        return {"$ref": f"#/components/schemas/{model.__name__}"}
 
     def route(
         self,
@@ -46,9 +55,43 @@ class RouteGroup:
         access: Access,
         *,
         summary: str | None = None,
+        query: dict[str, Any] | None = None,
+        body: type[BaseModel] | None = None,
+        result: type[Any] | None = None,
+        upload: bool = False,
+        raw_required: bool | None = None,
+        optional_token: bool = False,
     ) -> Callable[[Endpoint], Endpoint]:
         def register(endpoint: Endpoint) -> Endpoint:
-            self._add(method, path, access, endpoint, summary, include_in_schema=True)
+            parameters = query_parameters(query or {})
+            parameters.extend(
+                {"name": name, "in": "path", "required": True, "schema": {"type": "string"}}
+                for name in re.findall(r"{(\w+)(?::path)?}", path)
+            )
+            if not access.tenant_ignore:
+                parameters.append(
+                    {
+                        "name": "tenant-id",
+                        "in": "header",
+                        "required": access.permit_all,
+                        "schema": {"type": "integer", "format": "int64"},
+                        "description": "匿名访问必填，已登录时默认取用户租户",
+                    }
+                )
+            extra: Schema = {"parameters": parameters}
+            if not access.permit_all or optional_token:
+                extra["security"] = [{"Authorization": []}]
+                if optional_token:
+                    extra["security"].append({})
+            if body:
+                extra["requestBody"] = request_body("application/json", self._schema(body))
+            elif upload:
+                extra["requestBody"] = upload_body("directory" in (query or {}))
+            elif raw_required is not None:
+                extra["requestBody"] = request_body("*/*", {"type": "string"}, raw_required)
+            if result:
+                extra["responses"] = common_result(self._schema(result))
+            self._add(method, path, access, endpoint, summary, extra, include_in_schema=True)
             if method == "GET":
                 head = Access(
                     permit_all=access.path_permit_all,
@@ -56,7 +99,7 @@ class RouteGroup:
                     permissions=access.permissions,
                     path_permit_all=access.path_permit_all,
                 )
-                self._add("HEAD", path, head, endpoint, summary, include_in_schema=False)
+                self._add("HEAD", path, head, endpoint, summary, {}, include_in_schema=False)
             pattern = self.prefix + spring_pattern(path)
             if access.tenant_ignore:
                 self.tenant_ignore_paths.append(pattern)
@@ -73,10 +116,10 @@ class RouteGroup:
         access: Access,
         endpoint: Endpoint,
         summary: str | None,
+        extra: Schema,
         *,
         include_in_schema: bool,
     ) -> None:
-        extra: dict[str, Any] = {}
         if access.permissions:
             extra["x-permissions"] = list(access.permissions)
         if access.permit_all:

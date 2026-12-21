@@ -48,7 +48,7 @@ def register(routes: RouteGroup) -> None:
     async def get_area_tree(request: Request) -> Response:
         return _china_tree()
 
-    @routes.route("GET", "/system/area/get-by-ip", AUTHENTICATED, summary="获得 IP 对应的地区名")
+    @routes.route("GET", "/system/area/get-by-ip", AUTHENTICATED, summary="获得 IP 对应的地区名", query={"ip": str})
     async def get_area_by_ip(request: Request) -> Response:
         """IP 不合法时 Java 由 ip2region 抛异常，落入系统异常。"""
         params = await Params.of(request)

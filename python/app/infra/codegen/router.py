@@ -14,7 +14,7 @@ from app.framework.common.exception import invalid_param
 from app.framework.security import require_permission
 from app.framework.web.body import FieldType, RawMember, array_elements, decode_nested_object, iter_object
 from app.framework.web.params import QueryBinder, required_long, required_long_list
-from app.framework.web.request import Params, bind_json, field_types, read_json_body
+from app.framework.web.request import Params, ReqModel, bind_json, field_types, read_json_body
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize, login_user, operator
@@ -34,6 +34,13 @@ from app.infra.codegen.service import CodegenService
 from app.infra.file.attachment import content_disposition
 
 _PREFIX = "/infra/codegen"
+
+
+class CodegenUpdateReqVO(ReqModel):
+    table: CodegenTableSaveReqVO
+    columns: list[CodegenColumnSaveReqVO | None]
+
+
 _UPDATE_FIELDS = {"table": FieldType.RAW, "columns": FieldType.RAW}
 
 
@@ -84,6 +91,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         _PREFIX + "/db/table/list",
         require_permission("infra:codegen:query"),
         summary="获得数据库自带的表定义列表",
+        query={"dataSourceConfigId": int, "name": str | None, "comment": str | None},
     )
     async def get_database_table_list(request: Request) -> Response:
         params = await Params.of(request)
@@ -94,14 +102,33 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         )
         return success([DatabaseTableRespVO(name=table.name, comment=table.comment) for table in tables])
 
-    @routes.route("GET", _PREFIX + "/table/list", require_permission("infra:codegen:query"), summary="获得表定义列表")
+    @routes.route(
+        "GET",
+        _PREFIX + "/table/list",
+        require_permission("infra:codegen:query"),
+        summary="获得表定义列表",
+        query={"dataSourceConfigId": int},
+    )
     async def get_codegen_table_list(request: Request) -> Response:
         data_source_config_id = required_long(await Params.of(request), "dataSourceConfigId")
         await authorize(request)
         rows = await service.get_codegen_table_list(data_source_config_id)
         return success([CodegenTableRespVO.of(row) for row in rows])
 
-    @routes.route("GET", _PREFIX + "/table/page", require_permission("infra:codegen:query"), summary="获得表定义分页")
+    @routes.route(
+        "GET",
+        _PREFIX + "/table/page",
+        require_permission("infra:codegen:query"),
+        summary="获得表定义分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "tableName": str | None,
+            "tableComment": str | None,
+            "className": str | None,
+            "createTime": list[str] | None,
+        },
+    )
     async def get_codegen_table_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -112,7 +139,13 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         result = await service.get_codegen_table_page(page, table_name, table_comment, class_name, create_time)
         return success(result.map(CodegenTableRespVO.of).to_wire())
 
-    @routes.route("GET", _PREFIX + "/detail", require_permission("infra:codegen:query"), summary="获得表和字段的明细")
+    @routes.route(
+        "GET",
+        _PREFIX + "/detail",
+        require_permission("infra:codegen:query"),
+        summary="获得表和字段的明细",
+        query={"tableId": int},
+    )
     async def get_codegen_detail(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")
         await authorize(request)
@@ -129,6 +162,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         _PREFIX + "/create-list",
         require_permission("infra:codegen:create"),
         summary="基于数据库的表结构，创建代码生成器的表和字段定义",
+        body=CodegenCreateListReqVO,
     )
     async def create_codegen_list(request: Request) -> Response:
         req = await bind_json(request, CodegenCreateListReqVO)
@@ -141,7 +175,11 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         return success(ids)
 
     @routes.route(
-        "PUT", _PREFIX + "/update", require_permission("infra:codegen:update"), summary="更新数据库的表和字段定义"
+        "PUT",
+        _PREFIX + "/update",
+        require_permission("infra:codegen:update"),
+        summary="更新数据库的表和字段定义",
+        body=CodegenUpdateReqVO,
     )
     async def update_codegen(request: Request) -> Response:
         table, columns = await bind_update(request)
@@ -154,6 +192,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         _PREFIX + "/sync-from-db",
         require_permission("infra:codegen:update"),
         summary="基于数据库的表结构，同步数据库的表和字段定义",
+        query={"tableId": int},
     )
     async def sync_codegen_from_db(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")
@@ -162,7 +201,11 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", _PREFIX + "/delete", require_permission("infra:codegen:delete"), summary="删除数据库的表和字段定义"
+        "DELETE",
+        _PREFIX + "/delete",
+        require_permission("infra:codegen:delete"),
+        summary="删除数据库的表和字段定义",
+        query={"tableId": int},
     )
     async def delete_codegen(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")
@@ -175,6 +218,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         _PREFIX + "/delete-list",
         require_permission("infra:codegen:delete"),
         summary="批量删除数据库的表和字段定义",
+        query={"tableIds": list[int]},
     )
     async def delete_codegen_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "tableIds")
@@ -182,14 +226,26 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         await service.delete_codegen_list(operator(request), ids)
         return success(True)
 
-    @routes.route("GET", _PREFIX + "/preview", require_permission("infra:codegen:preview"), summary="预览生成代码")
+    @routes.route(
+        "GET",
+        _PREFIX + "/preview",
+        require_permission("infra:codegen:preview"),
+        summary="预览生成代码",
+        query={"tableId": int},
+    )
     async def preview_codegen(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")
         await authorize(request)
         files = await service.generation_codes(table_id)
         return success([CodegenPreviewRespVO(file_path=file.path, code=file.code) for file in files])
 
-    @routes.route("GET", _PREFIX + "/download", require_permission("infra:codegen:download"), summary="下载生成代码")
+    @routes.route(
+        "GET",
+        _PREFIX + "/download",
+        require_permission("infra:codegen:download"),
+        summary="下载生成代码",
+        query={"tableId": int},
+    )
     async def download_codegen(request: Request) -> Response:
         """CodegenController#downloadCodegen：hutool ZipUtil.zip 按生成顺序写入各文件（DEFLATED，不写目录项），经
         FileTypeUtils#writeAttachment 以附件输出 codegen.zip。"""

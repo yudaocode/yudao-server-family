@@ -69,7 +69,7 @@ def failure(rep: RepError) -> Response:
 
 
 def register(routes: RouteGroup, engine: CaptchaEngine) -> None:
-    @routes.route("POST", "/system/captcha/get", PERMIT_ALL_TENANT_IGNORE, summary="获得验证码")
+    @routes.route("POST", "/system/captcha/get", PERMIT_ALL_TENANT_IGNORE, summary="获得验证码", body=CaptchaReqVO)
     async def get(request: Request) -> Response:
         """一次部署只启用一种类型（aj.captcha.type），请求里的 captchaType 不参与分发。"""
         await decode_json(request, CaptchaReqVO)
@@ -86,7 +86,7 @@ def register(routes: RouteGroup, engine: CaptchaEngine) -> None:
         )
         return raw_json({"repCode": "0000", "repMsg": None, "repData": data, "success": True})
 
-    @routes.route("POST", "/system/captcha/check", PERMIT_ALL_TENANT_IGNORE, summary="校验验证码")
+    @routes.route("POST", "/system/captcha/check", PERMIT_ALL_TENANT_IGNORE, summary="校验验证码", body=CaptchaReqVO)
     async def check(request: Request) -> Response:
         """成功时回显请求并置 result=true，清空 browserInfo 与 clientUid（resetClientFlag）。
         单一类型模式没有前置的 token 判空：token 为 null 时按 `RUNNING:CAPTCHA:null` 查不到处理。"""

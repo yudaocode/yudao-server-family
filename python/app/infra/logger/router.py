@@ -78,6 +78,7 @@ def _register_access_log(routes: RouteGroup, service: ApiLogService, dicts: Dict
         "/infra/api-access-log/get",
         require_permission("infra:api-access-log:query"),
         summary="获得 API 访问日志",
+        query={"id": int},
     )
     async def get_api_access_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
@@ -113,6 +114,17 @@ def _register_access_log(routes: RouteGroup, service: ApiLogService, dicts: Dict
         "/infra/api-access-log/page",
         require_permission("infra:api-access-log:query"),
         summary="获得API 访问日志分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "beginTime": list[str] | None,
+            "userId": int | None,
+            "userType": int | None,
+            "applicationName": str | None,
+            "requestUrl": str | None,
+            "duration": int | None,
+            "resultCode": int | None,
+        },
     )
     async def get_api_access_log_page(request: Request) -> Response:
         return success((await access_log_page(request, False)).to_wire())
@@ -122,6 +134,17 @@ def _register_access_log(routes: RouteGroup, service: ApiLogService, dicts: Dict
         "/infra/api-access-log/export-excel",
         require_permission("infra:api-access-log:export"),
         summary="导出API 访问日志 Excel",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "beginTime": list[str] | None,
+            "userId": int | None,
+            "userType": int | None,
+            "applicationName": str | None,
+            "requestUrl": str | None,
+            "duration": int | None,
+            "resultCode": int | None,
+        },
     )
     async def export_api_access_log_excel(request: Request) -> Response:
         """ApiAccessLogController#exportApiAccessLogExcel：API 访问日志.xls，工作表「数据」。"""
@@ -159,6 +182,7 @@ def _register_error_log(routes: RouteGroup, service: ApiLogService, dicts: DictA
         "/infra/api-error-log/update-status",
         require_permission("infra:api-error-log:update-status"),
         summary="更新 API 错误日志的状态",
+        query={"id": int, "processStatus": int},
     )
     async def update_api_error_log_process(request: Request) -> Response:
         params = await Params.of(request)
@@ -173,6 +197,7 @@ def _register_error_log(routes: RouteGroup, service: ApiLogService, dicts: DictA
         "/infra/api-error-log/get",
         require_permission("infra:api-error-log:query"),
         summary="获得 API 错误日志",
+        query={"id": int},
     )
     async def get_api_error_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
@@ -207,6 +232,16 @@ def _register_error_log(routes: RouteGroup, service: ApiLogService, dicts: DictA
         "/infra/api-error-log/page",
         require_permission("infra:api-error-log:query"),
         summary="获得 API 错误日志分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "exceptionTime": list[str] | None,
+            "processStatus": int | None,
+            "userId": int | None,
+            "userType": int | None,
+            "applicationName": str | None,
+            "requestUrl": str | None,
+        },
     )
     async def get_api_error_log_page(request: Request) -> Response:
         return success((await error_log_page(request, False)).to_wire())
@@ -216,6 +251,16 @@ def _register_error_log(routes: RouteGroup, service: ApiLogService, dicts: DictA
         "/infra/api-error-log/export-excel",
         require_permission("infra:api-error-log:export"),
         summary="导出 API 错误日志 Excel",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "exceptionTime": list[str] | None,
+            "processStatus": int | None,
+            "userId": int | None,
+            "userType": int | None,
+            "applicationName": str | None,
+            "requestUrl": str | None,
+        },
     )
     async def export_api_error_log_excel(request: Request) -> Response:
         """ApiErrorLogController#exportApiErrorLogExcel：API 错误日志.xls，工作表「数据」。处理用户编号在 Java VO

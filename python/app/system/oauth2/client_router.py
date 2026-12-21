@@ -25,27 +25,29 @@ QUERY = require_permission("system:oauth2-client:query")
 
 
 def register(routes: RouteGroup, service: OAuth2ClientService) -> None:
-    @routes.route("POST", _PREFIX + "/create", CREATE, summary="创建 OAuth2 客户端")
+    @routes.route("POST", _PREFIX + "/create", CREATE, summary="创建 OAuth2 客户端", body=OAuth2ClientSaveReqVO)
     async def create_oauth2_client(request: Request) -> Response:
         req = await bind_json(request, OAuth2ClientSaveReqVO)
         await authorize(request)
         return success(await service.create_oauth2_client(operator(request), req))
 
-    @routes.route("PUT", _PREFIX + "/update", UPDATE, summary="更新 OAuth2 客户端")
+    @routes.route("PUT", _PREFIX + "/update", UPDATE, summary="更新 OAuth2 客户端", body=OAuth2ClientSaveReqVO)
     async def update_oauth2_client(request: Request) -> Response:
         req = await bind_json(request, OAuth2ClientSaveReqVO)
         await authorize(request)
         await service.update_oauth2_client(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", _PREFIX + "/delete", DELETE, summary="删除 OAuth2 客户端")
+    @routes.route("DELETE", _PREFIX + "/delete", DELETE, summary="删除 OAuth2 客户端", query={"id": int})
     async def delete_oauth2_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_oauth2_client(operator(request), client_id)
         return success(True)
 
-    @routes.route("DELETE", _PREFIX + "/delete-list", DELETE, summary="批量删除 OAuth2 客户端")
+    @routes.route(
+        "DELETE", _PREFIX + "/delete-list", DELETE, summary="批量删除 OAuth2 客户端", query={"ids": list[int]}
+    )
     async def delete_oauth2_client_list(request: Request) -> Response:
         """null 成员匹配不到行。"""
         ids = required_long_list(await Params.of(request), "ids")
@@ -53,14 +55,20 @@ def register(routes: RouteGroup, service: OAuth2ClientService) -> None:
         await service.delete_oauth2_client_list(operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", _PREFIX + "/get", QUERY, summary="获得 OAuth2 客户端")
+    @routes.route("GET", _PREFIX + "/get", QUERY, summary="获得 OAuth2 客户端", query={"id": int})
     async def get_oauth2_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_oauth2_client(client_id)
         return success(OAuth2ClientRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", _PREFIX + "/page", QUERY, summary="获得 OAuth2 客户端分页")
+    @routes.route(
+        "GET",
+        _PREFIX + "/page",
+        QUERY,
+        summary="获得 OAuth2 客户端分页",
+        query={"pageNo": int | None, "pageSize": int | None, "name": str | None, "status": int | None},
+    )
     async def get_oauth2_client_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()

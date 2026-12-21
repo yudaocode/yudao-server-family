@@ -49,7 +49,13 @@ def register(routes: RouteGroup, service: SocialService) -> None:
 
 
 def _register_user(routes: RouteGroup, service: SocialService) -> None:
-    @routes.route("POST", "/system/social-user/bind", AUTHENTICATED, summary="社交绑定，使用 code 授权码")
+    @routes.route(
+        "POST",
+        "/system/social-user/bind",
+        AUTHENTICATED,
+        summary="社交绑定，使用 code 授权码",
+        body=SocialUserBindReqVO,
+    )
     async def social_bind(request: Request) -> Response:
         req = await bind_json(request, SocialUserBindReqVO)
         scope, user = await _own_tenant(request)
@@ -59,7 +65,9 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
         )
         return success(True)
 
-    @routes.route("DELETE", "/system/social-user/unbind", AUTHENTICATED, summary="取消社交绑定")
+    @routes.route(
+        "DELETE", "/system/social-user/unbind", AUTHENTICATED, summary="取消社交绑定", body=SocialUserUnbindReqVO
+    )
     async def social_unbind(request: Request) -> Response:
         req = await bind_json(request, SocialUserUnbindReqVO)
         scope, user = await _own_tenant(request)
@@ -72,14 +80,27 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
         rows = await service.get_social_user_list(scope, user.id, USER_TYPE_ADMIN)
         return success([SocialUserRespVO.brief(row) for row in rows])
 
-    @routes.route("GET", "/system/social-user/get", USER_QUERY, summary="获得社交用户")
+    @routes.route("GET", "/system/social-user/get", USER_QUERY, summary="获得社交用户", query={"id": int})
     async def get_social_user(request: Request) -> Response:
         social_user_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
         row = await service.get_social_user(scope, social_user_id)
         return success(SocialUserRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/social-user/page", USER_QUERY, summary="获得社交用户分页")
+    @routes.route(
+        "GET",
+        "/system/social-user/page",
+        USER_QUERY,
+        summary="获得社交用户分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "type": int | None,
+            "nickname": str | None,
+            "openid": str | None,
+        },
+    )
     async def get_social_user_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -92,41 +113,65 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
 
 
 def _register_client(routes: RouteGroup, service: SocialService) -> None:
-    @routes.route("POST", "/system/social-client/create", CLIENT_CREATE, summary="创建社交客户端")
+    @routes.route(
+        "POST", "/system/social-client/create", CLIENT_CREATE, summary="创建社交客户端", body=SocialClientSaveReqVO
+    )
     async def create_social_client(request: Request) -> Response:
         req = await bind_json(request, SocialClientSaveReqVO)
         scope = await tenant_scope(request)
         return success(await service.create_social_client(scope, operator(request), req))
 
-    @routes.route("PUT", "/system/social-client/update", CLIENT_UPDATE, summary="更新社交客户端")
+    @routes.route(
+        "PUT", "/system/social-client/update", CLIENT_UPDATE, summary="更新社交客户端", body=SocialClientSaveReqVO
+    )
     async def update_social_client(request: Request) -> Response:
         req = await bind_json(request, SocialClientSaveReqVO)
         scope = await tenant_scope(request)
         await service.update_social_client(scope, operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/social-client/delete", CLIENT_DELETE, summary="删除社交客户端")
+    @routes.route("DELETE", "/system/social-client/delete", CLIENT_DELETE, summary="删除社交客户端", query={"id": int})
     async def delete_social_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
         await service.delete_social_client(scope, operator(request), client_id)
         return success(True)
 
-    @routes.route("DELETE", "/system/social-client/delete-list", CLIENT_DELETE, summary="批量删除社交客户端")
+    @routes.route(
+        "DELETE",
+        "/system/social-client/delete-list",
+        CLIENT_DELETE,
+        summary="批量删除社交客户端",
+        query={"ids": list[int]},
+    )
     async def delete_social_client_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         scope = await tenant_scope(request)
         await service.delete_social_client_list(scope, operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/social-client/get", CLIENT_QUERY, summary="获得社交客户端")
+    @routes.route("GET", "/system/social-client/get", CLIENT_QUERY, summary="获得社交客户端", query={"id": int})
     async def get_social_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
         row = await service.get_social_client(scope, client_id)
         return success(SocialClientRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/social-client/page", CLIENT_QUERY, summary="获得社交客户端分页")
+    @routes.route(
+        "GET",
+        "/system/social-client/page",
+        CLIENT_QUERY,
+        summary="获得社交客户端分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "name": str | None,
+            "socialType": int | None,
+            "userType": int | None,
+            "clientId": str | None,
+            "status": int | None,
+        },
+    )
     async def get_social_client_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()

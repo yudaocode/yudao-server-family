@@ -29,6 +29,7 @@ from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers
 from app.framework.web.firewall import HttpFirewallMiddleware
 from app.framework.web.multipart import MultipartMiddleware
+from app.framework.web.openapi import YudaoFastAPI
 from app.framework.websocket.handler import MAX_FRAME_BYTES, HandshakeH11Protocol, TomcatWSProtocol
 from app.lifecycle import Resources, Server, close_long_connections, open_resources, shutdown, start_services
 from app.routes import register_routes
@@ -71,13 +72,13 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
         finally:
             await shutdown_app()
 
-    app = FastAPI(
+    app = YudaoFastAPI(
         title="yudao-server-python",
         version="0.1.0",
         lifespan=lifespan,
-        docs_url="/doc.html",
+        docs_url="/doc.html" if config.openapi_enable else None,
         redoc_url=None,
-        openapi_url="/v3/api-docs",
+        openapi_url="/v3/api-docs" if config.openapi_enable else None,
         # Spring 6 不匹配尾斜杠：/path/ 按不存在的路径处理，不做 307 重定向
         redirect_slashes=False,
     )

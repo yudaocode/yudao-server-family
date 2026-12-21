@@ -23,13 +23,17 @@ from app.infra.job.service import JobService
 
 
 def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
-    @routes.route("POST", "/infra/job/create", require_permission("infra:job:create"), summary="创建定时任务")
+    @routes.route(
+        "POST", "/infra/job/create", require_permission("infra:job:create"), summary="创建定时任务", body=JobSaveReqVO
+    )
     async def create_job(request: Request) -> Response:
         req = await bind_json(request, JobSaveReqVO)
         await authorize(request)
         return success(await service.create_job(operator(request), req))
 
-    @routes.route("PUT", "/infra/job/update", require_permission("infra:job:update"), summary="更新定时任务")
+    @routes.route(
+        "PUT", "/infra/job/update", require_permission("infra:job:update"), summary="更新定时任务", body=JobSaveReqVO
+    )
     async def update_job(request: Request) -> Response:
         req = await bind_json(request, JobSaveReqVO)
         await authorize(request)
@@ -37,7 +41,11 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
         return success(True)
 
     @routes.route(
-        "PUT", "/infra/job/update-status", require_permission("infra:job:update"), summary="更新定时任务的状态"
+        "PUT",
+        "/infra/job/update-status",
+        require_permission("infra:job:update"),
+        summary="更新定时任务的状态",
+        query={"id": int, "status": int},
     )
     async def update_job_status(request: Request) -> Response:
         params = await Params.of(request)
@@ -47,7 +55,9 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
         await service.update_job_status(operator(request), job_id, status)
         return success(True)
 
-    @routes.route("DELETE", "/infra/job/delete", require_permission("infra:job:delete"), summary="删除定时任务")
+    @routes.route(
+        "DELETE", "/infra/job/delete", require_permission("infra:job:delete"), summary="删除定时任务", query={"id": int}
+    )
     async def delete_job(request: Request) -> Response:
         job_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -55,7 +65,11 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", "/infra/job/delete-list", require_permission("infra:job:delete"), summary="批量删除定时任务"
+        "DELETE",
+        "/infra/job/delete-list",
+        require_permission("infra:job:delete"),
+        summary="批量删除定时任务",
+        query={"ids": list[int]},
     )
     async def delete_job_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -63,7 +77,9 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
         await service.delete_job_list(operator(request), ids.values, ids.empty)
         return success(True)
 
-    @routes.route("PUT", "/infra/job/trigger", require_permission("infra:job:trigger"), summary="触发定时任务")
+    @routes.route(
+        "PUT", "/infra/job/trigger", require_permission("infra:job:trigger"), summary="触发定时任务", query={"id": int}
+    )
     async def trigger_job(request: Request) -> Response:
         job_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -76,7 +92,9 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
         await service.sync_job()
         return success(True)
 
-    @routes.route("GET", "/infra/job/get", require_permission("infra:job:query"), summary="获得定时任务")
+    @routes.route(
+        "GET", "/infra/job/get", require_permission("infra:job:query"), summary="获得定时任务", query={"id": int}
+    )
     async def get_job(request: Request) -> Response:
         job_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -93,12 +111,34 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
         result = await service.get_job_page(export_page(page) if export else page, name, status, handler_name)
         return result.map(JobRespVO.of)
 
-    @routes.route("GET", "/infra/job/page", require_permission("infra:job:query"), summary="获得定时任务分页")
+    @routes.route(
+        "GET",
+        "/infra/job/page",
+        require_permission("infra:job:query"),
+        summary="获得定时任务分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "name": str | None,
+            "status": int | None,
+            "handlerName": str | None,
+        },
+    )
     async def get_job_page(request: Request) -> Response:
         return success((await job_page(request, False)).to_wire())
 
     @routes.route(
-        "GET", "/infra/job/export-excel", require_permission("infra:job:export"), summary="导出定时任务 Excel"
+        "GET",
+        "/infra/job/export-excel",
+        require_permission("infra:job:export"),
+        summary="导出定时任务 Excel",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "name": str | None,
+            "status": int | None,
+            "handlerName": str | None,
+        },
     )
     async def export_job_excel(request: Request) -> Response:
         """JobController#exportJobExcel：定时任务.xls，工作表「数据」。"""
@@ -133,6 +173,7 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
         "/infra/job/get_next_times",
         require_permission("infra:job:query"),
         summary="获得定时任务的下 n 次执行时间",
+        query={"id": int, "count": int | None},
     )
     async def get_job_next_times(request: Request) -> Response:
         params = await Params.of(request)

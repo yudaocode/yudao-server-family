@@ -20,6 +20,7 @@ from app.framework.sse.close_reason import REASON_CLIENT_CLOSE, REASON_TOKEN_INV
 from app.framework.sse.encoder import encode_connected, encode_heartbeat
 from app.framework.sse.manager import Connection, Manager, SendResult, now_millis
 from app.framework.sse.sender import SseSender
+from app.framework.web.openapi import query_parameters
 from app.framework.web.request import Params
 from app.framework.web.result import success
 from app.framework.web.security import NonApiGuard, login_user, obtain_token
@@ -115,8 +116,28 @@ class SseHandler:
         """登记在根路由上。两条路由都要求登录（Spring Security 默认规则），不经过 TenantSecurityWebFilter。"""
         router = APIRouter(redirect_slashes=False)
         guard = [Depends(NonApiGuard())]
-        router.add_api_route(PATH + "/connect", self._connect, methods=["GET"], dependencies=guard)
-        router.add_api_route(PATH + "/close", self._close, methods=["POST"], dependencies=guard)
+        router.add_api_route(
+            PATH + "/connect",
+            self._connect,
+            methods=["GET"],
+            dependencies=guard,
+            openapi_extra={
+                "security": [{"Authorization": []}],
+                "x-tenant-ignore": True,
+                "parameters": query_parameters({"clientId": str | None}),
+            },
+        )
+        router.add_api_route(
+            PATH + "/close",
+            self._close,
+            methods=["POST"],
+            dependencies=guard,
+            openapi_extra={
+                "security": [{"Authorization": []}],
+                "x-tenant-ignore": True,
+                "parameters": query_parameters({"connectionId": str}),
+            },
+        )
         app.include_router(router)
 
     def start(self) -> None:

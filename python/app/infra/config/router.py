@@ -22,20 +22,38 @@ from app.infra.enums import CONFIG_GET_VALUE_ERROR_IF_VISIBLE, DICT_TYPE_BOOLEAN
 
 
 def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None:
-    @routes.route("POST", "/infra/config/create", require_permission("infra:config:create"), summary="创建参数配置")
+    @routes.route(
+        "POST",
+        "/infra/config/create",
+        require_permission("infra:config:create"),
+        summary="创建参数配置",
+        body=ConfigSaveReqVO,
+    )
     async def create_config(request: Request) -> Response:
         req = await bind_json(request, ConfigSaveReqVO)
         await authorize(request)
         return success(await service.create_config(operator(request), req))
 
-    @routes.route("PUT", "/infra/config/update", require_permission("infra:config:update"), summary="修改参数配置")
+    @routes.route(
+        "PUT",
+        "/infra/config/update",
+        require_permission("infra:config:update"),
+        summary="修改参数配置",
+        body=ConfigSaveReqVO,
+    )
     async def update_config(request: Request) -> Response:
         req = await bind_json(request, ConfigSaveReqVO)
         await authorize(request)
         await service.update_config(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/infra/config/delete", require_permission("infra:config:delete"), summary="删除参数配置")
+    @routes.route(
+        "DELETE",
+        "/infra/config/delete",
+        require_permission("infra:config:delete"),
+        summary="删除参数配置",
+        query={"id": int},
+    )
     async def delete_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -43,7 +61,11 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         return success(True)
 
     @routes.route(
-        "DELETE", "/infra/config/delete-list", require_permission("infra:config:delete"), summary="批量删除参数配置"
+        "DELETE",
+        "/infra/config/delete-list",
+        require_permission("infra:config:delete"),
+        summary="批量删除参数配置",
+        query={"ids": list[int]},
     )
     async def delete_config_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -51,14 +73,18 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         await service.delete_config_list(operator(request), ids.values, ids.empty)
         return success(True)
 
-    @routes.route("GET", "/infra/config/get", require_permission("infra:config:query"), summary="获得参数配置")
+    @routes.route(
+        "GET", "/infra/config/get", require_permission("infra:config:query"), summary="获得参数配置", query={"id": int}
+    )
     async def get_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_config(config_id)
         return success(ConfigRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/infra/config/get-value-by-key", AUTHENTICATED, summary="根据参数键名查询参数值")
+    @routes.route(
+        "GET", "/infra/config/get-value-by-key", AUTHENTICATED, summary="根据参数键名查询参数值", query={"key": str}
+    )
     async def get_config_value_by_key(request: Request) -> Response:
         """不存在时 data 为 null；不可见的配置报 1001000004。"""
         key = await request_param(request, "key")
@@ -80,12 +106,36 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         result = await service.get_config_page(export_page(page) if export else page, name, key, type_, create_time)
         return result.map(ConfigRespVO.of)
 
-    @routes.route("GET", "/infra/config/page", require_permission("infra:config:query"), summary="获取参数配置分页")
+    @routes.route(
+        "GET",
+        "/infra/config/page",
+        require_permission("infra:config:query"),
+        summary="获取参数配置分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "name": str | None,
+            "key": str | None,
+            "type": int | None,
+        },
+    )
     async def get_config_page(request: Request) -> Response:
         return success((await config_page(request, False)).to_wire())
 
     @routes.route(
-        "GET", "/infra/config/export-excel", require_permission("infra:config:export"), summary="导出参数配置"
+        "GET",
+        "/infra/config/export-excel",
+        require_permission("infra:config:export"),
+        summary="导出参数配置",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "name": str | None,
+            "key": str | None,
+            "type": int | None,
+        },
     )
     async def export_config(request: Request) -> Response:
         """ConfigController#exportConfig（参数没有 @Valid）：参数配置.xls，工作表「数据」。"""

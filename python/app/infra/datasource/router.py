@@ -25,7 +25,11 @@ def _resp(config: DataSourceConfig) -> DataSourceConfigRespVO:
 
 def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
     @routes.route(
-        "POST", _PREFIX + "/create", require_permission("infra:data-source-config:create"), summary="创建数据源配置"
+        "POST",
+        _PREFIX + "/create",
+        require_permission("infra:data-source-config:create"),
+        summary="创建数据源配置",
+        body=DataSourceConfigSaveReqVO,
     )
     async def create_data_source_config(request: Request) -> Response:
         req = await bind_json(request, DataSourceConfigSaveReqVO)
@@ -33,7 +37,11 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         return success(await service.create_data_source_config(operator(request), req))
 
     @routes.route(
-        "PUT", _PREFIX + "/update", require_permission("infra:data-source-config:update"), summary="更新数据源配置"
+        "PUT",
+        _PREFIX + "/update",
+        require_permission("infra:data-source-config:update"),
+        summary="更新数据源配置",
+        body=DataSourceConfigSaveReqVO,
     )
     async def update_data_source_config(request: Request) -> Response:
         req = await bind_json(request, DataSourceConfigSaveReqVO)
@@ -42,7 +50,11 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", _PREFIX + "/delete", require_permission("infra:data-source-config:delete"), summary="删除数据源配置"
+        "DELETE",
+        _PREFIX + "/delete",
+        require_permission("infra:data-source-config:delete"),
+        summary="删除数据源配置",
+        query={"id": int},
     )
     async def delete_data_source_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
@@ -55,6 +67,7 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         _PREFIX + "/delete-list",
         require_permission("infra:data-source-config:delete"),
         summary="批量删除数据源配置",
+        query={"ids": list[int]},
     )
     async def delete_data_source_config_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -63,7 +76,11 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         return success(True)
 
     @routes.route(
-        "GET", _PREFIX + "/get", require_permission("infra:data-source-config:query"), summary="获得数据源配置"
+        "GET",
+        _PREFIX + "/get",
+        require_permission("infra:data-source-config:query"),
+        summary="获得数据源配置",
+        query={"id": int},
     )
     async def get_data_source_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")

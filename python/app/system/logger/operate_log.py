@@ -169,6 +169,16 @@ def register(routes: RouteGroup, service: OperateLogService) -> None:
         "/system/operate-log/export-excel",
         require_permission("system:operate-log:export"),
         summary="导出操作日志",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "userId": int | None,
+            "bizId": int | None,
+            "type": str | None,
+            "subType": str | None,
+            "action": str | None,
+        },
     )
     async def export_operate_log(request: Request) -> Response:
         """OperateLogController#exportOperateLog：操作日志.xls，工作表「数据列表」；@TransMethodResult 填
@@ -187,7 +197,11 @@ def register(routes: RouteGroup, service: OperateLogService) -> None:
         return await write("操作日志.xls", sheet)
 
     @routes.route(
-        "GET", "/system/operate-log/get", require_permission("system:operate-log:query"), summary="查看操作日志"
+        "GET",
+        "/system/operate-log/get",
+        require_permission("system:operate-log:query"),
+        summary="查看操作日志",
+        query={"id": int},
     )
     async def get_operate_log(request: Request) -> Response:
         """OperateLogController#getOperateLog：没有 @TransMethodResult，userName 为 null。"""
@@ -201,6 +215,16 @@ def register(routes: RouteGroup, service: OperateLogService) -> None:
         "/system/operate-log/page",
         require_permission("system:operate-log:query"),
         summary="查看操作日志分页列表",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "userId": int | None,
+            "bizId": int | None,
+            "type": str | None,
+            "subType": str | None,
+            "action": str | None,
+        },
     )
     async def page_operate_log(request: Request) -> Response:
         return success((await operate_log_page(request, False)).to_wire())

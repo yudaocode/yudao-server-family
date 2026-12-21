@@ -36,41 +36,75 @@ def register(routes: RouteGroup, service: NotifyService) -> None:
 
 
 def _register_template(routes: RouteGroup, service: NotifyService) -> None:
-    @routes.route("POST", "/system/notify-template/create", require_permission("system:notify-template:create"))
+    @routes.route(
+        "POST",
+        "/system/notify-template/create",
+        require_permission("system:notify-template:create"),
+        body=NotifyTemplateSaveReqVO,
+    )
     async def create_notify_template(request: Request) -> Response:
         req = await bind_json(request, NotifyTemplateSaveReqVO)
         await authorize(request)
         return success(await service.create_notify_template(operator(request), req))
 
-    @routes.route("PUT", "/system/notify-template/update", require_permission("system:notify-template:update"))
+    @routes.route(
+        "PUT",
+        "/system/notify-template/update",
+        require_permission("system:notify-template:update"),
+        body=NotifyTemplateSaveReqVO,
+    )
     async def update_notify_template(request: Request) -> Response:
         req = await bind_json(request, NotifyTemplateSaveReqVO)
         await authorize(request)
         await service.update_notify_template(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/notify-template/delete", require_permission("system:notify-template:delete"))
+    @routes.route(
+        "DELETE",
+        "/system/notify-template/delete",
+        require_permission("system:notify-template:delete"),
+        query={"id": int},
+    )
     async def delete_notify_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_notify_template(operator(request), template_id)
         return success(True)
 
-    @routes.route("DELETE", "/system/notify-template/delete-list", require_permission("system:notify-template:delete"))
+    @routes.route(
+        "DELETE",
+        "/system/notify-template/delete-list",
+        require_permission("system:notify-template:delete"),
+        query={"ids": list[int]},
+    )
     async def delete_notify_template_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         await authorize(request)
         await service.delete_notify_template_list(operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/notify-template/get", require_permission("system:notify-template:query"))
+    @routes.route(
+        "GET", "/system/notify-template/get", require_permission("system:notify-template:query"), query={"id": int}
+    )
     async def get_notify_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_notify_template(template_id)
         return success(NotifyTemplateRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/notify-template/page", require_permission("system:notify-template:query"))
+    @routes.route(
+        "GET",
+        "/system/notify-template/page",
+        require_permission("system:notify-template:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "code": str | None,
+            "name": str | None,
+            "status": int | None,
+        },
+    )
     async def get_notify_template_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -94,7 +128,10 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         return await simple_list(request)
 
     @routes.route(
-        "POST", "/system/notify-template/send-notify", require_permission("system:notify-template:send-notify")
+        "POST",
+        "/system/notify-template/send-notify",
+        require_permission("system:notify-template:send-notify"),
+        body=NotifyTemplateSendReqVO,
     )
     async def send_notify(request: Request) -> Response:
         """NotifyTemplateController#sendNotify：模板关闭时返回 null。"""
@@ -113,14 +150,29 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
 
 
 def _register_message(routes: RouteGroup, service: NotifyService) -> None:
-    @routes.route("GET", "/system/notify-message/get", require_permission("system:notify-message:query"))
+    @routes.route(
+        "GET", "/system/notify-message/get", require_permission("system:notify-message:query"), query={"id": int}
+    )
     async def get_notify_message(request: Request) -> Response:
         message_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
         row = await service.get_notify_message(scope, message_id)
         return success(NotifyMessageRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/notify-message/page", require_permission("system:notify-message:query"))
+    @routes.route(
+        "GET",
+        "/system/notify-message/page",
+        require_permission("system:notify-message:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "userId": int | None,
+            "userType": int | None,
+            "templateCode": str | None,
+            "templateType": int | None,
+        },
+    )
     async def get_notify_message_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -140,7 +192,12 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
         )
         return success(result.map(NotifyMessageRespVO.of).to_wire())
 
-    @routes.route("GET", "/system/notify-message/my-page", AUTHENTICATED)
+    @routes.route(
+        "GET",
+        "/system/notify-message/my-page",
+        AUTHENTICATED,
+        query={"pageNo": int | None, "pageSize": int | None, "readStatus": bool | None, "createTime": list[str] | None},
+    )
     async def get_my_notify_message_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -157,7 +214,7 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
         )
         return success(result.map(NotifyMessageRespVO.of).to_wire())
 
-    @routes.route("PUT", "/system/notify-message/update-read", AUTHENTICATED)
+    @routes.route("PUT", "/system/notify-message/update-read", AUTHENTICATED, query={"ids": list[int]})
     async def update_notify_message_read(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         scope = await tenant_scope(request)
@@ -172,7 +229,7 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
         await service.update_all_notify_message_read(scope, operator(request), _current_user(request), USER_TYPE_ADMIN)
         return success(True)
 
-    @routes.route("GET", "/system/notify-message/get-unread-list", AUTHENTICATED)
+    @routes.route("GET", "/system/notify-message/get-unread-list", AUTHENTICATED, query={"size": int | None})
     async def get_unread_notify_message_list(request: Request) -> Response:
         """`@RequestParam(name = "size", defaultValue = "10") Integer size`。"""
         size = default_int(await Params.of(request), "size", 10)

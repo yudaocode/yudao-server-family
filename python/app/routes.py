@@ -75,6 +75,7 @@ def register_routes(app: FastAPI, services: Services, config: Config) -> RouteGr
     tenant_router.register_app(app_routes, s.tenants)
     # 未匹配方法的请求也按完整路径查找 @TenantIgnore。
     routes.tenant_ignore_paths.extend(app_routes.tenant_ignore_paths)
+    routes.models.update(app_routes.models)
     app.include_router(app_routes.router)
     if s.sse_handler is not None:
         s.sse_handler.register(app)

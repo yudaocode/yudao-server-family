@@ -84,20 +84,26 @@ def register(routes: RouteGroup, service: UserAdminService, dicts: DictService) 
 
 
 def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictService) -> None:
-    @routes.route("POST", "/system/user/create", require_permission("system:user:create"), summary="新增用户")
+    @routes.route(
+        "POST", "/system/user/create", require_permission("system:user:create"), summary="新增用户", body=UserSaveReqVO
+    )
     async def create_user(request: Request) -> Response:
         req = await bind_json(request, UserSaveReqVO)
         scope, data = await tenant_scope(request), await data_scope(request)
         return success(await service.create_user(scope, data, operate_request(request), req))
 
-    @routes.route("PUT", "/system/user/update", require_permission("system:user:update"), summary="修改用户")
+    @routes.route(
+        "PUT", "/system/user/update", require_permission("system:user:update"), summary="修改用户", body=UserSaveReqVO
+    )
     async def update_user(request: Request) -> Response:
         req = await bind_json(request, UserSaveReqVO)
         scope, data = await tenant_scope(request), await data_scope(request)
         await service.update_user(scope, data, operate_request(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/user/delete", require_permission("system:user:delete"), summary="删除用户")
+    @routes.route(
+        "DELETE", "/system/user/delete", require_permission("system:user:delete"), summary="删除用户", query={"id": int}
+    )
     async def delete_user(request: Request) -> Response:
         user_id = required_long(await Params.of(request), "id")
         scope, data = await tenant_scope(request), await data_scope(request)
@@ -105,7 +111,11 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/user/delete-list", require_permission("system:user:delete"), summary="批量删除用户"
+        "DELETE",
+        "/system/user/delete-list",
+        require_permission("system:user:delete"),
+        summary="批量删除用户",
+        query={"ids": list[int]},
     )
     async def delete_user_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -118,6 +128,7 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         "/system/user/update-password",
         require_permission("system:user:update-password"),
         summary="重置用户密码",
+        body=UserUpdatePasswordReqVO,
     )
     async def update_user_password(request: Request) -> Response:
         req = await bind_json(request, UserUpdatePasswordReqVO)
@@ -126,7 +137,13 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         await service.update_user_password(scope, data, operate_request(request), req.id, req.password)
         return success(True)
 
-    @routes.route("PUT", "/system/user/update-status", require_permission("system:user:update"), summary="修改用户状态")
+    @routes.route(
+        "PUT",
+        "/system/user/update-status",
+        require_permission("system:user:update"),
+        summary="修改用户状态",
+        body=UserUpdateStatusReqVO,
+    )
     async def update_user_status(request: Request) -> Response:
         req = await bind_json(request, UserUpdateStatusReqVO)
         # @InDict(type = common_status) 在 Bean Validation 阶段查字典（权限判定之前）
@@ -159,14 +176,44 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         depts = await service.dept_map(scope, data, result.items) if result.items else {}
         return result.map(lambda row: UserRespVO.of(row, depts)), result.total
 
-    @routes.route("GET", "/system/user/page", require_permission("system:user:query"), summary="获得用户分页列表")
+    @routes.route(
+        "GET",
+        "/system/user/page",
+        require_permission("system:user:query"),
+        summary="获得用户分页列表",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "username": str | None,
+            "mobile": str | None,
+            "status": int | None,
+            "deptId": int | None,
+            "roleId": int | None,
+        },
+    )
     async def get_user_page(request: Request) -> Response:
         result, total = await user_page(request, False)
         if not result.items:
             return success({"list": [], "total": total})
         return success(result.to_wire())
 
-    @routes.route("GET", "/system/user/export-excel", require_permission("system:user:export"), summary="导出用户")
+    @routes.route(
+        "GET",
+        "/system/user/export-excel",
+        require_permission("system:user:export"),
+        summary="导出用户",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "username": str | None,
+            "mobile": str | None,
+            "status": int | None,
+            "deptId": int | None,
+            "roleId": int | None,
+        },
+    )
     async def export_user_list(request: Request) -> Response:
         """UserController#exportUserList：用户数据.xls，工作表「数据」。"""
         result, _ = await user_page(request, True)
@@ -221,7 +268,14 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
             )
         return await write("用户导入模板.xls", sheet)
 
-    @routes.route("POST", "/system/user/import", require_permission("system:user:import"), summary="导入用户")
+    @routes.route(
+        "POST",
+        "/system/user/import",
+        require_permission("system:user:import"),
+        summary="导入用户",
+        upload=True,
+        query={"updateSupport": bool | None},
+    )
     async def import_excel(request: Request) -> Response:
         """UserController#importExcel：`@RequestParam("file") MultipartFile file`、`updateSupport`（查询串或 multipart
         文本字段，缺省 false）先绑定，再判定权限，然后读取 Excel、导入。缺少文件部件时 Java 由默认异常处理返回 500，
@@ -237,7 +291,13 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         resp = await service.import_user_list(scope, data, operator(request), rows, bool(update_support))
         return success(resp)
 
-    @routes.route("GET", "/system/user/list", require_permission("system:user:query"), summary="获得用户列表")
+    @routes.route(
+        "GET",
+        "/system/user/list",
+        require_permission("system:user:query"),
+        summary="获得用户列表",
+        query={"ids": list[int]},
+    )
     async def get_user_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         scope, data = await tenant_scope(request), await data_scope(request)
@@ -255,15 +315,25 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         depts = await service.dept_map(scope, data, rows)
         return success([UserSimpleRespVO.of(row, depts) for row in rows])
 
-    @routes.route("GET", "/system/user/list-all-simple", AUTHENTICATED, summary="获取用户精简信息列表")
+    @routes.route(
+        "GET",
+        "/system/user/list-all-simple",
+        AUTHENTICATED,
+        summary="获取用户精简信息列表",
+        query={"deptId": int | None},
+    )
     async def get_simple_user_list_all(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/user/simple-list", AUTHENTICATED, summary="获取用户精简信息列表")
+    @routes.route(
+        "GET", "/system/user/simple-list", AUTHENTICATED, summary="获取用户精简信息列表", query={"deptId": int | None}
+    )
     async def get_simple_user_list(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/user/get", require_permission("system:user:query"), summary="获得用户详情")
+    @routes.route(
+        "GET", "/system/user/get", require_permission("system:user:query"), summary="获得用户详情", query={"id": int}
+    )
     async def get_user(request: Request) -> Response:
         user_id = required_long(await Params.of(request), "id")
         scope, data = await tenant_scope(request), await data_scope(request)
@@ -273,7 +343,7 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         depts = await service.dept_map(scope, data, [row])
         return success(UserRespVO.of(row, depts))
 
-    @routes.route("GET", "/system/user/get-simple", AUTHENTICATED, summary="获得用户精简信息")
+    @routes.route("GET", "/system/user/get-simple", AUTHENTICATED, summary="获得用户精简信息", query={"id": int})
     async def get_simple_user(request: Request) -> Response:
         user_id = required_long(await Params.of(request), "id")
         scope, data = await tenant_scope(request), await data_scope(request)
@@ -283,7 +353,13 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         depts = await service.dept_map(scope, data, [row])
         return success(UserSimpleRespVO.of(row, depts))
 
-    @routes.route("GET", "/system/user/list-by-nickname", AUTHENTICATED, summary="按昵称模糊搜索用户精简信息")
+    @routes.route(
+        "GET",
+        "/system/user/list-by-nickname",
+        AUTHENTICATED,
+        summary="按昵称模糊搜索用户精简信息",
+        query={"nickname": str},
+    )
     async def get_simple_user_list_by_nickname(request: Request) -> Response:
         """昵称为空白（StrUtil.isBlank）时返回空列表，否则去掉首尾空白（String#trim）后模糊匹配。"""
         nickname = (await Params.of(request)).required_string("nickname")
@@ -318,14 +394,22 @@ def _register_profile(routes: RouteGroup, service: UserAdminService) -> None:
             )
         )
 
-    @routes.route("PUT", "/system/user/profile/update", AUTHENTICATED, summary="修改用户个人信息")
+    @routes.route(
+        "PUT", "/system/user/profile/update", AUTHENTICATED, summary="修改用户个人信息", body=UserProfileUpdateReqVO
+    )
     async def update_user_profile(request: Request) -> Response:
         req = await bind_json(request, UserProfileUpdateReqVO)
         scope, data = await tenant_scope(request), await data_scope(request)
         await service.update_user_profile(scope, data, _current_user(request).id, req)
         return success(True)
 
-    @routes.route("PUT", "/system/user/profile/update-password", AUTHENTICATED, summary="修改用户个人密码")
+    @routes.route(
+        "PUT",
+        "/system/user/profile/update-password",
+        AUTHENTICATED,
+        summary="修改用户个人密码",
+        body=UserProfileUpdatePasswordReqVO,
+    )
     async def update_user_profile_password(request: Request) -> Response:
         req = await bind_json(request, UserProfileUpdatePasswordReqVO)
         scope, data = await tenant_scope(request), await data_scope(request)

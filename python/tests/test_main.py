@@ -2,6 +2,8 @@
 
 import asyncio
 
+import httpx
+
 from app.config import load_config
 from app.framework import redis as redis_support
 from app.framework.db import Database
@@ -38,3 +40,58 @@ async def test_create_app_disables_slash_redirect_and_drains_before_close() -> N
     await app.state.shutdown()
     assert events == ["post-commit", "close"]
     assert tokens.post_commit.pending_count == 0
+
+
+async def test_openapi_documents_custom_bindings_and_access() -> None:
+    config = load_config({**BASE, "YUDAO_OPENAPI_ENABLE": "true", "YUDAO_SSE_ENABLE": "true"})
+    resources = Resources(
+        Database.connect_mysql(config.database_url, config.time_zone, 1), redis_support.connect(config.redis_url)
+    )
+    try:
+        app = create_app(config, resources)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/v3/api-docs")
+        assert response.status_code == 200
+        doc = response.json()
+        paths = doc["paths"]
+        login = paths["/admin-api/system/auth/login"]["post"]
+        assert login["x-permit-all"] and not login.get("security")
+        assert any(p["name"] == "tenant-id" and p["in"] == "header" and p["required"] for p in login["parameters"])
+        assert login["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/AuthLoginReqVO")
+        schemas = doc["components"]["schemas"]
+        assert set(schemas["AuthLoginReqVO"]["required"]) == {"username", "password"}
+        assert schemas["AuthLoginRespVO"]["properties"]["expiresTime"]["format"] == "int64"
+        refresh = paths["/admin-api/system/auth/refresh-token"]["post"]
+        assert any(p["name"] == "refreshToken" and p["in"] == "query" and p["required"] for p in refresh["parameters"])
+        page = paths["/admin-api/system/user/page"]["get"]
+        assert page["security"] == [{"Authorization": []}]
+        assert page["x-permissions"] == ["system:user:query"]
+        assert any(p["name"] == "pageNo" and p["in"] == "query" and not p["required"] for p in page["parameters"])
+        assert "multipart/form-data" in paths["/admin-api/infra/file/upload"]["post"]["requestBody"]["content"]
+        assert paths["/infra/sse/connect"]["get"]["security"] == [{"Authorization": []}]
+        for route in app.state.route_group.router.routes:
+            if route.include_in_schema:
+                assert all(method.lower() in paths[route.path_format] for method in route.methods)
+        for operations in paths.values():
+            for operation in operations.values():
+                params = [(p["name"], p["in"]) for p in operation.get("parameters", [])]
+                assert len(params) == len(set(params))
+    finally:
+        await resources.close()
+
+
+async def test_openapi_explicitly_disabled() -> None:
+    assert load_config(BASE).openapi_enable
+    config = load_config({**BASE, "YUDAO_OPENAPI_ENABLE": "false"})
+    resources = Resources(
+        Database.connect_mysql(config.database_url, config.time_zone, 1), redis_support.connect(config.redis_url)
+    )
+    try:
+        app = create_app(config, resources)
+        assert app.openapi_url is None
+        assert app.docs_url is None
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/v3/api-docs")
+        assert "openapi" not in response.json()
+    finally:
+        await resources.close()

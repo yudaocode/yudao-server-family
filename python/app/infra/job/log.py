@@ -176,7 +176,19 @@ def register(routes: RouteGroup, service: JobLogService, dicts: DictApi) -> None
         )
 
     @routes.route(
-        "GET", "/infra/job-log/export-excel", require_permission("infra:job:export"), summary="导出定时任务日志 Excel"
+        "GET",
+        "/infra/job-log/export-excel",
+        require_permission("infra:job:export"),
+        summary="导出定时任务日志 Excel",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "jobId": int | None,
+            "handlerName": str | None,
+            "beginTime": str | None,
+            "endTime": str | None,
+            "status": int | None,
+        },
     )
     async def export_job_log_excel(request: Request) -> Response:
         """JobLogController#exportJobLogExcel：任务日志.xls，工作表「数据」。"""
@@ -212,13 +224,33 @@ def register(routes: RouteGroup, service: JobLogService, dicts: DictApi) -> None
             )
         return await write("任务日志.xls", sheet)
 
-    @routes.route("GET", "/infra/job-log/get", require_permission("infra:job:query"), summary="获得定时任务日志")
+    @routes.route(
+        "GET",
+        "/infra/job-log/get",
+        require_permission("infra:job:query"),
+        summary="获得定时任务日志",
+        query={"id": int},
+    )
     async def get_job_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_job_log(log_id)
         return success(JobLogRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/infra/job-log/page", require_permission("infra:job:query"), summary="获得定时任务日志分页")
+    @routes.route(
+        "GET",
+        "/infra/job-log/page",
+        require_permission("infra:job:query"),
+        summary="获得定时任务日志分页",
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "jobId": int | None,
+            "handlerName": str | None,
+            "beginTime": str | None,
+            "endTime": str | None,
+            "status": int | None,
+        },
+    )
     async def get_job_log_page(request: Request) -> Response:
         return success((await job_log_page(request, False)).to_wire())

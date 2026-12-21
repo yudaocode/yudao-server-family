@@ -37,41 +37,63 @@ def register(routes: RouteGroup, service: MailService, users: AdminUserService) 
 
 
 def _register_account(routes: RouteGroup, service: MailService) -> None:
-    @routes.route("POST", "/system/mail-account/create", require_permission("system:mail-account:create"))
+    @routes.route(
+        "POST",
+        "/system/mail-account/create",
+        require_permission("system:mail-account:create"),
+        body=MailAccountSaveReqVO,
+    )
     async def create_mail_account(request: Request) -> Response:
         req = await bind_json(request, MailAccountSaveReqVO)
         await authorize(request)
         return success(await service.create_mail_account(operator(request), req))
 
-    @routes.route("PUT", "/system/mail-account/update", require_permission("system:mail-account:update"))
+    @routes.route(
+        "PUT",
+        "/system/mail-account/update",
+        require_permission("system:mail-account:update"),
+        body=MailAccountSaveReqVO,
+    )
     async def update_mail_account(request: Request) -> Response:
         req = await bind_json(request, MailAccountSaveReqVO)
         await authorize(request)
         await service.update_mail_account(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/mail-account/delete", require_permission("system:mail-account:delete"))
+    @routes.route(
+        "DELETE", "/system/mail-account/delete", require_permission("system:mail-account:delete"), query={"id": int}
+    )
     async def delete_mail_account(request: Request) -> Response:
         account_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_mail_account(operator(request), account_id)
         return success(True)
 
-    @routes.route("DELETE", "/system/mail-account/delete-list", require_permission("system:mail-account:delete"))
+    @routes.route(
+        "DELETE",
+        "/system/mail-account/delete-list",
+        require_permission("system:mail-account:delete"),
+        query={"ids": list[int]},
+    )
     async def delete_mail_account_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         await authorize(request)
         await service.delete_mail_account_list(operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/mail-account/get", require_permission("system:mail-account:query"))
+    @routes.route("GET", "/system/mail-account/get", require_permission("system:mail-account:query"), query={"id": int})
     async def get_mail_account(request: Request) -> Response:
         account_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_mail_account(account_id)
         return success(MailAccountRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/mail-account/page", require_permission("system:mail-account:query"))
+    @routes.route(
+        "GET",
+        "/system/mail-account/page",
+        require_permission("system:mail-account:query"),
+        query={"pageNo": int | None, "pageSize": int | None, "mail": str | None, "username": str | None},
+    )
     async def get_mail_account_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -95,41 +117,73 @@ def _register_account(routes: RouteGroup, service: MailService) -> None:
 
 
 def _register_template(routes: RouteGroup, service: MailService, users: AdminUserService) -> None:
-    @routes.route("POST", "/system/mail-template/create", require_permission("system:mail-template:create"))
+    @routes.route(
+        "POST",
+        "/system/mail-template/create",
+        require_permission("system:mail-template:create"),
+        body=MailTemplateSaveReqVO,
+    )
     async def create_mail_template(request: Request) -> Response:
         req = await bind_json(request, MailTemplateSaveReqVO)
         await authorize(request)
         return success(await service.create_mail_template(operator(request), req))
 
-    @routes.route("PUT", "/system/mail-template/update", require_permission("system:mail-template:update"))
+    @routes.route(
+        "PUT",
+        "/system/mail-template/update",
+        require_permission("system:mail-template:update"),
+        body=MailTemplateSaveReqVO,
+    )
     async def update_mail_template(request: Request) -> Response:
         req = await bind_json(request, MailTemplateSaveReqVO)
         await authorize(request)
         await service.update_mail_template(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/mail-template/delete", require_permission("system:mail-template:delete"))
+    @routes.route(
+        "DELETE", "/system/mail-template/delete", require_permission("system:mail-template:delete"), query={"id": int}
+    )
     async def delete_mail_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_mail_template(operator(request), template_id)
         return success(True)
 
-    @routes.route("DELETE", "/system/mail-template/delete-list", require_permission("system:mail-template:delete"))
+    @routes.route(
+        "DELETE",
+        "/system/mail-template/delete-list",
+        require_permission("system:mail-template:delete"),
+        query={"ids": list[int]},
+    )
     async def delete_mail_template_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         await authorize(request)
         await service.delete_mail_template_list(operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/mail-template/get", require_permission("system:mail-template:query"))
+    @routes.route(
+        "GET", "/system/mail-template/get", require_permission("system:mail-template:query"), query={"id": int}
+    )
     async def get_mail_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_mail_template(template_id)
         return success(MailTemplateRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/system/mail-template/page", require_permission("system:mail-template:query"))
+    @routes.route(
+        "GET",
+        "/system/mail-template/page",
+        require_permission("system:mail-template:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "status": int | None,
+            "code": str | None,
+            "name": str | None,
+            "accountId": int | None,
+            "createTime": list[str] | None,
+        },
+    )
     async def get_mail_template_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -154,7 +208,12 @@ def _register_template(routes: RouteGroup, service: MailService, users: AdminUse
     async def get_simple_mail_template_list(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("POST", "/system/mail-template/send-mail", require_permission("system:mail-template:send-mail"))
+    @routes.route(
+        "POST",
+        "/system/mail-template/send-mail",
+        require_permission("system:mail-template:send-mail"),
+        body=MailTemplateSendReqVO,
+    )
     async def send_mail(request: Request) -> Response:
         """MailTemplateController#sendMail：按当前管理员发送（getLoginUserId），管理员的邮箱按请求租户读取、不套数据
         权限。"""
@@ -187,7 +246,22 @@ def _admin_mail_lookup(users: AdminUserService, scope: TenantScope) -> UserMailL
 
 
 def _register_log(routes: RouteGroup, service: MailService) -> None:
-    @routes.route("GET", "/system/mail-log/page", require_permission("system:mail-log:query"))
+    @routes.route(
+        "GET",
+        "/system/mail-log/page",
+        require_permission("system:mail-log:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "userId": int | None,
+            "userType": int | None,
+            "toMail": str | None,
+            "accountId": int | None,
+            "templateId": int | None,
+            "sendStatus": int | None,
+            "sendTime": list[str] | None,
+        },
+    )
     async def get_mail_log_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -208,7 +282,7 @@ def _register_log(routes: RouteGroup, service: MailService) -> None:
         )
         return success(result.map(MailLogRespVO.of).to_wire())
 
-    @routes.route("GET", "/system/mail-log/get", require_permission("system:mail-log:query"))
+    @routes.route("GET", "/system/mail-log/get", require_permission("system:mail-log:query"), query={"id": int})
     async def get_mail_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
         await authorize(request)

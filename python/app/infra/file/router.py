@@ -38,34 +38,47 @@ class DownloadPathMissingError(ValueError):
 
 
 def register_config(routes: RouteGroup, service: FileConfigService) -> None:
-    @routes.route("POST", "/infra/file-config/create", require_permission("infra:file-config:create"))
+    @routes.route(
+        "POST", "/infra/file-config/create", require_permission("infra:file-config:create"), body=FileConfigSaveReqVO
+    )
     async def create_file_config(request: Request) -> Response:
         req = await bind_json(request, FileConfigSaveReqVO)
         await authorize(request)
         return success(await service.create_file_config(operator(request), req))
 
-    @routes.route("PUT", "/infra/file-config/update", require_permission("infra:file-config:update"))
+    @routes.route(
+        "PUT", "/infra/file-config/update", require_permission("infra:file-config:update"), body=FileConfigSaveReqVO
+    )
     async def update_file_config(request: Request) -> Response:
         req = await bind_json(request, FileConfigSaveReqVO)
         await authorize(request)
         await service.update_file_config(operator(request), req)
         return success(True)
 
-    @routes.route("PUT", "/infra/file-config/update-master", require_permission("infra:file-config:update"))
+    @routes.route(
+        "PUT", "/infra/file-config/update-master", require_permission("infra:file-config:update"), query={"id": int}
+    )
     async def update_file_config_master(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.update_file_config_master(operator(request), config_id)
         return success(True)
 
-    @routes.route("DELETE", "/infra/file-config/delete", require_permission("infra:file-config:delete"))
+    @routes.route(
+        "DELETE", "/infra/file-config/delete", require_permission("infra:file-config:delete"), query={"id": int}
+    )
     async def delete_file_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_file_config(operator(request), config_id)
         return success(True)
 
-    @routes.route("DELETE", "/infra/file-config/delete-list", require_permission("infra:file-config:delete"))
+    @routes.route(
+        "DELETE",
+        "/infra/file-config/delete-list",
+        require_permission("infra:file-config:delete"),
+        query={"ids": list[int]},
+    )
     async def delete_file_config_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         await authorize(request)
@@ -73,14 +86,25 @@ def register_config(routes: RouteGroup, service: FileConfigService) -> None:
         await service.delete_file_config_list(operator(request), ids.values, ids.empty)
         return success(True)
 
-    @routes.route("GET", "/infra/file-config/get", require_permission("infra:file-config:query"))
+    @routes.route("GET", "/infra/file-config/get", require_permission("infra:file-config:query"), query={"id": int})
     async def get_file_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
         await authorize(request)
         row = await service.get_file_config(config_id)
         return success(FileConfigRespVO.of(row) if row is not None else None)
 
-    @routes.route("GET", "/infra/file-config/page", require_permission("infra:file-config:query"))
+    @routes.route(
+        "GET",
+        "/infra/file-config/page",
+        require_permission("infra:file-config:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "name": str | None,
+            "storage": int | None,
+        },
+    )
     async def get_file_config_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()
@@ -91,7 +115,7 @@ def register_config(routes: RouteGroup, service: FileConfigService) -> None:
         result = await service.get_file_config_page(page, name, storage, create_time)
         return success(result.map(FileConfigRespVO.of).to_wire())
 
-    @routes.route("GET", "/infra/file-config/test", require_permission("infra:file-config:query"))
+    @routes.route("GET", "/infra/file-config/test", require_permission("infra:file-config:query"), query={"id": int})
     async def test_file_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -99,7 +123,7 @@ def register_config(routes: RouteGroup, service: FileConfigService) -> None:
 
 
 def register_file(routes: RouteGroup, service: FileService) -> None:
-    @routes.route("POST", "/infra/file/upload", AUTHENTICATED)
+    @routes.route("POST", "/infra/file/upload", AUTHENTICATED, upload=True, query={"directory": str | None})
     async def upload_file(request: Request) -> Response:
         """FileUploadReqVO 按表单绑定：file 必填（multipart 里名为 file 的第一个文件部件），directory 须是合法目录。"""
         directory = (await Params.of(request)).string("directory")
@@ -118,32 +142,34 @@ def register_file(routes: RouteGroup, service: FileService) -> None:
             await asyncio.to_thread(content.close)
         return success(url)
 
-    @routes.route("GET", "/infra/file/presigned-url", AUTHENTICATED)
+    @routes.route("GET", "/infra/file/presigned-url", AUTHENTICATED, query={"name": str, "directory": str | None})
     async def get_file_presigned_url(request: Request) -> Response:
         params = await Params.of(request)
         name = params.required_string("name")
         directory = params.string("directory")
         return success(await service.presign_put_url(name, directory))
 
-    @routes.route("POST", "/infra/file/create", AUTHENTICATED)
+    @routes.route("POST", "/infra/file/create", AUTHENTICATED, body=FileCreateReqVO)
     async def create_file(request: Request) -> Response:
         req = await bind_json(request, FileCreateReqVO)
         return success(await service.create_file_record(operator(request), req))
 
-    @routes.route("GET", "/infra/file/get", require_permission("infra:file:query"))
+    @routes.route("GET", "/infra/file/get", require_permission("infra:file:query"), query={"id": int})
     async def get_file(request: Request) -> Response:
         file_id = required_long(await Params.of(request), "id")
         await authorize(request)
         return success(FileRespVO.of(await service.get_file(file_id)))
 
-    @routes.route("DELETE", "/infra/file/delete", require_permission("infra:file:delete"))
+    @routes.route("DELETE", "/infra/file/delete", require_permission("infra:file:delete"), query={"id": int})
     async def delete_file(request: Request) -> Response:
         file_id = required_long(await Params.of(request), "id")
         await authorize(request)
         await service.delete_file(operator(request), file_id)
         return success(True)
 
-    @routes.route("DELETE", "/infra/file/delete-list", require_permission("infra:file:delete"))
+    @routes.route(
+        "DELETE", "/infra/file/delete-list", require_permission("infra:file:delete"), query={"ids": list[int]}
+    )
     async def delete_file_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         await authorize(request)
@@ -182,7 +208,18 @@ def register_file(routes: RouteGroup, service: FileService) -> None:
     routes.route("GET", "/infra/file/{configId}/get/{path:path}", PATH_PERMIT_ALL_TENANT_IGNORE)(download_file)
     routes.route("GET", "/infra/file/{configId}/get", PATH_PERMIT_ALL_TENANT_IGNORE)(download_file)
 
-    @routes.route("GET", "/infra/file/page", require_permission("infra:file:query"))
+    @routes.route(
+        "GET",
+        "/infra/file/page",
+        require_permission("infra:file:query"),
+        query={
+            "pageNo": int | None,
+            "pageSize": int | None,
+            "createTime": list[str] | None,
+            "path": str | None,
+            "type": str | None,
+        },
+    )
     async def get_file_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
         page = binder.page()

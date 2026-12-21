@@ -90,7 +90,7 @@ python/
 - 未登录、无权限、业务异常和兜底异常由自有异常处理器转成 HTTP 200 加 `code` / `msg`，按根规范第 4 节。拒绝按发生的层次处理，不按成功响应的形式整类排除：认证、权限这一层先拒绝的，下载、导出和 SSE 也照样返回这套 JSON，例如 Java 里未登录的 `/infra/sse/connect` 初始请求被安全管线拦下，返回 HTTP 200 加 `code` 401。进入处理函数之后的分支按 Java 该处理函数的实际状态码和内容类型返回：Java `SseController#connect` 里用户上下文不完整是 HTTP 401、`clientId` 不合法是 HTTP 400、首帧发送或注册失败是 HTTP 503，都是空响应体（固定 Java `SseController#connect`）；下载读取失败、路由边界的错误同样照 Java 实际行为。`/infra/ws` 在 Java 的安全管线里放行，未登录由握手拦截器拒绝，各分支按 Java 握手的实际响应逐一对照，不从 SSE 的结果推导。
 - 响应模型放在公共基类里：字段别名统一为 camelCase，不开 `exclude_none`（空值照常输出 `null`），空列表输出 `[]`；整数按根规范第 4 节的边界输出数字或字符串；时间输出毫秒时间戳并使用显式配置的时区。各 schema 不各写一套。
 - 每条路由用 FastAPI 依赖登记 Java 的权限码，字符串与 `@PreAuthorize` 一致：菜单查不到就拒绝，`super_admin` 放行，免登录的接口显式标出。
-- 接口文档用 FastAPI 自带的 OpenAPI，第一条纵切通过后导出对照，只比路径、方法、参数位置和鉴权。
+- FastAPI 的 `GET /v3/api-docs`（JSON）和 `/doc.html` 沿用已有公开入口，`YUDAO_OPENAPI_ENABLE=true` 开启，未设置时保持原有行为；设为 `false` 同时关闭。路由只收 `Request`，新增或修改参数时在 `RouteGroup.route` 同步标明 `query`、`body` 或上传、回调参数，鉴权和租户头从 `Access` 生成。登录链路另标 `result`。对照路径、方法、参数位置和鉴权，不要求所有响应模型和 Java 一致。
 
 ## 5. Service 与错误
 
