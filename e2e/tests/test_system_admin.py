@@ -1078,8 +1078,9 @@ class WireTest(CollectionWireCases, unittest.TestCase):
             "for property 'pageNo'; For input string: \"y\""))
 
     def test_avatar_url_port(self):
-        root = root_admin()
-        token = login_token(self.tenant_id, root["username"], root["password"])
+        # 登录契约会校验共享管理员的初始头像，修改个人资料用独立账号。
+        _, _, username, password = granted_user(self.tenant_id, [], data_scope=5)
+        token = login_token(self.tenant_id, username, password)
         self.assertEqual(self.call("PUT", "/system/user/profile/update", {"avatar": "http://a.com:8x/a.png"}, token=token),
                          invalid("头像地址格式不正确"))
         self.assertEqual(self.call("PUT", "/system/user/profile/update", {"avatar": "http://a.com:-2/a.png"}, token=token),
