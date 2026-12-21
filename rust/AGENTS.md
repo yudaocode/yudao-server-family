@@ -240,7 +240,7 @@ cargo test --workspace
 ## 13. 首版范围与待定事项
 
 - 先验 Vue3 Element Plus。Rust 独立运行，首发单节点。MySQL 与 PostgreSQL 都通过了同一批集成测试与 HTTP E2E（MySQL 8.4、PostgreSQL 17）；其它版本与 PostgreSQL 兼容的国产库未验证，Vue3 浏览器验收只在 MySQL 上做过。
-- 多实例调度不在首版。确有多实例部署需求时，按家族数据库认领协议（[Go 规范](../go/AGENTS.md)第 9 节「集群模式」）新增集群模式，现有的单实例调度保留为默认；`family_job_lease` 的建表脚本随实现放进 `sql/family/<db>/`。
+- 多实例调度尚未实现，默认保留单实例。集群模式按[Go 规范](../go/AGENTS.md)第 9 节「集群模式」使用 Redis 记录计划时刻和执行锁，不改表，不用数据库锁认领任务。
 - P0 验收用户与角色的 7 处操作日志。P1 的公告推送 `notice-push` 支持 WebSocket 和 SSE，按 Java 的 `transport` 选择，分别验收两套连接与投递。
 - 地区与 IP 已随批次 D 实现（第 1 节），只读 IPv4 的 v2 XDB，IPv6 的处理见 [DIFF.md](DIFF.md)。
 - 已编入并在用的依赖：Cron（`croner`）、文件存储（`rusty-s3` + `reqwest`、`suppaftp`、`russh` + `russh-sftp`，均为默认编入的纯 Rust 实现）、Excel（`rust_xlsxwriter`、`calamine`）、邮件（`lettre`）；可选 feature 下的推送 MQ SDK（`rskafka`、`lapin`、`rocketmq-client-rust`，见第 11 节）。仍待定：浏览器 E2E 工具、MSRV。
