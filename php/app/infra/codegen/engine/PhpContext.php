@@ -158,6 +158,28 @@ final class PhpContext
     }
 
     /**
+     * 新增、修改接口的 RequestVO 标注：SaveReqVO 的构造参数都可空，必填字段在这里列出。
+     */
+    public function requestVO(): string
+    {
+        $required = [];
+        foreach ($this->saveColumns as $column) {
+            if ($column->php !== null && $column->php->rule !== '') {
+                $required[] = $column->php->keyLiteral;
+            }
+        }
+
+        return '#[RequestVO(' . $this->name . 'SaveReqVO::class' . ($required ? ', required: [' . implode(', ', $required) . ']' : '') . ')]';
+    }
+
+    /** 子表接口的关联字段参数标注。 */
+    public function joinParameter(): string
+    {
+        return '#[OA\\Parameter(name: ' . $this->joinKeyLiteral . ", in: 'query', required: true, schema: new OA\\Schema(type: '"
+            . ($this->joinType === 'int' ? 'integer' : 'string') . "'))]";
+    }
+
+    /**
      * 按各组字段算出模板里的条件导入与 PHPDoc。
      */
     public function summarize(): void

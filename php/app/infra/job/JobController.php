@@ -14,6 +14,7 @@ use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
@@ -28,7 +29,7 @@ final class JobController
         private readonly DictLookup $dicts,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(JobSaveReqVO::class)]
     public function createJob(HttpRequest $request): Response
     {
         $req = JobSaveReqVO::fromJson($request->jsonBody());
@@ -37,7 +38,7 @@ final class JobController
         return Responses::success($this->service->createJob(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(JobSaveReqVO::class)]
     public function updateJob(HttpRequest $request): Response
     {
         $req = JobSaveReqVO::fromJson($request->jsonBody());

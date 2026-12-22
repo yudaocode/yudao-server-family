@@ -72,6 +72,19 @@ final readonly class PhpColumn
         };
     }
 
+    /** 查询参数的 OpenAPI 标注。 */
+    public function queryParameter(): string
+    {
+        $schema = match ($this->queryType) {
+            '?int' => "type: 'integer'",
+            '?bool' => "type: 'boolean'",
+            'array' => "type: 'array', items: new OA\\Items(type: 'string')",
+            default => "type: 'string'",
+        };
+
+        return '#[OA\\Parameter(name: ' . $this->keyLiteral . ", in: 'query', required: false, schema: new OA\\Schema(" . $schema . '))]';
+    }
+
     public static function of(GenColumn $column, string $prop, string $role, bool $tree): self
     {
         $kind = self::kindOf($column->javaType);

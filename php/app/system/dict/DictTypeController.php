@@ -15,6 +15,7 @@ use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
@@ -33,7 +34,7 @@ final class DictTypeController
         private readonly DictLookup $dicts,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(DictTypeSaveReqVO::class)]
     public function createDictType(HttpRequest $request): Response
     {
         $req = DictTypeSaveReqVO::fromJson($request->jsonBody());
@@ -42,7 +43,7 @@ final class DictTypeController
         return Responses::success($this->service->createDictType(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(DictTypeSaveReqVO::class)]
     public function updateDictType(HttpRequest $request): Response
     {
         $req = DictTypeSaveReqVO::fromJson($request->jsonBody());

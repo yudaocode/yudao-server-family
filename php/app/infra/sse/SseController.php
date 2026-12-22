@@ -10,11 +10,11 @@ use app\framework\config\YudaoConfig;
 use app\framework\sse\SseEncoder;
 use app\framework\web\HttpRequest;
 use app\framework\web\json\Json;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\framework\websocket\message_bus\channel\ChannelPublisher;
 use app\framework\websocket\message_bus\channel\PushMessage;
-use OpenApi\Attributes as OA;
 use think\Response;
 
 final class SseController
@@ -47,7 +47,7 @@ final class SseController
      * 发送 SSE 示例消息（infra:sse:send）：先校验请求体，再判定权限，SSE 关闭时 501。经 Channel 交给网关，
      * 指定 toUserId 时只发给该管理员，否则发给请求租户的全部管理员；返回 eventId。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SseDemoSendReqVO::class)]
     public function sendDemo(HttpRequest $request): Response
     {
         $req = SseDemoSendReqVO::fromJson($request->jsonBody());

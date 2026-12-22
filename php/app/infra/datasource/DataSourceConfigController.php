@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\infra\datasource;
 
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
@@ -14,7 +15,7 @@ final class DataSourceConfigController
 {
     public function __construct(private readonly DataSourceConfigService $service) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(DataSourceConfigSaveReqVO::class)]
     public function createDataSourceConfig(HttpRequest $request): Response
     {
         $req = DataSourceConfigSaveReqVO::fromJson($request->jsonBody());
@@ -23,7 +24,7 @@ final class DataSourceConfigController
         return Responses::success($this->service->createDataSourceConfig(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(DataSourceConfigSaveReqVO::class)]
     public function updateDataSourceConfig(HttpRequest $request): Response
     {
         $req = DataSourceConfigSaveReqVO::fromJson($request->jsonBody());

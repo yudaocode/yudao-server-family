@@ -46,7 +46,11 @@ final class CaptchaController
     /**
      * 获得验证码。一次部署只启用一种类型（aj.captcha.type），请求里的 captchaType 不参与分发。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(properties: [
+        new OA\Property(property: 'captchaType', type: 'string'),
+        new OA\Property(property: 'clientUid', type: 'string'),
+        new OA\Property(property: 'ts', type: 'integer', format: 'int64'),
+    ], type: 'object')))]
     public function get(HttpRequest $request): Response
     {
         self::read($request);
@@ -69,7 +73,13 @@ final class CaptchaController
      * 校验验证码。成功时回显请求并置 result=true，清空 browserInfo 与 clientUid（resetClientFlag）；
      * token 为 null 时按 `RUNNING:CAPTCHA:null` 查不到处理。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(required: ['pointJson', 'token'], properties: [
+        new OA\Property(property: 'captchaType', type: 'string'),
+        new OA\Property(property: 'pointJson', type: 'string'),
+        new OA\Property(property: 'token', type: 'string'),
+        new OA\Property(property: 'clientUid', type: 'string'),
+        new OA\Property(property: 'ts', type: 'integer', format: 'int64'),
+    ], type: 'object')))]
     public function check(HttpRequest $request): Response
     {
         $req = self::read($request);

@@ -8,6 +8,7 @@ use app\framework\common\enums\CommonStatus;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\permission\grant\PermissionService;
@@ -24,7 +25,7 @@ final class MenuController
         private readonly YudaoConfig $config,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(MenuSaveReqVO::class)]
     public function createMenu(HttpRequest $request): Response
     {
         $req = MenuSaveReqVO::fromJson($request->jsonBody());
@@ -33,7 +34,7 @@ final class MenuController
         return Responses::success($this->service->createMenu(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(MenuSaveReqVO::class)]
     public function updateMenu(HttpRequest $request): Response
     {
         $req = MenuSaveReqVO::fromJson($request->jsonBody());

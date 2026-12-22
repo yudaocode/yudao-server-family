@@ -15,6 +15,7 @@ use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
@@ -29,7 +30,7 @@ final class RoleController
         private readonly DictLookup $dicts,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(RoleSaveReqVO::class)]
     public function createRole(HttpRequest $request): Response
     {
         $req = RoleSaveReqVO::fromJson($request->jsonBody());
@@ -38,7 +39,7 @@ final class RoleController
         return Responses::success($this->service->createAdminRole(OperateLogRequest::of($request), $tenant, $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(RoleSaveReqVO::class)]
     public function updateRole(HttpRequest $request): Response
     {
         $req = RoleSaveReqVO::fromJson($request->jsonBody());

@@ -9,6 +9,7 @@ use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
@@ -22,7 +23,7 @@ final class MailTemplateController
         private readonly YudaoConfig $config,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(MailTemplateSaveReqVO::class)]
     public function createMailTemplate(HttpRequest $request): Response
     {
         $req = MailTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -31,7 +32,7 @@ final class MailTemplateController
         return Responses::success($this->service->createMailTemplate(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(MailTemplateSaveReqVO::class)]
     public function updateMailTemplate(HttpRequest $request): Response
     {
         $req = MailTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -114,7 +115,7 @@ final class MailTemplateController
     /**
      * MailTemplateController#sendMail：按当前管理员发送（getLoginUserId），管理员的邮箱按请求租户读取、不套数据权限。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(MailTemplateSendReqVO::class)]
     public function sendMail(HttpRequest $request): Response
     {
         $req = MailTemplateSendReqVO::fromJson($request->jsonBody());

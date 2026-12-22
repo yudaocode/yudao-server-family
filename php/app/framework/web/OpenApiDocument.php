@@ -32,7 +32,15 @@ final class OpenApiDocument
             if (!$access->tenantIgnore) {
                 $parameters[] = new OA\Parameter(name: 'tenant-id', in: 'header', required: $access->permitAll, schema: new OA\Schema(type: 'integer'));
             }
-            $body = $handler->getAttributes(OA\RequestBody::class);
+            $body = ($handler->getAttributes(OA\RequestBody::class)[0] ?? null)?->newInstance();
+            $requestVO = ($handler->getAttributes(RequestVO::class)[0] ?? null)?->newInstance();
+            if ($requestVO !== null) {
+                $schemas[$requestVO->class] ??= [$requestVO->schema()];
+                $body = new OA\RequestBody(required: true, content: new OA\MediaType(
+                    mediaType: 'application/json',
+                    schema: new OA\Schema(ref: '#/components/schemas/' . $requestVO->schemaName()),
+                ));
+            }
             $response = $handler->getAttributes(OA\Response::class);
             $metadata = ApiRoutes::ROUTES[$method . ' ' . $route['path']] ?? null;
             $arguments = [
@@ -40,7 +48,7 @@ final class OpenApiDocument
                 'tags' => [$metadata[0] ?? 'API'],
                 'security' => $access->permitAll ? [] : $security,
                 'parameters' => $parameters,
-                'requestBody' => $body ? $body[0]->newInstance() : null,
+                'requestBody' => $body,
                 'responses' => [$response ? $response[0]->newInstance() : new OA\Response(response: 200, description: '操作结果')],
                 'x' => $access->permissions ? ['permissions' => $access->permissions] : null,
             ];

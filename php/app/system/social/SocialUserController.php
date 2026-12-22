@@ -11,6 +11,7 @@ use app\framework\security\LoginUser;
 use app\framework\tenant\TenantScope;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
@@ -26,7 +27,7 @@ final class SocialUserController
     /**
      * 个人中心绑定：只向平台换码，不取用社交登录留下的接续记录。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SocialUserBindReqVO::class)]
     public function bindSocialUser(HttpRequest $request): Response
     {
         $req = SocialUserBindReqVO::fromJson($request->jsonBody());
@@ -36,7 +37,7 @@ final class SocialUserController
         return Responses::success(true);
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SocialUserUnbindReqVO::class)]
     public function unbindSocialUser(HttpRequest $request): Response
     {
         $req = SocialUserUnbindReqVO::fromJson($request->jsonBody());

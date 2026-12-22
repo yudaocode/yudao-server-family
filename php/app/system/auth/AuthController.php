@@ -7,6 +7,7 @@ namespace app\system\auth;
 use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\ClientInfo;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\social\SocialUserBindReqVO;
@@ -108,7 +109,7 @@ final class AuthController
     /**
      * 社交快捷登录，使用 code 授权码（@PermitAll）。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SocialUserBindReqVO::class)]
     #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(ref: '#/components/schemas/AuthLoginResult')))]
     public function socialLogin(HttpRequest $request): Response
     {
@@ -121,7 +122,7 @@ final class AuthController
     /**
      * 注册用户（@PermitAll）。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(AuthRegisterReqVO::class)]
     #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(ref: '#/components/schemas/AuthLoginResult')))]
     public function register(HttpRequest $request): Response
     {
@@ -142,7 +143,7 @@ final class AuthController
     /**
      * 手机确认扫码登录，要求登录。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(AuthQrcodeConfirmReqVO::class)]
     #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(ref: '#/components/schemas/BooleanResult')))]
     public function confirmAuthQrcode(HttpRequest $request): Response
     {
@@ -158,7 +159,7 @@ final class AuthController
     /**
      * 电脑轮询领取扫码登录结果（@PermitAll，API 日志不记请求与响应）。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(AuthQrcodePollReqVO::class)]
     public function qrcodeLogin(HttpRequest $request): Response
     {
         $req = AuthQrcodePollReqVO::fromJson($request->jsonBody());
@@ -170,7 +171,7 @@ final class AuthController
     /**
      * 发送手机验证码（@PermitAll）。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(AuthSmsSendReqVO::class)]
     #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(ref: '#/components/schemas/BooleanResult')))]
     public function sendLoginSmsCode(HttpRequest $request): Response
     {
@@ -183,7 +184,7 @@ final class AuthController
     /**
      * 使用短信验证码登录（@PermitAll）。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(AuthSmsLoginReqVO::class)]
     #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(ref: '#/components/schemas/AuthLoginResult')))]
     public function smsLogin(HttpRequest $request): Response
     {
@@ -196,7 +197,7 @@ final class AuthController
     /**
      * 通过短信验证码重置密码（@PermitAll）。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(AuthResetPasswordReqVO::class)]
     #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(ref: '#/components/schemas/BooleanResult')))]
     public function resetPassword(HttpRequest $request): Response
     {

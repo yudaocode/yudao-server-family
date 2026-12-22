@@ -15,6 +15,7 @@ use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
@@ -30,7 +31,7 @@ final class SmsTemplateController
         private readonly DictLookup $dicts,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SmsTemplateSaveReqVO::class)]
     public function createSmsTemplate(HttpRequest $request): Response
     {
         $req = SmsTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -39,7 +40,7 @@ final class SmsTemplateController
         return Responses::success($this->service->createSmsTemplate(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SmsTemplateSaveReqVO::class)]
     public function updateSmsTemplate(HttpRequest $request): Response
     {
         $req = SmsTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -126,7 +127,7 @@ final class SmsTemplateController
     /**
      * SmsTemplateController#sendSms：按管理员发送，userId 为 null。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SmsTemplateSendReqVO::class)]
     public function sendSms(HttpRequest $request): Response
     {
         $req = SmsTemplateSendReqVO::fromJson($request->jsonBody());

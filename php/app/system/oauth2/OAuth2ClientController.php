@@ -8,6 +8,7 @@ use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
@@ -20,7 +21,7 @@ final class OAuth2ClientController
         private readonly YudaoConfig $config,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(OAuth2ClientSaveReqVO::class, required: ['redirectUris', 'authorizedGrantTypes'])]
     public function createOAuth2Client(HttpRequest $request): Response
     {
         $req = OAuth2ClientSaveReqVO::fromJson($request->jsonBody());
@@ -29,7 +30,7 @@ final class OAuth2ClientController
         return Responses::success($this->service->createOAuth2Client(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(OAuth2ClientSaveReqVO::class, required: ['redirectUris', 'authorizedGrantTypes'])]
     public function updateOAuth2Client(HttpRequest $request): Response
     {
         $req = OAuth2ClientSaveReqVO::fromJson($request->jsonBody());

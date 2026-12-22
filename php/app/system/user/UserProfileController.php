@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace app\system\user;
 
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
-use OpenApi\Attributes as OA;
 use think\Response;
 
 final class UserProfileController
@@ -21,7 +21,7 @@ final class UserProfileController
         return Responses::success($this->service->getUserProfile($tenant, self::loginUserId($request)));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(UserProfileUpdateReqVO::class)]
     public function updateUserProfile(HttpRequest $request): Response
     {
         $req = UserProfileUpdateReqVO::fromJson($request->jsonBody());
@@ -31,7 +31,7 @@ final class UserProfileController
         return Responses::success(true);
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(UserProfileUpdatePasswordReqVO::class)]
     public function updateUserProfilePassword(HttpRequest $request): Response
     {
         $req = UserProfileUpdatePasswordReqVO::fromJson($request->jsonBody());

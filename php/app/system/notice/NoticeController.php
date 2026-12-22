@@ -11,6 +11,7 @@ use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\json\Json;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\framework\websocket\message_bus\channel\ChannelPublisher;
@@ -29,7 +30,7 @@ final class NoticeController
         private readonly ChannelPublisher $publisher,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(NoticeSaveReqVO::class)]
     public function createNotice(HttpRequest $request): Response
     {
         $req = NoticeSaveReqVO::fromJson($request->jsonBody());
@@ -38,7 +39,7 @@ final class NoticeController
         return Responses::success($this->service->createNotice($tenant, WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(NoticeSaveReqVO::class)]
     public function updateNotice(HttpRequest $request): Response
     {
         $req = NoticeSaveReqVO::fromJson($request->jsonBody());

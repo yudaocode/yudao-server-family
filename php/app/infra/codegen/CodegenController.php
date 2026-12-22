@@ -8,6 +8,7 @@ use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\infra\codegen\meta\DbTableInfo;
@@ -96,7 +97,7 @@ final class CodegenController
     /**
      * 作者取登录用户的昵称（SecurityFrameworkUtils#getLoginUserNickname，访问令牌里的 nickname，没有时为 null）。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(CodegenCreateListReqVO::class, required: ['tableNames'])]
     public function createCodegenList(HttpRequest $request): Response
     {
         $req = CodegenCreateListReqVO::fromJson($request->jsonBody());
@@ -106,7 +107,7 @@ final class CodegenController
         return Responses::success($this->service->createCodegenList(WebSecurity::operator($request), $author, $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(CodegenUpdateReqVO::class, required: ['columns'])]
     public function updateCodegen(HttpRequest $request): Response
     {
         $req = CodegenUpdateReqVO::fromJson($request->jsonBody());

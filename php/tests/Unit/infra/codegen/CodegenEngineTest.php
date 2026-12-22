@@ -129,6 +129,11 @@ final class CodegenEngineTest extends TestCase
         self::assertStringContainsString('PageParam::PAGE_SIZE_NONE', $files[$dir . 'Demo01ContactPageReqVO.php']);
         self::assertStringContainsString('export: true', $files[$dir . 'Demo01ContactController.php']);
         self::assertStringContainsString('Cell::long($row->id)', $files[$dir . 'Demo01ContactController.php']);
+        self::assertMatchesRegularExpression(
+            "/    #\\[RequestVO\\(Demo01ContactSaveReqVO::class, required: \\['name', [^\\]]+\\]\\)\\]\n    public function createDemo01Contact\\(/",
+            $files[$dir . 'Demo01ContactController.php'],
+        );
+        self::assertStringContainsString("#[OA\\Parameter(name: 'name', in: 'query', required: false", $files[$dir . 'Demo01ContactController.php']);
         self::assertSame([
             $dir . 'Demo01ContactDO.php', $dir . 'Demo01ContactSaveReqVO.php', $dir . 'Demo01ContactPageReqVO.php',
             $dir . 'Demo01ContactRepository.php', $dir . 'Demo01ContactService.php', $dir . 'Demo01ContactController.php',

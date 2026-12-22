@@ -9,6 +9,7 @@ use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
@@ -21,7 +22,7 @@ final class NotifyTemplateController
         private readonly YudaoConfig $config,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(NotifyTemplateSaveReqVO::class)]
     public function createNotifyTemplate(HttpRequest $request): Response
     {
         $req = NotifyTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -30,7 +31,7 @@ final class NotifyTemplateController
         return Responses::success($this->service->createNotifyTemplate(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(NotifyTemplateSaveReqVO::class)]
     public function updateNotifyTemplate(HttpRequest $request): Response
     {
         $req = NotifyTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -103,7 +104,7 @@ final class NotifyTemplateController
         ));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(NotifyTemplateSendReqVO::class)]
     public function sendNotify(HttpRequest $request): Response
     {
         $req = NotifyTemplateSendReqVO::fromJson($request->jsonBody());

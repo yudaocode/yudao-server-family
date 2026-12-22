@@ -15,6 +15,7 @@ use app\framework\excel\Sheet;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
@@ -33,7 +34,7 @@ final class ConfigController
         private readonly DictLookup $dicts,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(ConfigSaveReqVO::class)]
     public function createConfig(HttpRequest $request): Response
     {
         $req = ConfigSaveReqVO::fromJson($request->jsonBody());
@@ -42,7 +43,7 @@ final class ConfigController
         return Responses::success($this->service->createConfig(WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(ConfigSaveReqVO::class)]
     public function updateConfig(HttpRequest $request): Response
     {
         $req = ConfigSaveReqVO::fromJson($request->jsonBody());

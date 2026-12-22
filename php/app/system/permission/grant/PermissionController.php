@@ -33,7 +33,10 @@ final class PermissionController
         return Responses::success($this->permissions->getRoleMenuIds(WebSecurity::tenantScope($request), $roleId));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(required: ['roleId'], properties: [
+        new OA\Property(property: 'roleId', type: 'integer', format: 'int64'),
+        new OA\Property(property: 'menuIds', type: 'array', items: new OA\Items(type: 'integer', format: 'int64')),
+    ], type: 'object')))]
     public function assignRoleMenu(HttpRequest $request): Response
     {
         $body = $request->jsonBody();
@@ -45,7 +48,11 @@ final class PermissionController
         return Responses::success(true);
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(required: ['roleId', 'dataScope'], properties: [
+        new OA\Property(property: 'roleId', type: 'integer', format: 'int64'),
+        new OA\Property(property: 'dataScope', type: 'integer', enum: [1, 2, 3, 4, 5]),
+        new OA\Property(property: 'dataScopeDeptIds', type: 'array', items: new OA\Items(type: 'integer', format: 'int64')),
+    ], type: 'object')))]
     public function assignRoleDataScope(HttpRequest $request): Response
     {
         $body = $request->jsonBody();
@@ -80,7 +87,10 @@ final class PermissionController
     /**
      * roleIds 显式为 null 时按空集合（PermissionServiceImpl#assignUserRole 用 CollUtil.emptyIfNull），即收回全部角色。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(required: ['userId'], properties: [
+        new OA\Property(property: 'userId', type: 'integer', format: 'int64'),
+        new OA\Property(property: 'roleIds', type: 'array', items: new OA\Items(type: 'integer', format: 'int64')),
+    ], type: 'object')))]
     public function assignUserRole(HttpRequest $request): Response
     {
         $body = $request->jsonBody();

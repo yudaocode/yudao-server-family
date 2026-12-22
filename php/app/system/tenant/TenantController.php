@@ -17,6 +17,7 @@ use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
@@ -85,7 +86,7 @@ final class TenantController
         return $tenant?->status === CommonStatus::DISABLE ? null : $tenant;
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(TenantSaveReqVO::class)]
     public function createTenant(HttpRequest $request): Response
     {
         $req = TenantSaveReqVO::fromJson($request->jsonBody());
@@ -94,7 +95,7 @@ final class TenantController
         return Responses::success($this->manage->createTenant(OperateLogRequest::of($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(TenantSaveReqVO::class)]
     public function updateTenant(HttpRequest $request): Response
     {
         $req = TenantSaveReqVO::fromJson($request->jsonBody());

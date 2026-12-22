@@ -8,6 +8,7 @@ use app\framework\common\pojo\PageResult;
 use app\framework\config\YudaoConfig;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
@@ -20,7 +21,7 @@ final class SocialClientController
         private readonly YudaoConfig $config,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SocialClientSaveReqVO::class)]
     public function createSocialClient(HttpRequest $request): Response
     {
         $req = SocialClientSaveReqVO::fromJson($request->jsonBody());
@@ -29,7 +30,7 @@ final class SocialClientController
         return Responses::success($this->service->createSocialClient($tenant, WebSecurity::operator($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(SocialClientSaveReqVO::class)]
     public function updateSocialClient(HttpRequest $request): Response
     {
         $req = SocialClientSaveReqVO::fromJson($request->jsonBody());

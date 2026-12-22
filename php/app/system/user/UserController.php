@@ -16,6 +16,7 @@ use app\framework\operatelog\OperateLogRequest;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use app\system\dict\DictDataService;
@@ -34,7 +35,7 @@ final class UserController
         private readonly DictLookup $dictLookup,
     ) {}
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(UserSaveReqVO::class, required: ['username'])]
     public function createUser(HttpRequest $request): Response
     {
         $req = UserSaveReqVO::fromJson($request->jsonBody());
@@ -43,7 +44,7 @@ final class UserController
         return Responses::success($this->service->createUser(OperateLogRequest::of($request), $tenant, WebSecurity::dataPermission($request), $req));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(UserSaveReqVO::class, required: ['username'])]
     public function updateUser(HttpRequest $request): Response
     {
         $req = UserSaveReqVO::fromJson($request->jsonBody());
@@ -73,7 +74,7 @@ final class UserController
         return Responses::success(true);
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(UserUpdatePasswordReqVO::class)]
     public function updateUserPassword(HttpRequest $request): Response
     {
         $req = UserUpdatePasswordReqVO::fromJson($request->jsonBody());
@@ -86,7 +87,7 @@ final class UserController
     /**
      * status 的 @InDict(common_status) 在 Bean Validation 阶段查字典，先于权限判定。
      */
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(UserUpdateStatusReqVO::class)]
     public function updateUserStatus(HttpRequest $request): Response
     {
         $req = UserUpdateStatusReqVO::fromJson($request->jsonBody());

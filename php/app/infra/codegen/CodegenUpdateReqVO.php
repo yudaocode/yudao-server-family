@@ -9,6 +9,9 @@ use app\framework\web\json\JsonBody;
 
 final readonly class CodegenUpdateReqVO
 {
+    /** 供 RequestVO 生成接口文档；绑定嵌套对象见 fromJson。 */
+    public const array TYPES = ['table' => CodegenTableSaveReqVO::class, 'columns' => [CodegenColumnSaveReqVO::class]];
+
     /**
      * @param list<CodegenColumnSaveReqVO|null> $columns null 成员保留，由 CodegenService 按 Java 的处理顺序对待
      */

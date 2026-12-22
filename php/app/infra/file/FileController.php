@@ -11,6 +11,7 @@ use app\framework\web\binding\Params;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\HttpUtils;
+use app\framework\web\RequestVO;
 use app\framework\web\Responses;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
@@ -58,7 +59,7 @@ final class FileController
         return Responses::success($this->service->presignPutUrl($name, $params->optionalString('directory')));
     }
 
-    #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object')))]
+    #[RequestVO(FileCreateReqVO::class)]
     public function createFile(HttpRequest $request): Response
     {
         $req = FileCreateReqVO::fromJson($request->jsonBody());
