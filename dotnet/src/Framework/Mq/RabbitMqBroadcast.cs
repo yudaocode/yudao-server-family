@@ -6,6 +6,9 @@ namespace Yudao.Framework.Mq;
 
 internal sealed class RabbitMqBroadcast(SenderOptions options) : IBroadcast
 {
+    /// <summary>一次发布的总时限，含排队。broker 因内存或磁盘告警停止读取时，确认一直不返回。</summary>
+    internal static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(5);
+
     private readonly SemaphoreSlim _publishing = new(1);
     private IConnection? _connection;
     private IChannel? _publisher;
@@ -43,19 +46,28 @@ internal sealed class RabbitMqBroadcast(SenderOptions options) : IBroadcast
             Persistent = true,
             Headers = headers.ToDictionary(entry => entry.Key, entry => (object?)entry.Value, StringComparer.Ordinal)
         };
-        await _publishing.WaitAsync().ConfigureAwait(false);
+        using var timeout = new CancellationTokenSource(PublishTimeout);
         try
         {
-            if (_publisher is not { IsOpen: true })
+            await _publishing.WaitAsync(timeout.Token).ConfigureAwait(false);
+            try
             {
-                if (_publisher is not null) await _publisher.DisposeAsync().ConfigureAwait(false);
-                _publisher = await _connection!.CreateChannelAsync(new CreateChannelOptions(true, true)).ConfigureAwait(false);
+                if (_publisher is not { IsOpen: true })
+                {
+                    if (_publisher is not null) await _publisher.DisposeAsync().ConfigureAwait(false);
+                    _publisher = await _connection!.CreateChannelAsync(new CreateChannelOptions(true, true), timeout.Token).ConfigureAwait(false);
+                }
+                await _publisher.BasicPublishAsync(options.Exchange, "", false, properties, body, timeout.Token).ConfigureAwait(false);
             }
-            await _publisher.BasicPublishAsync(options.Exchange, "", false, properties, body).ConfigureAwait(false);
+            finally
+            {
+                _publishing.Release();
+            }
         }
-        finally
+        catch (OperationCanceledException exception) when (timeout.IsCancellationRequested)
         {
-            _publishing.Release();
+            // 消息可能已写给 broker，不重发，避免重复推送
+            throw new TimeoutException("RabbitMQ 发布超时", exception);
         }
     }
 
