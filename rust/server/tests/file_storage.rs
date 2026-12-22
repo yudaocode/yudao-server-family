@@ -544,24 +544,27 @@ async fn storage_backends_and_metadata_consistency() {
     assert!(comp_base.join(format!("rustfs/{date}/共享.png")).exists());
     update_config(&app, &admin, comp, 10, &comp_config).await;
 
-    // 3. 共享对象：两条记录指向同一路径，删第一条保留对象，删最后一条才删对象
+    // 3. 共享对象：两条记录指向同一路径，删第一条就删掉对象，另一条记录仍在、可照常删除
     ok(&upload(&app, &admin, "共享.png", PNG).await);
     let second = latest_file(db, comp).await;
     assert_ne!(first, second);
     ok(&admin
         .delete(&app, &format!("/admin-api/infra/file/delete?id={first}"))
         .await);
-    assert!(matches!(
-        fetch(&app, &http, &shared_url).await,
-        Fetched::Bytes(..)
-    ));
+    assert_eq!(fetch(&app, &http, &shared_url).await, Fetched::NotFound);
+    ok(&admin
+        .get(&app, &format!("/admin-api/infra/file/get?id={second}"))
+        .await);
     ok(&admin
         .delete(
             &app,
             &format!("/admin-api/infra/file/delete-list?ids={second}"),
         )
         .await);
-    assert_eq!(fetch(&app, &http, &shared_url).await, Fetched::NotFound);
+    let missing = admin
+        .get(&app, &format!("/admin-api/infra/file/get?id={second}"))
+        .await;
+    assert_eq!(missing["code"], 1_001_003_001, "{missing}");
 
     // 4. LOCAL 符号链接不能逃出基础目录（系统异常）
     #[cfg(unix)]
@@ -585,7 +588,7 @@ async fn storage_backends_and_metadata_consistency() {
         assert_eq!(body["code"], 500, "{body}");
     }
 
-    // 5. 外置存储删除失败回滚：FTP 不可达时删除报错且记录仍在，恢复后重试成功
+    // 5. 外置存储删除失败时不删记录：FTP 不可达时删除报错且记录仍在，恢复后重试成功
     let ftp = config_of("ftp");
     let ftp_backend = backends(&local_root)
         .into_iter()

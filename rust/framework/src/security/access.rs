@@ -183,9 +183,7 @@ async fn guard(access: Access, mut request: Request, next: Next) -> Response {
 /// 切换访问租户，对应 Java `TenantVisitContextInterceptor#preHandle`：
 /// `visit-tenant-id` 与当前租户不同且路径不在排除列表时，需要 `system:tenant:visit` 权限（在用户自己的
 /// 租户内判定）。切换后与 Java 一样跳过权限码校验（`skipPermissionCheck`，见 [`permission`]）与数据权限。
-///
-/// 与 Java 的差异：Java 只校验请求头 `tenant-id` 的租户，不校验目标租户；这里切换前再校验目标租户存在、
-/// 启用且未过期，不合法时按租户校验的业务错误返回（见 rust/DIFF.md）。
+/// 租户状态只校验请求头 `tenant-id` 的租户（[`tenant_filter`]），不校验目标租户是否存在、启用或过期。
 pub(crate) async fn visit_tenant(
     request: &mut Request,
     context: &mut TenantContext,
@@ -219,9 +217,6 @@ pub(crate) async fn visit_tenant(
         Ok(true) => {}
         Ok(false) => return Err(Error::service(VISIT_FORBIDDEN).into_response()),
         Err(error) => return Err(error.into_response()),
-    }
-    if let Err(error) = security.0.valid_tenant(visit).await {
-        return Err(error.into_response());
     }
     user.visit_tenant_id = Some(visit);
     context.tenant_id = Some(visit);
@@ -489,7 +484,7 @@ mod tests {
     use super::*;
     use crate::security::backend::{BoxFuture, SecurityBackend};
 
-    /// 固定判定结果的后端。
+    /// 固定判定结果的后端，只有租户 1、173 有效。
     struct Fixed(bool);
 
     impl SecurityBackend for Fixed {
@@ -507,8 +502,14 @@ mod tests {
             Box::pin(async move { Ok(allowed) })
         }
 
-        fn valid_tenant(&self, _tenant_id: i64) -> BoxFuture<'_, Result<()>> {
-            Box::pin(async { Ok(()) })
+        fn valid_tenant(&self, tenant_id: i64) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async move {
+                if matches!(tenant_id, 1 | 173) {
+                    Ok(())
+                } else {
+                    Err(Error::internal("租户无效"))
+                }
+            })
         }
     }
 
@@ -578,6 +579,41 @@ mod tests {
         assert_eq!(call(false, false, "/x").await["code"], 401);
         // 有权限时执行 handler，响应体是它返回的 "7"（按 JSON 读成数字）
         assert_eq!(call(true, true, "/x?ids=7").await, serde_json::json!(7));
+    }
+
+    /// 切换租户只看 `system:tenant:visit`，不校验目标租户；切换前的租户照常校验。
+    #[tokio::test]
+    async fn visit_checks_permission_but_not_target_tenant() {
+        let send = async |allowed: bool, tenant: i64, visit: &str| {
+            let app = Access::AUTHENTICATED
+                .apply(Router::new().route(
+                    "/x",
+                    axum::routing::get(async |request: Request| {
+                        let context = request.extensions().get::<TenantContext>().unwrap();
+                        let user = request.extensions().get::<LoginUser>().unwrap();
+                        format!("{:?} {:?}", context.tenant_id, user.visit_tenant_id)
+                    }),
+                ))
+                .layer(Extension(Security::new(Fixed(allowed))))
+                .layer(Extension(LoginUser {
+                    tenant_id: tenant,
+                    ..user()
+                }));
+            let request = Request::get("/x")
+                .header(VISIT_TENANT_ID_HEADER, visit)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            String::from_utf8(body.to_vec()).unwrap()
+        };
+        // 目标租户 9 无效，仍然切换
+        assert_eq!(send(true, 1, "9").await, "Some(9) Some(9)");
+        assert_eq!(send(true, 1, "1").await, "Some(1) None");
+        assert!(send(false, 1, "9").await.contains("您无权切换租户"));
+        assert!(send(true, 9, "1").await.contains("500"), "原租户无效");
     }
 
     #[test]

@@ -256,23 +256,6 @@ pub(super) async fn get_file_client<C: ConnectionTrait>(
     client_of(&config)
 }
 
-/// 锁定配置行：DB 存储的上传取共享锁、删除取排他锁，让同一配置下的删除与进行中的上传串行
-/// （见 `service` 模块文档）。只在事务内调用。
-pub(super) async fn lock_config<C: ConnectionTrait>(
-    db: &C,
-    id: i64,
-    exclusive: bool,
-) -> Result<()> {
-    let select = Entity::find_by_id(id).select_only().column(Column::Id);
-    let select = if exclusive {
-        select.lock_exclusive()
-    } else {
-        select.lock_shared()
-    };
-    select.into_tuple::<i64>().one(db).await?;
-    Ok(())
-}
-
 /// `getMasterFileClient`。
 pub(super) async fn get_master_file_client<C: ConnectionTrait>(db: &C) -> Result<FileClient> {
     let config = select_one(alive().filter(Column::Master.eq(true)), db)

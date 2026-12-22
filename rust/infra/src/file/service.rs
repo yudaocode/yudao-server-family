@@ -1,23 +1,17 @@
 //! 文件，对应 Java `FileServiceImpl`、`FileMapper`。`infra_file` 忽略租户。
 //!
-//! 元数据（`infra_file`）与存储内容的一致性（Java 两步都不在事务里）：
-//! - DB 存储器：`infra_file_content` 与 `infra_file` 的写入、删除放在同一个数据库事务；
-//! - 外置存储（LOCAL、FTP、SFTP、S3）上传：先写存储再登记元数据；登记失败保留对象，避免误删并发上传。
-//! - 删除：每个文件一个事务，锁住该记录（主键 `FOR UPDATE`）→ 标记删除（写 updater、update_time）→
-//!   若没有其它在用记录引用同一对象再删存储 → 提交。存储删除失败则回滚，记录保持可见；存储已删但
-//!   提交失败时记录仍在，SFTP 删除缺失文件会报错，需核对存储和记录后处理。批量删除先校验全部
-//!   记录的路径与存储器配置，不通过时什么都不删；通过后逐个提交，中途存储失败时之前的已删除、之后的
-//!   未处理；
-//! - DB 存储的并发：上传事务先对 `infra_file_config` 配置行加共享锁，删除事务加排他锁。同一配置下
-//!   的删除等进行中的上传提交后才检查引用（见 `delete_one`），删除期间新的上传等待，所以同路径
-//!   “上传新记录”与“删除旧记录”不会把新内容一起标记删除；上传之间互不阻塞；
-//! - 外部故障边界：外置存储不在事务里持锁做网络读写，并发的“同路径上传”与“删除旧记录”可能删掉
-//!   刚覆盖写入的对象（Java 同样存在）；两个共享同一对象的记录被并发删除时可能都跳过存储删除，
-//!   留下孤儿对象（不丢数据）。
+//! 元数据（`infra_file`）与存储内容的先后：
+//! - 上传：DB 存储器的 `infra_file_content` 与 `infra_file` 在同一个数据库事务里写入（Java 不在事务里）；
+//!   外置存储（LOCAL、FTP、SFTP、S3）先写存储再登记元数据，登记失败保留对象，避免误删并发上传；
+//! - 删除同 Java，不在事务里：先删存储内容，再标记删除记录（写 updater、update_time）。存储删除失败时
+//!   记录保留。批量删除先逐个校验路径并删存储内容，最后一次删除全部记录：中途失败时，之前的内容已经
+//!   删除，所有记录都保留；
+//! - 同一 `(configId, path)` 有多条记录时（同日同名重复上传会覆盖同一对象），删除任意一条都会删掉存储
+//!   内容，其余记录随之读不到内容。
 
 use sea_orm::{
     ActiveValue::NotSet, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use yudao_framework::common::pojo::{PageParam, PageResult};
@@ -26,7 +20,7 @@ use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
 use super::dto::{FileCreateReqVo, FilePageQuery};
-use super::file_config::{get_file_client, get_master_file_client, lock_config};
+use super::file_config::{get_file_client, get_master_file_client};
 use super::mime;
 use super::path::{
     ext_name, file_name, remove_url_query, validate_directory, validate_file_name, validate_path,
@@ -120,7 +114,6 @@ pub(super) async fn create_file(
     };
     if client.is_db() {
         let txn = db.begin().await?;
-        lock_config(&txn, client.id, false).await?;
         let url = client
             .upload(&txn, content, &path, &mime, operator.clone())
             .await?;
@@ -202,60 +195,11 @@ pub(super) async fn get_file<C: ConnectionTrait>(db: &C, id: i64) -> Result<Mode
         .ok_or_else(|| Error::service(FILE_NOT_EXISTS))
 }
 
-/// 删除一个文件（单独事务）：记录不存在返回 `None`。
-///
-/// DB 存储先取配置行排他锁，再锁文件行：此时同配置的上传要么已提交，要么在等锁。引用检查是
-/// 事务内第一次一致性读（配置编号与客户端在事务外读取），MySQL 可重复读的快照在拿到锁之后建立，
-/// 能看到全部已提交的上传；PostgreSQL 默认读已提交，每条语句都读最新数据。引用检查不加扫描锁
-/// （`infra_file` 只有主键索引），不同配置的删除不会互等。
-async fn delete_one(
-    db: &DatabaseConnection,
-    operator: Option<String>,
-    id: i64,
-) -> Result<Option<()>> {
-    // 文件的 configId 与 path 不会变，先读出来：先校验路径（Java `validatePath` 在取客户端之前），再决定存储器与加锁
-    let Some((config_id, path)) = alive()
-        .select_only()
-        .column(Column::ConfigId)
-        .column(Column::Path)
-        .filter(Column::Id.eq(id))
-        .into_tuple::<(Option<i64>, String)>()
-        .one(db)
-        .await?
-    else {
-        return Ok(None);
-    };
-    validate_path(&path)?;
-    let client = get_file_client(db, config_id).await?;
-    let txn = db.begin().await?;
-    if client.is_db() {
-        // 等进行中的同配置上传提交，并挡住新的上传，直到本事务结束
-        lock_config(&txn, client.id, true).await?;
-    }
-    let Some(file) = alive()
-        .filter(Column::Id.eq(id))
-        .lock_exclusive()
-        .one(&txn)
-        .await?
-    else {
-        return Ok(None);
-    };
-    // `fileMapper.deleteById` 带更新填充：写 updater（登录用户编号）与 update_time
-    mark_deleted_by(Entity::update_many(), operator)
-        .filter(Column::Id.eq(id))
-        .exec(&txn)
-        .await?;
-    let shared = alive()
-        .filter(Column::ConfigId.eq(client.id))
-        .filter(Column::Path.eq(file.path.as_str()))
-        .filter(Column::Id.ne(id))
-        .one(&txn)
-        .await?;
-    if shared.is_none() {
-        client.delete(&txn, &file.path).await?;
-    }
-    txn.commit().await?;
-    Ok(Some(()))
+/// 校验路径后从存储器删除文件内容，不管是否还有其它记录指向同一对象。
+async fn delete_content(db: &DatabaseConnection, file: &Model) -> Result<()> {
+    validate_path(&file.path)?;
+    let client = get_file_client(db, file.config_id).await?;
+    client.delete(db, &file.path).await
 }
 
 pub(super) async fn delete_file(
@@ -263,40 +207,37 @@ pub(super) async fn delete_file(
     operator: Option<String>,
     id: i64,
 ) -> Result<()> {
-    delete_one(db, operator, id)
-        .await?
-        .ok_or_else(|| Error::service(FILE_NOT_EXISTS))
+    let file = get_file(db, id).await?;
+    delete_content(db, &file).await?;
+    mark_deleted_by(Entity::update_many(), operator)
+        .filter(Column::Id.eq(id))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
-/// 批量删除：先按 id 升序校验全部记录的路径与存储器配置，任何一条不通过就什么都不删（家族收紧，
-/// Java 逐个删到出错为止）；通过后逐个提交，不存在的忽略。
+/// 批量删除：逐个删除存储内容，遇到错误即返回；全部成功后一次删除记录。不存在的忽略。
 pub(super) async fn delete_file_list(
     db: &DatabaseConnection,
     operator: Option<String>,
     ids: &[i64],
 ) -> Result<()> {
-    let mut ids = ids.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
     if ids.is_empty() {
         return Ok(());
     }
+    // Java `selectByIds` 没有排序，按主键查询时即编号升序
     let files = alive()
-        .select_only()
-        .column(Column::ConfigId)
-        .column(Column::Path)
         .filter(Column::Id.is_in(ids.iter().copied()))
         .order_by_asc(Column::Id)
-        .into_tuple::<(Option<i64>, String)>()
         .all(db)
         .await?;
-    for (config_id, path) in files {
-        validate_path(&path)?;
-        get_file_client(db, config_id).await?;
+    for file in &files {
+        delete_content(db, file).await?;
     }
-    for id in ids {
-        delete_one(db, operator.clone(), id).await?;
-    }
+    mark_deleted_by(Entity::update_many(), operator)
+        .filter(Column::Id.is_in(ids.iter().copied()))
+        .exec(db)
+        .await?;
     Ok(())
 }
 

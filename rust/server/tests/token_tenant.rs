@@ -2,7 +2,7 @@
 //!
 //! - 刷新、退出只处理属于请求租户的令牌；跨租户时不签发、不删缓存、不记日志。
 //! - 禁用用户后旧令牌失效且不能再刷新；签发与禁用并发时，结束后不留下可用令牌。
-//! - `visit-tenant-id`：需要 `system:tenant:visit`，切换后按 Java 跳过权限码校验，目标租户须有效。
+//! - `visit-tenant-id`：需要 `system:tenant:visit`，切换后按 Java 跳过权限码校验，不校验目标租户。
 //!
 //! 断言来源（Java 基线 `9be291b8`）：`OAuth2TokenServiceImpl`、`AdminAuthServiceImpl#logout`、
 //! `TenantVisitContextInterceptor`、`SecurityFrameworkServiceImpl#hasAnyPermissions`、`TenantServiceImpl#validTenant`。
@@ -367,7 +367,7 @@ async fn logout_racing_with_refresh_leaves_no_live_session() {
 
 #[tokio::test]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
-async fn visit_tenant_requires_permission_and_valid_target() {
+async fn visit_tenant_requires_permission_only() {
     let app = TestApp::new().await;
     let fixture = Fixture::new("tok-visit");
     fixture.cleanup(&app.db).await;
@@ -427,13 +427,14 @@ async fn visit_tenant_requires_permission_and_valid_target() {
     names.sort_unstable();
     assert_eq!(names, ["rustvisitadm", "rustvisitplain"]);
 
-    // 目标租户无效：停用、过期、不存在
-    let body = get(admin.clone(), Some(disabled)).await;
-    assert_eq!(body["code"], 1_002_015_001, "{body}");
-    let body = get(admin.clone(), Some(expired)).await;
-    assert_eq!(body["code"], 1_002_015_002, "{body}");
-    let body = get(admin.clone(), Some(999_999_999)).await;
-    assert_eq!(body["code"], 1_002_015_000, "{body}");
+    // 不校验目标租户：停用、过期、不存在的都能切换，只看得到目标租户的数据
+    for target in [disabled, expired, 999_999_999] {
+        assert_eq!(
+            get(admin.clone(), Some(target)).await,
+            json!({"code": 0, "msg": "", "data": {"total": 0, "list": []}}),
+            "{target}"
+        );
+    }
 
     // 没有 system:tenant:visit
     assert_eq!(

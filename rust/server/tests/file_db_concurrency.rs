@@ -1,5 +1,5 @@
-//! DB 文件存储的并发一致性：同路径“删除旧记录”与“上传新记录”并发时，新记录的内容不能被一起
-//! 标记删除；不同 DB 配置的删除并发执行不死锁。只需要 `YUDAO_TEST_DATABASE_URL` / `YUDAO_TEST_REDIS_URL`。
+//! DB 文件存储的删除：先删内容再删记录，不管是否还有其它记录指向同一路径；批量删除中途失败时，之前的内容
+//! 已删除、记录都保留。同路径的删除与上传、不同配置的删除并发执行都成功。只需要 `YUDAO_TEST_DATABASE_URL` / `YUDAO_TEST_REDIS_URL`。
 
 mod common;
 
@@ -175,7 +175,7 @@ async fn cleanup(db: &DatabaseConnection) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
-async fn db_storage_same_path_upload_and_delete_stay_consistent() {
+async fn db_storage_deletes_content_before_records() {
     let app = TestApp::new().await;
     let db = &app.db;
     let admin = login(&app).await;
@@ -194,9 +194,63 @@ async fn db_storage_same_path_upload_and_delete_stay_consistent() {
         .format("%Y%m%d")
         .to_string();
 
-    // 1. 同路径：删除旧记录与上传新记录并发，结束后唯一的在用记录能读到新内容
+    // 1. 同路径两条记录：删除旧的，内容一起删除，新的记录仍在
     let config = create_db_config(&app, &admin, "db").await;
     set_master(&app, &admin, config).await;
+    let path = format!("{date}/共用.png");
+    ok(&upload(&app, &admin, "共用.png", &content(5, 0)).await);
+    ok(&upload(&app, &admin, "共用.png", &content(5, 1)).await);
+    let files = alive_files(db, config, &path).await;
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert_eq!(download(&app, &files[1].1).await, Some(content(5, 1)));
+    ok(&delete_file(&app, &admin, files[0].0).await);
+    assert_eq!(alive_files(db, config, &path).await, files[1..]);
+    assert_eq!(download(&app, &files[1].1).await, None);
+
+    // 2. 批量删除按编号逐个处理：第二条路径不合法时，第一条的内容已删除，第三条未处理，记录都保留
+    let mut batch = Vec::new();
+    for name in ["批量一.png", "批量二.png", "批量三.png"] {
+        ok(&upload(&app, &admin, name, &content(6, 0)).await);
+        batch.extend(alive_files(db, config, &format!("{date}/{name}")).await);
+    }
+    let set_path = async |path: String| {
+        execute(
+            db,
+            "UPDATE infra_file SET path = ? WHERE id = ?",
+            vec![path.into(), batch[1].0.into()],
+        )
+        .await;
+    };
+    set_path("../批量二.png".to_owned()).await;
+    let batch_url = format!(
+        "/admin-api/infra/file/delete-list?ids={},{},{}",
+        batch[2].0, batch[1].0, batch[0].0
+    );
+    let delete_batch = async || {
+        app.send(Method::DELETE, &batch_url, &admin.headers(), None)
+            .await
+    };
+    let failed = delete_batch().await;
+    assert_eq!(failed["code"], 1_001_003_003, "{failed}");
+    assert_eq!(download(&app, &batch[0].1).await, None);
+    assert!(download(&app, &batch[2].1).await.is_some());
+    set_path(format!("{date}/批量二.png")).await;
+    for (name, file) in ["批量一.png", "批量二.png", "批量三.png"]
+        .iter()
+        .zip(&batch)
+    {
+        let alive = alive_files(db, config, &format!("{date}/{name}")).await;
+        assert_eq!(alive, std::slice::from_ref(file));
+    }
+    ok(&delete_batch().await);
+    assert_eq!(download(&app, &batch[2].1).await, None);
+    assert!(
+        alive_files(db, config, &format!("{date}/批量一.png"))
+            .await
+            .is_empty()
+    );
+
+    // 3. 同路径的删除与上传并发：都成功，只剩新记录；新内容读得到或随旧记录一起删除，取决于先后
     for round in 0..ROUNDS {
         let name = format!("并发{round}.png");
         let path = format!("{date}/{name}");
@@ -213,14 +267,12 @@ async fn db_storage_same_path_upload_and_delete_stay_consistent() {
         let alive = alive_files(db, config, &path).await;
         assert_eq!(alive.len(), 1, "第 {round} 轮: {alive:?}");
         assert_ne!(alive[0].0, old[0].0);
-        assert_eq!(
-            download(&app, &alive[0].1).await.as_deref(),
-            Some(fresh.as_slice()),
-            "第 {round} 轮：新记录的内容被删除"
-        );
+        if let Some(bytes) = download(&app, &alive[0].1).await {
+            assert_eq!(bytes, fresh, "第 {round} 轮");
+        }
     }
 
-    // 2. 两个 DB 配置的删除并发执行：都成功（不死锁），内容随之删除
+    // 4. 两个 DB 配置的删除并发执行：都成功（不死锁），内容随之删除
     let other = create_db_config(&app, &admin, "db-other").await;
     for round in 0..ROUNDS {
         set_master(&app, &admin, config).await;
