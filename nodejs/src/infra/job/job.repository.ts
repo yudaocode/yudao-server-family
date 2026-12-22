@@ -23,7 +23,6 @@ import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { PageParam } from '../../framework/common/pojo/page-param.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { CONFIG_TABLE } from '../config/config.repository.js';
-import { ConfigType } from '../enums/index.js';
 
 export const JOB_TABLE = 'infra_job';
 export const JOB_LOG_TABLE = 'infra_job_log';
@@ -149,19 +148,20 @@ export class JobRepository {
   }
 
   /**
-   * 集群模式下串行化各实例的任务创建与修改：锁定首行系统内置配置（ConfigDO 忽略租户，系统配置不能删除或改类型），任务表
-   * 为空时也能锁住，随事务结束释放（同 PHP JobRepository#lockJobWrites）。调用方用 READ COMMITTED，锁后另发语句查重。
+   * 集群模式下串行化各实例的任务创建与修改：锁定 infra_config 编号最小的一行，随事务结束释放。任务表可能为空，没有行可锁；参数配置由
+   * 初始化脚本写入，只做逻辑删除，所以不限类型、含已删除的行，各实例总能锁到同一行。调用方用 READ COMMITTED，锁后另发语句查重。
    */
   async lockJobWrites(manager: EntityManager): Promise<void> {
-    const row = await notDeleted(manager.createQueryBuilder().from(CONFIG_TABLE, 'c'), 'c')
-      .andWhere('c.type = :type', { type: ConfigType.SYSTEM })
+    const row = await manager
+      .createQueryBuilder()
+      .from(CONFIG_TABLE, 'c')
       .select('c.id', 'id')
       .orderBy('c.id')
       .limit(1)
       .setLock('pessimistic_write')
       .getRawOne<Row>();
     if (row === undefined) {
-      throw new SystemError('缺少用于定时任务加锁的系统内置配置');
+      throw new SystemError('infra_config 没有任何数据，集群模式无法对定时任务的写入加锁，请先执行初始化脚本');
     }
   }
 

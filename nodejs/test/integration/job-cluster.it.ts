@@ -193,6 +193,21 @@ describe('两个实例并发创建、修改同名任务', () => {
     }
   });
 
+  it('没有系统内置配置、配置都已逻辑删除时仍能加锁；表里没有数据时报错', async () => {
+    const runner = resources.dataSource.createQueryRunner();
+    await runner.startTransaction('READ COMMITTED');
+    try {
+      const repository = new JobRepository();
+      await runner.query('UPDATE infra_config SET type = 2, deleted = 1');
+      await expect(repository.lockJobWrites(runner.manager)).resolves.toBeUndefined();
+      await runner.query('DELETE FROM infra_config');
+      await expect(repository.lockJobWrites(runner.manager)).rejects.toThrow('infra_config 没有任何数据');
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
   it('两个任务同时改成同一个处理器名，只有一个成功', async () => {
     const [a, b] = [await newService(), await newService()];
     for (let round = 0; round < 10; round++) {
