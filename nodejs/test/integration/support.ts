@@ -1,5 +1,5 @@
 /**
- * 真库集成测试的公共部分：连接 scripts/integration.sh 本轮新建的 MySQL（或 --db postgresql 时的 PostgreSQL）与 Redis，
+ * 真库集成测试的公共部分：连接 scripts/integration.sh 本轮新建的 数据库（MySQL，或 --db 指定的 PostgreSQL、SQL Server）与 Redis，
  * 现场写入测试数据。
  */
 import 'reflect-metadata';
@@ -49,24 +49,40 @@ export function isPostgres(): boolean {
   return /^postgres(ql)?:/.test(required('YUDAO_TEST_DATABASE_URL'));
 }
 
+/** 本轮库是 SQL Server（scripts/integration.sh --db sqlserver）。 */
+export function isSqlServer(): boolean {
+  return required('YUDAO_TEST_DATABASE_URL').startsWith('sqlserver:');
+}
+
+/** 用例名里的数据库。 */
+export function dbName(): string {
+  return isPostgres() ? 'PostgreSQL' : isSqlServer() ? 'SQL Server' : 'MySQL';
+}
+
 /**
- * 用例里的 SQL 按 MySQL 写，PostgreSQL 上改写：占位符 `?` 换成 `$n`，`b'0'`/`b'1'` 换成不定类型的 `'0'`/`'1'`（`int2` 的
+ * 用例里的 SQL 按 MySQL 写，SQL Server 上占位符换成 `@n`（从 0 起）、bit 字面量换成 0/1；PostgreSQL 上改写：占位符 `?` 换成 `$n`，`b'0'`/`b'1'` 换成不定类型的 `'0'`/`'1'`（`int2` 的
  * `deleted` 与 `bool` 列都接受），反引号换成双引号。用例的 SQL 字面量里不含 `?`。
  */
 export function dialectSql(sql: string): string {
+  let index = 0;
+  if (isSqlServer()) {
+    return sql
+      .replace(/\?/g, () => `@${index++}`)
+      .replace(/b'([01])'/g, '$1')
+      .replace(/`/g, '"');
+  }
   if (!isPostgres()) {
     return sql;
   }
-  let index = 0;
   return sql
     .replace(/\?/g, () => `$${++index}`)
     .replace(/b'([01])'/g, "'$1'")
     .replace(/`/g, '"');
 }
 
-/** bit(1) 列取成整数：MySQL `列 + 0`；PostgreSQL 的 `deleted` 是 int2、其余是 bool，统一 CAST 成整数。结果按 String 比较。 */
+/** bit(1) 列取成整数：MySQL `列 + 0`；PostgreSQL 的 `deleted` 是 int2、其余是 bool，SQL Server 是 bit，统一 CAST 成整数。结果按 String 比较。 */
 export function bitSql(column: string): string {
-  return isPostgres() ? `CAST(${column} AS INTEGER)` : `${column} + 0`;
+  return isPostgres() || isSqlServer() ? `CAST(${column} AS INTEGER)` : `${column} + 0`;
 }
 
 /**
@@ -84,9 +100,22 @@ export async function advisoryLockHolder(dataSource: DataSource, keySql: string,
   return rows.length === 0 ? null : String(rows[0].pid);
 }
 
-/** 执行一条按 MySQL 写的语句（见 dialectSql）。 */
-export function exec<T = unknown>(dataSource: DataSource, sql: string, parameters: unknown[] = []): Promise<T> {
-  return dataSource.query(dialectSql(sql), parameters) as Promise<T>;
+/**
+ * 执行一条按 MySQL 写的语句（见 dialectSql）。SQL Server 上写自增主键的语句临时打开 IDENTITY_INSERT；datetime2 读出来整秒也带
+ * `.000`，去掉全为 0 的小数，与 MySQL 的 datetime 文本一致。
+ */
+export async function exec<T = unknown>(dataSource: DataSource, sql: string, parameters: unknown[] = []): Promise<T> {
+  if (!isSqlServer()) {
+    return (await dataSource.query(dialectSql(sql), parameters)) as T;
+  }
+  const table = /^INSERT INTO (\w+) \(id,/.exec(sql)?.[1];
+  const statement = table === undefined ? dialectSql(sql) : `SET IDENTITY_INSERT ${table} ON; ${dialectSql(sql)}; SET IDENTITY_INSERT ${table} OFF`;
+  const result: unknown = await dataSource.query(statement, parameters);
+  if (!Array.isArray(result)) {
+    return result as T;
+  }
+  const text = (value: unknown) => (typeof value === 'string' ? value.replace(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.0+$/, '$1') : value);
+  return (result as Array<Record<string, unknown>>).map((line) => Object.fromEntries(Object.entries(line).map(([key, value]) => [key, text(value)]))) as T;
 }
 
 /**
@@ -95,6 +124,10 @@ export function exec<T = unknown>(dataSource: DataSource, sql: string, parameter
  * `INSERT INTO 表 (列…) VALUES (…)`，没有写 id 列。
  */
 export async function insertId(dataSource: DataSource, sql: string, parameters: unknown[]): Promise<bigint> {
+  if (isSqlServer()) {
+    const [row] = (await dataSource.query(dialectSql(sql.replace(/\) VALUES \(/, ') OUTPUT INSERTED.id VALUES (')), parameters)) as Array<{ id: string }>;
+    return BigInt(row!.id);
+  }
   if (!isPostgres()) {
     const result = (await dataSource.query(sql, parameters)) as { insertId: number | string };
     return BigInt(result.insertId);

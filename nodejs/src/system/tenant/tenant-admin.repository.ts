@@ -16,7 +16,7 @@ import {
   toStringOrNull,
 } from '../../framework/db/columns.js';
 import { findInSet } from '../../framework/db/dialect.js';
-import { betweenIfPresent, eqIfPresent, likeIfPresent, selectPage } from '../../framework/db/where.js';
+import { betweenIfPresent, eqIfPresent, likeIfPresent, lockRows, selectPage } from '../../framework/db/where.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
@@ -163,13 +163,7 @@ function selectOne<T>(rows: readonly T[], label: string, value: string): T | nul
 export type RowLock = 'none' | 'share' | 'update';
 
 function withLock(query: SelectQueryBuilder<ObjectLiteral>, lock: RowLock): SelectQueryBuilder<ObjectLiteral> {
-  if (lock === 'share') {
-    return query.setLock('pessimistic_read');
-  }
-  if (lock === 'update') {
-    return query.setLock('pessimistic_write');
-  }
-  return query;
+  return lock === 'none' ? query : lockRows(query, lock);
 }
 
 @Injectable()

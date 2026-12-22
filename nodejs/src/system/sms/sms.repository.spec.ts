@@ -57,6 +57,25 @@ describe('短信签发锁的语句与结果', () => {
   });
 });
 
+describe('SQL Server 的短信签发锁（事务级应用锁）', () => {
+  const sqlServer = (locked: unknown): EntityManager =>
+    ({ connection: { options: { type: 'mssql' } }, query: async () => [{ locked }] }) as unknown as EntityManager;
+
+  it.each([
+    [0, true],
+    [1, true],
+    [-1, false],
+  ])('sp_getapplock 返回 %s：%s', async (value, expected) => {
+    expect(await new SmsRepository().tryLockMobile(sqlServer(value), '13800138000')).toBe(expected);
+  });
+
+  it.each([-2, -3, -999, null])('sp_getapplock 返回 %s：系统异常，消息不带手机号', async (value) => {
+    const error = await new SmsRepository().tryLockMobile(sqlServer(value), '13800138000').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SystemError);
+    expect((error as Error).message).not.toContain('13800138000');
+  });
+});
+
 /** PostgreSQL 连接的 manager：按顺序回放每条语句的结果行。 */
 function pgManager(results: unknown[][], version = '16.0') {
   const calls: { sql: string; parameters: unknown[] | undefined }[] = [];

@@ -136,7 +136,7 @@ export function parseSocialApiBaseOverride(raw: string): string {
 export function loadConfig(env: Env = process.env): AppConfig {
   const databaseUrl = env.YUDAO_DATABASE_URL;
   if (databaseUrl === undefined || databaseUrl === '') {
-    throw new Error('缺少 YUDAO_DATABASE_URL（mysql://、mariadb:// 或 postgres://用户:密码@主机:端口/库名）');
+    throw new Error('缺少 YUDAO_DATABASE_URL（mysql://、mariadb://、postgres:// 或 sqlserver://用户:密码@主机:端口/库名）');
   }
   const maxOpen = Number(value(env, 'YUDAO_DATABASE_MAX_OPEN_CONNS', '20'));
   if (!Number.isInteger(maxOpen) || maxOpen <= 0) {

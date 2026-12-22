@@ -9,7 +9,7 @@ import { PermissionRepository } from '../../src/system/grant/permission.reposito
 import { TenantRepository } from '../../src/system/tenant/tenant.repository.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
 import type { DataSource } from 'typeorm';
-import { clock, connect, createTenant, createUser, disconnect, exec, isPostgres, suffix } from './support.js';
+import { clock, connect, createTenant, createUser, dbName, disconnect, exec, suffix } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };
 
@@ -21,7 +21,7 @@ afterAll(async () => {
   await disconnect(resources);
 });
 
-describe(`${isPostgres() ? 'PostgreSQL' : 'MySQL'} 列映射`, () => {
+describe(`${dbName()} 列映射`, () => {
   it('超过 2^53 的 bigint 主键按 bigint 读出，不丢精度', async () => {
     const { dataSource } = resources;
     const big = 9007199254740993n + BigInt(Math.floor(Math.random() * 1000));

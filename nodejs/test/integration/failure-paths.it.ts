@@ -16,7 +16,7 @@ import { OAuth2TokenRepository } from '../../src/system/oauth2/oauth2-token.repo
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
 import { UserService } from '../../src/system/user/user.service.js';
-import { clock, connect, createTenant, createUser, disconnect, exec, isPostgres, suffix } from './support.js';
+import { clock, connect, createTenant, createUser, disconnect, exec, isPostgres, isSqlServer, suffix } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };
 
@@ -124,6 +124,8 @@ describe('数据库错误日志', () => {
       // invalid_text_representation；pg 的错误没有 errno
       expect(err).toMatchObject({ type: 'QueryFailedError', code: '22P02' });
       expect(err).not.toHaveProperty('errno');
+    } else if (isSqlServer()) {
+      expect(err).toMatchObject({ type: 'QueryFailedError', code: 'EREQUEST' });
     } else {
       expect(err).toMatchObject({ type: 'QueryFailedError', code: 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', errno: 1366 });
     }

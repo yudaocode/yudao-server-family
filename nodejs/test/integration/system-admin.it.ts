@@ -25,7 +25,7 @@ import type { PostSaveReqVO } from '../../src/system/post/post.dto.js';
 import { PostRepository } from '../../src/system/post/post.repository.js';
 import { PostService } from '../../src/system/post/post.service.js';
 import { UserRepository } from '../../src/system/user/user.repository.js';
-import { bitSql, clock, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, suffix } from './support.js';
+import { bitSql, clock, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, isSqlServer, suffix } from './support.js';
 
 type Resources = Awaited<ReturnType<typeof connect>>;
 
@@ -319,8 +319,13 @@ describe('参数配置', () => {
     expect(await codeOf(configs.createConfig(1n, configReq(key)))).toBe(1_001_000_002);
 
     const explicit = 900_000_000n + BigInt(Number.parseInt(suffix(), 16) % 1_000_000);
-    const explicitId = await configs.createConfig(1n, configReq(`it.${suffix()}`, { id: explicit }));
-    if (isPostgres()) {
+    const creating = configs.createConfig(1n, configReq(`it.${suffix()}`, { id: explicit }));
+    const explicitId = isSqlServer() ? null : await creating;
+    if (isSqlServer()) {
+      // 同 Java：自增列不接受显式主键（IDENTITY_INSERT 为 OFF），不写入
+      await expect(creating).rejects.toMatchObject({ driverError: { number: 544 } });
+      expect(await configs.getConfig(explicit)).toBeNull();
+    } else if (isPostgres()) {
       // PostgreSQL 同 Java IdType.INPUT + @KeySequence：插入前取序列值覆盖请求里的编号
       expect(explicitId).not.toBe(explicit);
       expect(await configs.getConfig(explicit)).toBeNull();

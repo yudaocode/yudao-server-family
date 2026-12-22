@@ -22,7 +22,7 @@ import { JobStatus } from '../../src/infra/enums/index.js';
 import type { Job } from '../../src/infra/job/job.repository.js';
 import { JobRepository } from '../../src/infra/job/job.repository.js';
 import { JobService } from '../../src/infra/job/job.service.js';
-import { clock, connect, dialectSql, disconnect, isPostgres, suffix } from './support.js';
+import { clock, connect, dialectSql, disconnect, isPostgres, isSqlServer, suffix } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };
 
@@ -117,7 +117,7 @@ async function createWith(mode: Mode, handler: string, requestId: bigint | null)
     error = caught;
   }
   const rows = (await dataSource.query(
-    dialectSql(`SELECT CAST(id AS ${isPostgres() ? 'VARCHAR' : 'CHAR'}) AS id FROM infra_job WHERE handler_name = ? ORDER BY id`),
+    dialectSql(`SELECT CAST(id AS ${isPostgres() || isSqlServer() ? 'VARCHAR(20)' : 'CHAR'}) AS id FROM infra_job WHERE handler_name = ? ORDER BY id`),
     [handler],
   )) as Array<{ id: string }>;
   return { allocated, rows: rows.map((row) => row.id), lookups, scheduled, error, returned };
@@ -129,7 +129,10 @@ function farId(): bigint {
 }
 
 describe('定时任务创建：写库结果不确定时按实际主键恢复', () => {
-  it('正常创建：返回并调度实际主键（PostgreSQL 上不是请求里的 id）', async () => {
+  // SQL Server 的自增列不接受显式主键（sqlserver.it.ts），带 id 的几条只在其它数据库上跑
+  const explicit = it.skipIf(isSqlServer());
+
+  explicit('正常创建：返回并调度实际主键（PostgreSQL 上不是请求里的 id）', async () => {
     const handler = `itReceiptNormal${suffix()}`;
     const requestId = farId();
     const outcome = await createWith('normal', handler, requestId);
@@ -140,7 +143,7 @@ describe('定时任务创建：写库结果不确定时按实际主键恢复', (
     expect(outcome.rows[0] === requestId.toString()).toBe(!isPostgres());
   });
 
-  it('显式 id、已提交但回执缺失：按实际主键重读并调度一次，不重复写入', async () => {
+  explicit('显式 id、已提交但回执缺失：按实际主键重读并调度一次，不重复写入', async () => {
     const handler = `itReceiptLost${suffix()}`;
     const requestId = farId();
     const outcome = await createWith('no-receipt', handler, requestId);
@@ -152,7 +155,7 @@ describe('定时任务创建：写库结果不确定时按实际主键恢复', (
     expect(outcome.scheduled).toEqual(outcome.rows);
   });
 
-  it('显式 id、插入后真正回滚：重读为空，不调度', async () => {
+  explicit('显式 id、插入后真正回滚：重读为空，不调度', async () => {
     const handler = `itReceiptRollback${suffix()}`;
     const outcome = await createWith('rollback', handler, farId());
     expect(String(outcome.error)).toContain('回滚');
@@ -171,7 +174,7 @@ describe('定时任务创建：写库结果不确定时按实际主键恢复', (
     expect(outcome.scheduled).toEqual(outcome.rows);
   });
 
-  it('请求 id 已被别的任务占用：不读回、不调度那一行', async () => {
+  explicit('请求 id 已被别的任务占用：不读回、不调度那一行', async () => {
     const { dataSource } = resources;
     const other = `itReceiptOther${suffix()}`;
     const handler = `itReceiptClash${suffix()}`;

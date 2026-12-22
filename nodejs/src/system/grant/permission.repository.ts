@@ -6,6 +6,7 @@ import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
 import { insertRow, markDeleted, nonNullIds, notDeleted, parseNullableLongSet, sqlValue, toBigInt } from '../../framework/db/columns.js';
+import { lockRows } from '../../framework/db/where.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { type Menu, MENU_COLUMNS, type Role, ROLE_AUTH_COLUMNS, selectColumns, Tables, toMenu, toRole } from '../entity/tables.js';
@@ -185,7 +186,7 @@ export class PermissionRepository {
     const tenantQuery = notDeleted(manager.createQueryBuilder().select('t.package_id', 'package_id').from(Tables.TENANT, 't'), 't')
       .andWhere('t.id = :id', { id: scope.id.toString() })
       .limit(1);
-    const tenant = await (lock ? tenantQuery.setLock('pessimistic_read') : tenantQuery).getRawOne<Row>();
+    const tenant = await (lock ? lockRows(tenantQuery, 'share') : tenantQuery).getRawOne<Row>();
     if (tenant === undefined) {
       throw new SystemError('当前租户不存在');
     }
@@ -199,7 +200,7 @@ export class PermissionRepository {
     )
       .andWhere('p.id = :id', { id: packageId.toString() })
       .limit(1);
-    const found = await (lock ? packageQuery.setLock('pessimistic_read') : packageQuery).getRawOne<Row>();
+    const found = await (lock ? lockRows(packageQuery, 'share') : packageQuery).getRawOne<Row>();
     if (found === undefined) {
       throw new SystemError('租户套餐不存在');
     }

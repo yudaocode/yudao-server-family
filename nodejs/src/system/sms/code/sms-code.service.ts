@@ -41,6 +41,8 @@ const SEND_LOCK_TTL_MS = 10_000;
  */
 interface MobileLock {
   readonly manager: EntityManager;
+  /** 会话是事务时（SQL Server）提交写入，失败时抛错、不发送验证码；其它数据库逐条自动提交，这里不做事。 */
+  commit(): Promise<void>;
   unlock(): Promise<void>;
 }
 
@@ -149,6 +151,11 @@ export class SmsCodeService {
     }
     return {
       manager: session.manager,
+      commit: async () => {
+        if (session.transactional) {
+          await session.within(this.config.lockStatementTimeoutMs, () => session.commit());
+        }
+      },
       unlock: async () => {
         await this.closeSession(session, await this.releaseSessionLocks(session));
         await unlockRedis();
@@ -158,10 +165,14 @@ export class SmsCodeService {
 
   /**
    * 释放持锁会话上的命名锁，恰好释放 1 个时返回 true；报错、个数不对或到期无响应只记警告（不带手机号与锁名），由调用方废弃连接
-   * （到期时 within 已经废弃）。
+   * （到期时 within 已经废弃）。会话是事务时锁随事务结束释放，提交后已没有锁，没有提交的在这里回滚。
    */
   private async releaseSessionLocks(session: DbSession): Promise<boolean> {
     try {
+      if (session.transactional) {
+        await session.within(this.config.lockStatementTimeoutMs, () => session.rollback());
+        return true;
+      }
       const released = await session.within(this.config.lockStatementTimeoutMs, (manager) => this.repository.releaseSessionLocks(manager));
       if (released === 1) {
         return true;
@@ -245,6 +256,7 @@ export class SmsCodeService {
         tenant_id: tenantId,
         ...insertAudit(this.clock.format(new Date()), operator),
       });
+      await lock.commit();
       return code;
     } finally {
       await lock.unlock();

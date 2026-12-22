@@ -11,13 +11,17 @@
  *   - `bit(1)` 列在 PostgreSQL 脚本里是 bool（`deleted` 是 int2）：读成 boolean，写入 `true`/`false`；
  *   - timestamp（不带时区）与 date：本连接池把类型解析器换成原文（不经 pg 默认按进程时区转成 Date），同 MySQL 的
  *     `dateStrings`，再经 ZoneClock 换算；写入同样是服务端时区的本地时间文本。
+ *
+ * SQL Server（`sqlserver://`，驱动 mssql）：bigint 读成字符串，bit 读成 boolean；datetime2、date 由 {@link sqlServerDriver} 换回
+ * 墙上时间的文本，其余同上。
  */
 import pg from 'pg';
 import { DataSource, type EntityManager } from 'typeorm';
 import { DbType } from './enums/db-type.js';
 
 export interface DatabaseOptions {
-  /** mysql:// 或 mariadb://用户:密码@主机:端口/库名，或 postgres://（postgresql://）用户:密码@主机:端口/库名[?sslmode=…] */
+  /** mysql:// 或 mariadb://用户:密码@主机:端口/库名，或 postgres://（postgresql://）用户:密码@主机:端口/库名[?sslmode=…]，
+   * 或 sqlserver://用户:密码@主机:端口/库名[?encrypt=…&trustServerCertificate=…] */
   url: string;
   /** 连接池上限。 */
   poolSize: number;
@@ -66,7 +70,36 @@ function pgSsl(url: URL): false | { rejectUnauthorized: boolean } {
   }
 }
 
-/** 创建并连接数据源；URL 支持 mysql://、mariadb:// 与 postgres://（postgresql://）。 */
+/** 主库地址的 `encrypt`（默认 true）与 `trustServerCertificate`（默认 false），含义同 mssql-jdbc；其它参数或取值拒绝启动。 */
+function sqlServerTls(url: URL): { encrypt: boolean; trustServerCertificate: boolean } {
+  const tls = { encrypt: true, trustServerCertificate: false };
+  for (const [key, value] of url.searchParams) {
+    if (key !== 'encrypt' && key !== 'trustServerCertificate') {
+      throw new Error(`SQL Server 地址不支持的参数 ${key}（只支持 encrypt、trustServerCertificate）`);
+    }
+    if (value !== 'true' && value !== 'false') {
+      throw new Error(`SQL Server 地址不支持的 ${key}=${value}（只支持 true、false）`);
+    }
+    tls[key] = value === 'true';
+  }
+  return tls;
+}
+
+/**
+ * mssql 驱动，日期时间类型换成文本：连接开了 useUTC，tedious 把库里的墙上时间当作 UTC 构造 Date，这里原样取回，不经时区换算。
+ */
+async function sqlServerDriver(): Promise<unknown> {
+  const { default: mssql } = await import('mssql');
+  const text = (start: number, end: number) => (value: Date | null) => value?.toISOString().replace('T', ' ').slice(start, end) ?? null;
+  for (const type of [mssql.TYPES.DateTime2, mssql.TYPES.DateTime, mssql.TYPES.SmallDateTime]) {
+    mssql.valueHandler.set(type, text(0, 23));
+  }
+  mssql.valueHandler.set(mssql.TYPES.Date, text(0, 10));
+  mssql.valueHandler.set(mssql.TYPES.Time, text(11, 19));
+  return mssql;
+}
+
+/** 创建并连接数据源；URL 支持 mysql://、mariadb://、postgres://（postgresql://）与 sqlserver://。 */
 export async function createDataSource(options: DatabaseOptions): Promise<DataSource> {
   const url = new URL(options.url);
   const common = {
@@ -79,12 +112,13 @@ export async function createDataSource(options: DatabaseOptions): Promise<DataSo
     entities: [],
     subscribers: [],
     logging: false,
-    poolSize: options.poolSize,
   };
+  const { poolSize } = options;
   let dataSource: DataSource;
   if (url.protocol === 'mysql:' || url.protocol === 'mariadb:') {
     dataSource = new DataSource({
       ...common,
+      poolSize,
       type: url.protocol === 'mariadb:' ? DbType.MARIA_DB : DbType.MY_SQL,
       port: url.port === '' ? 3306 : Number(url.port),
       charset: 'utf8mb4_unicode_ci',
@@ -95,13 +129,25 @@ export async function createDataSource(options: DatabaseOptions): Promise<DataSo
   } else if (url.protocol === 'postgres:' || url.protocol === 'postgresql:') {
     dataSource = new DataSource({
       ...common,
+      poolSize,
       type: DbType.POSTGRE_SQL,
       port: url.port === '' ? 5432 : Number(url.port),
       ssl: pgSsl(url),
       extra: { types: PG_TYPES },
     });
+  } else if (url.protocol === 'sqlserver:') {
+    dataSource = new DataSource({
+      ...common,
+      type: DbType.SQL_SERVER,
+      port: url.port === '' ? 1433 : Number(url.port),
+      driver: await sqlServerDriver(),
+      // 语句不限时，同其它数据库（mssql 默认 15 秒）
+      requestTimeout: 0,
+      pool: { max: poolSize },
+      options: { ...sqlServerTls(url), useUTC: true },
+    });
   } else {
-    throw new Error(`暂不支持的数据库协议 ${url.protocol}（只支持 mysql://、mariadb://、postgres://、postgresql://）`);
+    throw new Error(`暂不支持的数据库协议 ${url.protocol}（只支持 mysql://、mariadb://、postgres://、postgresql://、sqlserver://）`);
   }
   await dataSource.initialize();
   return dataSource;

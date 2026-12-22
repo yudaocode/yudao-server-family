@@ -17,7 +17,7 @@ import type { DataSource } from 'typeorm';
 
 import { createDataSource } from '../../src/framework/db/database.js';
 import { DbSession, DbSessionTimeoutError } from '../../src/framework/db/session.js';
-import { advisoryLockHolder, connect, disconnect, isPostgres } from './support.js';
+import { advisoryLockHolder, connect, disconnect, isPostgres, isSqlServer } from './support.js';
 import type { RedisClient } from '../../src/framework/redis/redis.js';
 
 /** 转发的一条连接：frozen 后丢弃两个方向的数据、不转发客户端的 FIN；thaw 恢复转发并补发 FIN。 */
@@ -184,7 +184,7 @@ async function sessionCount(id: string): Promise<string | null> {
     : scalar(resources.dataSource, 'SELECT COUNT(*) AS v FROM information_schema.PROCESSLIST WHERE ID = ?', [id]);
 }
 
-describe(`独占会话的驱动行为（真 ${pg ? 'PostgreSQL' : 'MySQL'}，经可停住的本机转发）`, () => {
+describe.skipIf(isSqlServer())(`独占会话的驱动行为（真 ${pg ? 'PostgreSQL' : 'MySQL'}，经可停住的本机转发）`, () => {
   it.skipIf(pg)('只调用 mysql2 destroy：已发出的语句不结束，对端不应答时 socket 不关；关闭 socket、网络恢复后服务端收回命名锁', { timeout: 60_000 }, async () => {
     const name = lockName();
     const runner = relayed.createQueryRunner();

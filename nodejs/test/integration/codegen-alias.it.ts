@@ -13,7 +13,7 @@ import { registeredRoutes } from '../../src/framework/web/route.js';
 import { execute, type GenColumnInput } from '../../src/infra/codegen/engine/engine.js';
 import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
 import { startHttpApp } from './http-app.js';
-import { connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, suffix } from './support.js';
+import { connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, isSqlServer, suffix } from './support.js';
 
 function column(columnName: string, javaField: string): GenColumnInput {
   const primaryKey = columnName === 'id';
@@ -33,7 +33,7 @@ async function generate(directory: string, tableName: string) {
   };
   const columns = [column('id', 'id'), column('creator', 'auditCreator'), column('v_one', 'creator'), column('v_dollar', 'normalPrice')];
   await mkdir(directory);
-  for (const file of execute(isPostgres() ? 'POSTGRE_SQL' : 'MYSQL', table, columns)) {
+  for (const file of execute(isPostgres() ? 'POSTGRE_SQL' : isSqlServer() ? 'SQL_SERVER' : 'MYSQL', table, columns)) {
     if (file.path.startsWith('nodejs/src/')) {
       await writeFile(join(directory, basename(file.path)), file.code);
     }
@@ -82,10 +82,12 @@ it('生成的业务别名独立于审计字段，创建、修改、详情与分�
   const db = resources.dataSource;
   let app: INestApplication | undefined;
   try {
-    const key = isPostgres() ? 'BIGINT PRIMARY KEY' : 'BIGINT AUTO_INCREMENT PRIMARY KEY';
-    const deleted = isPostgres() ? 'SMALLINT' : 'BIT(1)';
+    const key = isPostgres() ? 'BIGINT PRIMARY KEY' : `BIGINT ${isSqlServer() ? 'IDENTITY' : 'AUTO_INCREMENT'} PRIMARY KEY`;
+    const deleted = isPostgres() ? 'SMALLINT' : isSqlServer() ? 'BIT' : 'BIT(1)';
+    // SQL Server 的 TIMESTAMP 是行版本号
+    const time = isSqlServer() ? 'DATETIME2' : 'TIMESTAMP';
     await db.query(`CREATE TABLE ${table} (id ${key}, v_one VARCHAR(32), v_dollar VARCHAR(32), tenant_id BIGINT NOT NULL,
-      creator VARCHAR(32), updater VARCHAR(32), create_time TIMESTAMP, update_time TIMESTAMP, deleted ${deleted} NOT NULL DEFAULT 0)`);
+      creator VARCHAR(32), updater VARCHAR(32), create_time ${time}, update_time ${time}, deleted ${deleted} NOT NULL DEFAULT 0)`);
     if (isPostgres()) {
       await db.query(`CREATE SEQUENCE ${table}_seq OWNED BY ${table}.id`);
     }

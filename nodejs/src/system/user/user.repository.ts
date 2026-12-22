@@ -5,6 +5,7 @@ import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
 import { notDeleted, sqlValue } from '../../framework/db/columns.js';
+import { lockRows } from '../../framework/db/where.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { ADMIN_USER_COLUMNS, type AdminUser, selectColumns, Tables, toAdminUser } from '../entity/tables.js';
@@ -59,10 +60,8 @@ export class UserRepository {
 
   /** 签发令牌前在事务里对用户行加共享锁（FOR SHARE），与禁用、删除用户的写锁串行。 */
   async lockForToken(manager: EntityManager, scope: TenantScope, id: bigint): Promise<AdminUser | null> {
-    const row = await this.query(manager, scope)
-      .andWhere('u.id = :id', { id: sqlValue(id) })
-      .setLock('pessimistic_read')
-      .getRawOne<Record<string, unknown>>();
+    const query = this.query(manager, scope).andWhere('u.id = :id', { id: sqlValue(id) });
+    const row = await lockRows(query, 'share').getRawOne<Record<string, unknown>>();
     return row ? toAdminUser(row) : null;
   }
 

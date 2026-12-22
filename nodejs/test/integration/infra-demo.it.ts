@@ -25,7 +25,7 @@ import { httpFirewallMiddleware } from '../../src/framework/web/http-firewall.js
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from '../../src/framework/web/http-middleware.js';
 import { SystemSecurityBackend } from '../../src/system/security/system-security.backend.js';
 import { defaultSmsCodeConfig } from '../../src/system/sms/code/sms-code.config.js';
-import { bitSql, clock, connect, createUser, disconnect, exec, suffix } from './support.js';
+import { bitSql, clock, connect, createUser, disconnect, exec, isPostgres, isSqlServer, suffix } from './support.js';
 
 type Resources = Awaited<ReturnType<typeof connect>>;
 
@@ -335,17 +335,24 @@ describe('demo01 联系人', () => {
     });
   });
 
-  it('请求体带的 id 照写（MySQL）或由序列覆盖（PostgreSQL），update 不带 id 报不存在', async () => {
+  it('请求体带的 id 照写（MySQL）、由序列覆盖（PostgreSQL）或被自增列拒绝（SQL Server），update 不带 id 报不存在', async () => {
     const name = `联系人-${suffix()}`;
     const explicit = 700_000_000 + (Number.parseInt(suffix(), 16) % 1_000_000);
     const created = await call('POST', '/infra/demo01-contact/create', { body: body(name, { id: explicit }) });
+    expect(await call('PUT', '/infra/demo01-contact/update', { body: body(name) })).toMatchObject({ code: 1_001_201_000 });
+    if (isSqlServer()) {
+      // 同 Java：自增列不接受显式主键（IDENTITY_INSERT 为 OFF），按系统异常返回、不写入
+      expect(created).toMatchObject({ code: 500, msg: '系统异常' });
+      const written = await row('SELECT COUNT(*) AS total FROM yudao_demo01_contact WHERE id = ? OR name = ?', [String(explicit), name]);
+      expect(Number(written.total)).toBe(0);
+      return;
+    }
     expect(created.code).toBe(0);
-    if (process.env.YUDAO_TEST_DATABASE_URL?.startsWith('postgres')) {
+    if (isPostgres()) {
       expect(created.data).not.toBe(explicit);
     } else {
       expect(created.data).toBe(explicit);
     }
-    expect(await call('PUT', '/infra/demo01-contact/update', { body: body(name) })).toMatchObject({ code: 1_001_201_000 });
     await call('DELETE', '/infra/demo01-contact/delete', { query: { id: created.data as number } });
   });
 

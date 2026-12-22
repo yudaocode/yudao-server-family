@@ -6,4 +6,6 @@ export const DbType = {
   MARIA_DB: 'mariadb',
   /** PostgreSQL。 */
   POSTGRE_SQL: 'postgres',
+  /** SQL Server。 */
+  SQL_SERVER: 'mssql',
 } as const;

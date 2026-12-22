@@ -217,6 +217,7 @@ export interface InsertKey {
  * 插入一行，列出要写的列，返回这一行实际的主键。table 只能是代码里的常量。
  *
  * - MySQL：主键是自增列；values 带 id 时照写（Java 自增主键非 null 时写入该列）并返回它，否则返回自增值；
+ * - SQL Server：主键是 IDENTITY 列，取 OUTPUT 的值；values 带 id 时照写，数据库按 IDENTITY_INSERT 为 OFF 报错（同 Java）；
  * - PostgreSQL：表没有默认值，照 Java 在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（MyBatis SelectKeyGenerator 插入前
  *   无条件覆盖主键）先取序列的 nextval 写入 id，values 里的 id 不生效（同 Go `db.InsertRow`）。序列见 {@link sequenceOf}。
  *
@@ -242,12 +243,12 @@ export async function insertRow(
   if (key !== undefined) {
     key.id = id ?? (values.id !== undefined && values.id !== null ? toBigInt(values.id) : null);
   }
-  const result = await manager
-    .createQueryBuilder()
-    .insert()
-    .into(table, Object.keys(converted))
-    .values(converted)
-    .execute();
+  const insert = manager.createQueryBuilder().insert().into(table, Object.keys(converted)).values(converted);
+  if (isSqlServer(manager)) {
+    const { raw } = await insert.returning('INSERTED.id').execute();
+    return toBigInt((raw as Array<{ id: unknown }>)[0]?.id);
+  }
+  const result = await insert.execute();
   if (id !== null) {
     return id;
   }
@@ -280,6 +281,11 @@ export function sequenceOf(table: string): string {
 /** 连接的方言是否为 PostgreSQL（由主库地址的协议决定，见 database.ts）。 */
 export function isPostgres(manager: EntityManager): boolean {
   return manager.connection.options.type === DbType.POSTGRE_SQL;
+}
+
+/** 连接的方言是否为 SQL Server。 */
+export function isSqlServer(manager: EntityManager): boolean {
+  return manager.connection.options.type === DbType.SQL_SERVER;
 }
 
 /**
@@ -348,7 +354,7 @@ export async function markDeleted(query: UpdateQueryBuilder<ObjectLiteral>, audi
   return affectedRows(await notDeleted(query).set({ deleted: 1, ...audit }).execute());
 }
 
-/** UPDATE/DELETE 影响的行数（mysql2 的 affectedRows；PostgreSQL 原生 query 的 DELETE、UPDATE 返回 `[rows, rowCount]`）。 */
+/** UPDATE/DELETE 影响的行数（mysql2 的 affectedRows；PostgreSQL 原生 query 的 DELETE、UPDATE，SQL Server 的 DELETE 返回 `[rows, rowCount]`）。 */
 export function affectedRows(result: { affected?: number | null; raw?: unknown }): number {
   if (typeof result.affected === 'number') {
     return result.affected;

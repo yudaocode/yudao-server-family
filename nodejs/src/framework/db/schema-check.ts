@@ -30,12 +30,13 @@ export async function findMissingSchema(dataSource: DataSource, requirements: Sc
     return [];
   }
   // PostgreSQL 查当前 search_path 的首个模式（current_schema()），未加引号的别名会被转成小写，这里统一用小写别名
-  const postgres = dataSource.options.type === DbType.POSTGRE_SQL;
+  const { type } = dataSource.options;
+  const schema = type === DbType.POSTGRE_SQL ? 'current_schema()' : type === DbType.SQL_SERVER ? 'SCHEMA_NAME()' : 'DATABASE()';
   const rows: Array<{ table_name: string; column_name: string }> = await dataSource
     .createQueryBuilder()
     .select(['c.table_name AS table_name', 'c.column_name AS column_name'])
     .from('information_schema.columns', 'c')
-    .where(postgres ? 'c.table_schema = current_schema()' : 'c.table_schema = DATABASE()')
+    .where(`c.table_schema = ${schema}`)
     .andWhere('c.table_name IN (:...tables)', { tables })
     .getRawMany();
   const present = new Map<string, Set<string>>();

@@ -14,6 +14,9 @@
  * PostgreSQL（pg 8.23 的 Client）用于会话级 advisory 锁：归还时 pg-pool 同样原样放回池里；废弃时带错误释放（pg-pool 移出池并
  * `client.end()`），再 `connection.stream.destroy()` 立即关闭 socket，服务端随会话结束收回 advisory 锁。`client.end()` 只在有
  * 进行中的语句时关闭 socket，空闲时是 Terminate 加半关闭，对端不应答时 socket 不关（test/integration/db-session.it.ts 实测）。
+ *
+ * SQL Server（mssql）只在事务里固定一条连接，所以会话就是一个事务（{@link DbSession.transactional}）：写入要 {@link DbSession.commit}
+ * 才生效，应用锁随事务结束释放。废弃时先关闭 tedious 连接，再结束事务把它交还连接池，连接池取用时剔除已关闭的连接。
  */
 import type { DataSource, EntityManager, QueryRunner } from 'typeorm';
 
@@ -45,6 +48,11 @@ function isPgQueryRunner(value: unknown): value is PgQueryRunner {
   return typeof (value as { releasePostgresConnection?: unknown } | null)?.releasePostgresConnection === 'function';
 }
 
+/** TypeORM SqlServerQueryRunner 事务里的 mssql Transaction，`_acquiredConnection` 是固定的 tedious 连接。 */
+interface SqlServerQueryRunner {
+  readonly databaseConnection?: { readonly _acquiredConnection?: { close(): void } | null } | null;
+}
+
 /** 会话上的限时语句到期：会话已废弃（物理连接已关闭、不回连接池）。 */
 export class DbSessionTimeoutError extends SystemError {
   constructor(timeoutMs: number, options?: { cause?: unknown }) {
@@ -62,17 +70,34 @@ export class DbSession {
     private readonly runner: QueryRunner,
     /** 废弃连接：移出连接池并立即关闭 socket，之后 runner 不再归还它。 */
     private readonly destroy: () => Promise<void>,
+    /** 会话是一个事务（SQL Server）；其它数据库逐条自动提交。 */
+    readonly transactional = false,
   ) {}
 
   /** 从连接池取一条连接；取不到时抛出原错误，这时没有占用连接。 */
   static async open(dataSource: DataSource): Promise<DbSession> {
     const runner = dataSource.createQueryRunner();
+    const transactional = dataSource.options.type === DbType.SQL_SERVER;
     let connection: unknown;
     try {
-      connection = await runner.connect();
+      connection = await (transactional ? runner.startTransaction() : runner.connect());
     } catch (error) {
       await runner.release();
       throw error;
+    }
+    if (transactional) {
+      return new DbSession(
+        runner,
+        async () => {
+          if (runner.isTransactionActive) {
+            (runner as unknown as SqlServerQueryRunner).databaseConnection?._acquiredConnection?.close();
+            // 连接已关闭，回滚必然报错，只为把它交还连接池
+            await runner.rollbackTransaction().catch(() => undefined);
+          }
+          await runner.release();
+        },
+        true,
+      );
     }
     if (dataSource.options.type === DbType.POSTGRE_SQL && isPgQueryRunner(runner)) {
       const client = connection as PgClient;
@@ -134,10 +159,28 @@ export class DbSession {
     throw new DbSessionTimeoutError(timeoutMs, cause === undefined ? undefined : { cause });
   }
 
+  /** 提交会话的事务；会话不是事务时不做事。 */
+  async commit(): Promise<void> {
+    if (this.runner.isTransactionActive) {
+      await this.runner.commitTransaction();
+    }
+  }
+
+  /** 回滚会话里没有提交的事务；会话不是事务或已提交时不做事。 */
+  async rollback(): Promise<void> {
+    if (this.runner.isTransactionActive) {
+      await this.runner.rollbackTransaction();
+    }
+  }
+
   /** 会话状态已确认清理：连接归还连接池。 */
   async release(): Promise<void> {
     if (this.markClosed()) {
-      await this.runner.release();
+      try {
+        await this.rollback();
+      } finally {
+        await this.runner.release();
+      }
     }
   }
 

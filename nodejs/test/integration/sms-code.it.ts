@@ -23,7 +23,7 @@ import { defaultSmsCodeConfig } from '../../src/system/sms/code/sms-code.config.
 import { SmsCodeService } from '../../src/system/sms/code/sms-code.service.js';
 import { SMS_SEND_LOCK_NAME_SQL, SmsRepository, smsSendLockKeyPg } from '../../src/system/sms/sms.repository.js';
 import type { SmsService } from '../../src/system/sms/sms.service.js';
-import { advisoryLockHolder, clock, connect, connectPeerDatabase, disconnect, exec, isPostgres } from './support.js';
+import { advisoryLockHolder, clock, connect, connectPeerDatabase, disconnect, exec, isPostgres, isSqlServer } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };
 let peer: DataSource;
@@ -143,7 +143,7 @@ async function unlockSmsCodeTable(blocker: QueryRunner): Promise<void> {
   }
 }
 
-describe(`短信验证码签发（真 ${pg ? 'PostgreSQL' : 'MySQL'}、真 Redis）`, () => {
+describe.skipIf(isSqlServer())(`短信验证码签发（真 ${pg ? 'PostgreSQL' : 'MySQL'}、真 Redis）`, () => {
   it('Redis 租期在读库期间失效：后来者报发送过快，只签发一条', { timeout: 60_000 }, async () => {
     const { dataSource, redis } = resources;
     const mobile = randomMobile();

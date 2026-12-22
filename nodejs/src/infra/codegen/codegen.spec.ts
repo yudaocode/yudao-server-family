@@ -10,7 +10,17 @@ import { attachmentHeaders } from '../file/file.controller.js';
 import { buildColumns, buildTable } from './builder.js';
 import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import { CodegenUpdateBody, parseCodegenUpdate } from './codegen.dto.js';
-import { type DbField, dbTypeOfUrl, EXCLUDE_TABLES, formatComment, javaTypeOf, mysqlJdbcType, sortByName, tableNameMatches } from './meta/meta.js';
+import {
+  type DbField,
+  dbTypeOfUrl,
+  EXCLUDE_TABLES,
+  formatComment,
+  javaTypeOf,
+  mysqlJdbcType,
+  sortByName,
+  sqlServerJavaType,
+  tableNameMatches,
+} from './meta/meta.js';
 import {
   removeLineContains,
   removePrefix,
@@ -109,6 +119,31 @@ describe('表结构读取（对照 MyBatis Plus Generator、Connector/J）', () 
     expect(mysqlJdbcType('tinyint', 'tinyint(1)')).toBe('BIT');
     expect(mysqlJdbcType('tinyint', 'tinyint')).toBe('TINYINT');
     expect([formatComment('  '), formatComment('a\r\nb'), formatComment('　'), formatComment(null)]).toEqual(['', 'a\tb', '', '']);
+  });
+
+  it('SQL Server 的 Java 类型照 SqlServerTypeConvert', () => {
+    const cases: Record<string, string> = {
+      nvarchar: 'String',
+      ntext: 'String',
+      bigint: 'Long',
+      tinyint: 'Integer',
+      date: 'LocalDate',
+      time: 'LocalTime',
+      datetime2: 'LocalDateTime',
+      timestamp: 'LocalDateTime',
+      bit: 'Boolean',
+      decimal: 'Double',
+      numeric: 'Double',
+      money: 'BigDecimal',
+      varbinary: 'byte[]',
+      image: 'byte[]',
+      float: 'Float',
+      real: 'Float',
+      uniqueidentifier: 'String',
+    };
+    for (const [typeName, want] of Object.entries(cases)) {
+      expect(sqlServerJavaType(typeName), typeName).toBe(want);
+    }
   });
 
   it('JdbcUtils#getDbType 的归类', () => {

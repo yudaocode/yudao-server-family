@@ -58,17 +58,40 @@ export function likeIfPresent<Q extends Query>(query: Q, column: string, value: 
  * `likeIfPresent` 只收 String，生成物编译不过，所以 Java 没有可对照的数据库结果，Java 只对照到 MVC 绑定与 400 文案。
  *
  * 做法：值已由 `QueryBinder#localDate` 绑定成 `yyyy-MM-dd`。列按方言显式格式化成同样的文本，再做 `LIKE '%值%'`：
- * MySQL 用 `DATE_FORMAT(列, '%Y-%m-%d')`，PostgreSQL 用 `to_char(列, 'YYYY-MM-DD')`。这样不受会话的日期样式影响。
+ * MySQL 用 `DATE_FORMAT(列, '%Y-%m-%d')`，PostgreSQL 用 `to_char(列, 'YYYY-MM-DD')`，SQL Server 用 `CONVERT(…, 23)`。这样不受会话的日期样式影响。
  * 绑定后的值只含数字和 `-`，没有 LIKE 通配符。效果等同按天相等；列为 NULL 时不命中。
  */
 export function localDateLikeIfPresent<Q extends Query>(query: Q, column: string, value: string | null): Q {
   if (value === null || value === '') {
     return query;
   }
-  const formatted = query.connection.options.type === DbType.POSTGRE_SQL ? `to_char(${column}, 'YYYY-MM-DD')` : `DATE_FORMAT(${column}, '%Y-%m-%d')`;
   const name = param();
-  query.andWhere(`${formatted} LIKE :${name}`, { [name]: `%${value}%` });
+  query.andWhere(`${dateText(query, column)} LIKE :${name}`, { [name]: `%${value}%` });
   return query;
+}
+
+/** DATE 列格式化成 `yyyy-MM-dd`。 */
+function dateText(query: Query, column: string): string {
+  switch (query.connection.options.type) {
+    case DbType.POSTGRE_SQL:
+      return `to_char(${column}, 'YYYY-MM-DD')`;
+    case DbType.SQL_SERVER:
+      return `CONVERT(VARCHAR(10), ${column}, 23)`;
+    default:
+      return `DATE_FORMAT(${column}, '%Y-%m-%d')`;
+  }
+}
+
+/** datetime 列格式化到微秒：`yyyy-MM-dd HH:mm:ss.SSSSSS`。 */
+function dateTimeText(query: Query, column: string): string {
+  switch (query.connection.options.type) {
+    case DbType.POSTGRE_SQL:
+      return `to_char(${column}, 'YYYY-MM-DD HH24:MI:SS.US')`;
+    case DbType.SQL_SERVER:
+      return `CONVERT(VARCHAR(26), CAST(${column} AS DATETIME2(6)), 121)`;
+    default:
+      return `DATE_FORMAT(${column}, '%Y-%m-%d %H:%i:%s.%f')`;
+  }
 }
 
 /**
@@ -77,7 +100,8 @@ export function localDateLikeIfPresent<Q extends Query>(query: Q, column: string
  *
  * 做法：值已由 `QueryBinder#localDateTime` 绑定成本地时间文本，再由 {@link localDateTimeLikeText} 规整，例如
  * `2000-01-02 12:00:00` 或 `2000-01-02 12:00:00.5`。列按方言显式格式化到微秒：
- * MySQL 用 `DATE_FORMAT(列, '%Y-%m-%d %H:%i:%s.%f')`，PostgreSQL 用 `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`。
+ * MySQL 用 `DATE_FORMAT(列, '%Y-%m-%d %H:%i:%s.%f')`，PostgreSQL 用 `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`，
+ * SQL Server 用 `CONVERT(…, 121)`。
  * 格式化不受列的小数位数和会话设置影响，按服务时区的墙上时间比较，不做时区换算，同 compareIfPresent 对 datetime 的处理。
  *
  * 文本包含即命中，所以：
@@ -88,12 +112,8 @@ export function localDateTimeLikeIfPresent<Q extends Query>(query: Q, column: st
   if (value === null || value === '') {
     return query;
   }
-  const formatted =
-    query.connection.options.type === DbType.POSTGRE_SQL
-      ? `to_char(${column}, 'YYYY-MM-DD HH24:MI:SS.US')`
-      : `DATE_FORMAT(${column}, '%Y-%m-%d %H:%i:%s.%f')`;
   const name = param();
-  query.andWhere(`${formatted} LIKE :${name}`, { [name]: `%${localDateTimeLikeText(value)}%` });
+  query.andWhere(`${dateTimeText(query, column)} LIKE :${name}`, { [name]: `%${localDateTimeLikeText(value)}%` });
   return query;
 }
 
@@ -108,6 +128,15 @@ export function localDateTimeLikeText(value: string): string {
   }
   const fraction = value.slice(dot + 1).replace(/0+$/, '');
   return fraction === '' ? value.slice(0, dot) : `${value.slice(0, dot)}.${fraction}`;
+}
+
+/**
+ * 给查到的行加锁：share 为 FOR SHARE，update 为 FOR UPDATE。SQL Server 的更新锁（UPDLOCK）与共享锁相容，两边会同时通过检查，所以
+ * share 也加更新锁：更新锁之间互斥，不挡普通读。
+ */
+export function lockRows(query: SelectQueryBuilder<ObjectLiteral>, mode: 'share' | 'update'): SelectQueryBuilder<ObjectLiteral> {
+  const shared = mode === 'share' && query.connection.options.type !== DbType.SQL_SERVER;
+  return query.setLock(shared ? 'pessimistic_read' : 'pessimistic_write');
 }
 
 /** eqIfPresent：值非 null（字符串还要非空串）时加 `column = 值`。 */
@@ -135,7 +164,7 @@ export function compareIfPresent<Q extends Query>(
 
 /**
  * 多选字段（JSON 数组列）的条件：值非 null（字符串还要非空串）时加 `JSON_CONTAINS(column, JSON_ARRAY(值))`，negate 时取反
- * （代码生成的 `!=` 条件）。PostgreSQL 为 `CAST(column AS jsonb) @> 单元素数组`。
+ * （代码生成的 `!=` 条件）。PostgreSQL 为 `CAST(column AS jsonb) @> 单元素数组`；SQL Server 用 OPENJSON 展开后按成员类型与文本比较。
  */
 export function jsonContainsIfPresent<Q extends Query>(
   query: Q,
@@ -155,6 +184,15 @@ export function jsonContainsIfPresent<Q extends Query>(
       ? `CAST(CONCAT('[', CAST(CAST(:${name} AS BIGINT) AS TEXT), ']') AS jsonb)`
       : `jsonb_build_array(CAST(:${name} AS ${typeof value === 'boolean' ? 'BOOLEAN' : 'TEXT'}))`;
     query.andWhere(`${negate ? 'NOT ' : ''}(CAST(${column} AS jsonb) @> ${item})`, { [name]: sqlValue(value) });
+    return query;
+  }
+  if (query.connection.options.type === DbType.SQL_SERVER) {
+    // OPENJSON 的 type：1 文本、2 数值、3 布尔。列为 NULL 时取反也不命中，同其它数据库
+    const type = numeric ? 2 : typeof value === 'boolean' ? 3 : 1;
+    query.andWhere(
+      `(${column} IS NOT NULL AND ${negate ? 'NOT ' : ''}EXISTS (SELECT 1 FROM OPENJSON(${column}) j WHERE j.[type] = ${type} AND j.[value] = :${name}))`,
+      { [name]: String(value) },
+    );
     return query;
   }
   // bigint 经 sqlValue 成为文本：按整数放进数组，JSON_CONTAINS 才能与数字成员相等

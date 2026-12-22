@@ -1,10 +1,12 @@
 /**
  * 数据源配置的 JDBC 地址：解析、连接校验（JdbcUtils#isConnectionOK）、打开连接（代码生成读取表结构）与主库展示。按 Go 的
- * 做法解析 Connector/J 与 pgjdbc 的常见写法：`jdbc:mysql://` 用 mysql2，`jdbc:postgresql://` 用 pg（nodejs/AGENTS.md
- * 第 13 节）。
+ * 做法解析 Connector/J 与 pgjdbc 的常见写法：`jdbc:mysql://` 用 mysql2，`jdbc:postgresql://` 用 pg，`jdbc:sqlserver://` 用 mssql
+ * （nodejs/AGENTS.md 第 13 节）。
  */
 import { createConnection, type Connection, type ConnectionOptions } from 'mysql2/promise';
 import pg from 'pg';
+
+import type { MetaDialect } from '../codegen/meta/meta.js';
 
 /** 连接校验的超时（Java 走 JDBC 驱动的默认值：Connector/J 不限时，pgjdbc 10 秒；同 Go 取 5 秒）。 */
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -14,12 +16,12 @@ export interface JdbcHost {
   readonly port: number;
 }
 
-/** 解析后的 JDBC 地址：只认 `jdbc:mysql://` 与 `jdbc:postgresql://`。 */
+/** 解析后的 JDBC 地址：只认 `jdbc:mysql://`、`jdbc:postgresql://` 与 `jdbc:sqlserver://`。 */
 export interface JdbcUrl {
-  readonly kind: 'mysql' | 'postgresql';
+  readonly kind: MetaDialect;
   readonly hosts: readonly JdbcHost[];
   readonly database: string;
-  /** 查询参数（同名取第一个值）。 */
+  /** 查询参数（同名取第一个值）；SQL Server 的属性名不分大小写，这里是小写。 */
   readonly params: ReadonlyMap<string, string>;
 }
 
@@ -123,6 +125,26 @@ function splitHostPort(item: string, defaultPort: number): JdbcHost | null {
 }
 
 /**
+ * mssql-jdbc 的 `jdbc:sqlserver://主机[:端口][;属性=值]…`：值可以写在花括号里（`}}` 表示一个右花括号），库名取 databaseName 或
+ * database。命名实例（`主机\实例`）要查询 SQL Browser，不支持。
+ */
+function parseSqlServerUrl(rest: string): JdbcUrl | null {
+  const [, authority, properties] = /^([^;]*)(.*)$/s.exec(rest) as unknown as [string, string, string];
+  const host = /[@\\/,]/.test(authority) ? null : splitHostPort(authority, 1433);
+  if (host === null || !/^(?:;\s*(?:[^=;]+=(?:\{(?:[^}]|\}\})*\}|[^;{][^;]*)?\s*)?)*$/.test(properties)) {
+    return null;
+  }
+  const params = new Map<string, string>();
+  for (const [, name, quoted, plain] of properties.matchAll(/;\s*([^=;]+)=(?:\{((?:[^}]|\}\})*)\}|([^;]*))/g)) {
+    const key = name!.trim().toLowerCase();
+    if (!params.has(key)) {
+      params.set(key, quoted?.replaceAll('}}', '}') ?? plain!.trim());
+    }
+  }
+  return { kind: 'sqlserver', hosts: [host], database: params.get('databasename') || params.get('database') || '', params };
+}
+
+/**
  * `jdbc:类型://主机[:端口][,主机[:端口]…][/库名][?参数]`：主机为空时是 localhost，端口默认 3306、5432；IPv6 主机写在
  * 方括号里。前缀区分大小写、不去空白（DriverManager 找不到接受该地址的驱动时同样失败）。Connector/J 的 `address=(…)`、
  * 带 `用户@` 的主机不支持，按无法连接处理（同 Go）。
@@ -130,6 +152,9 @@ function splitHostPort(item: string, defaultPort: number): JdbcHost | null {
 export function parseJdbcUrl(raw: string): JdbcUrl | null {
   let kind: JdbcUrl['kind'];
   let rest: string;
+  if (raw.startsWith('jdbc:sqlserver://')) {
+    return parseSqlServerUrl(raw.slice('jdbc:sqlserver://'.length));
+  }
   if (raw.startsWith('jdbc:mysql://')) {
     kind = 'mysql';
     rest = raw.slice('jdbc:mysql://'.length);
@@ -341,14 +366,47 @@ async function openPostgres(url: JdbcUrl, host: JdbcHost, username: string, pass
 
 /** 外部数据源的连接（代码生成读取表结构用）：按列别名取值的查询与关闭。 */
 export interface JdbcConnection {
-  readonly dialect: 'mysql' | 'postgresql';
-  /** 执行查询；MySQL 用 `?` 占位，PostgreSQL 用 `$n`。 */
+  readonly dialect: MetaDialect;
+  /** 执行查询；MySQL 用 `?` 占位，PostgreSQL 用 `$n`，SQL Server 用 `@n`（从 0 起）。 */
   query(sql: string, params: readonly unknown[]): Promise<Array<Record<string, unknown>>>;
   /** 关闭连接，不抛错。 */
   close(): Promise<void>;
 }
 
+/** mssql-jdbc 的 encrypt（默认 true）与 trustServerCertificate（默认 false）照样转换，其余属性不转换；库名为空时进入登录名的默认库。 */
+async function openSqlServer(url: JdbcUrl, host: JdbcHost, username: string, password: string): Promise<JdbcConnection> {
+  const { default: mssql } = await import('mssql');
+  const pool = new mssql.ConnectionPool({
+    server: host.host,
+    port: host.port,
+    user: username,
+    password,
+    ...(url.database === '' ? {} : { database: url.database }),
+    connectionTimeout: CONNECT_TIMEOUT_MS,
+    pool: { max: 1 },
+    options: {
+      encrypt: !['false', 'no', 'optional'].includes((url.params.get('encrypt') ?? '').toLowerCase()),
+      trustServerCertificate: url.params.get('trustservercertificate')?.toLowerCase() === 'true',
+    },
+  });
+  // 连接建立后的意外错误只让后续语句失败，不成为进程级的未处理事件
+  pool.on('error', () => undefined);
+  await pool.connect();
+  return {
+    dialect: 'sqlserver',
+    query: async (sql, params) => {
+      const request = pool.request();
+      params.forEach((value, index) => request.input(String(index), value));
+      return (await request.query<Record<string, unknown>>(sql)).recordset;
+    },
+    close: () => pool.close().catch(() => undefined),
+  };
+}
+
 async function openHost(url: JdbcUrl, host: JdbcHost, username: string, password: string): Promise<JdbcConnection> {
+  if (url.kind === 'sqlserver') {
+    return openSqlServer(url, host, username, password);
+  }
   if (url.kind === 'postgresql') {
     const client = await openPostgres(url, host, username, password);
     return {
@@ -393,7 +451,7 @@ export async function isConnectionOk(rawUrl: string, username: string, password:
 export async function openJdbc(rawUrl: string, username: string, password: string): Promise<JdbcConnection> {
   const url = parseJdbcUrl(rawUrl);
   if (url === null) {
-    throw new Error('不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）');
+    throw new Error('不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:sqlserver://）');
   }
   let lastError: unknown = null;
   for (const host of url.hosts) {
@@ -433,7 +491,8 @@ export interface MasterDataSource {
 
 /**
  * 本服务的 `mysql://用户:密码@主机:端口/库名?参数` 转成 `jdbc:mysql://主机:端口/库名[?白名单参数]` 与用户名（同 Go），
- * `postgres://`、`postgresql://` 同样转成 `jdbc:postgresql://…`。其它协议或解析失败时为 null（列表不含主库）。
+ * `postgres://`、`postgresql://` 同样转成 `jdbc:postgresql://…`，`sqlserver://` 转成
+ * `jdbc:sqlserver://主机:端口;databaseName=库名[;encrypt=…][;trustServerCertificate=…]`。其它协议或解析失败时为 null（列表不含主库）。
  */
 export function masterDataSource(raw: string): MasterDataSource | null {
   let parsed: URL;
@@ -442,7 +501,9 @@ export function masterDataSource(raw: string): MasterDataSource | null {
   } catch {
     return null;
   }
-  const kind = { 'mysql:': 'mysql', 'mariadb:': 'mysql', 'postgres:': 'postgresql', 'postgresql:': 'postgresql' }[parsed.protocol];
+  const kind = { 'mysql:': 'mysql', 'mariadb:': 'mysql', 'postgres:': 'postgresql', 'postgresql:': 'postgresql', 'sqlserver:': 'sqlserver' }[
+    parsed.protocol
+  ];
   if (kind === undefined || parsed.host === '') {
     return null;
   }
@@ -455,6 +516,13 @@ export function masterDataSource(raw: string): MasterDataSource | null {
   }
   if (kept.length > 0) {
     url += `?${kept.join('&')}`;
+  }
+  if (kind === 'sqlserver') {
+    url = `jdbc:sqlserver://${parsed.host};databaseName=${decodeURIComponent(parsed.pathname.slice(1))}`;
+    for (const key of ['encrypt', 'trustServerCertificate']) {
+      const value = parsed.searchParams.get(key);
+      url += value === null ? '' : `;${key}=${value}`;
+    }
   }
   let username = parsed.username;
   try {

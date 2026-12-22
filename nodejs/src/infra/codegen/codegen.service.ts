@@ -20,9 +20,12 @@ import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import type { CodegenCreateListReqVO, CodegenUpdateReqVO } from './codegen.dto.js';
 import { type CodegenColumn, CodegenRepository, type CodegenTable, type CodegenTablePageQuery } from './codegen.repository.js';
 import { execute, type GenFile, simpleClassNameOf, UnsupportedTemplateError } from './engine/engine.js';
-import { dbTypeOfUrl, type DbTable, type DbTableInfo, MetaReader } from './meta/meta.js';
+import { dbTypeOfUrl, type DbTable, type DbTableInfo, type MetaDialect, MetaReader } from './meta/meta.js';
 import { lowerFirst, removePrefix, upperFirst } from './meta/naming.js';
 import { DbType } from '../../framework/db/enums/db-type.js';
+
+/** 编号 0 的主库读表结构的方言，没有列出的是 MySQL、MariaDB。 */
+const MASTER_DIALECTS: Readonly<Record<string, MetaDialect>> = { [DbType.POSTGRE_SQL]: 'postgresql', [DbType.SQL_SERVER]: 'sqlserver' };
 
 /** bit(1) 列的写入值。 */
 function bit(value: boolean): number {
@@ -106,8 +109,8 @@ export class CodegenService {
   private async withReader<T>(dataSourceConfigId: bigint, read: (reader: MetaReader) => Promise<T>): Promise<T> {
     const connection = await this.dataSources.openDataSource(dataSourceConfigId);
     if (connection === null) {
-      // 编号 0 的主库：方言随本服务的连接（MySQL 或 PostgreSQL）；其它数据源的方言由 JDBC 地址决定（jdbc.ts openJdbc）
-      const dialect = this.dataSource.options.type === DbType.POSTGRE_SQL ? 'postgresql' : 'mysql';
+      // 编号 0 的主库：方言随本服务的连接；其它数据源的方言由 JDBC 地址决定（jdbc.ts openJdbc）
+      const dialect = MASTER_DIALECTS[this.dataSource.options.type] ?? 'mysql';
       return read(new MetaReader((sql, params) => this.dataSource.query<Array<Record<string, unknown>>>(sql, [...params]), dialect));
     }
     try {

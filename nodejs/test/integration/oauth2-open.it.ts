@@ -10,7 +10,7 @@ import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { startHttpApp } from './http-app.js';
-import { bitSql, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, suffix } from './support.js';
+import { bitSql, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, isSqlServer, suffix } from './support.js';
 
 type Resources = Awaited<ReturnType<typeof connect>>;
 type Row = Record<string, unknown>;
@@ -102,7 +102,7 @@ async function one(sql: string, parameters: unknown[]): Promise<Row> {
   return found[0] as Row;
 }
 
-const textOf = (column: string): string => (isPostgres() ? `CAST(${column} AS TEXT)` : `CAST(${column} AS CHAR)`);
+const textOf = (column: string): string => `CAST(${column} AS ${isPostgres() ? 'TEXT' : isSqlServer() ? 'NVARCHAR(MAX)' : 'CHAR'})`;
 /** 库里的本地时间文本按 UTC 解析成秒，只用于同一行两个时间之差，与进程时区无关。 */
 const seconds = (value: unknown): number => Date.parse(`${String(value).replace(' ', 'T')}Z`) / 1000;
 

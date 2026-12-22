@@ -16,6 +16,10 @@ describe('notWritten', () => {
     expect(notWritten({ severity: 'ERROR', code: '40001' })).toBe(true);
     expect(notWritten({ severity: 'FATAL', code: '57P01' })).toBe(false);
     expect(notWritten({ severity: 'PANIC', code: 'XX000' })).toBe(false);
+    // SQL Server：级别 20 及以上断开连接，超时没有服务端错误号
+    expect(notWritten({ driverError: { code: 'EREQUEST', number: 2627, class: 14 } })).toBe(true);
+    expect(notWritten({ code: 'EREQUEST', number: 596, class: 21 })).toBe(false);
+    expect(notWritten({ code: 'ETIMEOUT' })).toBe(false);
   });
 
   it('连接中断等客户端错误不能确定：Node 的 errno 字符串码、没有 severity', () => {

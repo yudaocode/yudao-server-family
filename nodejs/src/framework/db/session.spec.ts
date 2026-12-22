@@ -157,3 +157,56 @@ describe('PostgreSQL 的独占会话', () => {
     expect(events).toEqual(['release-with-error:废弃独占会话', 'socket']);
   });
 });
+
+describe('SQL Server 的独占会话（一个事务）', () => {
+  function sqlServerSource() {
+    const events: string[] = [];
+    const runner = {
+      manager: { runner: true },
+      isTransactionActive: false,
+      databaseConnection: { _acquiredConnection: { close: () => events.push('close') } },
+      startTransaction: async () => {
+        events.push('begin');
+        runner.isTransactionActive = true;
+      },
+      commitTransaction: async () => {
+        events.push('commit');
+        runner.isTransactionActive = false;
+      },
+      rollbackTransaction: async () => {
+        events.push('rollback');
+        runner.isTransactionActive = false;
+        if (events.includes('close')) {
+          throw new Error('Connection is closed.');
+        }
+      },
+      release: async () => {
+        events.push('release');
+      },
+    };
+    return { source: { options: { type: 'mssql' }, createQueryRunner: () => runner } as unknown as DataSource, events };
+  }
+
+  it('提交后归还，不再回滚；没有提交时归还前先回滚', async () => {
+    const committed = sqlServerSource();
+    const session = await DbSession.open(committed.source);
+    expect(session.transactional).toBe(true);
+    await session.commit();
+    await session.release();
+    expect(committed.events).toEqual(['begin', 'commit', 'release']);
+    const pending = sqlServerSource();
+    await (await DbSession.open(pending.source)).release();
+    expect(pending.events).toEqual(['begin', 'rollback', 'release']);
+  });
+
+  it('discard 先关闭连接，再结束事务把它交还连接池；已提交时连接可能已被别人借走，不关闭', async () => {
+    const active = sqlServerSource();
+    await (await DbSession.open(active.source)).discard();
+    expect(active.events).toEqual(['begin', 'close', 'rollback', 'release']);
+    const committed = sqlServerSource();
+    const session = await DbSession.open(committed.source);
+    await session.commit();
+    await session.discard();
+    expect(committed.events).toEqual(['begin', 'commit', 'release']);
+  });
+});

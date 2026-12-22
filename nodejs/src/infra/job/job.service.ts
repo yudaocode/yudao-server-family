@@ -586,8 +586,8 @@ function checkGeneratedKey(id: bigint | null): void {
 /**
  * 写库返回数据库自己的错误（如主键或唯一键冲突、锁等待超时）：这条语句（或事务的提交）已在服务端失败、没有写入，不用回读。
  * MySQL 为 mysql2 带 errno 与 sqlState、非 fatal 的错误；PostgreSQL 为 pg 的 DatabaseError（服务端 ErrorResponse，带五位
- * SQLSTATE 的 code 与 severity），severity 为 FATAL、PANIC 的是会话被服务端终止，不能确定是否已提交。连接中断、超时等其它
- * 错误同样不能确定，回读。
+ * SQLSTATE 的 code 与 severity），severity 为 FATAL、PANIC 的是会话被服务端终止，不能确定是否已提交。SQL Server 为 mssql 的
+ * RequestError（带服务端错误号 number 与级别 class），级别 20 及以上会断开连接，同样不能确定。连接中断、超时等其它错误回读。
  */
 export function notWritten(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) {
@@ -597,13 +597,18 @@ export function notWritten(error: unknown): boolean {
   if (typeof driverError !== 'object' || driverError === null) {
     return false;
   }
-  const { errno, sqlState, fatal, severity, code } = driverError as {
+  const { errno, sqlState, fatal, severity, code, number, class: level } = driverError as {
     errno?: unknown;
     sqlState?: unknown;
     fatal?: unknown;
     severity?: unknown;
     code?: unknown;
+    number?: unknown;
+    class?: unknown;
   };
+  if (typeof number === 'number' && typeof level === 'number') {
+    return level < 20;
+  }
   if (typeof errno === 'number' && typeof sqlState === 'string' && fatal !== true) {
     return true;
   }

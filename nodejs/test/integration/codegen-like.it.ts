@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { localDateLikeIfPresent, localDateTimeLikeIfPresent } from '../../src/framework/db/where.js';
 import type { RedisClient } from '../../src/framework/redis/redis.js';
-import { connect, disconnect, isPostgres, suffix } from './support.js';
+import { connect, disconnect, dbName, isPostgres, isSqlServer, suffix } from './support.js';
 
 let resources: { dataSource: DataSource; redis: RedisClient };
 const table = `it_codegen_like_${suffix()}`;
@@ -21,7 +21,8 @@ beforeAll(async () => {
   if (isPostgres()) {
     await dataSource.query(`CREATE TABLE ${table} (id bigint PRIMARY KEY, ship_date date NULL, check_time timestamp(6) NULL)`);
   } else {
-    await dataSource.query(`CREATE TABLE ${table} (id bigint PRIMARY KEY, ship_date DATE NULL, check_time DATETIME(6) NULL)`);
+    const dateTime = isSqlServer() ? 'DATETIME2' : 'DATETIME(6)';
+    await dataSource.query(`CREATE TABLE ${table} (id bigint PRIMARY KEY, ship_date DATE NULL, check_time ${dateTime} NULL)`);
   }
   await dataSource.query(
     `INSERT INTO ${table} (id, ship_date, check_time) VALUES ` +
@@ -42,7 +43,7 @@ async function ids(where: (query: SelectQueryBuilder<ObjectLiteral>) => void): P
   return rows.map((row) => String(row.id));
 }
 
-describe(`代码生成物日期列的 LIKE（真 ${isPostgres() ? 'PostgreSQL' : 'MySQL'}）`, () => {
+describe(`代码生成物日期列的 LIKE（真 ${dbName()}）`, () => {
   it('DATE：列格式化成 yyyy-MM-dd 后包含即命中，等同按天相等；null 与空串不加条件，NULL 行不命中', async () => {
     expect(await ids((q) => localDateLikeIfPresent(q, 't.ship_date', '2000-01-02'))).toEqual(['405']);
     expect(await ids((q) => localDateLikeIfPresent(q, 't.ship_date', '2000-01-12'))).toEqual(['407']);

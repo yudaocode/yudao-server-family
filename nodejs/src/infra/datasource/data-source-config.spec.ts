@@ -64,6 +64,9 @@ describe('JDBC 地址', () => {
       ['jdbc:mysql://[::1]:3310/x%20y', 'mysql', [{ host: '::1', port: 3310 }], 'x y'],
       ['jdbc:postgresql://127.0.0.1/yudao?sslmode=disable&currentSchema=s1', 'postgresql', [{ host: '127.0.0.1', port: 5432 }], 'yudao'],
       ['jdbc:postgresql://[::1]/', 'postgresql', [{ host: '::1', port: 5432 }], ''],
+      ['jdbc:sqlserver://h;databaseName=x', 'sqlserver', [{ host: 'h', port: 1433 }], 'x'],
+      ['jdbc:sqlserver://h:1444;encrypt=true;DATABASE={a;}}b};', 'sqlserver', [{ host: 'h', port: 1444 }], 'a;}b'],
+      ['jdbc:sqlserver://', 'sqlserver', [{ host: 'localhost', port: 1433 }], ''],
     ];
     for (const [raw, kind, hosts, database] of cases) {
       expect(parseJdbcUrl(raw), raw).toMatchObject({ kind, hosts, database });
@@ -73,7 +76,9 @@ describe('JDBC 地址', () => {
       ' jdbc:mysql://h/x',
       'JDBC:MYSQL://h/x',
       'jdbc:oracle:thin:@127.0.0.1:1521:xe',
-      'jdbc:sqlserver://h;databaseName=x',
+      'jdbc:sqlserver://h\\inst;databaseName=x',
+      'jdbc:sqlserver://h;databaseName',
+      'jdbc:sqlserver://h;databaseName={x',
       'jdbc:mysql://user:pw@h/x',
       'jdbc:mysql://address=(host=h)(port=3306)/x',
       'jdbc:mysql://h:0/x',
@@ -111,6 +116,10 @@ describe('JDBC 地址', () => {
     expect(masterDataSource('mariadb://u:p@h/db')).toEqual({ url: 'jdbc:mysql://h/db', username: 'u' });
     expect(masterDataSource('postgresql://u:p@h/db?sslmode=require&password=leak')).toEqual({ url: 'jdbc:postgresql://h/db?sslmode=require', username: 'u' });
     expect(masterDataSource('postgres://u%40x:p@h:5433/db')).toEqual({ url: 'jdbc:postgresql://h:5433/db', username: 'u@x' });
+    expect(masterDataSource('sqlserver://u:p@h:1433/db?encrypt=true&trustServerCertificate=true')).toEqual({
+      url: 'jdbc:sqlserver://h:1433;databaseName=db;encrypt=true;trustServerCertificate=true',
+      username: 'u',
+    });
     for (const raw of ['', 'redis://u:p@h/0', 'mysql:///db', 'postgres:///db', '::']) {
       expect(masterDataSource(raw), raw).toBeNull();
     }

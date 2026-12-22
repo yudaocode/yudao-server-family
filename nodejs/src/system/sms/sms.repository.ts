@@ -9,6 +9,7 @@ import {
   executeUpdate,
   insertRow,
   isPostgres,
+  isSqlServer,
   markDeleted,
   notDeleted,
   sqlValue,
@@ -520,6 +521,19 @@ export class SmsRepository {
         return pgLocked;
       }
       throw new SystemError('获取短信签发锁失败：pg_try_advisory_lock 返回意外的结果');
+    }
+    if (isSqlServer(manager)) {
+      // 应用锁按库隔离，随事务结束释放：0、1 为取到，-1 为被占用，其余是服务端出错
+      const lockRows = (await manager.query(
+        "DECLARE @result INT; EXEC @result = sp_getapplock @Resource = @0, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 0; " +
+          'SELECT @result AS locked',
+        [`yudao:sms_code_send:${mobile}`],
+      )) as Row[];
+      const result = lockRows[0]?.locked;
+      if (result === 0 || result === 1 || result === -1) {
+        return result >= 0;
+      }
+      throw new SystemError(`获取短信签发锁失败：sp_getapplock 返回 ${String(result)}`);
     }
     const rows = (await manager.query(`SELECT GET_LOCK(${SMS_SEND_LOCK_NAME_SQL}, 0) AS locked`, [mobile])) as Row[];
     const locked = rows[0]?.locked;

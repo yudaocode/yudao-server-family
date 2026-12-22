@@ -7,7 +7,10 @@
  *
  * PostgreSQL（编号 0 的主库，或 `jdbc:postgresql://` 的其它数据源）经 pg_catalog 读取当前 schema（current_schema()，外部数据源
  * 由 currentSchema 决定）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14 getColumns 报告的一致（照 Go
- * internal/infra/codegen/meta.go 的 postgresJDBCType、postgresLength）。其它 JDBC 地址连不上（nodejs/AGENTS.md 第 13 节）。
+ * internal/infra/codegen/meta.go 的 postgresJDBCType、postgresLength）。
+ *
+ * SQL Server 上 Java 改用 Generator 的 SQLQuery：读系统视图，Java 类型按列的类型名换算（{@link sqlServerJavaType}）。其它 JDBC 地址
+ * 连不上（nodejs/AGENTS.md 第 13 节）。
  */
 import { isJavaWhitespace } from '../../../framework/common/util/string/string.js';
 import { underlineToCamel } from './naming.js';
@@ -269,15 +272,96 @@ export function postgresLength(typeName: string, typmod: number): [number, numbe
   return [0, 0];
 }
 
+/** SQL Server 列的 JDBC 类型名：mssql-jdbc getColumns 的 DATA_TYPE。 */
+export function sqlServerJdbcType(typeName: string): string {
+  switch (typeName) {
+    case 'bit':
+    case 'tinyint':
+    case 'smallint':
+    case 'bigint':
+    case 'real':
+    case 'numeric':
+    case 'date':
+    case 'time':
+    case 'datetimeoffset':
+    case 'char':
+    case 'varchar':
+    case 'nchar':
+    case 'nvarchar':
+    case 'binary':
+    case 'varbinary':
+      return typeName.toUpperCase();
+    case 'int':
+      return 'INTEGER';
+    case 'float':
+      return 'DOUBLE';
+    case 'decimal':
+    case 'money':
+    case 'smallmoney':
+      return 'DECIMAL';
+    case 'datetime':
+    case 'datetime2':
+    case 'smalldatetime':
+      return 'TIMESTAMP';
+    case 'uniqueidentifier':
+      return 'CHAR';
+    case 'text':
+      return 'LONGVARCHAR';
+    case 'ntext':
+    case 'xml':
+      return 'LONGNVARCHAR';
+    case 'timestamp':
+      return 'BINARY';
+    case 'image':
+      return 'LONGVARBINARY';
+    default:
+      return 'OTHER';
+  }
+}
+
+/**
+ * SQL Server 列的 Java 类型：照 Generator 3.5.18.1 的 SqlServerTypeConvert，按类型名包含的文字依次匹配（DateType.TIME_PACK）。所以
+ * tinyint 是 Integer，decimal 是 Double，行版本号 timestamp 是 LocalDateTime，与其它数据库不同。
+ */
+export function sqlServerJavaType(typeName: string): string {
+  const RULES: ReadonlyArray<readonly [readonly string[], string]> = [
+    [['char', 'xml', 'text'], 'String'],
+    [['bigint'], 'Long'],
+    [['int'], 'Integer'],
+    [['date', 'time'], typeName === 'date' ? 'LocalDate' : typeName === 'time' ? 'LocalTime' : 'LocalDateTime'],
+    [['bit'], 'Boolean'],
+    [['decimal', 'numeric'], 'Double'],
+    [['money'], 'BigDecimal'],
+    [['binary', 'image'], 'byte[]'],
+    [['float', 'real'], 'Float'],
+  ];
+  return RULES.find(([names]) => names.some((name) => typeName.includes(name)))?.[1] ?? 'String';
+}
+
 /** Java Comparator.comparing(TableInfo::getName)：String#compareTo 按 UTF-16 码元比较，与 JavaScript 的字符串比较相同。 */
 export function sortByName<T extends { name: string }>(tables: T[]): T[] {
   return tables.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 /** 表结构读取的方言。 */
-export type MetaDialect = 'mysql' | 'postgresql';
+export type MetaDialect = 'mysql' | 'postgresql' | 'sqlserver';
 
-/** 一个数据源连接上的表结构读取（MySQL 或 PostgreSQL）。 */
+/** 各方言列出当前库（或 schema）普通表的语句。 */
+const TABLES_SQL: Readonly<Record<MetaDialect, string>> = {
+  mysql:
+    'SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment ' +
+    "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'",
+  postgresql:
+    "SELECT c.relname::text AS name, obj_description(c.oid, 'pg_class') AS comment " +
+    'FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace ' +
+    "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')",
+  // Generator 的 SqlServerQuery 连视图一起读，再去掉注释含 VIEW 的（skipView 只看注释）
+  sqlserver:
+    'SELECT CAST(so.name AS NVARCHAR(500)) AS name, CAST(sep.value AS NVARCHAR(500)) AS comment FROM sysobjects so ' +
+    "LEFT JOIN sys.extended_properties sep ON sep.major_id = so.id AND sep.minor_id = 0 WHERE so.xtype = 'U' OR so.xtype = 'V'",
+};
+
+/** 一个数据源连接上的表结构读取。 */
 export class MetaReader {
   constructor(
     private readonly query: MetaQuery,
@@ -286,16 +370,9 @@ export class MetaReader {
 
   /** 当前库的全部普通表，不排除任何表。 */
   async allTables(): Promise<DbTable[]> {
-    const rows = await this.query(
-      this.dialect === 'postgresql'
-        ? "SELECT c.relname::text AS name, obj_description(c.oid, 'pg_class') AS comment " +
-            'FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace ' +
-            "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')"
-        : 'SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment ' +
-            "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'",
-      [],
-    );
-    return rows.map((row) => ({ name: text(row.name) ?? '', comment: formatComment(text(row.comment)) }));
+    const rows = await this.query(TABLES_SQL[this.dialect], []);
+    const tables = rows.map((row) => ({ name: text(row.name) ?? '', comment: formatComment(text(row.comment)) }));
+    return this.dialect === 'sqlserver' ? tables.filter((table) => !table.comment.toUpperCase().includes('VIEW')) : tables;
   }
 
   /** DatabaseTableServiceImpl#getTableList0(id, null)：排除系统表后按表名排序（不读取字段）。 */
@@ -313,7 +390,7 @@ export class MetaReader {
     }
     // Generator 以小写列名为键收集字段，忽略大小写重名时后一列覆盖前一列（位置不变）
     const fields: DbField[] = [];
-    const columns = this.dialect === 'postgresql' ? await this.postgresFields(table.name) : await this.mysqlFields(table.name);
+    const columns = await this.fieldsOf(table.name);
     for (const field of columns) {
       const index = fields.findIndex((item) => item.name.toLowerCase() === field.name.toLowerCase());
       if (index >= 0) {
@@ -323,6 +400,43 @@ export class MetaReader {
       }
     }
     return { name: table.name, comment: table.comment, havePrimaryKey: fields.some((field) => field.keyFlag), fields };
+  }
+
+  private fieldsOf(table: string): Promise<DbField[]> {
+    switch (this.dialect) {
+      case 'postgresql':
+        return this.postgresFields(table);
+      case 'sqlserver':
+        return this.sqlServerFields(table);
+      case 'mysql':
+        return this.mysqlFields(table);
+    }
+  }
+
+  /** SQL Server 表的字段，按列顺序；注释取列的扩展属性（同 Generator SqlServerQuery，不按属性名过滤）。 */
+  private async sqlServerFields(table: string): Promise<DbField[]> {
+    const rows = await this.query(
+      'SELECT b.name AS name, t.name AS type_name, b.is_nullable AS nullable, CAST(c.value AS NVARCHAR(500)) AS comment, ' +
+        'CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id ' +
+        'WHERE i.object_id = b.object_id AND i.is_primary_key = 1 AND k.column_id = b.column_id) THEN 1 ELSE 0 END AS key_flag ' +
+        'FROM sys.objects a JOIN sys.columns b ON b.object_id = a.object_id JOIN sys.types t ON t.user_type_id = b.user_type_id ' +
+        'LEFT JOIN sys.extended_properties c ON c.class = 1 AND c.major_id = b.object_id AND c.minor_id = b.column_id ' +
+        "WHERE a.type IN ('U', 'V') AND a.name = @0 AND t.name <> 'sysname' ORDER BY b.column_id",
+      [table],
+    );
+    return rows.map((row) => {
+      const name = text(row.name) ?? '';
+      const typeName = (text(row.type_name) ?? '').toLowerCase();
+      return {
+        name,
+        jdbcType: sqlServerJdbcType(typeName),
+        javaType: sqlServerJavaType(typeName),
+        propertyName: underlineToCamel(name),
+        nullable: row.nullable === true,
+        keyFlag: row.key_flag === 1,
+        comment: formatComment(text(row.comment)),
+      };
+    });
   }
 
   /** MySQL 表的字段，按列顺序。 */
