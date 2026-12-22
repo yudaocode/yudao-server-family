@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Xunit;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Util;
@@ -394,6 +395,8 @@ public class CodegenTests
                 Assert.Contains("TenantQueryable<DemoCourseDO>(tenant)", service, StringComparison.Ordinal);
                 Assert.Contains("request.PageSize = PageParam.PageSizeNone;", controller, StringComparison.Ordinal);
                 Assert.Contains("ExcelColumn.LongText<Demo01ContactRespVO>", controller, StringComparison.Ordinal);
+                Assert.Equal(Regex.Count(controller, @"^    \[Http", RegexOptions.Multiline), Regex.Count(controller, @"^    \[EndpointSummary\("".+""\)\]$", RegexOptions.Multiline));
+                Assert.Contains($"[Tags(\"管理后台 - {master.Table.ClassComment}\")]", controller, StringComparison.Ordinal);
                 if (item.Name == "master-erp")
                 {
                     Assert.Contains("[HttpGet(\"demo-course/page\")]\n    [PreAuthorize(\"infra:demo01-contact:query\")]", controller, StringComparison.Ordinal);

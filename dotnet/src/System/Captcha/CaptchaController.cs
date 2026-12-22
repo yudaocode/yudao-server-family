@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Captcha;
 using Yudao.Framework.Security;
@@ -10,12 +11,14 @@ namespace Yudao.Module.System.Captcha;
 /// 不包 CommonResult。一次部署只启用一种类型（aj.captcha.type），请求里的 captchaType 不参与分发。
 /// </summary>
 [ApiController]
+[Tags("管理后台 - 验证码")]
 [Route("admin-api/system/captcha")]
 public sealed class CaptchaController(CaptchaEngine engine) : ControllerBase
 {
     /// <summary>
     /// 获得验证码。Java：CaptchaController#get。
     /// </summary>
+    [EndpointSummary("获得验证码")]
     [HttpPost("get")]
     [PermitAll]
     [TenantIgnore]
@@ -41,6 +44,7 @@ public sealed class CaptchaController(CaptchaEngine engine) : ControllerBase
     /// 校验验证码。成功时回显请求并置 result=true，清空 browserInfo 与 clientUid（resetClientFlag）。
     /// 单一类型模式没有前置的 token 判空：token 为 null 时按 <c>RUNNING:CAPTCHA:null</c> 查不到处理。Java：CaptchaController#check。
     /// </summary>
+    [EndpointSummary("校验验证码")]
     [HttpPost("check")]
     [PermitAll]
     [TenantIgnore]

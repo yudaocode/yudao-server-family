@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -12,6 +13,7 @@ using Yudao.Framework.Web;
 namespace Yudao.Module.Infra.Sse;
 
 [ApiController]
+[Tags("管理后台 - SSE")]
 [Route("admin-api/infra/sse")]
 public sealed class SseController(SseOptions options, IOptions<JsonOptions> jsonOptions, IServiceProvider provider) : ControllerBase
 {
@@ -21,6 +23,7 @@ public sealed class SseController(SseOptions options, IOptions<JsonOptions> json
     private readonly SseMessageSender? _sender = provider.GetService<SseMessageSender>();
 
     /// <summary>只要求登录。SSE 关闭时没有 SseProperties，路径与间隔为 null；WebSocket 总是开启。</summary>
+    [EndpointSummary("获得 SSE 配置")]
     [HttpGet("get-config")]
     public CommonResult<SseConfigRespVO> GetSseConfig() => CommonResult.Success(new SseConfigRespVO
     {
@@ -32,6 +35,7 @@ public sealed class SseController(SseOptions options, IOptions<JsonOptions> json
     });
 
     /// <summary>先校验请求体，再判权限码，SSE 关闭时 501；没有 toUserId 时发给当前租户的全部管理员。返回事件编号。</summary>
+    [EndpointSummary("发送 SSE 演示消息")]
     [HttpPost("send-demo")]
     [PreAuthorize("infra:sse:send")]
     public async Task<CommonResult<string>> SendDemoMessageAsync([FromBody] SseDemoSendReqVO reqVO)

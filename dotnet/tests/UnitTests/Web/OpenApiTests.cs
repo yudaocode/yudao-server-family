@@ -92,6 +92,10 @@ public class OpenApiTests
         {
             foreach (var operation in path.Value.EnumerateObject())
             {
+                // 没写 [Tags] 时分组是控制器的英文类名
+                Assert.True(operation.Value.TryGetProperty("summary", out var summary) && summary.GetString()!.Length > 0, path.Name + " 没有说明");
+                Assert.DoesNotContain(operation.Value.GetProperty("tags").EnumerateArray(), item => item.GetString()!.All(char.IsAscii));
+                Assert.True(operation.Value.GetProperty("responses").TryGetProperty("200", out _), path.Name + " 没有成功响应");
                 if (operation.Value.TryGetProperty("parameters", out var parameters))
                 {
                     Assert.Distinct(parameters.EnumerateArray().Select(item => (item.GetProperty("name").GetString(), item.GetProperty("in").GetString())));

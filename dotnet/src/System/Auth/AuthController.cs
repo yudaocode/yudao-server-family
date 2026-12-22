@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -9,12 +10,14 @@ using Yudao.Module.System.Enums;
 namespace Yudao.Module.System.Auth;
 
 [ApiController]
+[Tags("管理后台 - 认证")]
 [Route("admin-api/system/auth")]
 public sealed class AuthController(IAuthService authService) : ControllerBase
 {
     /// <summary>
     /// 使用账号密码登录。Java：AuthController#login，@PermitAll（类上没有 @TenantIgnore：免登录接口也要求租户）。
     /// </summary>
+    [EndpointSummary("使用账号密码登录")]
     [HttpPost("login")]
     [PermitAll]
     public async Task<CommonResult<AuthLoginRespVO>> LoginAsync([FromBody] AuthLoginReqVO req)
@@ -26,6 +29,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 登出系统，令牌不存在也返回 true。令牌取自 Authorization 请求头，或 token 参数（查询串、表单体）。Java：AuthController#logout，@PermitAll。
     /// </summary>
+    [EndpointSummary("登出系统")]
     [HttpPost("logout")]
     [PermitAll]
     public async Task<CommonResult<bool>> LogoutAsync()
@@ -41,6 +45,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 刷新令牌，refreshToken 可放查询串或表单。Java：AuthController#refreshToken，@PermitAll。
     /// </summary>
+    [EndpointSummary("刷新令牌")]
     [HttpPost("refresh-token")]
     [PermitAll]
     public async Task<CommonResult<AuthLoginRespVO>> RefreshTokenAsync([RequestParam("refreshToken")] string refreshToken)
@@ -52,6 +57,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 社交授权的跳转地址，type、redirectUri 都必填。Java：AuthController#socialLogin，@PermitAll。
     /// </summary>
+    [EndpointSummary("社交授权的跳转")]
     [HttpGet("social-auth-redirect")]
     [PermitAll]
     public async Task<CommonResult<string>> SocialLoginAsync([RequestParam("type")] int type, [RequestParam("redirectUri")] string redirectUri) =>
@@ -60,6 +66,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 社交快捷登录，使用 code 授权码。Java：AuthController#socialQuickLogin，@PermitAll。
     /// </summary>
+    [EndpointSummary("社交快捷登录，使用 code 授权码")]
     [HttpPost("social-login")]
     [PermitAll]
     public async Task<CommonResult<AuthLoginRespVO>> SocialQuickLoginAsync([FromBody] AuthSocialLoginReqVO reqVO) =>
@@ -68,6 +75,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 获取登录用户的权限信息，用户不存在时 data 为 null。Java：AuthController#getPermissionInfo。
     /// </summary>
+    [EndpointSummary("获取登录用户的权限信息")]
     [HttpGet("get-permission-info")]
     public async Task<CommonResult<AuthPermissionInfoRespVO?>> GetPermissionInfoAsync()
     {
@@ -78,6 +86,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 注册用户。Java：AuthController#register，@PermitAll。
     /// </summary>
+    [EndpointSummary("注册用户")]
     [HttpPost("register")]
     [PermitAll]
     public async Task<CommonResult<AuthLoginRespVO>> RegisterAsync([FromBody] AuthRegisterReqVO registerReqVO) =>
@@ -86,6 +95,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 生成扫码登录二维码。Java：AuthController#createAuthQrcode，@PermitAll，访问日志不记请求与响应（ApiRoutes 的 RequestDisabled）。
     /// </summary>
+    [EndpointSummary("生成扫码登录二维码")]
     [HttpPost("create-qrcode")]
     [PermitAll]
     public async Task<CommonResult<AuthQrcodeCreateRespVO>> CreateAuthQrcodeAsync() =>
@@ -94,6 +104,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 手机确认扫码登录，绑定当前登录用户。Java：AuthController#confirmAuthQrcode（需要登录）。
     /// </summary>
+    [EndpointSummary("手机确认扫码登录")]
     [HttpPost("confirm-qrcode")]
     public async Task<CommonResult<bool>> ConfirmAuthQrcodeAsync([FromBody] AuthQrcodeConfirmReqVO reqVO)
     {
@@ -104,6 +115,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 电脑轮询领取扫码登录结果。Java：AuthController#qrcodeLogin，@PermitAll，访问日志不记请求与响应。
     /// </summary>
+    [EndpointSummary("电脑轮询领取扫码登录结果")]
     [HttpPost("qrcode-login")]
     [PermitAll]
     public async Task<CommonResult<AuthQrcodePollRespVO>> QrcodeLoginAsync([FromBody] AuthQrcodePollReqVO reqVO) =>
@@ -112,6 +124,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 发送手机验证码。Java：AuthController#sendLoginSmsCode，@PermitAll。
     /// </summary>
+    [EndpointSummary("发送手机验证码")]
     [HttpPost("send-sms-code")]
     [PermitAll]
     public async Task<CommonResult<bool>> SendLoginSmsCodeAsync([FromBody] AuthSmsSendReqVO reqVO)
@@ -123,6 +136,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 使用短信验证码登录。Java：AuthController#smsLogin，@PermitAll。
     /// </summary>
+    [EndpointSummary("使用短信验证码登录")]
     [HttpPost("sms-login")]
     [PermitAll]
     public async Task<CommonResult<AuthLoginRespVO>> SmsLoginAsync([FromBody] AuthSmsLoginReqVO reqVO) =>
@@ -131,6 +145,7 @@ public sealed class AuthController(IAuthService authService) : ControllerBase
     /// <summary>
     /// 通过短信验证码重置密码。Java：AuthController#resetPassword，@PermitAll。
     /// </summary>
+    [EndpointSummary("重置密码")]
     [HttpPost("reset-password")]
     [PermitAll]
     public async Task<CommonResult<bool>> ResetPasswordAsync([FromBody] AuthResetPasswordReqVO reqVO)

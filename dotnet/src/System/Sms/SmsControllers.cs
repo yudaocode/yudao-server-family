@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
@@ -12,14 +13,17 @@ using Yudao.Module.System.Enums;
 namespace Yudao.Module.System.Sms;
 
 [ApiController]
+[Tags("管理后台 - 短信渠道")]
 [Route("admin-api/system/sms-channel")]
 public sealed class SmsChannelController(ISmsService smsService) : ControllerBase
 {
+    [EndpointSummary("创建短信渠道")]
     [HttpPost("create")]
     [PreAuthorize("system:sms-channel:create")]
     public async Task<CommonResult<long>> CreateSmsChannelAsync([FromBody] SmsChannelSaveReqVO createReqVO) =>
         CommonResult.Success(await smsService.CreateSmsChannelAsync(HttpContext.GetLoginUserId(), createReqVO));
 
+    [EndpointSummary("更新短信渠道")]
     [HttpPut("update")]
     [PreAuthorize("system:sms-channel:update")]
     public async Task<CommonResult<bool>> UpdateSmsChannelAsync([FromBody] SmsChannelSaveReqVO updateReqVO)
@@ -28,6 +32,7 @@ public sealed class SmsChannelController(ISmsService smsService) : ControllerBas
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("删除短信渠道")]
     [HttpDelete("delete")]
     [PreAuthorize("system:sms-channel:delete")]
     public async Task<CommonResult<bool>> DeleteSmsChannelAsync([RequestParam("id")] long id)
@@ -36,6 +41,7 @@ public sealed class SmsChannelController(ISmsService smsService) : ControllerBas
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("批量删除短信渠道")]
     [HttpDelete("delete-list")]
     [PreAuthorize("system:sms-channel:delete")]
     public async Task<CommonResult<bool>> DeleteSmsChannelListAsync([RequestParam("ids")] LongList ids)
@@ -44,16 +50,19 @@ public sealed class SmsChannelController(ISmsService smsService) : ControllerBas
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("获得短信渠道")]
     [HttpGet("get")]
     [PreAuthorize("system:sms-channel:query")]
     public async Task<CommonResult<SmsChannelRespVO?>> GetSmsChannelAsync([RequestParam("id")] long id) =>
         CommonResult.Success<SmsChannelRespVO?>(await smsService.GetSmsChannelAsync(id));
 
+    [EndpointSummary("获得短信渠道分页")]
     [HttpGet("page")]
     [PreAuthorize("system:sms-channel:query")]
     public async Task<CommonResult<PageResult<SmsChannelRespVO>>> GetSmsChannelPageAsync([FromQueryObject] SmsChannelPageReqVO pageVO) =>
         CommonResult.Success(await smsService.GetSmsChannelPageAsync(pageVO));
 
+    [EndpointSummary("获得短信渠道精简列表")]
     [HttpGet("list-all-simple")]
     [HttpGet("simple-list")]
     public async Task<CommonResult<List<SmsChannelSimpleRespVO>>> GetSimpleSmsChannelListAsync() =>
@@ -61,14 +70,17 @@ public sealed class SmsChannelController(ISmsService smsService) : ControllerBas
 }
 
 [ApiController]
+[Tags("管理后台 - 短信模板")]
 [Route("admin-api/system/sms-template")]
 public sealed class SmsTemplateController(ISmsService smsService, ExcelExporter excel) : ControllerBase
 {
+    [EndpointSummary("创建短信模板")]
     [HttpPost("create")]
     [PreAuthorize("system:sms-template:create")]
     public async Task<CommonResult<long>> CreateSmsTemplateAsync([FromBody] SmsTemplateSaveReqVO createReqVO) =>
         CommonResult.Success(await smsService.CreateSmsTemplateAsync(HttpContext.GetLoginUserId(), createReqVO));
 
+    [EndpointSummary("更新短信模板")]
     [HttpPut("update")]
     [PreAuthorize("system:sms-template:update")]
     public async Task<CommonResult<bool>> UpdateSmsTemplateAsync([FromBody] SmsTemplateSaveReqVO updateReqVO)
@@ -77,6 +89,7 @@ public sealed class SmsTemplateController(ISmsService smsService, ExcelExporter 
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("删除短信模板")]
     [HttpDelete("delete")]
     [PreAuthorize("system:sms-template:delete")]
     public async Task<CommonResult<bool>> DeleteSmsTemplateAsync([RequestParam("id")] long id)
@@ -85,6 +98,7 @@ public sealed class SmsTemplateController(ISmsService smsService, ExcelExporter 
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("批量删除短信模板")]
     [HttpDelete("delete-list")]
     [PreAuthorize("system:sms-template:delete")]
     public async Task<CommonResult<bool>> DeleteSmsTemplateListAsync([RequestParam("ids")] LongList ids)
@@ -93,21 +107,25 @@ public sealed class SmsTemplateController(ISmsService smsService, ExcelExporter 
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("获得短信模板")]
     [HttpGet("get")]
     [PreAuthorize("system:sms-template:query")]
     public async Task<CommonResult<SmsTemplateRespVO?>> GetSmsTemplateAsync([RequestParam("id")] long id) =>
         CommonResult.Success<SmsTemplateRespVO?>(await smsService.GetSmsTemplateAsync(id));
 
+    [EndpointSummary("获得短信模板分页")]
     [HttpGet("page")]
     [PreAuthorize("system:sms-template:query")]
     public async Task<CommonResult<PageResult<SmsTemplateRespVO>>> GetSmsTemplatePageAsync([FromQueryObject] SmsTemplatePageReqVO pageVO) =>
         CommonResult.Success(await smsService.GetSmsTemplatePageAsync(pageVO));
 
+    [EndpointSummary("获得短信模板精简列表")]
     [HttpGet("list-all-simple")]
     [HttpGet("simple-list")]
     public async Task<CommonResult<List<SmsTemplateSimpleRespVO>>> GetSimpleSmsTemplateListAsync() =>
         CommonResult.Success(await smsService.GetSimpleSmsTemplateListAsync());
 
+    [EndpointSummary("导出短信模板 Excel")]
     [HttpGet("export-excel")]
     [PreAuthorize("system:sms-template:export")]
     public async Task<IActionResult> ExportSmsTemplateExcelAsync([FromQueryObject] SmsTemplatePageReqVO exportReqVO)
@@ -117,6 +135,7 @@ public sealed class SmsTemplateController(ISmsService smsService, ExcelExporter 
         return excel.Download(SmsTemplateExcel.FileName, SmsTemplateExcel.SheetName, SmsTemplateExcel.Columns, list);
     }
 
+    [EndpointSummary("发送短信")]
     [HttpPost("send-sms")]
     [PreAuthorize("system:sms-template:send-sms")]
     public async Task<CommonResult<long>> SendSmsAsync([FromBody] SmsTemplateSendReqVO sendReqVO) =>
@@ -124,9 +143,11 @@ public sealed class SmsTemplateController(ISmsService smsService, ExcelExporter 
 }
 
 [ApiController]
+[Tags("管理后台 - 短信日志")]
 [Route("admin-api/system/sms-log")]
 public sealed class SmsLogController(ISmsService smsService, ExcelExporter excel) : ControllerBase
 {
+    [EndpointSummary("导出短信日志 Excel")]
     [HttpGet("export-excel")]
     [PreAuthorize("system:sms-log:export")]
     public async Task<IActionResult> ExportSmsLogExcelAsync([FromQueryObject] SmsLogPageReqVO exportReqVO)
@@ -136,11 +157,13 @@ public sealed class SmsLogController(ISmsService smsService, ExcelExporter excel
         return excel.Download(SmsLogExcel.FileName, SmsLogExcel.SheetName, SmsLogExcel.Columns, list);
     }
 
+    [EndpointSummary("获得短信日志分页")]
     [HttpGet("page")]
     [PreAuthorize("system:sms-log:query")]
     public async Task<CommonResult<PageResult<SmsLogRespVO>>> GetSmsLogPageAsync([FromQueryObject] SmsLogPageReqVO pageReqVO) =>
         CommonResult.Success(await smsService.GetSmsLogPageAsync(pageReqVO));
 
+    [EndpointSummary("获得短信日志")]
     [HttpGet("get")]
     [PreAuthorize("system:sms-log:query")]
     public async Task<CommonResult<SmsLogRespVO?>> GetSmsLogAsync([RequestParam("id")] long id) =>
@@ -148,27 +171,32 @@ public sealed class SmsLogController(ISmsService smsService, ExcelExporter excel
 }
 
 [ApiController]
+[Tags("管理后台 - 短信回调")]
 [Route("admin-api/system/sms/callback")]
 public sealed class SmsCallbackController(ISmsService smsService) : ControllerBase
 {
     /// <summary>回调请求体的上限。</summary>
     private const int BodyLimit = 2 << 20;
 
+    [EndpointSummary("阿里云短信的回调")]
     [HttpPost("aliyun")]
     [PermitAll]
     [TenantIgnore]
     public Task<CommonResult<bool>> ReceiveAliyunSmsStatusAsync() => ReceiveAsync(SmsChannel.Aliyun, requiredBody: false);
 
+    [EndpointSummary("腾讯云短信的回调")]
     [HttpPost("tencent")]
     [PermitAll]
     [TenantIgnore]
     public Task<CommonResult<bool>> ReceiveTencentSmsStatusAsync() => ReceiveAsync(SmsChannel.Tencent, requiredBody: false);
 
+    [EndpointSummary("华为云短信的回调")]
     [HttpPost("huawei")]
     [PermitAll]
     [TenantIgnore]
     public Task<CommonResult<bool>> ReceiveHuaweiSmsStatusAsync() => ReceiveAsync(SmsChannel.Huawei, requiredBody: true);
 
+    [EndpointSummary("七牛云短信的回调")]
     [HttpPost("qiniu")]
     [PermitAll]
     [TenantIgnore]

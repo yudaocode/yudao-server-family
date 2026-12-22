@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Excel;
@@ -8,6 +9,7 @@ using Yudao.Framework.Web.Binding;
 namespace Yudao.Module.Infra.Itnum;
 
 [ApiController]
+[Tags("管理后台 - 数值查询演示")]
 [Route("admin-api/infra/it-num")]
 public sealed class ItNumController(IItNumService itNumService, ExcelExporter excel) : ControllerBase
 {
@@ -38,6 +40,7 @@ public sealed class ItNumController(IItNumService itNumService, ExcelExporter ex
         ExcelColumn.DateTime<ItNumRespVO>("创建时间", row => row.CreateTime),
     ];
 
+    [EndpointSummary("创建数值查询演示")]
     [HttpPost("create")]
     [PreAuthorize("infra:it-num:create")]
     public async Task<CommonResult<long>> CreateItNumAsync([FromBody] ItNumSaveReqVO createReqVO)
@@ -46,6 +49,7 @@ public sealed class ItNumController(IItNumService itNumService, ExcelExporter ex
         return CommonResult.Success(id);
     }
 
+    [EndpointSummary("更新数值查询演示")]
     [HttpPut("update")]
     [PreAuthorize("infra:it-num:update")]
     public async Task<CommonResult<bool>> UpdateItNumAsync([FromBody] ItNumSaveReqVO updateReqVO)
@@ -54,6 +58,7 @@ public sealed class ItNumController(IItNumService itNumService, ExcelExporter ex
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("删除数值查询演示")]
     [HttpDelete("delete")]
     [PreAuthorize("infra:it-num:delete")]
     public async Task<CommonResult<bool>> DeleteItNumAsync([RequestParam("id")] long id)
@@ -62,6 +67,7 @@ public sealed class ItNumController(IItNumService itNumService, ExcelExporter ex
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("批量删除数值查询演示")]
     [HttpDelete("delete-list")]
     [PreAuthorize("infra:it-num:delete")]
     public async Task<CommonResult<bool>> DeleteItNumListAsync([RequestParam("ids")] LongList ids)
@@ -70,16 +76,19 @@ public sealed class ItNumController(IItNumService itNumService, ExcelExporter ex
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("获得数值查询演示")]
     [HttpGet("get")]
     [PreAuthorize("infra:it-num:query")]
     public async Task<CommonResult<ItNumRespVO?>> GetItNumAsync([RequestParam("id")] long id) =>
         CommonResult.Success<ItNumRespVO?>(await itNumService.GetItNumAsync(HttpContext.GetTenantScope(), id));
 
+    [EndpointSummary("获得数值查询演示分页")]
     [HttpGet("page")]
     [PreAuthorize("infra:it-num:query")]
     public async Task<CommonResult<PageResult<ItNumRespVO>>> GetItNumPageAsync([FromQueryObject] ItNumPageReqVO pageReqVO) =>
         CommonResult.Success(await itNumService.GetItNumPageAsync(HttpContext.GetTenantScope(), pageReqVO));
 
+    [EndpointSummary("导出数值查询演示 Excel")]
     [HttpGet("export-excel")]
     [PreAuthorize("infra:it-num:export")]
     public async Task<IActionResult> ExportItNumExcelAsync([FromQueryObject] ItNumPageReqVO request)

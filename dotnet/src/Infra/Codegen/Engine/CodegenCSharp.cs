@@ -38,6 +38,9 @@ internal sealed class CodegenCsContext
 
     public required string RouteLiteral { get; init; }
 
+    /// <summary>接口文档的分组与各接口的说明，文字同 Java 的 @Tag、@Operation。</summary>
+    public required IReadOnlyDictionary<string, string> Docs { get; init; }
+
     public required bool AdminScene { get; init; }
 
     public required string PkColumnLiteral { get; init; }
@@ -251,6 +254,18 @@ internal sealed class CodegenCsContext
             CommentXml = CommentXmlOf(table.ClassComment),
             TableNameXml = CommentXmlOf(table.TableName),
             RouteLiteral = CsQuote(prefix + ctx.BaseURL),
+            Docs = new Dictionary<string, string>
+            {
+                ["Tag"] = CsQuote($"{(table.Scene == CodegenBuilder.SceneApp ? "用户 APP" : "管理后台")} - {table.ClassComment}"),
+                ["Create"] = CsQuote($"创建{table.ClassComment}"),
+                ["Update"] = CsQuote($"更新{table.ClassComment}"),
+                ["Delete"] = CsQuote($"删除{table.ClassComment}"),
+                ["DeleteList"] = CsQuote($"批量删除{table.ClassComment}"),
+                ["Get"] = CsQuote($"获得{table.ClassComment}"),
+                ["List"] = CsQuote($"获得{table.ClassComment}列表"),
+                ["Page"] = CsQuote($"获得{table.ClassComment}分页"),
+                ["Export"] = CsQuote($"导出{table.ClassComment} Excel"),
+            },
             AdminScene = table.Scene != CodegenBuilder.SceneApp,
             PkColumnLiteral = CsQuote(primary?.ColumnName ?? "id"),
             PkJsonLiteral = CsQuote(primary?.JavaField ?? "id"),

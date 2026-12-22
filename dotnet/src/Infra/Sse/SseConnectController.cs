@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
@@ -9,11 +10,13 @@ using Yudao.Framework.Web.Binding;
 namespace Yudao.Module.Infra.Sse;
 
 [ApiController]
+[Tags("SSE 连接")]
 [Route("infra/sse")]
 [SseEnabledOnly]
 [NonApiEndpoint(true)]
 public sealed class SseConnectController(SseEndpointHandler handler) : ControllerBase
 {
+    [EndpointSummary("建立 SSE 连接")]
     [HttpGet("connect")]
     public async Task<EmptyResult> ConnectAsync([RequestParam("clientId", Required = false)] string? clientId)
     {
@@ -21,6 +24,7 @@ public sealed class SseConnectController(SseEndpointHandler handler) : Controlle
         return new EmptyResult();
     }
 
+    [EndpointSummary("关闭 SSE 连接")]
     [HttpPost("close")]
     public async Task<CommonResult<bool>> CloseAsync([RequestParam("connectionId")] string connectionId)
     {

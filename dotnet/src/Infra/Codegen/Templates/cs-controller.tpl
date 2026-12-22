@@ -2,6 +2,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 <%end%>
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Excel;
@@ -14,6 +15,7 @@ using Yudao.Framework.Web.Binding;
 namespace <%Cs.Namespace%>;
 
 [ApiController]
+[Tags(<%Cs.Docs.Tag%>)]
 [Route(<%Cs.RouteLiteral%>)]
 public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%>, ExcelExporter excel) : ControllerBase
 {
@@ -28,6 +30,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
 <%end%>
     ];
 
+    [EndpointSummary(<%Cs.Docs.Create%>)]
     [HttpPost("create")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionCreate%>)]
@@ -38,6 +41,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         return CommonResult.Success(id);
     }
 
+    [EndpointSummary(<%Cs.Docs.Update%>)]
     [HttpPut("update")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionUpdate%>)]
@@ -48,6 +52,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary(<%Cs.Docs.Delete%>)]
     [HttpDelete("delete")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionDelete%>)]
@@ -59,6 +64,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
     }
 
 <%if !IsTree%>
+    [EndpointSummary(<%Cs.Docs.DeleteList%>)]
     [HttpDelete("delete-list")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionDelete%>)]
@@ -70,6 +76,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
     }
 
 <%end%>
+    [EndpointSummary(<%Cs.Docs.Get%>)]
     [HttpGet("get")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionQuery%>)]
@@ -78,6 +85,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         CommonResult.Success<<%Cs.Class%>RespVO?>(await <%Cs.ServiceVar%>.Get<%Cs.Class%>Async(HttpContext.GetTenantScope(), id));
 
 <%if IsTree%>
+    [EndpointSummary(<%Cs.Docs.List%>)]
     [HttpGet("list")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionQuery%>)]
@@ -85,6 +93,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
     public async Task<CommonResult<IReadOnlyList<<%Cs.Class%>RespVO>>> Get<%Cs.Class%>ListAsync([FromQueryObject] <%Cs.Class%>ListReqVO request) =>
         CommonResult.Success(await <%Cs.ServiceVar%>.Get<%Cs.Class%>ListAsync(HttpContext.GetTenantScope(), request));
 <%else%>
+    [EndpointSummary(<%Cs.Docs.Page%>)]
     [HttpGet("page")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionQuery%>)]
@@ -93,6 +102,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         CommonResult.Success(await <%Cs.ServiceVar%>.Get<%Cs.Class%>PageAsync(HttpContext.GetTenantScope(), pageReqVO));
 <%end%>
 
+    [EndpointSummary(<%Cs.Docs.Export%>)]
     [HttpGet("export-excel")]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionExport%>)]
@@ -110,6 +120,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
 <%for s in Cs.Subs%>
 
 <%if Cs.HasErpSubs%>
+    [EndpointSummary(<%s.Cs.Docs.Page%>)]
     [HttpGet(<%s.RoutePage%>)]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionQuery%>)]
@@ -118,6 +129,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         [FromQueryObject(Validate = false)] PageParam page, [RequestParam(<%s.JoinJsonLiteral%>)] <%s.JoinParamType%> parentId) =>
         CommonResult.Success(await <%Cs.ServiceVar%>.Get<%s.Cs.Class%>PageAsync(HttpContext.GetTenantScope(), page, parentId));
 
+    [EndpointSummary(<%s.Cs.Docs.Create%>)]
     [HttpPost(<%s.RouteCreate%>)]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionCreate%>)]
@@ -125,6 +137,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
     public async Task<CommonResult<long>> Create<%s.Cs.Class%>Async([FromBody] <%s.Cs.Class%>SaveReqVO request) =>
         CommonResult.Success(await <%Cs.ServiceVar%>.Create<%s.Cs.Class%>Async(HttpContext.GetTenantScope(), HttpContext.GetLoginUserId(), request));
 
+    [EndpointSummary(<%s.Cs.Docs.Update%>)]
     [HttpPut(<%s.RouteUpdate%>)]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionUpdate%>)]
@@ -135,6 +148,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary(<%s.Cs.Docs.Delete%>)]
     [HttpDelete(<%s.RouteDelete%>)]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionDelete%>)]
@@ -145,6 +159,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary(<%s.Cs.Docs.DeleteList%>)]
     [HttpDelete(<%s.RouteDeleteList%>)]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionDelete%>)]
@@ -155,6 +170,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary(<%s.Cs.Docs.Get%>)]
     [HttpGet(<%s.RouteGet%>)]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionQuery%>)]
@@ -162,6 +178,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
     public async Task<CommonResult<<%s.Cs.Class%>RespVO?>> Get<%s.Cs.Class%>Async([RequestParam("id")] long id) =>
         CommonResult.Success<<%s.Cs.Class%>RespVO?>(await <%Cs.ServiceVar%>.Get<%s.Cs.Class%>Async(HttpContext.GetTenantScope(), id));
 <%else%>
+    [EndpointSummary(<%if s.Many%><%s.Cs.Docs.List%><%else%><%s.Cs.Docs.Get%><%end%>)]
     [HttpGet(<%s.RouteLookup%>)]
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionQuery%>)]

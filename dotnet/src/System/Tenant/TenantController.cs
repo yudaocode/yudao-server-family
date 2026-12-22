@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
@@ -13,6 +14,7 @@ using Yudao.Module.System.Enums;
 namespace Yudao.Module.System.Tenant;
 
 [ApiController]
+[Tags("管理后台 - 租户")]
 [Route("admin-api/system/tenant")]
 public sealed class TenantController(ITenantService tenantService, ITenantManageService manageService, ExcelExporter excel) : ControllerBase
 {
@@ -23,6 +25,7 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
     /// <summary>
     /// 使用租户名，获得租户编号。Java：TenantController#getTenantIdByName，@PermitAll + @TenantIgnore。
     /// </summary>
+    [EndpointSummary("使用租户名，获得租户编号")]
     [HttpGet("get-id-by-name")]
     [PermitAll]
     [TenantIgnore]
@@ -35,6 +38,7 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
     /// <summary>
     /// 获取开启状态的租户精简列表。Java：TenantController#getTenantSimpleList，@PermitAll + @TenantIgnore。
     /// </summary>
+    [EndpointSummary("获取租户精简信息列表")]
     [HttpGet("simple-list")]
     [PermitAll]
     [TenantIgnore]
@@ -47,6 +51,7 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
     /// <summary>
     /// 使用域名获得租户；不存在或已禁用时 data 为 null。Java：TenantController#getTenantByWebsite，@PermitAll + @TenantIgnore。
     /// </summary>
+    [EndpointSummary("使用域名，获得租户信息")]
     [HttpGet("get-by-website")]
     [PermitAll]
     [TenantIgnore]
@@ -56,6 +61,8 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
     }
 
     /// <summary>AppTenantController#getTenantByWebsite 只返回编号和租户名。</summary>
+    [Tags("用户 App - 租户")]
+    [EndpointSummary("使用域名，获得租户信息")]
     [HttpGet("/app-api/system/tenant/get-by-website")]
     [PermitAll]
     [TenantIgnore]
@@ -75,11 +82,13 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
         return tenantService.GetEnabledTenantByWebsiteAsync(website, HttpContext.RequestAborted);
     }
 
+    [EndpointSummary("创建租户")]
     [HttpPost("create")]
     [PreAuthorize("system:tenant:create")]
     public async Task<CommonResult<long>> CreateTenantAsync([FromBody] TenantSaveReqVO createReqVO) =>
         CommonResult.Success(await manageService.CreateTenantAsync(HttpContext.GetOperateLogRequest(), createReqVO));
 
+    [EndpointSummary("更新租户")]
     [HttpPut("update")]
     [PreAuthorize("system:tenant:update")]
     public async Task<CommonResult<bool>> UpdateTenantAsync([FromBody] TenantSaveReqVO updateReqVO)
@@ -88,6 +97,7 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("删除租户")]
     [HttpDelete("delete")]
     [PreAuthorize("system:tenant:delete")]
     public async Task<CommonResult<bool>> DeleteTenantAsync([RequestParam("id")] long id)
@@ -96,6 +106,7 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("批量删除租户")]
     [HttpDelete("delete-list")]
     [PreAuthorize("system:tenant:delete")]
     public async Task<CommonResult<bool>> DeleteTenantListAsync([RequestParam("ids")] LongList ids)
@@ -104,16 +115,19 @@ public sealed class TenantController(ITenantService tenantService, ITenantManage
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("获得租户")]
     [HttpGet("get")]
     [PreAuthorize("system:tenant:query")]
     public async Task<CommonResult<TenantRespVO?>> GetTenantAsync([RequestParam("id")] long id) =>
         CommonResult.Success<TenantRespVO?>(await manageService.GetTenantAsync(id));
 
+    [EndpointSummary("获得租户分页")]
     [HttpGet("page")]
     [PreAuthorize("system:tenant:query")]
     public async Task<CommonResult<PageResult<TenantRespVO>>> GetTenantPageAsync([FromQueryObject] TenantPageReqVO pageVO) =>
         CommonResult.Success(await manageService.GetTenantPageAsync(pageVO));
 
+    [EndpointSummary("导出租户 Excel")]
     [HttpGet("export-excel")]
     [PreAuthorize("system:tenant:export")]
     public async Task<IActionResult> ExportTenantExcelAsync([FromQueryObject] TenantPageReqVO exportReqVO)

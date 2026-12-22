@@ -13,6 +13,7 @@ using Yudao.Framework.Web.Multipart;
 namespace Yudao.Module.Infra.File;
 
 [ApiController]
+[Tags("管理后台 - 文件存储")]
 [Route("admin-api/infra/file")]
 public sealed partial class FileController(IFileService fileService, ILogger<FileController> logger) : ControllerBase
 {
@@ -20,6 +21,7 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
     /// FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录，多个值逗号连接）。multipart 里有多个
     /// file 部件时取第一个。上传是写入链，不接收请求取消信号。
     /// </summary>
+    [EndpointSummary("上传文件")]
     [HttpPost("upload")]
     public async Task<CommonResult<string>> UploadFileAsync()
     {
@@ -44,20 +46,24 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
         }
     }
 
+    [EndpointSummary("获取文件预签名地址（上传）")]
     [HttpGet("presigned-url")]
     public async Task<CommonResult<FilePresignedUrlRespVO>> GetFilePresignedUrlAsync([RequestParam("name")] string name,
         [RequestParam("directory", Required = false)] string? directory) =>
         CommonResult.Success(await fileService.PresignPutUrlAsync(name, directory));
 
+    [EndpointSummary("创建文件")]
     [HttpPost("create")]
     public async Task<CommonResult<long>> CreateFileAsync([FromBody] FileCreateReqVO createReqVO) =>
         CommonResult.Success(await fileService.CreateFileRecordAsync(HttpContext.GetLoginUserId(), createReqVO));
 
+    [EndpointSummary("获得文件")]
     [HttpGet("get")]
     [PreAuthorize("infra:file:query")]
     public async Task<CommonResult<FileRespVO>> GetFileAsync([RequestParam("id")] long id) =>
         CommonResult.Success(await fileService.GetFileAsync(id));
 
+    [EndpointSummary("删除文件")]
     [HttpDelete("delete")]
     [PreAuthorize("infra:file:delete")]
     public async Task<CommonResult<bool>> DeleteFileAsync([RequestParam("id")] long id)
@@ -66,6 +72,7 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
         return CommonResult.Success(true);
     }
 
+    [EndpointSummary("批量删除文件")]
     [HttpDelete("delete-list")]
     [PreAuthorize("infra:file:delete")]
     public async Task<CommonResult<bool>> DeleteFileListAsync([RequestParam("ids")] LongList ids)
@@ -80,6 +87,7 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
     /// <c>/get/</c> 之后的部分，按 HttpUtils#decodeUrlPath 解码（<c>+</c> 保持字面）；路径为空或解码失败按系统异常，路径不合法返回
     /// 「文件路径不正确」，文件不存在返回 HTTP 404、空响应体，否则按 FileTypeUtils#writeAttachment 流式输出。
     /// </summary>
+    [EndpointSummary("下载文件")]
     [HttpGet("{configId}/get/{**path}")]
     [PermitAll]
     [PathPermitAll]
@@ -121,6 +129,7 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
         }
     }
 
+    [EndpointSummary("获得文件分页")]
     [HttpGet("page")]
     [PreAuthorize("infra:file:query")]
     public async Task<CommonResult<PageResult<FileRespVO>>> GetFilePageAsync([FromQueryObject] FilePageReqVO pageVO) =>
