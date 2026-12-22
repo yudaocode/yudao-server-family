@@ -98,7 +98,7 @@ impl FileClient {
         Ok(self.format_file_url(path))
     }
 
-    /// 删除；内容已不存在时视为成功，只有 SFTP 与 Java 一样报错。
+    /// 删除；文件不存在时 SFTP 与 Java 一样报错，其它存储器视为成功（FTP 所在目录也不存在时报错）。
     pub(in crate::file) async fn delete<C: ConnectionTrait>(
         &self,
         db: &C,
