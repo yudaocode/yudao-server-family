@@ -333,8 +333,8 @@ func (s *Service) importUser(ctx context.Context, tx *gorm.DB, operator *int64, 
 		resp.FailureUsernames.putIf(username, failed)
 		return err
 	}
-	// 2.2.1 不存在时插入（selectByUsername 受数据权限约束）
-	existing, err := first(s.scoped(ctx, tx, ts, ds).Where("username = ?", username).Order("id"))
+	// 2.2.1 不存在时插入（selectByUsername 受数据权限约束，已有多行时按系统异常）
+	existing, err := db.SelectOne[model.AdminUser](s.scoped(ctx, tx, ts, ds).Where("username = ?", username))
 	if err != nil {
 		return err
 	}

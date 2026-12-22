@@ -140,7 +140,7 @@ func (s *Service) validateTemplateExists(ctx context.Context, id int64) error {
 	return nil
 }
 
-// validateCodeDuplicate 管理侧查重取第一行（go/AGENTS.md 第 6 节）。
+// validateCodeDuplicate NotifyTemplateServiceImpl#validateNotifyTemplateCodeDuplicate：库里已有多行时按系统异常（selectOne）。
 func (s *Service) validateCodeDuplicate(ctx context.Context, id *int64, code string) error {
 	found, err := firstTemplate(templateQuery(ctx, s.db).Where("code = ?", code))
 	if err != nil || found == nil {

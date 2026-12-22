@@ -200,15 +200,14 @@ func (s *Service) validateClientExists(ctx context.Context, ts tenant.Scope, id 
 }
 
 // validateClientUnique SocialClientServiceImpl#validateSocialClientUnique：同租户、同用户类型、同平台已有另一条即报错。
-// 库里已有多条时取第一行（Java selectOne 报系统异常，见第 13 节）。
+// 库里已有多条时按系统异常（selectOne）。
 func (s *Service) validateClientUnique(ctx context.Context, ts tenant.Scope, id *int64, userType, socialType int) error {
-	var rows []model.SocialClient
-	err := s.clientQuery(ctx, s.db, ts).Where("social_type = ? AND user_type = ?", socialType, userType).
-		Order("id").Limit(1).Find(&rows).Error
-	if err != nil || len(rows) == 0 {
+	found, err := db.SelectOne[model.SocialClient](s.clientQuery(ctx, s.db, ts).
+		Where("social_type = ? AND user_type = ?", socialType, userType))
+	if err != nil || found == nil {
 		return err
 	}
-	if id == nil || rows[0].ID != *id {
+	if id == nil || found.ID != *id {
 		return exception.New(enums.SocialClientUnique)
 	}
 	return nil

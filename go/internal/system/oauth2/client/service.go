@@ -27,16 +27,16 @@ func NewService(gdb *gorm.DB) *Service {
 
 // ValidOAuthClient 客户端存在且启用（不校验密钥、授权类型、scope 与回调地址，登录与刷新都不传）。
 func (s *Service) ValidOAuthClient(ctx context.Context, clientID string) (*model.OAuth2Client, error) {
-	var rows []model.OAuth2Client
 	query := db.NotDeleted(s.db.WithContext(ctx).Table(model.TableOAuth2Client), model.TableOAuth2Client)
-	if err := query.Where("client_id = ?", clientID).Order("id").Limit(1).Find(&rows).Error; err != nil {
+	found, err := db.SelectOne[model.OAuth2Client](query.Where("client_id = ?", clientID))
+	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
+	if found == nil {
 		return nil, exception.New(enums.OAuth2ClientNotExists)
 	}
-	if rows[0].Status == commonenums.StatusDisable {
+	if found.Status == commonenums.StatusDisable {
 		return nil, exception.New(enums.OAuth2ClientDisable)
 	}
-	return &rows[0], nil
+	return found, nil
 }

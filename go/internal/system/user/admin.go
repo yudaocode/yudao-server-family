@@ -225,12 +225,13 @@ func (s *Service) validateUserForCreateOrUpdate(ctx context.Context, tx *gorm.DB
 	return old, nil
 }
 
-// validateUnique validateUsernameUnique、validateMobileUnique、validateEmailUnique：空白值跳过（StrUtil.isBlank）。
+// validateUnique validateUsernameUnique、validateMobileUnique、validateEmailUnique：空白值跳过（StrUtil.isBlank），
+// 库里已有多行时按系统异常（selectOne）。
 func (s *Service) validateUnique(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, id *int64, column string, value *string, code exception.ErrorCode) error {
 	if value == nil || strings.TrimSpace(*value) == "" {
 		return nil
 	}
-	found, err := first(s.scoped(ctx, tx, ts, ds).Where(column+" = ?", *value).Order("id"))
+	found, err := db.SelectOne[model.AdminUser](s.scoped(ctx, tx, ts, ds).Where(column+" = ?", *value))
 	if err != nil || found == nil {
 		return err
 	}

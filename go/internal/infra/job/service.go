@@ -282,7 +282,7 @@ func definitionOf(row *model.Job) fwjob.Definition {
 		CronExpression: row.CronExpression, RetryCount: row.RetryCount, RetryInterval: row.RetryInterval}
 }
 
-// CreateJob JobServiceImpl#createJob：校验 CRON、处理器名唯一（查重取第一行）、处理器已登记；Java 加入 Quartz 时
+// CreateJob JobServiceImpl#createJob：校验 CRON、处理器名唯一、处理器已登记；Java 加入 Quartz 时
 // 表达式不再触发（如过去的年份）或计算出错会抛异常并回滚，这里先算下一次触发，失败时按系统异常、不写库。
 // 请求里的 id 照写（BeanUtils 同名映射）；Java 先以 INIT 插入、加入调度后改为 NORMAL，结果与直接写 NORMAL 相同。
 // 负数编号：Java 插入后回填生成键越界（db.CheckGeneratedKey），createJob 有事务、随之回滚，不留行；这里在写库前
@@ -595,9 +595,9 @@ func (s *Service) validateJobExists(ctx context.Context, id *int64) (*model.Job,
 	return job, nil
 }
 
-// validateHandlerUnique 处理器名不能与 id 之外的未删除任务相同，创建时 id 传 0。
+// validateHandlerUnique 处理器名不能与 id 之外的未删除任务相同，创建时 id 传 0。库里已有多行时按系统异常（selectOne）。
 func validateHandlerUnique(ctx context.Context, gdb *gorm.DB, handlerName string, id int64) error {
-	found, err := firstOf(query(ctx, gdb).Where("handler_name = ? AND id <> ?", handlerName, id))
+	found, err := db.SelectOne[model.Job](query(ctx, gdb).Where("handler_name = ? AND id <> ?", handlerName, id))
 	if err != nil {
 		return err
 	}
