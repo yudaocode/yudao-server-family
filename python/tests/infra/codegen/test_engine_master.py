@@ -272,6 +272,112 @@ _CHECK = textwrap.dedent(
 )
 
 
+_UPDATE = textwrap.dedent(
+    """
+    import asyncio, datetime, importlib, inspect, json, sys
+
+    item = json.loads(sys.stdin.read())
+    service = importlib.import_module(item["package"] + ".service")
+    calls, exits = [], []
+
+
+    class Context:
+        def __init__(self, name):
+            self.name = name
+
+        def begin(self):
+            return Context("transaction")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, kind, error, trace):
+            exits.append([self.name, kind and kind.__name__])
+
+
+    class Database:
+        def session(self):
+            return Context("session")
+
+        def now(self):
+            return datetime.datetime(2026, 12, 22)
+
+
+    class Request:
+        def __getattr__(self, name):
+            return None
+
+
+    def stub(name):
+        async def call(*args):
+            calls.append(name)
+            return {"id": 1} if name == "select_by_id" else [] if "_list_" in name else None
+
+        return call
+
+
+    for name, function in inspect.getmembers(service.repository, inspect.iscoroutinefunction):
+        setattr(service.repository, name, stub(name))
+    update = getattr(getattr(service, item["klass"] + "Service")(Database()), "update_" + item["method"])
+    results = []
+    for value in (None, []):
+        calls.clear()
+        exits.clear()
+        req = Request()
+        setattr(req, item["pk"], 1)
+        setattr(req, item["field"], value)
+        try:
+            asyncio.run(update(None, None, req))
+            error = None
+        except Exception as raised:
+            error = [type(raised).__name__, str(raised)]
+        results.append({"error": error, "calls": list(calls), "exits": list(exits)})
+    print(json.dumps(results, ensure_ascii=False))
+    """
+)
+
+
+@pytest.mark.parametrize("name", ["master-normal", "master-inner"])
+def test_update_without_sub_list_rolls_back(name: str, tmp_path: Path) -> None:
+    """更新请求没有一对多子表的列表：同 Java 按系统异常，异常传出事务（主表的修改回滚），子表不动；
+    空列表照常按编号比对；一对一子表没有传时不改动、不报错。"""
+    case = _BY_NAME[name]
+    ctx = engine.new_context("MYSQL", case["table"], case["columns"], case["sub_tables"], case["sub_columns_list"])
+    assert ctx.py is not None
+    many, single = ctx.py.subs
+    assert many.many and not single.many
+    app = tmp_path / "app"
+    app.mkdir()
+    for entry in (PYTHON / "app").iterdir():
+        if entry.name != "__pycache__":
+            (app / entry.name).symlink_to(entry)
+    target = app / "generated" / ctx.py.business_dir
+    target.mkdir(parents=True)
+    (app / "generated" / "__init__.py").write_text("")
+    for file in _execute(case):
+        if file.path.startswith("python/"):
+            code = file.code.replace(f"app.{ctx.py.module_dir}.{ctx.py.business_dir}", f"app.generated.{target.name}")
+            (target / Path(file.path).name).write_text(code, encoding="utf-8")
+    item = {"package": f"app.generated.{target.name}", "klass": ctx.py.klass, "method": ctx.py.method}
+    run = subprocess.run(
+        [sys.executable, "-c", _UPDATE],
+        input=json.dumps({**item, "pk": ctx.py.pk_attr, "field": many.field_attr}),
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert run.returncode == 0, run.stderr
+    missing, empty = json.loads(run.stdout)
+    assert missing == {
+        "error": ["RuntimeError", "更新请求缺少子表列表"],
+        "calls": ["select_by_id", "update_by_id"],
+        "exits": [["transaction", "RuntimeError"], ["session", "RuntimeError"]],
+    }
+    assert empty["error"] is None and empty["exits"] == [["transaction", None], ["session", None]]
+    assert f"select_{many.method}_list_by_join" in empty["calls"]
+    assert not any(single.method in call for call in empty["calls"])
+
+
 def test_generated_python_checks(tmp_path: Path) -> None:
     """每个主子表夹具生成的 Python 后端放进临时的 app 包（做法同 test_engine.test_generated_python_checks：模块名换成
     同长度、排序位置不变的别名），过 ruff、ruff format、mypy，再导入并注册接口核对路径与权限。"""

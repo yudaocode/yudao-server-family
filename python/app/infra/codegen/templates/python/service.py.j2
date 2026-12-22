@@ -330,9 +330,9 @@ class <%= py.klass %>Service:
         items: list[<%= vo %>] | None,
     ) -> None:
         """更新<%= py_comment(sub.comment) %>：按编号与库里的列表比对，编号相同的修改，其余新增，库里多出的删除（Java
-        update…List 的 diffList）。请求没有该字段（null）时不改动子表（Java 此时空指针）。"""
+        update…List 的 diffList），空列表删除全部。请求没有该字段（null）时报系统异常，主表的修改一起回滚。"""
         if items is None:
-            return
+            raise RuntimeError("更新请求缺少子表列表")
         rows = await repository.select_<%= m %>_list_by_join(session, scope, master_id)
         old_ids = {int(row[<%= py_str(sub.pk_column) %>]) for row in rows}
         kept: set[int] = set()
