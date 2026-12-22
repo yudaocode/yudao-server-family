@@ -7189,6 +7189,7 @@ dependencies = [
  "tower",
  "tracing",
  "tungstenite",
+ "url",
  "utoipa",
  "uuid",
  "validator",

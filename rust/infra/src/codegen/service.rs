@@ -8,8 +8,8 @@ use std::fmt::Display;
 
 use sea_orm::sea_query::{Expr, SimpleExpr};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DbBackend, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, Database, DatabaseConnection, DbBackend,
+    EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted, mark_deleted_by, not_deleted};
@@ -24,7 +24,7 @@ use super::engine::rust::SourceTypes;
 use super::meta::database::{self as meta, DbTable, DbTableInfo};
 use super::meta::model::{ColumnData, TableData};
 use crate::InfraCtx;
-use crate::datasource::{CONNECT_TIMEOUT, ID_MASTER, jdbc_to_driver_url};
+use crate::datasource::{ID_MASTER, jdbc_options};
 use crate::entity::codegen_column::{
     self, ActiveModel as ColumnActiveModel, Column as ColumnCol, Entity as ColumnEntity,
 };
@@ -83,17 +83,11 @@ async fn with_source_db<T>(
         yudao_framework::db::encrypt::decrypt(&config.password, &ctx.datasource.encryptor_password)
             .map_err(Error::internal)?
             .unwrap_or_default();
-    let Some(url) = jdbc_to_driver_url(&config.url, &config.username, &password) else {
+    let Some(options) = jdbc_options(&config.url, &config.username, &password) else {
         return Err(Error::internal(format!(
             "数据源({id}) 不是 MySQL 或 PostgreSQL，暂不支持读取表结构"
         )));
     };
-    let mut options = ConnectOptions::new(url);
-    options
-        .connect_timeout(CONNECT_TIMEOUT)
-        .acquire_timeout(CONNECT_TIMEOUT)
-        .max_connections(1)
-        .sqlx_logging(false);
     let db = Database::connect(options).await?;
     let result = action(&db).await;
     let _ = db.close().await;

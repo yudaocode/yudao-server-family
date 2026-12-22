@@ -12,7 +12,7 @@ mod query;
 mod schema;
 mod soft_delete;
 
-pub use connection::connect;
+pub use connection::{connect, connect_options};
 pub use dialect::{find_in_set, signed_id_select};
 pub use ids::{present_ids, select_ids};
 pub use insert::{

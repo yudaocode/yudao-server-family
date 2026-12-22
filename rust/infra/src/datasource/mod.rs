@@ -21,7 +21,7 @@ use axum::routing::{delete, get, post, put};
 use yudao_framework::security::{Access, permission};
 
 use crate::InfraCtx;
-pub(crate) use jdbc::{CONNECT_TIMEOUT, ID_MASTER, jdbc_to_driver_url};
+pub(crate) use jdbc::{ID_MASTER, jdbc_options};
 pub(crate) use service::DataSourceSettings;
 
 pub(crate) fn admin_router() -> Router<InfraCtx> {

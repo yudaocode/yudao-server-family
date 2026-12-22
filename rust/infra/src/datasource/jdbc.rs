@@ -13,7 +13,7 @@ pub(crate) const ID_MASTER: i64 = 0;
 /// 主库名，对应 Java `spring.datasource.dynamic.primary` 的默认值。
 const MASTER_NAME: &str = "master";
 /// 连接校验的超时。
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 主库展示时保留的连接参数（非敏感项）；其它参数（证书与密钥路径、`password`、`options` 等）一律不展示。
 const MASTER_PARAM_ALLOWLIST: &[&str] = &[
@@ -66,7 +66,7 @@ pub(super) fn master_config(url: &str) -> Option<DataSourceConfigRespVo> {
 ///
 /// JDBC 参数驱动大多不识别：MySQL 的参数（`useSSL` 等）全部丢弃；PostgreSQL 保留 `sslmode`，`currentSchema`
 /// 换成 `options=-c search_path=…`（pgjdbc 同样以它作为连接的当前 schema），其余丢弃。
-pub(crate) fn jdbc_to_driver_url(jdbc: &str, username: &str, password: &str) -> Option<String> {
+fn jdbc_to_driver_url(jdbc: &str, username: &str, password: &str) -> Option<String> {
     let jdbc = jdbc.trim();
     let (scheme, rest) = match jdbc.strip_prefix("jdbc:mysql://") {
         Some(rest) => ("mysql", rest),
@@ -111,17 +111,22 @@ pub(crate) fn jdbc_to_driver_url(jdbc: &str, username: &str, password: &str) -> 
     Some(url)
 }
 
-/// 对应 Java `JdbcUtils.isConnectionOK`：能建立连接即为成功。
-pub(super) async fn is_connection_ok(url: &str, username: &str, password: &str) -> bool {
-    let Some(url) = jdbc_to_driver_url(url, username, password) else {
-        return false;
-    };
-    let mut options = ConnectOptions::new(url);
+/// 数据源校验与代码生成都使用单连接的临时池。
+pub(crate) fn jdbc_options(jdbc: &str, username: &str, password: &str) -> Option<ConnectOptions> {
+    let url = jdbc_to_driver_url(jdbc, username, password)?;
+    let mut options = yudao_framework::db::connect_options(&url);
     options
         .connect_timeout(CONNECT_TIMEOUT)
         .acquire_timeout(CONNECT_TIMEOUT)
-        .max_connections(1)
-        .sqlx_logging(false);
+        .max_connections(1);
+    Some(options)
+}
+
+/// 对应 Java `JdbcUtils.isConnectionOK`：能建立连接即为成功。
+pub(super) async fn is_connection_ok(url: &str, username: &str, password: &str) -> bool {
+    let Some(options) = jdbc_options(url, username, password) else {
+        return false;
+    };
     match Database::connect(options).await {
         Ok(db) => {
             let ok = db.ping().await.is_ok();
