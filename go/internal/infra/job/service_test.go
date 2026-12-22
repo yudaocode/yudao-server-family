@@ -75,6 +75,7 @@ func TestNotWritten(t *testing.T) {
 		{duplicate, true},
 		{fmt.Errorf("insert: %w", duplicate), true},
 		{fmt.Errorf("insert: %w", &pgconn.PgError{Code: "23505", Message: "duplicate key"}), true},
+		{exception.New(enums.JobHandlerExists), true},
 		{context.DeadlineExceeded, false},
 		{mysql.ErrInvalidConn, false},
 		{errors.New("driver: bad connection"), false},

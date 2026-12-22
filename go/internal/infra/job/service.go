@@ -6,7 +6,8 @@
 // 调度以 infra_job 为准。本地模式只有一个调度实例（go/AGENTS.md 第 9 节），任务的改动与调度对齐在同一把进程内的
 // 锁里串行：创建、修改（处理器名查重 → 写库 → 替换调度）、改状态、删除、「执行一次」（确认存在 → 排队）、启动与
 // 「同步」（读库 → 对齐调度）。因此同一处理器名的并发创建只有一个成功，修改的查重用同一约束；删除之后不会再有
-// 新的排队，已排队未开始的随删除取消。这把锁不是持久认领，不约束其它进程或直接写库。
+// 新的排队，已排队未开始的随删除取消。这把锁不是持久认领，不约束其它进程或直接写库。集群模式的创建与修改另在写库
+// 事务里持有数据库命名锁并重新查重（saveTransaction），多个实例同时保存同名处理器时只有一个成功。
 // 等锁与校验、查询用请求的 ctx：请求在开始写库之前取消（含与取得锁同时发生）时不再等锁、不做改动。从写库开始改用
 // 不随请求取消、限时 writeTimeout 的 ctx，写库成功后按写入的值（锁内与库一致）替换调度、不再读库，客户端断开不会
 // 留下已提交而未同步到调度的状态（例如已暂停、已删除的任务继续触发）。写库返回 MySQL 自己的错误（如主键冲突）时
@@ -41,6 +42,9 @@ const (
 	writeTimeout = 60 * time.Second
 	// refreshTimeout 写库出错后重读任务的时限。
 	refreshTimeout = 10 * time.Second
+	// saveLockName 集群模式下创建、修改任务的数据库命名锁，被占用时每隔 saveLockRetry 重试，以写库的时限为界。
+	saveLockName  = "infra_job:save"
+	saveLockRetry = 50 * time.Millisecond
 )
 
 // Service 定时任务服务。
@@ -48,6 +52,8 @@ type Service struct {
 	db        *gorm.DB
 	scheduler *fwjob.Scheduler
 	mu        chan struct{} // 容量 1：任务改动与调度对齐的锁（见包注释），等锁可随请求取消
+	// expired 定期同步时已判定不能调度的开启任务（没有下一次触发或表达式不正确），定义不变时不再重复计算与记日志。
+	expired map[int64]fwjob.Definition
 }
 
 // NewService 构造定时任务服务。
@@ -83,12 +89,13 @@ func writeContext(ctx context.Context) (context.Context, context.CancelFunc, err
 }
 
 // notWritten 写库返回数据库自己的错误（MySQL、PostgreSQL 服务端报的主键或唯一键冲突、锁等待超时等）：这条语句在
-// 服务端失败、没有写入（自动提交下即失败；创建、修改的事务随之回滚，见 writePlanned）。连接中断、超时等其它错误
-// 不能确定是否已提交。
+// 服务端失败、没有写入（自动提交下即失败；创建、修改的事务随之回滚，见 writePlanned）。事务里重新校验得到的业务错误
+// 同样已回滚。连接中断、超时等其它错误不能确定是否已提交。
 func notWritten(err error) bool {
 	var mysqlErr *mysql.MySQLError
 	var pgErr *pgconn.PgError
-	return errors.As(err, &mysqlErr) || errors.As(err, &pgErr)
+	var serviceErr *exception.ServiceError
+	return errors.As(err, &mysqlErr) || errors.As(err, &pgErr) || errors.As(err, &serviceErr)
 }
 
 // refreshLocked 写库出错后对齐调度。writeErr 是 MySQL 自己的错误时没有写入，保持当前调度；其它错误（写入可能已
@@ -186,22 +193,32 @@ func (s *Service) reconcileAll(ctx context.Context, scheduleUnknown, refresh boo
 		}
 	}
 	count := 0
+	expired := map[int64]fwjob.Definition{}
 	for i := range rows {
-		if refresh && rows[i].Status == enums.JobStatusNormal {
-			d := definitionOf(&rows[i])
+		id := rows[i].ID
+		normal := refresh && rows[i].Status == enums.JobStatusNormal
+		d := definitionOf(&rows[i])
+		if normal {
 			if s.scheduler.Matches(d) {
 				count++
 				continue
 			}
 			if !s.scheduler.HasHandler(d.HandlerName) {
-				s.scheduler.Unschedule(d.ID)
+				s.scheduler.Unschedule(id)
+				continue
+			}
+			if reflect.DeepEqual(s.expired[id], d) {
+				expired[id] = d
 				continue
 			}
 		}
-		if s.apply(rows[i].ID, &rows[i], scheduleUnknown) {
+		if s.apply(id, &rows[i], scheduleUnknown) {
 			count++
+		} else if normal {
+			expired[id] = d
 		}
 	}
+	s.expired = expired
 	return count, nil
 }
 
@@ -253,12 +270,8 @@ func (s *Service) CreateJob(ctx context.Context, operator *int64, req *JobSaveRe
 		return 0, err
 	}
 	defer s.unlock()
-	found, err := firstOf(query(ctx, s.db).Where("handler_name = ?", *req.HandlerName))
-	if err != nil {
+	if err := validateHandlerUnique(ctx, s.db, *req.HandlerName, 0); err != nil {
 		return 0, err
-	}
-	if found != nil {
-		return 0, exception.New(enums.JobHandlerExists)
 	}
 	if err := s.validateJobHandlerExists(*req.HandlerName); err != nil {
 		return 0, err
@@ -284,6 +297,11 @@ func (s *Service) CreateJob(ctx context.Context, operator *int64, req *JobSaveRe
 	}
 	defer cancel()
 	plan, planErr, err := s.writePlanned(writeCtx, plan, func(tx *gorm.DB) error {
+		if s.scheduler.Clustered() {
+			if err := validateHandlerUnique(writeCtx, tx, row.HandlerName, 0); err != nil {
+				return err
+			}
+		}
 		return db.InsertRow(tx, model.TableJob, row, operator)
 	})
 	if planErr != nil {
@@ -341,12 +359,8 @@ func (s *Service) UpdateJob(ctx context.Context, operator *int64, req *JobSaveRe
 		return err
 	}
 	if *req.HandlerName != job.HandlerName {
-		other, err := firstOf(query(ctx, s.db).Where("handler_name = ? AND id <> ?", *req.HandlerName, job.ID))
-		if err != nil {
+		if err := validateHandlerUnique(ctx, s.db, *req.HandlerName, job.ID); err != nil {
 			return err
-		}
-		if other != nil {
-			return exception.New(enums.JobHandlerExists)
 		}
 	}
 	plan, err := s.validateWillFire(cron)
@@ -365,6 +379,21 @@ func (s *Service) UpdateJob(ctx context.Context, operator *int64, req *JobSaveRe
 	}
 	defer cancel()
 	plan, planErr, err := s.writePlanned(writeCtx, plan, func(tx *gorm.DB) error {
+		if s.scheduler.Clustered() {
+			// 另一实例可能已给本任务改名，原来的名字也可能已被新任务占用，按锁内读到的当前名字判断
+			current, err := firstOf(query(writeCtx, tx).Where("id = ?", job.ID))
+			if err != nil {
+				return err
+			}
+			if current == nil {
+				return exception.New(enums.JobNotExists)
+			}
+			if current.HandlerName != *req.HandlerName {
+				if err := validateHandlerUnique(writeCtx, tx, *req.HandlerName, job.ID); err != nil {
+					return err
+				}
+			}
+		}
 		_, err := db.Updates(query(writeCtx, tx).Where("id = ?", job.ID), values, operator)
 		return err
 	})
@@ -538,6 +567,18 @@ func (s *Service) validateJobExists(ctx context.Context, id *int64) (*model.Job,
 	return job, nil
 }
 
+// validateHandlerUnique 处理器名不能与 id 之外的未删除任务相同，创建时 id 传 0。
+func validateHandlerUnique(ctx context.Context, gdb *gorm.DB, handlerName string, id int64) error {
+	found, err := firstOf(query(ctx, gdb).Where("handler_name = ? AND id <> ?", handlerName, id))
+	if err != nil {
+		return err
+	}
+	if found != nil {
+		return exception.New(enums.JobHandlerExists)
+	}
+	return nil
+}
+
 // validateJobHandlerExists Java 按 Bean 名查找 JobHandler；这里只在登记的处理器里找，Java 的「Bean 类型不正确」
 // （1_001_001_007）不会出现。
 func (s *Service) validateJobHandlerExists(handlerName string) error {
@@ -575,7 +616,7 @@ func (s *Service) validateWillFire(cron *fwjob.Cron) (firePlan, error) {
 func (s *Service) writePlanned(writeCtx context.Context, plan firePlan, write func(tx *gorm.DB) error) (
 	firePlan, error, error) {
 	var planErr error
-	err := s.db.WithContext(writeCtx).Transaction(func(tx *gorm.DB) error {
+	err := s.saveTransaction(writeCtx, func(tx *gorm.DB) error {
 		if err := write(tx); err != nil {
 			return err
 		}
@@ -591,6 +632,24 @@ func (s *Service) writePlanned(writeCtx context.Context, plan firePlan, write fu
 		return plan, planErr, nil
 	}
 	return plan, nil, err
+}
+
+// saveTransaction 创建、修改的事务。集群模式下持有命名锁（读已提交），被其它实例占用时重试到 ctx 结束，等待期间不占连接。
+func (s *Service) saveTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	if !s.scheduler.Clustered() {
+		return s.db.WithContext(ctx).Transaction(fn)
+	}
+	for {
+		err := db.WithNamedLock(ctx, s.db, saveLockName, fn)
+		if !errors.Is(err, db.ErrLockBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(saveLockRetry):
+		}
+	}
 }
 
 func validateCronExpression(expression string) (*fwjob.Cron, error) {

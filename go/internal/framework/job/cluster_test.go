@@ -57,13 +57,13 @@ func TestClusterClaims(t *testing.T) {
 	}
 	check := func(l lease, at, want string) {
 		t.Helper()
-		if got, err := l.claim(ctx, at); err != nil || got != want {
+		if got, _, err := l.claim(ctx, at); err != nil || got != want {
 			t.Fatalf("%s: %s %v", at, got, err)
 		}
 	}
 	at := func(offset int64) string { return strconv.FormatInt(now.Unix()+offset, 10) }
-	check(a, at(20), "outside")
-	check(a, at(-10), "outside")
+	check(a, at(20), "early")
+	check(a, at(-10), "expired")
 	check(a, at(-2), "ok")
 	check(b, at(-2), "duplicate")
 	check(b, at(-1), "busy")
@@ -121,25 +121,77 @@ func TestClusterExecution(t *testing.T) {
 	}
 }
 
-func TestClaimWithSkew(t *testing.T) {
-	failure := errors.New("connection failed")
-	for _, tc := range []struct {
-		at, status string
-		err        error
-		want       int
-	}{
-		{"42", "outside", nil, 2}, {"manual", "outside", nil, 1}, {"42", "busy", nil, 1}, {"42", "duplicate", nil, 1}, {"42", "ok", nil, 1}, {"42", "", failure, 1},
-	} {
-		calls := 0
-		got, err := claimWithSkew(t.Context(), tc.at, func(_ context.Context, at string) (string, error) {
-			calls++
-			if at != tc.at {
-				t.Fatal("重试改变计划时刻")
-			}
-			return tc.status, tc.err
-		})
-		if calls != tc.want || got != tc.status || err != tc.err {
-			t.Fatalf("%+v: %d %s %v", tc, calls, got, err)
+// 本机时钟比 Redis 快两秒：等到 Redis 到点才执行，且只执行一次。快过宽限的不执行，也不写计划时刻。
+func TestClusterWaitsForRedisClock(t *testing.T) {
+	client, d := clusterRedis(t)
+	l := newLease(client, d)
+	now, err := client.Time(t.Context()).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var early atomic.Bool
+	var calls atomic.Int32
+	planned := now.Truncate(time.Second).Add(2 * time.Second)
+	handler := funcHandler{name: d.HandlerName, fn: func(ctx context.Context, _ *string) (*string, error) {
+		calls.Add(1)
+		if at, err := client.Time(ctx).Result(); err != nil || at.Before(planned) {
+			early.Store(true)
 		}
+		return nil, nil
+	}}
+	s := NewScheduler([]Handler{handler}, &fakeLogs{}, time.UTC)
+	defer stopNow(t, s)
+	s.EnableCluster(client, func(context.Context, Definition, bool) (bool, error) { return true, nil }, nil)
+	s.runCluster(d, now.Add(time.Minute))
+	if calls.Load() != 0 || client.Exists(t.Context(), l.last, l.lock).Val() != 0 {
+		t.Fatal("超过宽限的计划时刻不应认领")
+	}
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Go(func() { s.runCluster(d, planned) })
+	}
+	workers.Wait()
+	if calls.Load() != 1 || early.Load() {
+		t.Fatalf("应在 Redis 到点后执行一次：%d %v", calls.Load(), early.Load())
+	}
+}
+
+func TestClaimDue(t *testing.T) {
+	type reply struct {
+		status string
+		wait   time.Duration
+		err    error
+	}
+	failure := errors.New("connection failed")
+	closed := make(chan struct{})
+	close(closed)
+	for name, tc := range map[string]struct {
+		stopped <-chan struct{}
+		replies []reply
+		status  string
+		err     error
+	}{
+		"到点后认领":   {nil, []reply{{"early", 10 * time.Millisecond, nil}, {"ok", 0, nil}}, "ok", nil},
+		"等待后已被认领": {nil, []reply{{"early", time.Millisecond, nil}, {"duplicate", 0, nil}}, "duplicate", nil},
+		"早于宽限":    {nil, []reply{{"early", time.Minute, nil}}, "early", nil},
+		"过期不等待":   {nil, []reply{{"expired", 0, nil}}, "expired", nil},
+		"忙时不等待":   {nil, []reply{{"busy", 0, nil}}, "busy", nil},
+		"请求失败":    {nil, []reply{{"", 0, failure}}, "", failure},
+		"停止时不再等":  {closed, []reply{{"early", 4 * time.Second, nil}}, "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			got, err := claimDue(t.Context(), tc.stopped, func(context.Context) (string, time.Duration, error) {
+				if calls == len(tc.replies) {
+					t.Fatal("多余的认领")
+				}
+				r := tc.replies[calls]
+				calls++
+				return r.status, r.wait, r.err
+			})
+			if calls != len(tc.replies) || got != tc.status || err != tc.err {
+				t.Fatalf("%d %s %v", calls, got, err)
+			}
+		})
 	}
 }

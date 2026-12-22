@@ -36,6 +36,9 @@ func (s *Scheduler) EnableCluster(client *redis.Client, current func(context.Con
 	s.cluster = &cluster{client: client, current: current, refresh: refresh, wake: make(chan struct{}, 1)}
 }
 
+// Clustered 是否启用了集群模式。
+func (s *Scheduler) Clustered() bool { return s.cluster != nil }
+
 // StartRefresh 初次加载成功后开始轮询。未变更的定义沿用原有计时器，防止反复替换吞掉到点的触发。
 func (s *Scheduler) StartRefresh() {
 	if s.cluster == nil {
@@ -81,8 +84,13 @@ func newLease(client *redis.Client, d Definition) lease {
 	return lease{client, fmt.Sprintf("%s%d:last", prefix, d.ID), prefix + "lock", rand.Text()}
 }
 
-func (l lease) claim(ctx context.Context, at string) (string, error) {
-	return l.client.Eval(ctx, claimLua, []string{l.last, l.lock}, at, l.token, leaseDuration.Milliseconds(), lateSeconds).Text()
+// claim 返回认领状态，early 时另带距计划时刻的时间。
+func (l lease) claim(ctx context.Context, at string) (string, time.Duration, error) {
+	reply, err := l.client.Eval(ctx, claimLua, []string{l.last, l.lock}, at, l.token, leaseDuration.Milliseconds(), lateSeconds).Slice()
+	if err != nil {
+		return "", 0, err
+	}
+	return reply[0].(string), time.Duration(reply[1].(int64)) * time.Millisecond, nil
 }
 
 func (l lease) renew(ctx context.Context) bool {
@@ -94,17 +102,22 @@ func (l lease) owner(ctx context.Context, action string) bool {
 	return err == nil && n == 1
 }
 
-// Redis 的秒边界可能略晚于调度器。原计划只延迟复核一次，是否在宽限内仍由 Redis 决定。
-func claimWithSkew(ctx context.Context, at string, claim func(context.Context, string) (string, error)) (string, error) {
-	status, err := claim(ctx, at)
-	if err != nil || status != "outside" || at == "manual" {
-		return status, err
-	}
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case <-time.After(100 * time.Millisecond):
-		return claim(ctx, at)
+// claimDue Redis 时钟晚于本机时，按 Redis 给出的差值等到点再认领，此时还没有取锁。等待合计不超过迟到宽限，
+// 差得更多时返回 early，由调用方跳过。开始停止时返回空状态。
+func claimDue(ctx context.Context, stopped <-chan struct{}, claim func(context.Context) (string, time.Duration, error)) (string, error) {
+	deadline := time.Now().Add(lateSeconds * time.Second)
+	for {
+		status, wait, err := claim(ctx)
+		if err != nil || status != "early" || time.Now().Add(wait).After(deadline) {
+			return status, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-stopped:
+			return "", nil
+		case <-time.After(wait):
+		}
 	}
 }
 
@@ -117,16 +130,19 @@ func (s *Scheduler) runCluster(d Definition, planned time.Time) {
 	}
 	l := newLease(s.cluster.client, d)
 	for !s.isStopping() {
-		status, err := claimWithSkew(s.ctx, at, l.claim)
+		status, err := claimDue(s.ctx, s.stopped, func(ctx context.Context) (string, time.Duration, error) { return l.claim(ctx, at) })
 		if err != nil {
 			slog.Error("集群任务认领失败", "jobId", d.ID, "error", err)
 			return
 		}
-		if status == "ok" {
+		switch {
+		case status == "ok":
 			s.runOwned(l, d, manual)
 			return
-		}
-		if status != "busy" || !manual {
+		case status == "early" || status == "expired":
+			slog.Warn("计划时刻与 Redis 时钟相差超过宽限，跳过本次触发", "jobId", d.ID, "status", status)
+			return
+		case status != "busy" || !manual:
 			return
 		}
 		select {
