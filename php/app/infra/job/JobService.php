@@ -17,6 +17,7 @@ use app\infra\enums\ErrorCode;
 use app\infra\enums\JobStatus;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
 
 /**
  * 定时任务管理（Java JobServiceImpl）。FPM 只写 infra_job（校验、落库）；Quartz 里的调度由调度进程（`yudao:job`）按库对齐
@@ -76,18 +77,21 @@ final class JobService
     public function updateJob(?int $operator, JobSaveReqVO $req): void
     {
         $this->validateCronExpression($req->cronExpression);
+        $this->saveWithHandlerLock($req->handlerName, function () use ($operator, $req): void {
+            $this->updateLocked($operator, $req);
+        });
+    }
+
+    /**
+     * 任务在取锁后读取：锁外读到的处理器名可能已被别的请求改掉、又被新任务占用，据此跳过查重会留下两个同名任务。
+     */
+    private function updateLocked(?int $operator, JobSaveReqVO $req): void
+    {
         $job = $this->validateJobExists($req->id);
         if ($job->status !== JobStatus::NORMAL) {
             throw ServiceException::of(ErrorCode::jobUpdateOnlyNormalStatus());
         }
         $this->validateJobHandlerExists($req->handlerName);
-        $this->saveWithHandlerLock($req->handlerName, function () use ($operator, $req, $job): void {
-            $this->updateLocked($operator, $req, $job);
-        });
-    }
-
-    private function updateLocked(?int $operator, JobSaveReqVO $req, JobDO $job): void
-    {
         if ($req->handlerName !== $job->handlerName
             && $this->repository->selectFirstByHandlerName($this->conn, $req->handlerName, $job->id) !== null) {
             throw ServiceException::of(ErrorCode::jobHandlerExists());
@@ -216,9 +220,10 @@ final class JobService
      */
     private function saveWithHandlerLock(string $handlerName, \Closure $save): mixed
     {
-        if ($this->repository->usesJobRowLock($this->conn)) {
-            return Transactions::run($this->conn, function (ConnectionInterface $conn) use ($save): mixed {
-                $this->repository->lockJobRow($conn);
+        $conn = $this->conn;
+        if ($conn instanceof PDOConnection && $this->repository->usesHandlerRowLock($conn)) {
+            return Transactions::run($conn, function () use ($conn, $handlerName, $save): mixed {
+                $this->repository->lockHandlerRow($conn, $handlerName);
 
                 return $save();
             }, Transactions::READ_COMMITTED);

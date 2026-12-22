@@ -31,23 +31,24 @@ final class JobRepository
     }
 
     /**
-     * OceanBase 4.4 首次并发 GET_LOCK 同一名字时可能各分配一个锁编号，两个会话都返回成功。
+     * OceanBase 4.4 首次并发 GET_LOCK 同一名字时可能各分配一个锁编号，两个会话都返回成功，改用 lockHandlerRow。
      */
-    public function usesJobRowLock(ConnectionInterface $conn): bool
+    public function usesHandlerRowLock(PDOConnection $conn): bool
     {
-        return !Db::isPostgres($conn) && $conn instanceof PDOConnection
+        return !Db::isPostgres($conn)
             && str_contains((string) $conn->query('SELECT VERSION() AS version')[0]['version'], 'OceanBase');
     }
 
     /**
-     * 初始化 SQL 已插入任务，删除只改 deleted。锁住首条物理记录，让所有创建、改名在同一行上排队。
-     * 查重另发语句，在 READ COMMITTED 下读取前一事务已提交的结果。
+     * 在当前事务里占用由处理器名算出的负数主键：插入后马上删除，行锁保留到事务结束，提交后不留行，空表同样适用。
+     * 同名的另一个事务在插入时等待，超过数据库的锁等待时间按系统异常。查重另发语句，在 READ COMMITTED 下读取前一事务
+     * 已提交的结果。不同名字算出同一主键时只会多等。
      */
-    public function lockJobRow(ConnectionInterface $conn): void
+    public function lockHandlerRow(PDOConnection $conn, string $handlerName): void
     {
-        if (!$conn instanceof PDOConnection || $conn->query('SELECT id FROM infra_job ORDER BY id LIMIT 1 FOR UPDATE') === []) {
-            throw new \RuntimeException('定时任务表缺少用于加锁的初始记录');
-        }
+        $id = -(int) hexdec(substr(sha1($handlerName), 0, 13)) - 1;
+        $conn->execute('INSERT INTO ' . self::TABLE . " (id, name, status, handler_name, cron_expression) VALUES (?, '', 0, '', '')", [$id]);
+        $conn->execute('DELETE FROM ' . self::TABLE . ' WHERE id = ?', [$id]);
     }
 
     /**

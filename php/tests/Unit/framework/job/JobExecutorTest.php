@@ -8,7 +8,9 @@ use app\framework\job\JobExecution;
 use app\framework\job\JobExecutor;
 use app\framework\job\JobHandler;
 use app\framework\job\JobHandlerRegistry;
+use app\framework\job\JobLease;
 use app\framework\job\JobLogRecorder;
+use app\framework\redis\RedisConnection;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
@@ -283,6 +285,30 @@ final class JobExecutorTest extends TestCase
 
         self::assertSame(1, $attempts, '终止后不重试');
         self::assertSame(['update', 100, 250, false, 'JobTerminatedException: 执行进程收到终止信号，处理器被中断'], $this->events[1]);
+    }
+
+    /** Redis 故障时不能当作仍持锁：恢复后再执行，一直不能确认就不执行。 */
+    public function testLeaseMustBeConfirmedBeforeEachAttempt(): void
+    {
+        $down = new \RedisException('连接断开');
+        foreach ([[[$down, $down, 1], 1, 2], [[$down, $down, $down, $down, $down], 0, 4], [[$down, 0], 0, 1]] as [$replies, $attempts, $waits]) {
+            $this->events = [];
+            $this->sleeps = [];
+            $redis = $this->createStub(\Redis::class);
+            $redis->method('eval')->willReturnCallback(static function () use (&$replies): int {
+                $reply = array_shift($replies);
+                if ($reply instanceof \Throwable) {
+                    throw $reply;
+                }
+
+                return (int) $reply;
+            });
+            $executor = $this->executor(static fn(): string => 'ok');
+
+            self::assertSame($attempts, $executor->run(new JobExecution(5, 'aJob', null, 0, 0, false), new JobLease(RedisConnection::of($redis), 'aJob', 't')));
+            self::assertCount($attempts * 2, $this->events);
+            self::assertSame($waits * 1_000_000, array_sum($this->sleeps));
+        }
     }
 
     public function testTerminateOutsideHandlerDoesNotThrow(): void

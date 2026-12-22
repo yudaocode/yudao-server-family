@@ -20,8 +20,9 @@ final class JobLeaseTest extends IntegrationTestCase
         $lock = 'job:{' . $handler . '}:lock';
         $now = (int) $redis->time()[0];
         try {
-            self::assertSame('outside', $first->claim(1, $now - 6));
-            self::assertSame('outside', $first->claim(1, $now + 30));
+            self::assertSame('expired', $first->claim(1, $now - 6));
+            self::assertSame('early', $first->claim(1, $now + 30));
+            self::assertFalse($redis->get($last), '尚早与过期都不记计划时刻');
             self::assertSame('ok', $first->claim(1, $now - 1));
             self::assertSame('duplicate', $second->claim(1, $now - 1));
             self::assertSame('busy', $second->claim(1, $now));

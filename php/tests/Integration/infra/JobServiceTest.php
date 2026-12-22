@@ -254,6 +254,102 @@ final class JobServiceTest extends IntegrationTestCase
         self::assertFalse($this->lockHeld('jobLogCleanJob'));
     }
 
+    /** 任务表没有任何物理记录时，多个进程同时创建同名任务只有一个成功，也不留下加锁用的行。 */
+    public function testConcurrentCreateInEmptyTable(): void
+    {
+        $table = JobRepository::TABLE;
+        $backup = 'it_job_backup_' . self::suffix();
+        self::pdo()->execute("CREATE TABLE $backup " . (self::isPostgres() ? "(LIKE $table)" : "LIKE $table"));
+        self::pdo()->execute("INSERT INTO $backup SELECT * FROM $table");
+        try {
+            self::pdo()->execute("DELETE FROM $table");
+            $startAt = microtime(true) + 8;
+            $children = [];
+            for ($i = 0; $i < 6; $i++) {
+                $children[] = $this->startChild(0, 'accessLogCleanJob', 'it-job-并发' . $i, $startAt);
+            }
+            $results = array_map($this->finishChild(...), $children);
+            self::assertCount(1, array_filter($results, static fn(array $r): bool => isset($r['id'])), json_encode($results, JSON_THROW_ON_ERROR));
+            self::assertCount(5, array_filter($results, static fn(array $r): bool => ($r['code'] ?? 0) === 1_001_001_001), json_encode($results, JSON_THROW_ON_ERROR));
+            self::assertSame(1, $this->jobCount());
+        } finally {
+            self::pdo()->execute("DELETE FROM $table");
+            self::pdo()->execute("INSERT INTO $table SELECT * FROM $backup");
+            self::pdo()->execute("DROP TABLE $backup");
+        }
+    }
+
+    /**
+     * 修改等锁期间，任务的处理器名被别的请求改掉、旧名字又被新任务占用：取锁后按最新的名字查重，不能用等锁前读到的旧值跳过。
+     */
+    public function testUpdateChecksHandlerReadAfterLock(): void
+    {
+        $id = self::make(JobService::class)->createJob(7, $this->req());
+        $repository = self::make(JobRepository::class);
+        $locker = self::newConnection();
+        $rowLock = $repository->usesHandlerRowLock($locker);
+        if ($rowLock) {
+            $locker->startTrans();
+            $repository->lockHandlerRow($locker, 'accessLogCleanJob');
+        } else {
+            $repository->lockHandlerName($locker, 'accessLogCleanJob');
+        }
+        $child = $this->startChild($id, 'accessLogCleanJob', 'it-job-旧请求', 0);
+        self::assertSame("ready\n", fgets($child['stdout']));
+        usleep(1_500_000); // 子进程已停在处理器名锁上
+        self::assertTrue(proc_get_status($child['process'])['running']);
+        Db::table(self::conn(), JobRepository::TABLE)->where('id', '=', $id)->update(['handler_name' => 'jobLogCleanJob']);
+        $other = $repository->insert(self::conn(), [
+            'name' => 'it-job-新任务', 'status' => 1, 'handler_name' => 'accessLogCleanJob', 'handler_param' => 'p',
+            'cron_expression' => '0 0 3 * * ?', 'retry_count' => 0, 'retry_interval' => 0, 'monitor_timeout' => 0,
+        ], 7);
+        if ($rowLock) {
+            $locker->commit();
+        } else {
+            $repository->unlockHandlerName($locker, 'accessLogCleanJob');
+        }
+
+        self::assertSame(['code' => 1_001_001_001], $this->finishChild($child));
+        self::assertSame('accessLogCleanJob', self::make(JobService::class)->getJob($other)?->handlerName);
+        self::assertSame('jobLogCleanJob', self::make(JobService::class)->getJob($id)?->handlerName);
+    }
+
+    /**
+     * @return array{process: resource, stdout: resource, stderr: resource}
+     */
+    private function startChild(int $id, string $handler, string $name, float $startAt): array
+    {
+        $process = proc_open(
+            [PHP_BINARY, dirname(__DIR__, 2) . '/fixtures/infra/job/save_child.php', (string) $id, $handler, $name, (string) $startAt],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        self::assertIsResource($process);
+        fclose($pipes[0]);
+
+        return ['process' => $process, 'stdout' => $pipes[1], 'stderr' => $pipes[2]];
+    }
+
+    /**
+     * 等子进程结束，返回它输出的最后一行 JSON。
+     *
+     * @param array{process: resource, stdout: resource, stderr: resource} $child
+     * @return array<string, mixed>
+     */
+    private function finishChild(array $child): array
+    {
+        $out = (string) stream_get_contents($child['stdout']);
+        $err = (string) stream_get_contents($child['stderr']);
+        fclose($child['stdout']);
+        fclose($child['stderr']);
+        self::assertSame(0, proc_close($child['process']), $out . $err);
+        $lines = explode("\n", trim($out));
+        $result = json_decode($lines[count($lines) - 1], true);
+        self::assertIsArray($result, $out . $err);
+
+        return $result;
+    }
+
     /**
      * 用独立连接与记录日志的 logger 装配一个 JobService（其余依赖同容器）。
      *

@@ -22,6 +22,9 @@ final class JobExecutor
     /** 重试等待的检查粒度（微秒）：收到停止信号后最多晚这么久结束等待。 */
     private const int WAIT_SLICE_MICROS = 50_000;
 
+    /** Redis 故障时确认租约的次数。 */
+    private const int LEASE_ATTEMPTS = 5;
+
     private bool $standby = false;
 
     private bool $terminated = false;
@@ -50,9 +53,7 @@ final class JobExecutor
             if ($this->standby) {
                 return $attempts;
             }
-            if ($lease !== null && !$lease->renew()) {
-                $this->logger->warning('定时任务失去租约，停止执行', ['jobId' => $execution->jobId]);
-
+            if ($lease !== null && !$this->confirmLease($execution, $lease)) {
                 return $attempts;
             }
             $success = $this->attempt($execution, $refireCount + 1);
@@ -62,6 +63,32 @@ final class JobExecutor
             }
             $this->waitBeforeRetry($execution->retryInterval);
         }
+    }
+
+    /**
+     * 每次尝试前确认仍持有租约。Redis 故障时不能当作仍持锁，间隔 1 秒再确认，共 LEASE_ATTEMPTS 次，仍无法确认就不执行；
+     * 等待期间由调度进程续租，失锁时它会发 SIGTERM 结束等待。
+     */
+    private function confirmLease(JobExecution $execution, JobLease $lease): bool
+    {
+        for ($i = 1; !$this->standby; $i++) {
+            try {
+                if ($lease->renew()) {
+                    return true;
+                }
+                $this->logger->warning('定时任务失去租约，停止执行', ['jobId' => $execution->jobId]);
+
+                return false;
+            } catch (\Throwable $e) {
+                $this->logger->error('定时任务确认租约失败', ['jobId' => $execution->jobId, 'attempt' => $i, 'error' => $e->getMessage()]);
+                if ($i >= self::LEASE_ATTEMPTS) {
+                    return false;
+                }
+                $this->waitBeforeRetry(1000);
+            }
+        }
+
+        return false;
     }
 
     /**

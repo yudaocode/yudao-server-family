@@ -15,7 +15,7 @@ use Psr\Log\LoggerInterface;
  */
 final class JobProcessSupervisor
 {
-    /** @var array<string, array{process: resource, jobId: int, pid: int, startedAt: float}> 处理器名 → 执行进程 */
+    /** @var array<string, array{process: resource, jobId: int, pid: int, startedAt: float, killAt: ?float}> 处理器名 → 执行进程 */
     private array $children = [];
 
     /**
@@ -59,6 +59,7 @@ final class JobProcessSupervisor
             'jobId' => $execution->jobId,
             'pid' => $status['pid'],
             'startedAt' => microtime(true),
+            'killAt' => null,
         ];
         $this->logger->info('定时任务开始执行', [
             'jobId' => $execution->jobId,
@@ -72,6 +73,7 @@ final class JobProcessSupervisor
 
     /**
      * 回收已经结束的执行进程，返回它们的处理器名；退出码非 0 记错误日志（执行进程自己写的执行日志不受影响）。
+     * terminate 之后超过宽限仍未退出的在这里 SIGKILL。
      *
      * @return list<string>
      */
@@ -81,6 +83,11 @@ final class JobProcessSupervisor
         foreach ($this->children as $handler => $child) {
             $status = proc_get_status($child['process']);
             if ($status['running']) {
+                if ($child['killAt'] !== null && microtime(true) >= $child['killAt']) {
+                    $this->children[$handler]['killAt'] = null;
+                    $this->logger->error('定时任务执行进程没有响应 SIGTERM，发送 SIGKILL', ['jobId' => $child['jobId'], 'handler' => $handler]);
+                    proc_terminate($child['process'], SIGKILL);
+                }
                 continue;
             }
             $exitCode = $status['exitcode'];
@@ -105,8 +112,15 @@ final class JobProcessSupervisor
         return $finished;
     }
 
-    public function terminate(string $handler): void
+    /**
+     * 不阻塞地终止一个执行进程：先 SIGTERM，超过 graceSeconds 由 poll 发 SIGKILL。
+     */
+    public function terminate(string $handler, float $graceSeconds): void
     {
+        if (!isset($this->children[$handler])) {
+            return;
+        }
+        $this->children[$handler]['killAt'] = microtime(true) + $graceSeconds;
         proc_terminate($this->children[$handler]['process'], SIGTERM);
     }
 

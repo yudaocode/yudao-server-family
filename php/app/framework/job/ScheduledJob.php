@@ -11,8 +11,11 @@ use app\framework\job\quartz\CronExpression;
  */
 final class ScheduledJob
 {
-    /** Redis 时钟略慢时，保留原计划秒数，等下一个调度周期再确认一次。 */
+    /** 集群认领尚早或 Redis 故障时，保留原计划时刻，到这个时刻再认领。 */
     public ?\DateTimeImmutable $retryAt = null;
+
+    /** 本次计划时刻曾因 Redis 时钟尚早而等待。 */
+    public bool $early = false;
 
     public function __construct(
         public readonly JobDefinition $definition,

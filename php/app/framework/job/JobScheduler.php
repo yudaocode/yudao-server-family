@@ -23,6 +23,13 @@ use Psr\Log\LoggerInterface;
  */
 final class JobScheduler
 {
+    /** 集群认领再试的间隔：Redis 时钟尚早时、执行锁被占用或 Redis 故障时。 */
+    private const string EARLY_RETRY = '+100 milliseconds';
+    private const string CLAIM_RETRY = '+1 second';
+
+    /** 手动触发遇到 Redis 故障时最多等这么久，之后放弃。 */
+    private const string MANUAL_ERROR_LIMIT = '+30 seconds';
+
     /** @var array<int, ScheduledJob> */
     private array $jobs = [];
 
@@ -31,6 +38,9 @@ final class JobScheduler
 
     /** @var array<string, list<JobDefinition>> 处理器名 → 排队中的手动触发（先进先出） */
     private array $queued = [];
+
+    /** @var array<string, array{at: \DateTimeImmutable, giveUpAt: ?\DateTimeImmutable}> 处理器名 → 队首手动触发的再次认领时刻、故障放弃时刻 */
+    private array $manualRetries = [];
 
     private bool $standby = false;
 
@@ -70,6 +80,9 @@ final class JobScheduler
         unset($this->jobs[$jobId]);
         foreach ($this->queued as $handler => $definitions) {
             $kept = array_values(array_filter($definitions, static fn(JobDefinition $d): bool => $d->id !== $jobId));
+            if ($definitions[0]->id === $jobId) {
+                unset($this->manualRetries[$handler]);
+            }
             if ($kept === []) {
                 unset($this->queued[$handler]);
             } else {
@@ -94,7 +107,11 @@ final class JobScheduler
     /**
      * 到点判断：返回现在应该开始的执行。调用方对每个返回值拉起执行进程，起不来时调用 finished 归还处理器。
      *
-     * @param (\Closure(JobDefinition, ?int): string)|null $claim 集群认领。手动触发遇忙锁保留队首，Cron 仅在首次 outside 时延迟重试。
+     * 集群认领成功时返回要执行的定义，否则返回状态（JobLease::claim 的状态、error 为 Redis 或数据库故障、skip 为任务已变更）：
+     * - 手动触发：busy、error 保留队首，每秒再试；error 持续 30 秒后放弃并记日志，其它状态丢弃。
+     * - Cron：early、error 在计划时刻后 FIRE_WINDOW_SECONDS 内保留原计划时刻再试，其它状态跳过本次。
+     *
+     * @param (\Closure(JobDefinition, ?int): (string|JobDefinition))|null $claim
      * @return list<JobExecution>
      */
     public function tick(\DateTimeImmutable $now, ?\Closure $claim = null): array
@@ -104,23 +121,29 @@ final class JobScheduler
         }
         $starts = [];
         foreach (array_keys($this->queued) as $handler) {
-            if (isset($this->running[$handler])) {
+            if (isset($this->running[$handler]) || ($this->manualRetries[$handler]['at'] ?? $now) > $now) {
                 continue;
             }
             $definition = $this->queued[$handler][0];
-            $status = $claim === null ? 'ok' : $claim($definition, null);
-            if ($status === 'busy') {
-                continue;
+            $claimed = $claim === null ? $definition : $claim($definition, null);
+            if ($claimed === 'busy' || $claimed === 'error') {
+                $giveUpAt = $claimed === 'error' ? $this->manualRetries[$handler]['giveUpAt'] ?? $now->modify(self::MANUAL_ERROR_LIMIT) : null;
+                if ($giveUpAt === null || $giveUpAt > $now) {
+                    $this->manualRetries[$handler] = ['at' => $now->modify(self::CLAIM_RETRY), 'giveUpAt' => $giveUpAt];
+                    continue;
+                }
+                $this->logger->error('手动触发一直无法认领，已放弃', ['jobId' => $definition->id, 'handler' => $handler]);
             }
+            unset($this->manualRetries[$handler]);
             array_shift($this->queued[$handler]);
             if ($this->queued[$handler] === []) {
                 unset($this->queued[$handler]);
             }
-            if ($status !== 'ok') {
+            if (is_string($claimed)) {
                 continue;
             }
-            $this->running[$handler] = $definition->id;
-            $starts[] = JobExecution::manual($definition);
+            $this->running[$handler] = $claimed->id;
+            $starts[] = JobExecution::manual($claimed);
         }
         $due = [];
         foreach ($this->jobs as $jobId => $job) {
@@ -132,16 +155,24 @@ final class JobScheduler
         foreach ($due as $jobId) {
             $job = $this->jobs[$jobId];
             $definition = $job->definition;
-            $status = $claim === null ? 'ok' : $claim($definition, $job->next->getTimestamp());
-            if ($status === 'outside' && $job->retryAt === null) {
-                $job->retryAt = $now->modify('+100 milliseconds');
+            $claimed = $claim === null ? $definition : $claim($definition, $job->next->getTimestamp());
+            if (($claimed === 'early' || $claimed === 'error') && $now < $job->next->modify('+' . JobLease::FIRE_WINDOW_SECONDS . ' seconds')) {
+                $job->early = $claimed === 'early';
+                $job->retryAt = $now->modify($job->early ? self::EARLY_RETRY : self::CLAIM_RETRY);
                 continue;
             }
+            // 等到 Redis 时钟才认领时，后面的计划时刻按 Redis 时钟还没过，从原计划时刻往后算
+            $from = $job->early && !in_array($claimed, ['early', 'expired', 'error'], true) ? $job->next : $now;
             $job->retryAt = null;
-            if ($status !== 'ok') {
-                $this->advance($job, $now);
+            $job->early = false;
+            if (is_string($claimed)) {
+                if (in_array($claimed, ['early', 'expired', 'error'], true)) {
+                    $this->logger->warning('定时任务未能在认领窗口内触发，跳过本次', ['jobId' => $jobId, 'reason' => $claimed]);
+                }
+                $this->advance($job, $from);
                 continue;
             }
+            $definition = $claimed;
             if (isset($this->running[$definition->handlerName])) {
                 $this->logger->info('定时任务的处理器仍在执行，跳过本次触发', [
                     'jobId' => $jobId,
@@ -152,7 +183,7 @@ final class JobScheduler
                 $this->running[$definition->handlerName] = $jobId;
                 $starts[] = JobExecution::cron($definition);
             }
-            $this->advance($job, $now);
+            $this->advance($job, $from);
         }
 
         return $starts;
@@ -175,6 +206,7 @@ final class JobScheduler
         $this->standby = true;
         $this->jobs = [];
         $this->queued = [];
+        $this->manualRetries = [];
     }
 
     public function isStandby(): bool
@@ -228,13 +260,13 @@ final class JobScheduler
     }
 
     /**
-     * tick 只推进已到期的任务，从当前时刻起算，没有下一次或计算出错时移出调度。
+     * tick 只推进已到期的任务，从给定时刻起算，没有下一次或计算出错时移出调度。
      */
-    private function advance(ScheduledJob $job, \DateTimeImmutable $now): void
+    private function advance(ScheduledJob $job, \DateTimeImmutable $from): void
     {
         $jobId = $job->definition->id;
         try {
-            $next = $job->cron->nextValidTimeAfter($now, $this->zone);
+            $next = $job->cron->nextValidTimeAfter($from, $this->zone);
         } catch (CronComputeException $e) {
             $this->logger->error('定时任务计算下一次触发时间失败，停止调度', ['jobId' => $jobId, 'error' => $e->getMessage()]);
             unset($this->jobs[$jobId]);

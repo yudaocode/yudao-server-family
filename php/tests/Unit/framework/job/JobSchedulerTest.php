@@ -70,32 +70,94 @@ final class JobSchedulerTest extends TestCase
         self::assertSame([], $this->scheduler->tick($now, $busy));
         self::assertSame([null, $now->getTimestamp()], $times);
         self::assertEquals($now->modify('+1 second'), $this->scheduler->nextFire(1));
-        self::assertEquals([JobExecution::manual($definition)], $this->scheduler->tick($now, static fn(): string => 'ok'));
+        self::assertSame([], $this->scheduler->tick($now->modify('+900 milliseconds'), $busy));
+        self::assertCount(2, $times, '执行锁被占用时每秒再试一次，不逐个时钟周期访问 Redis');
+        self::assertEquals([JobExecution::manual($definition)], $this->scheduler->tick($now->modify('+1 second'), $this->claimed(...)));
     }
 
-    public function testOutsideRetriesSamePlanOnceAfterOneHundredMillis(): void
+    public function testManualTriggerSurvivesShortOutageAndIsDroppedAfterLimit(): void
     {
-        $now = $this->at('2026-12-14 12:00:01');
+        $now = $this->at('2026-12-14 12:00:00');
         $definition = $this->definition(1);
-        $this->schedule($definition, '2026-12-14 12:00:01');
-        $times = [];
-        $claim = static function (JobDefinition $job, ?int $planned) use (&$times): string {
-            $times[] = $planned;
+        $error = static fn(): string => 'error';
+        $this->scheduler->trigger($definition);
+        self::assertSame([], $this->scheduler->tick($now, $error));
+        self::assertSame([], $this->scheduler->tick($now->modify('+29 seconds'), $error));
+        self::assertEquals([JobExecution::manual($definition)], $this->scheduler->tick($now->modify('+30 seconds'), $this->claimed(...)));
 
-            return count($times) === 1 ? 'outside' : 'ok';
-        };
-
-        self::assertSame([], $this->scheduler->tick($now, $claim));
-        self::assertSame([], $this->scheduler->tick($now->modify('+99 milliseconds'), $claim));
-        self::assertEquals([JobExecution::cron($definition)], $this->scheduler->tick($now->modify('+100 milliseconds'), $claim));
-        self::assertSame([$now->getTimestamp(), $now->getTimestamp()], $times);
-        self::assertEquals($now->modify('+1 second'), $this->scheduler->nextFire(1));
+        $this->scheduler->finished('aJob');
+        $this->scheduler->trigger($definition);
+        self::assertSame([], $this->scheduler->tick($now, $error));
+        self::assertSame([], $this->scheduler->tick($now->modify('+30 seconds'), $error));
+        self::assertSame([], $this->scheduler->tick($now->modify('+40 seconds'), $this->claimed(...)));
+        self::assertContains('手动触发一直无法认领，已放弃', $this->logs);
     }
 
-    public function testOnlyOutsideGetsOneExtraClaim(): void
+    /** 本机时钟比 Redis 快 3 秒：等到 Redis 时钟走到计划时刻，后面每一秒的触发也不丢。 */
+    public function testWaitsForRedisClockWithoutLosingFires(): void
     {
         $now = $this->at('2026-12-14 12:00:01');
-        foreach (['outside' => 2, 'busy' => 1, 'duplicate' => 1, 'skip' => 1] as $status => $expected) {
+        $this->schedule($this->definition(1), '2026-12-14 12:00:01');
+        $fired = [];
+        for ($millis = 0; $millis < 6000; $millis += 100) {
+            $local = $now->modify("+{$millis} milliseconds");
+            $redis = $local->getTimestamp() - 3;
+            $claim = static function (JobDefinition $job, ?int $planned) use ($redis, $now, &$fired): string|JobDefinition {
+                if ($planned > $redis) {
+                    return 'early';
+                }
+                $fired[] = $planned - $now->getTimestamp();
+
+                return $job;
+            };
+            foreach ($this->scheduler->tick($local, $claim) as $execution) {
+                $this->scheduler->finished($execution->handlerName);
+            }
+        }
+        self::assertSame([0, 1, 2], $fired);
+    }
+
+    /** 尚早与故障只在认领窗口内再试，之后跳过本次，从当前时刻往后算。 */
+    public function testEarlyAndErrorStopAtFireWindow(): void
+    {
+        $now = $this->at('2026-12-14 12:00:01');
+        foreach (['early' => 51, 'error' => 6] as $status => $expected) {
+            $this->logs = [];
+            $this->schedule($this->definition(1), '2026-12-14 12:00:01');
+            $calls = 0;
+            $claim = static function (JobDefinition $job, ?int $planned) use (&$calls, $status, $now): string {
+                self::assertSame($now->getTimestamp(), $planned);
+                $calls++;
+
+                return $status;
+            };
+            for ($millis = 0; $millis <= 5000; $millis += 100) {
+                self::assertSame([], $this->scheduler->tick($now->modify("+{$millis} milliseconds"), $claim));
+            }
+            self::assertSame($expected, $calls, $status);
+            self::assertEquals($now->modify('+6 seconds'), $this->scheduler->nextFire(1));
+            self::assertContains('定时任务未能在认领窗口内触发，跳过本次', $this->logs);
+        }
+    }
+
+    public function testClaimedDefinitionIsExecuted(): void
+    {
+        $now = $this->at('2026-12-14 12:00:01');
+        $this->schedule($this->definition(1), '2026-12-14 12:00:01');
+        $current = new JobDefinition(1, 'aJob', '新参数', '* * * * * ?', 2, 30);
+
+        self::assertEquals([JobExecution::cron($current)], $this->scheduler->tick($now, static fn(): JobDefinition => $current));
+    }
+
+    private function claimed(JobDefinition $definition): JobDefinition
+    {
+        return $definition;
+    }
+
+    public function testOtherStatusesConsumeTheFire(): void
+    {
+        $now = $this->at('2026-12-14 12:00:01');
+        foreach (['expired' => 1, 'busy' => 1, 'duplicate' => 1, 'skip' => 1] as $status => $expected) {
             $this->schedule($this->definition(1), '2026-12-14 12:00:01');
             $calls = 0;
             $claim = static function () use (&$calls, $status): string {
