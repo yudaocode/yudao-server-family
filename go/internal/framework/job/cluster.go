@@ -22,6 +22,8 @@ var ownerLua string
 const (
 	leaseDuration = 30 * time.Second
 	lateSeconds   = 5
+	// claimRetry 执行锁被占用时再次认领的间隔。
+	claimRetry = 200 * time.Millisecond
 )
 
 type cluster struct {
@@ -87,9 +89,9 @@ func newLease(client *redis.Client, d Definition) lease {
 	return lease{client, fmt.Sprintf("%s%d:last", prefix, d.ID), prefix + "lock", rand.Text()}
 }
 
-// claim 返回认领状态，early 时另带距计划时刻的时间。
-func (l lease) claim(ctx context.Context, at string) (string, time.Duration, error) {
-	reply, err := l.client.Eval(ctx, claimLua, []string{l.last, l.lock}, at, l.token, leaseDuration.Milliseconds(), lateSeconds).Slice()
+// claim 返回认领状态，early 时另带距计划时刻的时间。late 是迟到宽限的秒数，负数不判断迟到。
+func (l lease) claim(ctx context.Context, at string, late int) (string, time.Duration, error) {
+	reply, err := l.client.Eval(ctx, claimLua, []string{l.last, l.lock}, at, l.token, leaseDuration.Milliseconds(), late).Slice()
 	if err != nil {
 		return "", 0, err
 	}
@@ -124,34 +126,69 @@ func claimDue(ctx context.Context, stopped <-chan struct{}, claim func(context.C
 	}
 }
 
-// runCluster 手动触发在后台等锁，不改变 Cron 水位。
-func (s *Scheduler) runCluster(d Definition, planned time.Time) {
-	manual := planned.IsZero()
-	at := "manual"
-	if !manual {
-		at = strconv.FormatInt(planned.Unix(), 10)
+// fireCluster 到点后认领计划时刻并执行，返回实际认领的时刻、是否等过执行锁、是否继续计时（见 fireLocal）。
+//
+// 执行锁被占用时隔 claimRetry 再认领，锁释放后只有一个实例成功。queued 为等过锁，含排在它后面、等待期间已到点的触发：
+// 这些不是迟到，不受迟到宽限限制，积压过久按 latestDue 合并。
+func (s *Scheduler) fireCluster(e *entry, planned time.Time, queued bool) (time.Time, bool, bool) {
+	d := e.definition
+	l := newLease(s.cluster.client, d)
+	for {
+		late := lateSeconds
+		if queued {
+			late = -1
+			planned = latestDue(e.cron, planned, time.Now(), s.loc)
+		}
+		at := strconv.FormatInt(planned.Unix(), 10)
+		status, err := claimDue(s.ctx, e.stop, func(ctx context.Context) (string, time.Duration, error) { return l.claim(ctx, at, late) })
+		if err != nil {
+			slog.Error("集群任务认领失败", "jobId", d.ID, "error", err)
+			return planned, queued, true
+		}
+		switch status {
+		case "": // 等到点期间已替换、暂停、删除或停止
+			return planned, queued, false
+		case "ok":
+			if s.start(e, func() { s.runOwned(l, d, planned) }) {
+				return planned, queued, true
+			}
+			if !l.owner(s.logCtx, "release") {
+				slog.Warn("集群任务释放租约失败", "jobId", d.ID)
+			}
+			return planned, queued, false
+		case "busy":
+		case "early", "expired":
+			slog.Warn("计划时刻与 Redis 时钟相差超过宽限，跳过本次触发", "jobId", d.ID, "status", status)
+			return planned, queued, true
+		default: // duplicate
+			return planned, queued, true
+		}
+		queued = true
+		select {
+		case <-e.stop:
+			return planned, queued, false
+		case <-time.After(claimRetry):
+		}
 	}
+}
+
+// runCluster 手动触发在后台等锁，不改变 Cron 水位。
+func (s *Scheduler) runCluster(d Definition) {
 	l := newLease(s.cluster.client, d)
 	for !s.isStopping() {
-		status, err := claimDue(s.ctx, s.stopped, func(ctx context.Context) (string, time.Duration, error) { return l.claim(ctx, at) })
+		status, _, err := l.claim(s.ctx, "manual", lateSeconds)
 		if err != nil {
 			slog.Error("集群任务认领失败", "jobId", d.ID, "error", err)
 			return
 		}
-		switch {
-		case status == "ok":
-			s.runOwned(l, d, planned)
-			return
-		case status == "early" || status == "expired":
-			slog.Warn("计划时刻与 Redis 时钟相差超过宽限，跳过本次触发", "jobId", d.ID, "status", status)
-			return
-		case status != "busy" || !manual:
+		if status == "ok" {
+			s.runOwned(l, d, time.Time{})
 			return
 		}
 		select {
 		case <-s.stopped:
 			return
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(claimRetry):
 		}
 	}
 }

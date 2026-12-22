@@ -41,8 +41,9 @@ type Definition struct {
 //     计时不会被处理器卡住。停机期间错过的触发不补跑，启动后从下一次有效触发开始。
 //   - 到点后先在锁内确认计时所属的 entry 仍是该任务当前的调度（未被替换、暂停或删除、未在停止），否则不执行；
 //     没有下一次触发（自然耗尽）或计算出错时，计时结束并移出调度，已被替换的新 entry 不受影响。
-//   - 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则跳过
-//     本次触发；手动触发排队等待，与其它执行串行。删除任务（Remove）时取消它排队中、尚未开始的手动触发。
+//   - 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则等它结束，
+//     等待期间错过的时刻随后逐个补上，积压超过 misfireThreshold 时合并成一次；等待中暂停、删除或替换的不再执行。
+//     手动触发同样排队，与其它执行串行，删除任务（Remove）时取消尚未开始的。
 //   - 失败后按重试次数与间隔（毫秒）重试，每次尝试写一条执行日志，execute_index 从 1 递增；手动触发不重试。
 //   - 停止时不再触发、不再开始新的尝试（含已到点、尚未写日志的第一次），等计时 goroutine 与正在执行的处理器结束；
 //     到期后取消处理器的 ctx，再至多等 stopGrace 让响应取消的处理器写完结果。执行日志的读写不用处理器的 ctx，
@@ -78,6 +79,8 @@ type entry struct {
 const (
 	// logWriteTimeout 每次写执行日志（创建与记结果）的时限。
 	logWriteTimeout = 10 * time.Second
+	// misfireThreshold Quartz 的 org.quartz.jobStore.misfireThreshold，取固定 Java 配置的 60 秒。
+	misfireThreshold = 60 * time.Second
 	// stopGrace Stop 到期取消处理器的 ctx 之后，再等处理器结束、写完执行日志的时限。
 	stopGrace = 3 * time.Second
 )
@@ -129,8 +132,8 @@ func (s *Scheduler) Schedule(definition Definition) bool {
 }
 
 // ScheduleFirst 同 Schedule，但第一次触发用调用方先算好的 first（任务创建、修改在写库之前按同一表达式算出，
-// 对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发一次（Cron 触发器默认的 misfire 策略
-// MISFIRE_INSTRUCTION_SMART_POLICY 即 FIRE_ONCE_NOW），之后从当前时刻起算；没有之后的触发时计时随之结束。
+// 对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发一次，之后的触发从 first 起算；没有之后的
+// 触发时计时随之结束。
 // 不会因为写库期间这一时刻已过而跳过一次性任务的最后一次触发。
 func (s *Scheduler) ScheduleFirst(definition Definition, first time.Time) bool {
 	cron, err := ParseCron(definition.CronExpression)
@@ -219,39 +222,56 @@ func (s *Scheduler) KnownIDs() []int64 {
 
 func (s *Scheduler) loop(e *entry) {
 	defer s.timers.Done()
-	var last time.Time
+	planned := e.first // 第一次用 Schedule 算好的触发时间
+	queued := false    // 上一次触发等过执行锁，这一次在等待期间已到点（集群模式）
 	for {
-		next := e.first // 第一次用 Schedule 算好的触发时间
-		if !last.IsZero() {
-			from := time.Now()
-			if last.After(from) {
-				from = last
-			}
-			var ok bool
-			var err error
-			next, ok, err = e.cron.NextAfter(from, s.loc)
-			if err != nil {
-				slog.Error("定时任务计算下一次触发时间失败，停止调度", "jobId", e.definition.ID, "error", err)
-				s.retire(e)
+		if wait := time.Until(planned); wait > 0 {
+			queued = false
+			timer := time.NewTimer(wait)
+			select {
+			case <-e.stop:
+				timer.Stop()
 				return
-			}
-			if !ok {
-				slog.Info("定时任务没有下一次触发时间，停止调度", "jobId", e.definition.ID)
-				s.retire(e)
-				return
+			case <-timer.C:
 			}
 		}
-		timer := time.NewTimer(time.Until(next))
-		select {
-		case <-e.stop:
-			timer.Stop()
-			return
-		case <-timer.C:
+		current := false
+		if s.cluster != nil {
+			planned, queued, current = s.fireCluster(e, planned, queued)
+		} else {
+			planned, current = s.fireLocal(e, planned)
 		}
-		last = next
-		if !s.fireIf(e.definition, e, next) {
+		if !current {
 			return
 		}
+		// 从本次计划时刻而不是当前时刻起算，等待期间到点的才不会丢（Quartz CronTriggerImpl#triggered）
+		next, ok, err := e.cron.NextAfter(planned, s.loc)
+		if err != nil {
+			slog.Error("定时任务计算下一次触发时间失败，停止调度", "jobId", e.definition.ID, "error", err)
+			s.retire(e)
+			return
+		}
+		if !ok {
+			slog.Info("定时任务没有下一次触发时间，停止调度", "jobId", e.definition.ID)
+			s.retire(e)
+			return
+		}
+		planned = next
+	}
+}
+
+// latestDue 错过的触发：计划时刻落后 now 超过 misfireThreshold 时，积压合并成一次，取 now 之前最后一个触发时刻
+// （Quartz 的 FIRE_ONCE_NOW 改为立即触发一次，之后从当前时刻起算，执行次数相同；取触发时刻可以让各实例认领同一个）。
+func latestDue(cron *Cron, planned, now time.Time, loc *time.Location) time.Time {
+	if now.Sub(planned) <= misfireThreshold {
+		return planned
+	}
+	for {
+		next, ok, err := cron.NextAfter(planned, loc)
+		if err != nil || !ok || next.After(now) {
+			return planned
+		}
+		planned = next
 	}
 }
 
@@ -264,42 +284,40 @@ func (s *Scheduler) retire(e *entry) {
 	}
 }
 
-// fire Cron 到点：处理器空闲时在独立 goroutine 里执行，仍在执行时跳过本次。
-func (s *Scheduler) fire(definition Definition) {
-	s.fireIf(definition, nil, time.Now())
+// fireLocal 到点：等处理器空闲后在独立 goroutine 里执行，返回实际触发的时刻（见 latestDue）。e 已被替换、暂停、删除
+// 或调度器停止时不执行、返回 false，计时随之结束。
+func (s *Scheduler) fireLocal(e *entry, planned time.Time) (time.Time, bool) {
+	d := e.definition
+	s.mu.Lock()
+	sem := s.semaphoreLocked(d.HandlerName)
+	s.mu.Unlock()
+	select {
+	case <-e.stop:
+		return planned, false
+	case sem <- struct{}{}:
+	}
+	current := s.start(e, func() {
+		defer func() { <-sem }()
+		s.execute(s.ctx, d, d.RetryCount, d.RetryInterval, nil)
+	})
+	if !current {
+		<-sem
+	}
+	return latestDue(e.cron, planned, time.Now(), s.loc), current
 }
 
-// fireIf 同 fire；e 不为 nil 时先在锁内确认它仍是该任务当前的 entry（计时与替换、暂停、删除并发时，
-// select 可能先选中已到点的计时），不是时不执行并返回 false，计时随之结束。
-func (s *Scheduler) fireIf(definition Definition, e *entry, planned time.Time) bool {
+// start 在独立 goroutine 里运行 run。先在锁内确认 e 仍是该任务当前的 entry（到点、取得处理器可能与替换、暂停、删除
+// 同时发生），不是时不运行、返回 false。
+func (s *Scheduler) start(e *entry, run func()) bool {
 	s.mu.Lock()
-	if s.stopping || (e != nil && s.entries[definition.ID] != e) {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.stopping || s.entries[e.definition.ID] != e {
 		return false
 	}
-	if s.cluster != nil {
-		s.running.Add(1)
-		s.mu.Unlock()
-		go func() {
-			defer s.running.Done()
-			s.runCluster(definition, planned)
-		}()
-		return true
-	}
-	sem := s.semaphoreLocked(definition.HandlerName)
-	select {
-	case sem <- struct{}{}:
-	default:
-		s.mu.Unlock()
-		slog.Info("定时任务的处理器仍在执行，跳过本次触发", "jobId", definition.ID, "handler", definition.HandlerName)
-		return true
-	}
 	s.running.Add(1)
-	s.mu.Unlock()
 	go func() {
 		defer s.running.Done()
-		defer func() { <-sem }()
-		s.execute(s.ctx, definition, definition.RetryCount, definition.RetryInterval, nil)
+		run()
 	}()
 	return true
 }
@@ -335,7 +353,7 @@ func (s *Scheduler) Trigger(definition Definition) {
 			return
 		}
 		if s.cluster != nil {
-			s.runCluster(definition, time.Time{})
+			s.runCluster(definition)
 			return
 		}
 		s.execute(s.ctx, definition, 0, 0, nil)

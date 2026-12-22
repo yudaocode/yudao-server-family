@@ -184,31 +184,37 @@ func TestLogCreateFailureSkipsHandler(t *testing.T) {
 	}
 }
 
-func TestBusyHandlerSkipsCronFireAndQueuesTrigger(t *testing.T) {
-	release := make(chan struct{})
-	var calls atomic.Int32
-	logs := &fakeLogs{}
-	s := NewScheduler([]Handler{funcHandler{name: "slow", fn: func(context.Context, *string) (*string, error) {
-		if calls.Add(1) == 1 {
-			<-release
-		}
-		return nil, nil
-	}}}, logs, time.UTC)
-	defer stopNow(t, s)
-	def := Definition{ID: 1, HandlerName: "slow"}
-	s.fire(def)
-	waitFor(t, 5*time.Second, func() bool { return calls.Load() == 1 })
-	s.fire(def)    // 仍在执行：跳过
-	s.Trigger(def) // 排队
-	time.Sleep(50 * time.Millisecond)
-	if calls.Load() != 1 {
-		t.Fatalf("处理器执行中时不应并发执行，calls=%d", calls.Load())
+const farCron = "0 0 0 1 1 ? 2099"
+
+// fire 让 definition 到点一次，处理器空闲时返回前已开始执行；之后的触发在远期。
+func (s *Scheduler) fire(definition Definition) {
+	definition.CronExpression = farCron
+	s.Schedule(definition)
+	s.fireLocal(s.entryOf(definition.ID), time.Now())
+}
+
+// 落后不超过 60 秒的逐个补，超过的合并成最近一次。
+func TestLatestDue(t *testing.T) {
+	every, err := ParseCron("0/10 * * * * ?")
+	if err != nil {
+		t.Fatal(err)
 	}
-	close(release)
-	waitFor(t, 5*time.Second, func() bool { return calls.Load() == 2 })
-	time.Sleep(50 * time.Millisecond)
-	if calls.Load() != 2 || len(logs.snapshot()) != 2 {
-		t.Fatalf("跳过的触发不应执行、手动触发应在之后执行：calls=%d logs=%d", calls.Load(), len(logs.snapshot()))
+	once, err := ParseCron("0 0 0 1 1 ? 2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 1, 12, 0, 5, 0, time.UTC)
+	for _, c := range []struct {
+		cron          *Cron
+		planned, want time.Time
+	}{
+		{every, now.Add(-55 * time.Second), now.Add(-55 * time.Second)},
+		{every, now.Add(-65 * time.Second), now.Add(-5 * time.Second)},
+		{once, now.Add(-12 * time.Hour), now.Add(-12 * time.Hour)},
+	} {
+		if got := latestDue(c.cron, c.planned, now, time.UTC); !got.Equal(c.want) {
+			t.Errorf("%s 落后到 %s，得到 %s，应为 %s", c.cron, c.planned, got, c.want)
+		}
 	}
 }
 
@@ -291,33 +297,36 @@ func TestFireRequiresCurrentEntry(t *testing.T) {
 		return nil, nil
 	}}}, &fakeLogs{}, time.UTC)
 	defer stopNow(t, s)
-	far := "0 0 0 1 1 ? 2099"
-	s.Schedule(Definition{ID: 1, HandlerName: "h", CronExpression: far})
+	fires := func(e *entry) bool {
+		_, current := s.fireLocal(e, time.Now())
+		return current
+	}
+	s.Schedule(Definition{ID: 1, HandlerName: "h", CronExpression: farCron})
 	old := s.entryOf(1)
-	s.Schedule(Definition{ID: 1, HandlerName: "h", CronExpression: far, HandlerParam: ptr("new")})
+	s.Schedule(Definition{ID: 1, HandlerName: "h", CronExpression: farCron, HandlerParam: ptr("new")})
 	replacement := s.entryOf(1)
 	if old == nil || replacement == nil || old == replacement {
 		t.Fatal("替换后应是新的 entry")
 	}
-	if s.fireIf(old.definition, old, time.Now()) {
+	if fires(old) {
 		t.Fatal("已被替换的 entry 到点不应执行")
 	}
 	s.retire(old)
 	if s.entryOf(1) != replacement {
 		t.Fatal("旧 entry 结束不应移出替换它的新 entry")
 	}
-	if !s.fireIf(replacement.definition, replacement, time.Now()) {
+	if !fires(replacement) {
 		t.Fatal("当前 entry 到点应执行")
 	}
 	waitFor(t, 5*time.Second, func() bool { return calls.Load() == 1 })
 	s.Unschedule(1)
-	if s.fireIf(replacement.definition, replacement, time.Now()) {
+	if fires(replacement) {
 		t.Fatal("暂停后到点不应执行")
 	}
-	s.Schedule(Definition{ID: 2, HandlerName: "h", CronExpression: far})
+	s.Schedule(Definition{ID: 2, HandlerName: "h", CronExpression: farCron})
 	removed := s.entryOf(2)
 	s.Remove(2)
-	if s.fireIf(removed.definition, removed, time.Now()) {
+	if fires(removed) {
 		t.Fatal("删除后到点不应执行")
 	}
 	s.retire(replacement)
@@ -566,7 +575,7 @@ func TestStopCancelsRetryWait(t *testing.T) {
 }
 
 // ScheduleFirst：一次性任务的唯一触发时刻在写库期间已过，按传入的第一次触发立即执行一次后移出调度
-// （Quartz Cron 触发器默认 misfire 策略 FIRE_ONCE_NOW）；Schedule 从当前时刻起算则不会再触发、不登记。
+// （Quartz 到点未触发的触发器随后补触发）；Schedule 从当前时刻起算则不会再触发、不登记。
 func TestScheduleFirstFiresPassedLastTime(t *testing.T) {
 	var calls atomic.Int32
 	s := NewScheduler([]Handler{funcHandler{name: "h", fn: func(context.Context, *string) (*string, error) {
