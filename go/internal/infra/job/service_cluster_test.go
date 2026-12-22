@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -68,6 +69,49 @@ func clusterService(gdb *gorm.DB, handlers ...string) *Service {
 	s := NewService(gdb, fwjob.NewScheduler(list, nil, time.Local))
 	s.scheduler.EnableCluster(nil, s.Current, s.Refresh)
 	return s
+}
+
+// 认领之后任务已被其它实例改过：计划触发按库里的定义执行，手动触发按点击时的定义执行。
+func TestDueDefinition(t *testing.T) {
+	planned := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	before, after := "old", "new"
+	old := fwjob.Definition{ID: 1, HandlerName: "h", HandlerParam: &before, CronExpression: "0 0 8 * * ?", RetryCount: 1}
+	changed := func(edit func(*model.Job)) *model.Job {
+		row := &model.Job{ID: 1, Status: enums.JobStatusNormal, HandlerName: "h", HandlerParam: &after,
+			CronExpression: "0 0 8 * * ?", RetryCount: 3, RetryInterval: 5}
+		edit(row)
+		return row
+	}
+	cron := func(expression string) *model.Job {
+		return changed(func(row *model.Job) { row.CronExpression = expression })
+	}
+	param := changed(func(*model.Job) {})
+	stopped := changed(func(row *model.Job) { row.Status = enums.JobStatusStop })
+	renamed := changed(func(row *model.Job) { row.HandlerName = "other" })
+	everyMinute := cron("0 * * * * ?")
+	current := func(row *model.Job) *fwjob.Definition { d := definitionOf(row); return &d }
+	for name, tc := range map[string]struct {
+		row     *model.Job
+		planned time.Time
+		want    *fwjob.Definition
+	}{
+		"参数与重试已改":     {param, planned, current(param)},
+		"新表达式同样在此刻触发": {everyMinute, planned, current(everyMinute)},
+		"新表达式此刻不触发":   {cron("0 30 8 * * ?"), planned, nil},
+		"新表达式不再触发":    {cron("0 0 8 1 1 ? 2000"), planned, nil},
+		"新表达式不合法":     {cron("x"), planned, nil},
+		"已暂停":         {stopped, planned, nil},
+		"换了处理器":       {renamed, planned, nil},
+		"手动触发用点击时的参数": {param, time.Time{}, &old},
+		"手动触发允许暂停":    {stopped, time.Time{}, &old},
+		"手动触发后换了处理器":  {renamed, time.Time{}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := dueDefinition(tc.row, old, tc.planned, time.UTC); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("应为 %+v，实际 %+v", tc.want, got)
+			}
+		})
+	}
 }
 
 func saveReq(name string) *JobSaveReqVO {

@@ -26,13 +26,16 @@ const (
 
 type cluster struct {
 	client  *redis.Client
-	current func(context.Context, Definition, bool) (bool, error)
+	current CurrentFunc
 	refresh func(context.Context) error
 	wake    chan struct{}
 }
 
+// CurrentFunc 按库复核计划时刻 planned 的触发（手动触发为零值），返回应执行的定义，nil 为不执行。
+type CurrentFunc func(ctx context.Context, d Definition, planned time.Time) (*Definition, error)
+
 // EnableCluster 在装配时启用 Redis 认领。current 在取得租约后普通读库复核，refresh 同步其它实例提交的变更。
-func (s *Scheduler) EnableCluster(client *redis.Client, current func(context.Context, Definition, bool) (bool, error), refresh func(context.Context) error) {
+func (s *Scheduler) EnableCluster(client *redis.Client, current CurrentFunc, refresh func(context.Context) error) {
 	s.cluster = &cluster{client: client, current: current, refresh: refresh, wake: make(chan struct{}, 1)}
 }
 
@@ -137,7 +140,7 @@ func (s *Scheduler) runCluster(d Definition, planned time.Time) {
 		}
 		switch {
 		case status == "ok":
-			s.runOwned(l, d, manual)
+			s.runOwned(l, d, planned)
 			return
 		case status == "early" || status == "expired":
 			slog.Warn("计划时刻与 Redis 时钟相差超过宽限，跳过本次触发", "jobId", d.ID, "status", status)
@@ -153,7 +156,7 @@ func (s *Scheduler) runCluster(d Definition, planned time.Time) {
 	}
 }
 
-func (s *Scheduler) runOwned(l lease, d Definition, manual bool) {
+func (s *Scheduler) runOwned(l lease, d Definition, planned time.Time) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	done := make(chan struct{})
 	go func() {
@@ -180,21 +183,23 @@ func (s *Scheduler) runOwned(l lease, d Definition, manual bool) {
 			slog.Warn("集群任务释放租约失败", "jobId", d.ID)
 		}
 	}()
-	valid, err := s.cluster.current(ctx, d, manual)
+	// 本实例的定义可能还没同步。计划时刻已经认领，其它实例不会再执行，所以按库里的定义执行而不是放弃
+	current, err := s.cluster.current(ctx, d, planned)
 	if err != nil {
 		slog.Error("集群任务复核失败", "jobId", d.ID, "error", err)
 		return
 	}
-	if !valid {
+	if current == nil || !reflect.DeepEqual(*current, d) {
 		select {
 		case s.cluster.wake <- struct{}{}:
 		default:
 		}
-		return
 	}
-	if manual {
-		s.execute(ctx, d, 0, 0, &l)
-	} else {
-		s.execute(ctx, d, d.RetryCount, d.RetryInterval, &l)
+	switch {
+	case current == nil:
+	case planned.IsZero():
+		s.execute(ctx, *current, 0, 0, &l)
+	default:
+		s.execute(ctx, *current, current.RetryCount, current.RetryInterval, &l)
 	}
 }

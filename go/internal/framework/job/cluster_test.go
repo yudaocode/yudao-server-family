@@ -47,6 +47,9 @@ func clusterRedis(t *testing.T) (*redis.Client, Definition) {
 	return client, d
 }
 
+// unchanged 库里的定义与触发时一致。
+func unchanged(_ context.Context, d Definition, _ time.Time) (*Definition, error) { return &d, nil }
+
 func TestClusterClaims(t *testing.T) {
 	client, d := clusterRedis(t)
 	ctx := t.Context()
@@ -100,7 +103,7 @@ func TestClusterExecution(t *testing.T) {
 	}
 	for range 2 {
 		s := NewScheduler([]Handler{handler}, logs, time.UTC)
-		s.EnableCluster(client, func(context.Context, Definition, bool) (bool, error) { return true, nil }, nil)
+		s.EnableCluster(client, unchanged, nil)
 		schedulers = append(schedulers, s)
 		defer stopNow(t, s)
 		workers.Go(func() { s.runCluster(d, now) })
@@ -141,7 +144,7 @@ func TestClusterWaitsForRedisClock(t *testing.T) {
 	}}
 	s := NewScheduler([]Handler{handler}, &fakeLogs{}, time.UTC)
 	defer stopNow(t, s)
-	s.EnableCluster(client, func(context.Context, Definition, bool) (bool, error) { return true, nil }, nil)
+	s.EnableCluster(client, unchanged, nil)
 	s.runCluster(d, now.Add(time.Minute))
 	if calls.Load() != 0 || client.Exists(t.Context(), l.last, l.lock).Val() != 0 {
 		t.Fatal("超过宽限的计划时刻不应认领")

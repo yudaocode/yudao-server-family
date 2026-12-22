@@ -156,13 +156,39 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// Current 集群认领后的普通读，手动触发允许暂停状态。
-func (s *Service) Current(ctx context.Context, d fwjob.Definition, manual bool) (bool, error) {
+// Current 集群认领后的普通读，返回应执行的定义（fwjob.CurrentFunc）。
+func (s *Service) Current(ctx context.Context, d fwjob.Definition, planned time.Time) (*fwjob.Definition, error) {
 	row, err := s.GetJob(ctx, d.ID)
 	if err != nil || row == nil {
-		return false, err
+		return nil, err
 	}
-	return (manual || row.Status == enums.JobStatusNormal) && reflect.DeepEqual(definitionOf(row), d), nil
+	return dueDefinition(row, d, planned, s.scheduler.Location()), nil
+}
+
+// dueDefinition 其它实例可能刚改过任务。手动触发按点击时的定义执行（Java 把参数放进触发器），允许暂停状态；计划触发按库里
+// 的定义执行，任务已暂停或新表达式在 planned 不触发时不执行。认领按处理器名区分，换了处理器的由新定义自行认领。
+func dueDefinition(row *model.Job, d fwjob.Definition, planned time.Time, loc *time.Location) *fwjob.Definition {
+	if row.HandlerName != d.HandlerName {
+		return nil
+	}
+	if planned.IsZero() {
+		return &d
+	}
+	if row.Status != enums.JobStatusNormal {
+		return nil
+	}
+	current := definitionOf(row)
+	if current.CronExpression != d.CronExpression {
+		cron, err := fwjob.ParseCron(current.CronExpression)
+		if err != nil {
+			return nil
+		}
+		next, ok, err := cron.NextAfter(planned.Add(-time.Second), loc)
+		if err != nil || !ok || !next.Equal(planned) {
+			return nil
+		}
+	}
+	return &current
 }
 
 // Refresh 定期同步其他实例的改动，保留未变化任务的下一次触发时间。
