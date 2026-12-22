@@ -562,7 +562,7 @@ internal sealed class CodegenService(DbFactory dbFactory, AppClock clock, DataSo
     }
 
     /// <summary>
-    /// 打开数据源读取表结构。数据源不存在、不是 MySQL 或 PostgreSQL、连不上都按系统异常（Java 分别是 Assert.notNull 的
+    /// 打开数据源读取表结构。数据源不存在、数据库类型不支持、连不上都按系统异常（Java 分别是 Assert.notNull 的
     /// IllegalArgumentException 与 Generator 建连失败）。编号 0 用本服务主库连接池里的连接。
     /// </summary>
     private async Task<T> WithReaderAsync<T>(long dataSourceConfigId, Func<CodegenMetaReader, Task<T>> read)
@@ -574,7 +574,12 @@ internal sealed class CodegenService(DbFactory dbFactory, AppClock clock, DataSo
         if (dataSourceConfigId == MasterDataSource.IdMaster)
         {
             connection = dbFactory.CreateConnection();
-            kind = dbFactory.Dialect == DbDialect.PostgreSql ? JdbcUrl.PostgreSql : JdbcUrl.MySql;
+            kind = dbFactory.Dialect switch
+            {
+                DbDialect.PostgreSql => JdbcUrl.PostgreSql,
+                DbDialect.SqlServer => JdbcUrl.SqlServer,
+                _ => JdbcUrl.MySql,
+            };
             try
             {
                 await connection.OpenAsync().ConfigureAwait(false);

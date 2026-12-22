@@ -1,6 +1,7 @@
 using System.Text.Json;
 using SqlSugar;
 using Xunit;
+using Yudao.Framework.Db;
 
 namespace Yudao.IntegrationTests;
 
@@ -90,6 +91,21 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
                 var generated = Http.AssertSuccess(await CallAsync(HttpMethod.Post, path, token, body(3, null))).GetInt64();
                 Assert.Equal(ids[1] + 1, generated);
                 AdminSeed.Evidence($"{table} explicit={explicitId} ids={ids[0]},{ids[1]} generated={generated}");
+                continue;
+            }
+            if (fixture.IsSqlServer)
+            {
+                // SQL Server 的自增列不接受请求编号（IDENTITY_INSERT 为 OFF）：系统异常、不写入；不带编号照常生成
+                AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Post, path, token, body(1, explicitId)));
+                Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, $"SELECT COUNT(*) FROM {table} WHERE id = @explicitId OR {keyColumn} = @k",
+                    new { explicitId, k = key(1) }));
+                var generated = Http.AssertSuccess(await CallAsync(HttpMethod.Post, path, token, body(3, null))).GetInt64();
+                Assert.Equal(key(3), await TextAsync($"SELECT {keyColumn} FROM {table} WHERE id = @generated", new { generated }));
+                if (table == "system_dict_type")
+                {
+                    // 字典数据的用例要用这个类型
+                    Http.AssertSuccess(await CallAsync(HttpMethod.Post, path, token, body(1, null)));
+                }
                 continue;
             }
             Assert.Equal(explicitId, Http.AssertSuccess(await CallAsync(HttpMethod.Post, path, token, body(1, explicitId))).GetInt64());
@@ -198,10 +214,15 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
         // PostgreSQL 换成本库 pg_stat_activity 里正在等锁（wait_event_type = 'Lock'）的语句，同账号的会话不需要额外权限即可看到语句文本
-        var sql = fixture.IsPostgres
-            ? "SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database() AND wait_event_type = 'Lock' "
-              + "AND query LIKE @sqlLike"
-            : "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND COMMAND = 'Query' AND INFO LIKE @sqlLike";
+        // SQL Server 换成本库 sys.dm_exec_requests 里被其它会话挡住的语句；带参数的批以参数声明开头，匹配时不限定开头
+        var sql = fixture.Db.Dialect switch
+        {
+            DbDialect.PostgreSql => "SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database() "
+                + "AND wait_event_type = 'Lock' AND query LIKE @sqlLike",
+            DbDialect.SqlServer => "SELECT COUNT(*) FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t "
+                + "WHERE r.session_id <> @@SPID AND r.database_id = DB_ID() AND r.blocking_session_id <> 0 AND t.text LIKE '%' + @sqlLike",
+            _ => "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND COMMAND = 'Query' AND INFO LIKE @sqlLike",
+        };
         while (await AdminSeed.ScalarAsync(fixture, sql, new { sqlLike }) == 0)
         {
             Assert.True(DateTime.UtcNow < deadline, "服务端语句没有进入等锁：" + sqlLike);
@@ -210,8 +231,13 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
     }
 
     private Task<List<long>> LockPackageSharedAsync(ISqlSugarClient tx, long packageId) =>
-        tx.Ado.SqlQueryAsync<long>("SELECT id FROM system_tenant_package WHERE id = @packageId"
-            + (fixture.IsPostgres ? " FOR SHARE" : " LOCK IN SHARE MODE"), new { packageId });
+        tx.Ado.SqlQueryAsync<long>(fixture.IsSqlServer
+            ? "SELECT id FROM system_tenant_package WITH (REPEATABLEREAD, ROWLOCK) WHERE id = @packageId"
+            : "SELECT id FROM system_tenant_package WHERE id = @packageId" + (fixture.IsPostgres ? " FOR SHARE" : " LOCK IN SHARE MODE"),
+            new { packageId });
+
+    /// <summary>服务端对套餐加写锁的语句特征：SQL Server 用表提示，其余用 FOR UPDATE。</summary>
+    private string PackageLockSql => fixture.IsSqlServer ? "%system_tenant_package%XLOCK%" : "%system_tenant_package%FOR UPDATE%";
 
     private Task<int> InsertTenantAsync(ISqlSugarClient tx, string name, long packageId) =>
         tx.Ado.ExecuteCommandAsync(fixture.Sql("INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count) " +
@@ -230,7 +256,7 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
         {
             await LockPackageSharedAsync(tx, packageId);
             delete = CallAsync(HttpMethod.Delete, $"/system/tenant-package/delete?id={packageId}", token);
-            await WaitForBlockedStatementAsync("%system_tenant_package%FOR UPDATE%");
+            await WaitForBlockedStatementAsync(PackageLockSql);
             Assert.False(delete.IsCompleted, "删除应等待套餐行上的共享锁");
             await InsertTenantAsync(tx, "it-pkgdel-" + suffix, packageId);
             return true;
@@ -255,7 +281,7 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
         {
             await LockPackageSharedAsync(tx, used);
             delete = CallAsync(HttpMethod.Delete, $"/system/tenant-package/delete-list?ids={spare},{used}", token);
-            await WaitForBlockedStatementAsync("%system_tenant_package%FOR UPDATE%");
+            await WaitForBlockedStatementAsync(PackageLockSql);
             Assert.False(delete.IsCompleted, "批量删除应等待套餐行上的共享锁");
             await InsertTenantAsync(tx, "it-pkgdl-" + suffix, used);
             return true;
@@ -265,8 +291,10 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
             "SELECT COUNT(*) FROM system_tenant_package WHERE id IN (@spare, @used) AND deleted = b'0'", new { spare, used }));
     }
 
-    private static Task<List<int>> LockErrorLogAsync(ISqlSugarClient tx, long logId) =>
-        tx.Ado.SqlQueryAsync<int>("SELECT process_status FROM infra_api_error_log WHERE id = @logId FOR UPDATE", new { logId });
+    private Task<List<int>> LockErrorLogAsync(ISqlSugarClient tx, long logId) =>
+        tx.Ado.SqlQueryAsync<int>(fixture.IsSqlServer
+            ? "SELECT process_status FROM infra_api_error_log WITH (UPDLOCK, ROWLOCK) WHERE id = @logId"
+            : "SELECT process_status FROM infra_api_error_log WHERE id = @logId FOR UPDATE", new { logId });
 
     private static Task<int> MarkErrorLogIgnoredAsync(ISqlSugarClient tx, long logId) =>
         tx.Ado.ExecuteCommandAsync("UPDATE infra_api_error_log SET process_status = 2 WHERE id = @logId", new { logId });

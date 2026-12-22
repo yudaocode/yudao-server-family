@@ -33,13 +33,16 @@ public static class CleanQueries
 
     /// <summary>
     /// <c>DELETE FROM 表 WHERE 列 &lt; ? LIMIT ?</c>（MySQL）；PostgreSQL 没有 DELETE ... LIMIT，用
-    /// <c>DELETE FROM 表 WHERE id IN (SELECT id FROM 表 WHERE 列 &lt; ? LIMIT ?)</c>。
+    /// <c>DELETE FROM 表 WHERE id IN (SELECT id FROM 表 WHERE 列 &lt; ? LIMIT ?)</c>；SQL Server 用 <c>DELETE TOP (?)</c>。
     /// </summary>
-    internal static string DeleteBatchSql(bool postgreSql, string table, string column) => postgreSql
-        ? $"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE {column} < @before LIMIT @limit)"
-        : $"DELETE FROM {table} WHERE {column} < @before LIMIT @limit";
+    internal static string DeleteBatchSql(DbDialect dialect, string table, string column) => dialect switch
+    {
+        DbDialect.PostgreSql => $"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE {column} < @before LIMIT @limit)",
+        DbDialect.SqlServer => $"DELETE TOP (@limit) FROM {table} WHERE {column} < @before",
+        _ => $"DELETE FROM {table} WHERE {column} < @before LIMIT @limit",
+    };
 
     private static Task<int> DeleteBatchAsync(ISqlSugarClient db, string table, string column, DateTime before, int limit) =>
-        db.Ado.ExecuteCommandAsync(DeleteBatchSql(db.IsPostgreSql(), table, column),
+        db.Ado.ExecuteCommandAsync(DeleteBatchSql(db.Dialect(), table, column),
             new SugarParameter("@before", before), new SugarParameter("@limit", limit));
 }

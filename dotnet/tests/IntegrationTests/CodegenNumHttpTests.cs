@@ -122,6 +122,25 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             await db.Ado.ExecuteCommandAsync(sql.ToString());
             return;
         }
+        if (fixture.IsSqlServer)
+        {
+            // 双精度是 float、单精度是 real，其余类型名与 MySQL 相同
+            var sql = new StringBuilder($"CREATE TABLE {Table} (id bigint NOT NULL PRIMARY KEY IDENTITY, name nvarchar(64) NOT NULL, ");
+            foreach (var column in columns)
+            {
+                sql.Append(column.Name).Append(' ')
+                    .Append(column.MySql switch { "double" => "float", "float" => "real", "datetime" => "datetime2", _ => column.MySql }).Append(" NULL, ");
+            }
+            sql.Append("creator nvarchar(64) DEFAULT N'' NULL, create_time datetime2 DEFAULT CURRENT_TIMESTAMP NOT NULL, updater nvarchar(64) DEFAULT N'' NULL, ")
+                .Append("update_time datetime2 DEFAULT CURRENT_TIMESTAMP NOT NULL, deleted bit DEFAULT 0 NOT NULL, tenant_id bigint DEFAULT 0 NOT NULL); ")
+                .Append(AdminSeed.SqlServerComments(Table, "数值查询演示",
+                [
+                    ("id", "编号"), ("name", "名字"), .. columns.Select(column => (column.Name, column.Comment)), ("creator", "创建者"),
+                    ("create_time", "创建时间"), ("updater", "更新者"), ("update_time", "更新时间"), ("deleted", "是否删除"), ("tenant_id", "租户编号"),
+                ]));
+            await db.Ado.ExecuteCommandAsync(sql.ToString());
+            return;
+        }
         var mysql = new StringBuilder($"CREATE TABLE {Table} (id bigint NOT NULL AUTO_INCREMENT COMMENT '编号', name varchar(64) NOT NULL COMMENT '名字', ");
         foreach (var column in columns)
         {
@@ -164,6 +183,11 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             if (JavaTypes.TryGetValue(name, out var javaType))
             {
                 column["javaType"] = javaType;
+            }
+            else if (fixture.IsSqlServer && name is "ratio" or "rate")
+            {
+                // SQL Server 的 real 导入为 Float，改成与其它库相同的 Double，生成同一份代码
+                column["javaType"] = "Double";
             }
         }
         Http.AssertSuccess(await CallAsync(HttpMethod.Put, "/infra/codegen/update", token,
@@ -274,11 +298,11 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
 
         var names = new Dictionary<long, string> { [first] = "A", [second] = "B" };
         var failures = new List<string>();
-        var kind = fixture.IsPostgres ? "postgresql" : "mysql";
+        var kind = fixture.Db.Dialect.ToString();
 
         // javaField 转属性名后重名的三个字段：真实列值、详情与分页的字段集合与值，创建与更新都核对（修订前创建、更新返回成功而列为 NULL，
         // 详情里没有这三个字段）
-        var text = fixture.IsPostgres ? "TEXT" : "CHAR";
+        var text = fixture.IsPostgres ? "TEXT" : fixture.IsSqlServer ? "VARCHAR(40)" : "CHAR";
         async Task<string> StoredAliasAsync(long id) =>
             await fixture.Db.Create().Ado.GetStringAsync(
                 "SELECT CONCAT(" + string.Join(", '|', ", AliasColumns.Select(column => $"COALESCE(CAST({column} AS {text}), 'NULL')"))
@@ -398,9 +422,23 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             ("x1=99", "[B,A]"), ("price2=18.33", "[B,A]"), ("x12=99", "[B,A]"),
             ("_1=abc", NumberMismatch("java.lang.Integer", "_1", "For input string: \"abc\"")),
         ];
-        var outcomes = new List<string>();
-        foreach (var (query, want) in checks)
+        // SQL Server 与上面 MySQL 一栏不同的结果，只断言 .NET 现状，没有 Java 实跑：decimal 字面量最多 38 位，超出由数据库报错；
+        // 单精度参数与 real 列按单精度比较。日期列的 LIKE 由数据库隐式转成文本，结果与 MySQL 相同
+        var sqlServerWants = new Dictionary<string, string>
         {
+            ["price=1e400"] = "500 系统异常",
+            ["cost=-1e400"] = "500 系统异常",
+            ["cost=1e-400"] = "500 系统异常",
+            ["discount=12.50000000000000000000000000001,1e400"] = "500 系统异常",
+            ["discount=1e100000"] = "500 系统异常",
+            ["discount[1]=1e-400"] = "500 系统异常",
+            ["discount[0]=1e-100000"] = "500 系统异常",
+            ["rateRange[1]=0.1"] = "[A]",
+        };
+        var outcomes = new List<string>();
+        foreach (var (query, commonWant) in checks)
+        {
+            var want = fixture.IsSqlServer ? sqlServerWants.GetValueOrDefault(query, commonWant) : commonWant;
             var got = await OutcomeAsync(query);
             outcomes.Add($"{query} → {got}");
             if (got != want)
@@ -428,8 +466,8 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
         {
             AdminSeed.Evidence($"codegen-num {kind}: 实际 SQL {sql}");
         }
-        var quote = fixture.IsPostgres ? "\"" : "`";
-        var filtered = pageSql.Where(sql => AliasColumns.Take(3).All(column => sql.Contains(quote + column + quote, StringComparison.Ordinal))).ToList();
+        var (open, close) = fixture.IsPostgres ? ("\"", "\"") : fixture.IsSqlServer ? ("[", "]") : ("`", "`");
+        var filtered = pageSql.Where(sql => AliasColumns.Take(3).All(column => sql.Contains(open + column + close, StringComparison.Ordinal))).ToList();
         Expect("实际 SQL 按三个物理列过滤（count 与分页两条）", filtered.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), "2");
         foreach (var value in new[] { "=31", "=9.75", "=41" })
         {

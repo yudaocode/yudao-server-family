@@ -50,7 +50,8 @@ internal sealed record MasterDataSource(DataSourceConfig? Config)
 
     /// <summary>
     /// <c>mysql://用户:密码@主机:端口/库名?参数</c> 转成 <c>jdbc:mysql://主机:端口/库名[?白名单参数]</c> 与用户名，
-    /// <c>postgres://</c>、<c>postgresql://</c> 转成 <c>jdbc:postgresql://…</c>（与 Go masterConfig 相同）。
+    /// <c>postgres://</c>、<c>postgresql://</c> 转成 <c>jdbc:postgresql://…</c>（与 Go masterConfig 相同），
+    /// <c>sqlserver://</c> 转成 <c>jdbc:sqlserver://主机:端口;databaseName=库名[;encrypt=…][;trustServerCertificate=…]</c>。
     /// Java 展示 spring.datasource.dynamic 主库的原始 JDBC 地址与用户名。
     /// </summary>
     public static MasterDataSource FromDatabaseUrl(string raw)
@@ -58,6 +59,14 @@ internal sealed record MasterDataSource(DataSourceConfig? Config)
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || uri.Authority.Length == 0)
         {
             return new MasterDataSource((DataSourceConfig?)null);
+        }
+        var username = Uri.UnescapeDataString(uri.UserInfo.Split(':', 2)[0]);
+        var query = QueryParams(uri.Query.TrimStart('?'));
+        if (uri.Scheme == "sqlserver")
+        {
+            var url = "jdbc:sqlserver://" + uri.Authority + ";databaseName=" + Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'))
+                + string.Concat(query.Where(pair => pair.Name is "encrypt" or "trustServerCertificate").Select(pair => ";" + pair.Name + "=" + pair.Value));
+            return new MasterDataSource(new DataSourceConfig(IdMaster, MasterName, url, username, null, null));
         }
         var kind = uri.Scheme switch
         {
@@ -70,7 +79,6 @@ internal sealed record MasterDataSource(DataSourceConfig? Config)
             return new MasterDataSource((DataSourceConfig?)null);
         }
         var jdbc = "jdbc:" + kind + "://" + uri.Authority + uri.AbsolutePath;
-        var query = QueryParams(uri.Query.TrimStart('?'));
         var kept = new List<string>();
         foreach (var key in MasterParams)
         {
@@ -86,7 +94,6 @@ internal sealed record MasterDataSource(DataSourceConfig? Config)
         {
             jdbc += "?" + string.Join('&', kept);
         }
-        var username = Uri.UnescapeDataString(uri.UserInfo.Split(':', 2)[0]);
         return new MasterDataSource(new DataSourceConfig(IdMaster, MasterName, jdbc, username, null, null));
     }
 

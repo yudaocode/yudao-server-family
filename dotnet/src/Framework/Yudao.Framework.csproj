@@ -13,6 +13,8 @@
     <PackageReference Include="MySqlConnector" />
     <!-- 主库为 PostgreSQL 时的驱动（第 12 节已定 Npgsql） -->
     <PackageReference Include="Npgsql" />
+    <!-- 主库为 SQL Server 时的驱动，版本与 SqlSugar 依赖的一致 -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="StackExchange.Redis" />
     <PackageReference Include="RabbitMQ.Client" />
     <PackageReference Include="Confluent.Kafka" />

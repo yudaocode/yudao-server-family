@@ -45,17 +45,18 @@ public sealed class DbTransactionTests(ServerFixture fixture)
     {
         var single = SingleConnectionFactory();
         var mobile = NewMobile();
-        long killed = 0;
+        var killed = "";
         var error = await Assert.ThrowsAsync<ArithmeticException>(() => single.InTransactionAsync<int>(async tx =>
         {
-            killed = await SessionIdAsync(tx);
+            var session = await SessionIdAsync(tx);
+            killed = await SessionMarkAsync(Db, session);
             await InsertCodeAsync(tx, mobile);
-            await KillAndWaitGoneAsync(Db, killed);
+            await KillAndWaitGoneAsync(Db, session);
             throw new ArithmeticException("synthetic");
         }));
         Assert.Equal("synthetic", error.Message);
         Assert.Equal(0, await CodeCountAsync(mobile));
-        var next = await single.InTransactionAsync(SessionIdAsync);
+        var next = await single.InTransactionAsync(async tx => await SessionMarkAsync(Db, await SessionIdAsync(tx)));
         Assert.NotEqual(killed, next);
     }
 
@@ -93,17 +94,29 @@ public sealed class DbTransactionTests(ServerFixture fixture)
 
     /// <summary>当前数据库会话的编号：MySQL CONNECTION_ID()，PostgreSQL pg_backend_pid()。</summary>
     private Task<long> SessionIdAsync(ISqlSugarClient db) =>
-        db.Ado.GetLongAsync(Db.Dialect == DbDialect.PostgreSql ? "SELECT pg_backend_pid()" : "SELECT CONNECTION_ID()");
+        db.Ado.GetLongAsync(TestSql.For(Db.Dialect, "SELECT CONNECTION_ID()"));
 
-    /// <summary>另开会话强制断开 session，等库端确认它已结束（PostgreSQL pg_stat_activity，MySQL information_schema.processlist）。</summary>
+    /// <summary>不会复用的会话标识：SQL Server 会立即把断开的会话号分给新连接，改用 connection_id；MySQL、PostgreSQL 就是会话编号。</summary>
+    private static Task<string> SessionMarkAsync(DbFactory db, long session) => db.Dialect == DbDialect.SqlServer
+        ? db.Create().Ado.GetStringAsync("SELECT CAST(connection_id AS varchar(36)) FROM sys.dm_exec_connections WHERE session_id = @session", new { session })
+        : Task.FromResult(session.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// 另开会话强制断开 session，等库端确认它已结束（PostgreSQL pg_stat_activity，MySQL information_schema.processlist，SQL Server
+    /// sys.dm_exec_connections）。
+    /// </summary>
     private static async Task KillAndWaitGoneAsync(DbFactory db, long session)
     {
+        var mark = await SessionMarkAsync(db, session);
         await NamedLockProbe.KillAsync(db, session);
-        var sql = db.Dialect == DbDialect.PostgreSql
-            ? "SELECT COUNT(*) FROM pg_stat_activity WHERE pid = @session"
-            : "SELECT COUNT(*) FROM information_schema.processlist WHERE id = @session";
+        var sql = db.Dialect switch
+        {
+            DbDialect.PostgreSql => "SELECT COUNT(*) FROM pg_stat_activity WHERE pid = @session",
+            DbDialect.SqlServer => "SELECT COUNT(*) FROM sys.dm_exec_connections WHERE connection_id = CAST(@mark AS uniqueidentifier)",
+            _ => "SELECT COUNT(*) FROM information_schema.processlist WHERE id = @session",
+        };
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (await db.Create().Ado.GetIntAsync(sql, new { session }) > 0)
+        while (await db.Create().Ado.GetIntAsync(sql, new { session, mark }) > 0)
         {
             Assert.True(DateTime.UtcNow < deadline, "被断开的会话没有在 10 秒内结束");
             await Task.Delay(50, Http.Ct);

@@ -1,4 +1,5 @@
 using Xunit;
+using Yudao.Framework.Db;
 
 namespace Yudao.IntegrationTests;
 
@@ -13,11 +14,15 @@ internal static class AdminSeed
 
     /// <summary>
     /// 执行一条不带 id 列的 INSERT（按 MySQL 写）并返回生成的编号：MySQL 取自增，PostgreSQL 按 Java @KeySequence 取 <c>表_seq</c>
-    /// （<see cref="TestSql"/> 补上 nextval）后 RETURNING。
+    /// （<see cref="TestSql"/> 补上 nextval）后 RETURNING，SQL Server 取 SCOPE_IDENTITY()。
     /// </summary>
     public static Task<long> InsertAsync(ServerFixture fixture, string sql, object? parameters = null) =>
-        fixture.Db.Create().Ado.GetLongAsync(fixture.IsPostgres ? fixture.Sql(sql) + " RETURNING id" : sql + "; SELECT LAST_INSERT_ID();",
-            parameters);
+        fixture.Db.Create().Ado.GetLongAsync(fixture.Sql(sql) + fixture.Db.Dialect switch
+        {
+            DbDialect.PostgreSql => " RETURNING id",
+            DbDialect.SqlServer => "; SELECT CAST(SCOPE_IDENTITY() AS bigint)",
+            _ => "; SELECT LAST_INSERT_ID();",
+        }, parameters);
 
     public static Task<int> ExecuteAsync(ServerFixture fixture, string sql, object? parameters = null) =>
         fixture.Db.Create().Ado.ExecuteCommandAsync(fixture.Sql(sql), parameters);
@@ -51,6 +56,14 @@ internal static class AdminSeed
     /// <summary>PostgreSQL 上表的主键序列（Java @KeySequence 的 <c>表_seq</c>）当前的 last_value。</summary>
     public static Task<long> SequenceLastValueAsync(ServerFixture fixture, string table) =>
         ScalarAsync(fixture, $"SELECT last_value FROM {table}_seq");
+
+    /// <summary>SQL Server 上给 dbo 下的表与列写注释（MS_Description 扩展属性，同 sql/sqlserver 脚本）的语句。</summary>
+    public static string SqlServerComments(string table, string tableComment, params (string Column, string Comment)[] columns)
+    {
+        var prefix = $"EXEC sp_addextendedproperty 'MS_Description', N'{{0}}', 'SCHEMA', N'dbo', 'TABLE', N'{table}'";
+        string Property(string comment) => prefix.Replace("{0}", comment, StringComparison.Ordinal);
+        return string.Join("; ", columns.Select(item => $"{Property(item.Comment)}, 'COLUMN', N'{item.Column}'").Prepend(Property(tableComment)));
+    }
 
     /// <summary>
     /// 把实际取到的值记到本轮运行目录的 evidence.log，供汇报引用。目录取 YUDAO_IT_RUN_DIR（scripts/integration-test.sh 以绝对路径传入；直接运行

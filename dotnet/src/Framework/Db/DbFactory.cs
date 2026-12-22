@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Text;
+using Microsoft.Data.SqlClient;
 using MySqlConnector;
 using Npgsql;
 using SqlSugar;
@@ -8,7 +9,7 @@ using SqlSugar;
 namespace Yudao.Framework.Db;
 
 /// <summary>
-/// 数据库句柄工厂：每次调用新建一个 SqlSugarClient（底层连接由 MySqlConnector 或 Npgsql 的连接池复用）。
+/// 数据库句柄工厂：每次调用新建一个 SqlSugarClient（底层连接由各数据库驱动的连接池复用）。
 /// SqlSugar 只当查询构造用：不用 CodeFirst、全局过滤器与 AOP 改写；实体属性按 snake_case 映射列名。
 /// 方言由主库地址决定（<see cref="FromUrl"/>），业务代码不写方言分支，差异收在 Framework/Db 与 Framework/Tenant 的统一入口。
 /// </summary>
@@ -26,14 +27,18 @@ public sealed class DbFactory
     public DbDialect Dialect { get; }
 
     /// <summary>
-    /// 按 <c>YUDAO_DATABASE_URL</c> 建工厂：<c>mysql://</c> 用 MySqlConnector，<c>postgres://</c> 或 <c>postgresql://</c> 用 Npgsql。
+    /// 按 <c>YUDAO_DATABASE_URL</c> 建工厂：<c>mysql://</c> 用 MySqlConnector，<c>postgres://</c> 或 <c>postgresql://</c> 用 Npgsql，
+    /// <c>sqlserver://</c> 用 Microsoft.Data.SqlClient。
     /// </summary>
     public static DbFactory FromUrl(string url, int maxPoolSize)
     {
         var scheme = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Scheme : "";
-        return scheme is "postgres" or "postgresql"
-            ? new DbFactory(PostgreSqlConnectionString(url, maxPoolSize), DbDialect.PostgreSql)
-            : new DbFactory(MySqlConnectionString(url, maxPoolSize), DbDialect.MySql);
+        return scheme switch
+        {
+            "postgres" or "postgresql" => new DbFactory(PostgreSqlConnectionString(url, maxPoolSize), DbDialect.PostgreSql),
+            "sqlserver" => new DbFactory(SqlServerConnectionString(url, maxPoolSize), DbDialect.SqlServer),
+            _ => new DbFactory(MySqlConnectionString(url, maxPoolSize), DbDialect.MySql),
+        };
     }
 
     /// <summary>
@@ -56,7 +61,12 @@ public sealed class DbFactory
     {
         var client = new SqlSugarClient(new ConnectionConfig
         {
-            DbType = Dialect == DbDialect.PostgreSql ? SqlSugar.DbType.PostgreSQL : SqlSugar.DbType.MySql,
+            DbType = Dialect switch
+            {
+                DbDialect.PostgreSql => SqlSugar.DbType.PostgreSQL,
+                DbDialect.SqlServer => SqlSugar.DbType.SqlServer,
+                _ => SqlSugar.DbType.MySql,
+            },
             ConnectionString = connectionString,
             IsAutoCloseConnection = autoClose,
             InitKeyType = InitKeyType.Attribute,
@@ -66,15 +76,23 @@ public sealed class DbFactory
             },
             MoreSettings = new ConnMoreSettings
             {
-                DisableNvarchar = true,
+                // SQL Server 的文本列是 nvarchar，参数与字面量必须按 Unicode 下发，否则中文变成问号
+                DisableNvarchar = Dialect != DbDialect.SqlServer,
                 IsAutoRemoveDataCache = false,
             },
         });
-        if (Dialect == DbDialect.PostgreSql)
+        if (Dialect is DbDialect.PostgreSql or DbDialect.SqlServer)
         {
             client.Aop.OnExecutingChangeSql = (sql, parameters) =>
             {
-                RoundDateTimeParameters(parameters);
+                if (Dialect == DbDialect.PostgreSql)
+                {
+                    RoundDateTimeParameters(parameters);
+                }
+                else
+                {
+                    UseDateTime2Parameters(parameters);
+                }
                 return new KeyValuePair<string, SugarParameter[]>(sql, parameters);
             };
         }
@@ -101,6 +119,20 @@ public sealed class DbFactory
         }
     }
 
+    /// <summary>
+    /// SQL Server 的时间列都是 datetime2：参数按 datetime 下发时只精确到 1/300 秒，且不接受 1753 年以前的值，所以改为 datetime2。
+    /// </summary>
+    internal static void UseDateTime2Parameters(SugarParameter[]? parameters)
+    {
+        foreach (var parameter in parameters ?? [])
+        {
+            if (parameter.Value is DateTime)
+            {
+                parameter.DbType = System.Data.DbType.DateTime2;
+            }
+        }
+    }
+
     /// <summary>100 纳秒位四舍五入到微秒；进位会越过 DateTime.MaxValue 时改为舍去。</summary>
     public static DateTime RoundToMicroseconds(DateTime value)
     {
@@ -117,20 +149,27 @@ public sealed class DbFactory
     /// <summary>
     /// 新建一个未打开的主库 ADO 连接（同一连接池），供直接读取元数据（如代码生成读表结构）；由调用方打开与释放。
     /// </summary>
-    public DbConnection CreateConnection() =>
-        Dialect == DbDialect.PostgreSql ? new NpgsqlConnection(_connectionString) : new MySqlConnection(_connectionString);
+    public DbConnection CreateConnection() => NewConnection(_connectionString);
 
     /// <summary>
     /// 新建一个未打开、不进连接池的主库 ADO 连接：关闭即结束数据库会话，会话级的锁随之释放（<see cref="DbNamedLock"/>）。
     /// MySqlConnector 归还池中连接时不立即重置会话，池里的空闲连接会继续持有 GET_LOCK，所以这类连接不能进池。
     /// </summary>
-    public DbConnection CreateUnpooledConnection() =>
-        Dialect == DbDialect.PostgreSql ? new NpgsqlConnection(UnpooledConnectionString()) : new MySqlConnection(UnpooledConnectionString());
+    public DbConnection CreateUnpooledConnection() => NewConnection(UnpooledConnectionString());
 
-    private string UnpooledConnectionString() =>
-        Dialect == DbDialect.PostgreSql
-            ? new NpgsqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString
-            : new MySqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString;
+    private DbConnection NewConnection(string connectionString) => Dialect switch
+    {
+        DbDialect.PostgreSql => new NpgsqlConnection(connectionString),
+        DbDialect.SqlServer => new SqlConnection(connectionString),
+        _ => new MySqlConnection(connectionString),
+    };
+
+    private string UnpooledConnectionString() => Dialect switch
+    {
+        DbDialect.PostgreSql => new NpgsqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString,
+        DbDialect.SqlServer => new SqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString,
+        _ => new MySqlConnectionStringBuilder(_connectionString) { Pooling = false }.ConnectionString,
+    };
 
     /// <summary>
     /// 在一个事务里执行：任一步抛出都整体回滚。事务句柄作为参数传给内层 Service 与 Repository，不放进环境上下文。
@@ -344,8 +383,62 @@ public sealed class DbFactory
         return builder.ConnectionString;
     }
 
+    /// <summary>
+    /// 把 <c>sqlserver://用户:密码@主机:端口/库名[?参数]</c> 转成 SqlClient 连接串。参数只认 <c>encrypt</c>、<c>trustServerCertificate</c>
+    /// （mssql-jdbc 的同名参数，默认 true、false：加密并校验证书）与 <c>applicationName</c>，其它参数启动失败、不静默忽略。
+    /// </summary>
+    public static string SqlServerConnectionString(string url, int maxPoolSize)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "sqlserver"
+            || string.IsNullOrEmpty(uri.Host) || uri.AbsolutePath.Length <= 1)
+        {
+            throw new FormatException(UrlFormatMessage);
+        }
+        var userInfo = uri.UserInfo.Split(':', 2);
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"tcp:{uri.DnsSafeHost},{(uri.Port < 0 ? 1433 : uri.Port)}"),
+            InitialCatalog = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')),
+            UserID = Uri.UnescapeDataString(userInfo[0]),
+            Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "",
+            Pooling = true,
+            MaxPoolSize = maxPoolSize,
+            MinPoolSize = 0,
+            Encrypt = SqlConnectionEncryptOption.Mandatory,
+        };
+        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=', StringComparison.Ordinal);
+            var name = Uri.UnescapeDataString(eq < 0 ? pair : pair[..eq]);
+            var value = eq < 0 ? "" : Uri.UnescapeDataString(pair[(eq + 1)..].Replace('+', ' '));
+            switch (name)
+            {
+                case "encrypt":
+                    builder.Encrypt = ParseSwitch(name, value) ? SqlConnectionEncryptOption.Mandatory : SqlConnectionEncryptOption.Optional;
+                    break;
+                case "trustServerCertificate":
+                    builder.TrustServerCertificate = ParseSwitch(name, value);
+                    break;
+                case "applicationName":
+                    builder.ApplicationName = value;
+                    break;
+                default:
+                    throw new FormatException("YUDAO_DATABASE_URL 的 SQL Server 参数只支持 encrypt、trustServerCertificate、applicationName");
+            }
+        }
+        return builder.ConnectionString;
+    }
+
+    private static bool ParseSwitch(string name, string value) => value switch
+    {
+        "true" => true,
+        "false" => false,
+        _ => throw new FormatException($"YUDAO_DATABASE_URL 的 {name} 只能是 true、false"),
+    };
+
     private const string UrlFormatMessage =
-        "YUDAO_DATABASE_URL 格式应为 mysql://用户:密码@主机:端口/库名 或 postgres://用户:密码@主机:端口/库名[?sslmode=…]";
+        "YUDAO_DATABASE_URL 格式应为 mysql://用户:密码@主机:端口/库名、postgres://用户:密码@主机:端口/库名[?sslmode=…] "
+        + "或 sqlserver://用户:密码@主机:端口/库名[?encrypt=…&trustServerCertificate=…]";
 }
 
 /// <summary>主库方言。</summary>
@@ -353,6 +446,7 @@ public enum DbDialect
 {
     MySql,
     PostgreSql,
+    SqlServer,
 }
 
 /// <summary>

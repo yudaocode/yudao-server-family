@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using Microsoft.Data.SqlClient;
 using MySqlConnector;
 using Npgsql;
 using Xunit;
@@ -74,6 +75,11 @@ public class DataSourceConfigTests
             ("jdbc:postgresql://127.0.0.1/yudao?sslmode=disable&currentSchema=s1", JdbcUrl.PostgreSql,
                 [new("127.0.0.1", 5432)], "yudao"),
             ("jdbc:postgresql://[::1]/", JdbcUrl.PostgreSql, [new("::1", 5432)], ""),
+            // Java application-local.yaml 的 SQL Server 示例
+            ("jdbc:sqlserver://127.0.0.1:1433;DatabaseName=ruoyi-vue-pro;SelectMethod=cursor;encrypt=false;useUnicode=true", JdbcUrl.SqlServer,
+                [new("127.0.0.1", 1433)], "ruoyi-vue-pro"),
+            ("jdbc:sqlserver://h;database={a;b}}c};", JdbcUrl.SqlServer, [new("h", 1433)], "a;b}c"),
+            ("jdbc:sqlserver://", JdbcUrl.SqlServer, [new("localhost", 1433)], ""),
         ];
         foreach (var (raw, kind, hosts, database) in cases)
         {
@@ -85,7 +91,8 @@ public class DataSourceConfigTests
         Assert.Equal("s1", JdbcConnections.Parse("jdbc:postgresql://h/x?currentSchema=s1")!.Param("currentSchema"));
         string[] unsupported =
         [
-            "", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe", "jdbc:sqlserver://h;databaseName=x",
+            "", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe",
+            "jdbc:sqlserver://h\\sqlexpress;databaseName=x", "jdbc:sqlserver://h;databaseName", "jdbc:sqlserver://h;databaseName={x",
             "jdbc:mysql://user:pw@h/x", "jdbc:mysql://address=(host=h)(port=3306)/x", "jdbc:mysql://h:0/x", "jdbc:mysql://h:70000/x",
             "jdbc:mysql://h:abc/x", "jdbc:mysql://[::1/x", "jdbc:mysql://h/x?a=%zz", "jdbc:mysql://h/x%2",
         ];
@@ -127,6 +134,18 @@ public class DataSourceConfigTests
     }
 
     [Fact]
+    public void SqlServerConnectionString()
+    {
+        var parsed = JdbcConnections.Parse("jdbc:sqlserver://h:1444;databaseName=db;Encrypt=false")!;
+        var builder = new SqlConnectionStringBuilder(JdbcConnections.SqlServerConnectionString(parsed, parsed.Hosts[0], "u;s", "p\"w"));
+        Assert.Equal(("tcp:h,1444", "db", "u;s", "p\"w", false), (builder.DataSource, builder.InitialCatalog, builder.UserID, builder.Password, builder.Pooling));
+        Assert.Equal((SqlConnectionEncryptOption.Optional, false), (builder.Encrypt, builder.TrustServerCertificate));
+        parsed = JdbcConnections.Parse("jdbc:sqlserver://h;trustServerCertificate=true")!;
+        builder = new SqlConnectionStringBuilder(JdbcConnections.SqlServerConnectionString(parsed, parsed.Hosts[0], "u", "p"));
+        Assert.Equal((SqlConnectionEncryptOption.Mandatory, true), (builder.Encrypt, builder.TrustServerCertificate));
+    }
+
+    [Fact]
     public void MasterConfig()
     {
         var config = MasterDataSource.FromDatabaseUrl(
@@ -140,6 +159,10 @@ public class DataSourceConfigTests
         var postgres = MasterDataSource.FromDatabaseUrl("postgres://pg:secret-pw@127.0.0.1:5432/yudao?sslmode=disable&password=leak").Config!;
         Assert.Equal(("jdbc:postgresql://127.0.0.1:5432/yudao?sslmode=disable", "pg"), (postgres.Url, postgres.Username));
         Assert.Equal("jdbc:postgresql://h/db", MasterDataSource.FromDatabaseUrl("postgresql://u:p@h/db").Config!.Url);
+        var sqlServer = MasterDataSource.FromDatabaseUrl(
+            "sqlserver://sa:secret-pw@127.0.0.1:1433/yu%20dao?encrypt=true&trustServerCertificate=true&password=leak").Config!;
+        Assert.Equal(("jdbc:sqlserver://127.0.0.1:1433;databaseName=yu dao;encrypt=true;trustServerCertificate=true", "sa"),
+            (sqlServer.Url, sqlServer.Username));
         foreach (var raw in new[] { "", "oracle://u:p@h/db", "mysql:///db", "::" })
         {
             Assert.Null(MasterDataSource.FromDatabaseUrl(raw).Config);

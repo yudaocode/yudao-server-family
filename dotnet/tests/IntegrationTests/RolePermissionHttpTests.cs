@@ -23,8 +23,8 @@ public sealed class RolePermissionHttpTests(ServerFixture fixture)
     private async Task<List<string[]>> OperateLogsAsync(long tenantId, long bizId)
     {
         var rows = await fixture.Db.Create().Ado.SqlQueryAsync<OperateLogRow>(
-            "SELECT sub_type AS SubType, action AS Action, user_id AS UserId, request_method AS Method, request_url AS Url, " +
-            "creator AS Creator FROM system_operate_log WHERE tenant_id = @tenantId AND type = 'SYSTEM 角色' AND biz_id = @bizId ORDER BY id",
+            fixture.Sql("SELECT sub_type AS SubType, action AS Action, user_id AS UserId, request_method AS Method, request_url AS Url, " +
+            "creator AS Creator FROM system_operate_log WHERE tenant_id = @tenantId AND type = 'SYSTEM 角色' AND biz_id = @bizId ORDER BY id"),
             new { tenantId, bizId });
         return [.. rows.Select(row => new[] { row.SubType, row.Action, row.UserId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             row.Method ?? "", row.Url ?? "", row.Creator ?? "" })];

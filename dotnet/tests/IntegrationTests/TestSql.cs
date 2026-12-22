@@ -13,16 +13,46 @@ namespace Yudao.IntegrationTests;
 /// <item>不带 <c>id</c> 列的 <c>INSERT INTO 表 (列…) VALUES (…)</c> 按 Java <c>@KeySequence</c> 补 <c>nextval('表_seq')</c>（MySQL 由自增列生成）。</item>
 /// </list>
 /// 参数（<c>@name</c>）原样保留；参数的类型由调用方给对（PostgreSQL 不把 text 隐式转成 bigint、timestamp）。
+/// <para>
+/// SQL Server 用同一套规则换成 T-SQL 的函数；含非 ASCII 字符的字面量加 <c>N</c> 前缀，带 <c>id</c> 列的 INSERT 前后开关 IDENTITY_INSERT。
+/// </para>
 /// </summary>
 internal static partial class TestSql
 {
-    /// <summary>按方言返回可执行的 SQL：MySQL 原样，PostgreSQL 改写。</summary>
-    public static string For(DbDialect dialect, string mysql) => dialect == DbDialect.PostgreSql ? Postgres(mysql) : mysql;
+    /// <summary>按方言返回可执行的 SQL：MySQL 原样，PostgreSQL、SQL Server 改写。</summary>
+    public static string For(DbDialect dialect, string mysql) => dialect switch
+    {
+        DbDialect.PostgreSql => Postgres(mysql),
+        DbDialect.SqlServer => SqlServer(mysql),
+        _ => mysql,
+    };
 
     public static string Postgres(string mysql)
     {
-        var statements = SplitStatements(mysql).Select(statement => AddSequenceId(RewriteCalls(RewriteTokens(statement))));
+        var statements = SplitStatements(mysql).Select(statement =>
+            AddSequenceId(RewriteCalls(RewriteTokens(statement, "LOCALTIMESTAMP", "pg_backend_pid()"), sqlServer: false)));
         return string.Join("; ", statements);
+    }
+
+    public static string SqlServer(string mysql)
+    {
+        var statements = SplitStatements(mysql).Select(statement =>
+            AllowExplicitId(UnicodeLiterals(RewriteCalls(RewriteTokens(statement, "SYSDATETIME()", "@@SPID"), sqlServer: true))));
+        return string.Join("; ", statements);
+    }
+
+    private static string UnicodeLiterals(string statement) =>
+        StringLiteral().Replace(statement, match => match.Value.All(char.IsAscii) ? match.Value : "N" + match.Value);
+
+    private static string AllowExplicitId(string statement)
+    {
+        var insert = InsertColumns().Match(statement);
+        if (!insert.Success || !insert.Groups[2].Value.Split(',').Any(column => column.Trim().Equals("id", StringComparison.OrdinalIgnoreCase)))
+        {
+            return statement;
+        }
+        var table = insert.Groups[1].Value;
+        return $"SET IDENTITY_INSERT {table} ON; {statement}; SET IDENTITY_INSERT {table} OFF";
     }
 
     private static List<string> SplitStatements(string sql)
@@ -50,7 +80,7 @@ internal static partial class TestSql
         return statements.Select(statement => statement.Trim()).Where(statement => statement.Length > 0).ToList();
     }
 
-    private static string RewriteTokens(string statement)
+    private static string RewriteTokens(string statement, string now, string sessionId)
     {
         var output = new StringBuilder();
         var inString = false;
@@ -73,12 +103,12 @@ internal static partial class TestSql
             inString = c == '\'';
             output.Append(c);
         }
-        var text = output.ToString().Replace("NOW()", "LOCALTIMESTAMP", StringComparison.Ordinal)
-            .Replace("CONNECTION_ID()", "pg_backend_pid()", StringComparison.Ordinal);
+        var text = output.ToString().Replace("NOW()", now, StringComparison.Ordinal)
+            .Replace("CONNECTION_ID()", sessionId, StringComparison.Ordinal);
         return PlusZero().Replace(text, "CAST($1 AS INTEGER)");
     }
 
-    private static string RewriteCalls(string text)
+    private static string RewriteCalls(string text, bool sqlServer)
     {
         var output = new StringBuilder();
         var inString = false;
@@ -103,8 +133,8 @@ internal static partial class TestSql
                 if (name is not null)
                 {
                     var (args, end) = CallArgs(text, i + name.Length);
-                    args = args.Select(RewriteCalls).ToList();
-                    output.Append(name == "IFNULL" ? IfNull(args) : GroupConcat(args));
+                    args = args.Select(arg => RewriteCalls(arg, sqlServer)).ToList();
+                    output.Append(name == "IFNULL" ? IfNull(args, sqlServer) : GroupConcat(args, sqlServer));
                     i = end;
                     continue;
                 }
@@ -115,15 +145,23 @@ internal static partial class TestSql
         return output.ToString();
     }
 
-    private static string IfNull(List<string> args) =>
-        args[1].StartsWith('\'') ? $"COALESCE(CAST({args[0]} AS VARCHAR), {args[1]})" : $"COALESCE({args[0]}, {args[1]})";
+    /// <summary>SQL Server 的 VARCHAR 不写长度时只有 30 个字符，且不是 Unicode。</summary>
+    private static string TextType(bool sqlServer) => sqlServer ? "NVARCHAR(MAX)" : "VARCHAR";
 
-    private static string GroupConcat(List<string> args)
+    private static string IfNull(List<string> args, bool sqlServer) =>
+        args[1].StartsWith('\'') ? $"COALESCE(CAST({args[0]} AS {TextType(sqlServer)}), {args[1]})" : $"COALESCE({args[0]}, {args[1]})";
+
+    private static string GroupConcat(List<string> args, bool sqlServer)
     {
         var at = args[0].IndexOf(" ORDER BY ", StringComparison.Ordinal);
-        return at < 0
-            ? $"string_agg(CAST({args[0]} AS VARCHAR), ',')"
-            : $"string_agg(CAST({args[0][..at]} AS VARCHAR), ','{args[0][at..]})";
+        if (at < 0)
+        {
+            return $"string_agg(CAST({args[0]} AS {TextType(sqlServer)}), ',')";
+        }
+        var (value, order) = (args[0][..at], args[0][at..]);
+        return sqlServer
+            ? $"string_agg(CAST({value} AS {TextType(sqlServer)}), ',') WITHIN GROUP ({order.Trim()})"
+            : $"string_agg(CAST({value} AS {TextType(sqlServer)}), ','{order})";
     }
 
     /// <summary>text[open] 是左括号：返回顶层逗号分隔的参数与右括号之后的位置（跳过字符串与嵌套括号）。</summary>
@@ -226,4 +264,10 @@ internal static partial class TestSql
 
     [GeneratedRegex(@"\b([a-z_]+) \+ 0\b")]
     private static partial Regex PlusZero();
+
+    [GeneratedRegex("(?<!N)'(?:[^']|'')*'")]
+    private static partial Regex StringLiteral();
+
+    [GeneratedRegex(@"^INSERT INTO (\w+)\s*\(([^)]*)\)", RegexOptions.IgnoreCase)]
+    private static partial Regex InsertColumns();
 }

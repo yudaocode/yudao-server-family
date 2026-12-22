@@ -40,7 +40,7 @@ public sealed class JobLogHttpTests(ServerFixture fixture)
         var done = await InsertLogAsync(jobId, handler, "'p1'", 1, "2026-01-02 03:00:00", "'2026-01-02 03:00:01'", "1000", 1, "'执行成功'");
         var running = await InsertLogAsync(jobId, handler, "NULL", 2, "2026-01-02 04:00:00", "NULL", "NULL", 0, "''");
         var failed = await InsertLogAsync(jobId + 1, "it" + tag + "Other", "'p2'", 1, "2026-01-03 05:00:00", "'2026-01-03 05:00:02'", "2000", 2, "'失败原因'");
-        AdminSeed.Evidence($"job-log {(fixture.IsPostgres ? "postgresql" : "mysql")}: ids {done},{running},{failed}");
+        AdminSeed.Evidence($"job-log {fixture.Db.Dialect}: ids {done},{running},{failed}");
 
         var got = Http.AssertSuccess(await CallAsync($"/get?id={done}", token));
         Assert.Equal(["id", "jobId", "handlerName", "handlerParam", "executeIndex", "beginTime", "endTime", "duration", "status", "result", "createTime"],

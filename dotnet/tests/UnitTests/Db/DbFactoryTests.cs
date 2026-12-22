@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using MySqlConnector;
 using Npgsql;
 using Xunit;
@@ -37,14 +38,49 @@ public class DbFactoryTests
     [InlineData("mysql://u:p@h/db", DbDialect.MySql)]
     [InlineData("postgres://u:p@h/db", DbDialect.PostgreSql)]
     [InlineData("postgresql://u:p@h/db", DbDialect.PostgreSql)]
+    [InlineData("sqlserver://u:p@h/db", DbDialect.SqlServer)]
     public void DialectFollowsScheme(string url, DbDialect dialect)
     {
+        var (dbType, connectionType) = dialect switch
+        {
+            DbDialect.PostgreSql => (SqlSugar.DbType.PostgreSQL, typeof(NpgsqlConnection)),
+            DbDialect.SqlServer => (SqlSugar.DbType.SqlServer, typeof(SqlConnection)),
+            _ => (SqlSugar.DbType.MySql, typeof(MySqlConnection)),
+        };
         var factory = DbFactory.FromUrl(url, 2);
         Assert.Equal(dialect, factory.Dialect);
-        Assert.Equal(dialect == DbDialect.PostgreSql ? SqlSugar.DbType.PostgreSQL : SqlSugar.DbType.MySql,
-            factory.Create().CurrentConnectionConfig.DbType);
+        Assert.Equal(dialect, factory.Create().Dialect());
+        Assert.Equal(dbType, factory.Create().CurrentConnectionConfig.DbType);
         using var connection = factory.CreateConnection();
-        Assert.IsType(dialect == DbDialect.PostgreSql ? typeof(NpgsqlConnection) : typeof(MySqlConnection), connection);
+        Assert.IsType(connectionType, connection);
+    }
+
+    [Fact]
+    public void SqlServerConnectionString()
+    {
+        var builder = new SqlConnectionStringBuilder(DbFactory.SqlServerConnectionString("sqlserver://u:p%40%3Bss@db.local:1444/yudao", 4));
+        Assert.Equal(("tcp:db.local,1444", "yudao", "u", "p@;ss", 4),
+            (builder.DataSource, builder.InitialCatalog, builder.UserID, builder.Password, builder.MaxPoolSize));
+        Assert.Equal((SqlConnectionEncryptOption.Mandatory, false), (builder.Encrypt, builder.TrustServerCertificate));
+        builder = new SqlConnectionStringBuilder(DbFactory.SqlServerConnectionString(
+            "sqlserver://u:p@[::1]/db?encrypt=false&trustServerCertificate=true&applicationName=yudao%20dotnet", 1));
+        Assert.Equal(("tcp:::1,1433", SqlConnectionEncryptOption.Optional, true, "yudao dotnet"),
+            (builder.DataSource, builder.Encrypt, builder.TrustServerCertificate, builder.ApplicationName));
+        Assert.Throws<FormatException>(() => DbFactory.SqlServerConnectionString("sqlserver://u:p@h/db?encrypt=bogus", 1));
+        Assert.Throws<FormatException>(() => DbFactory.SqlServerConnectionString("sqlserver://u:p@h/db?instanceName=x", 1));
+        Assert.Throws<FormatException>(() => DbFactory.SqlServerConnectionString("sqlserver://u:p@h/", 1));
+    }
+
+    /// <summary>时间参数按 datetime2 下发，不丢 100 纳秒位；其它参数不动。</summary>
+    [Fact]
+    public void SqlServerDateTimeParametersUseDateTime2()
+    {
+        var time = new SqlSugar.SugarParameter("@a", new DateTime(2026, 1, 2, 3, 4, 5).AddTicks(1234567));
+        var text = new SqlSugar.SugarParameter("@b", "中文");
+        var textType = text.DbType;
+        DbFactory.UseDateTime2Parameters([time, text]);
+        Assert.Equal((System.Data.DbType.DateTime2, textType), (time.DbType, text.DbType));
+        DbFactory.UseDateTime2Parameters(null);
     }
 
     [Fact]
@@ -67,7 +103,9 @@ public class DbFactoryTests
     [Fact]
     public void FindInSetFollowsDialect()
     {
-        // 模板取自 Java DbTypeEnum：MY_SQL、POSTGRE_SQL
+        // 模板取自 Java DbTypeEnum：MY_SQL、POSTGRE_SQL、SQL_SERVER
+        Assert.Equal("CHARINDEX(',' + CAST(@w AS varchar(255)) + ',', ',' + websites + ',') > 0",
+            DbFactory.FromUrl("sqlserver://u:p@h/db", 1).Create().FindInSet("@w", "websites"));
         Assert.Equal("FIND_IN_SET(@w, websites) <> 0", DbFactory.FromUrl("mysql://u:p@h/db", 1).Create().FindInSet("@w", "websites"));
         Assert.Equal("POSITION(',' || CAST(@w AS VARCHAR) || ',' IN ',' || websites || ',') > 0",
             DbFactory.FromUrl("postgres://u:p@h/db", 1).Create().FindInSet("@w", "websites"));
@@ -115,5 +153,14 @@ public class DbFactoryTests
             Assert.Throws<InvalidOperationException>(() => DbNamedLock.EnsureAcquired(null, Busy)).Message);
         Assert.Equal("数据库命名锁取锁失败：数据库返回 Int64 2",
             Assert.Throws<InvalidOperationException>(() => DbNamedLock.EnsureAcquired(2L, Busy)).Message);
+
+        // sp_getapplock：0 立即取到、1 等待后取到、-1 锁忙，其余负数是取消、死锁、参数错误
+        DbNamedLock.EnsureSqlServerAcquired(0, Busy);
+        DbNamedLock.EnsureSqlServerAcquired(1, Busy);
+        Assert.Throws<TimeoutException>(() => DbNamedLock.EnsureSqlServerAcquired(-1, Busy));
+        foreach (var error in new object?[] { -2, -3, -999, null, DBNull.Value })
+        {
+            Assert.Throws<InvalidOperationException>(() => DbNamedLock.EnsureSqlServerAcquired(error, Busy));
+        }
     }
 }

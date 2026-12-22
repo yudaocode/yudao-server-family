@@ -22,7 +22,7 @@ public sealed class UserHttpTests(ServerFixture fixture)
     private async Task<List<string>> OperateLogsAsync(long tenantId, long bizId)
     {
         var rows = await fixture.Db.Create().Ado.SqlQueryAsync<string>(
-            "SELECT CONCAT(sub_type, '|', action) FROM system_operate_log WHERE tenant_id = @tenantId AND type = 'SYSTEM 用户' AND biz_id = @bizId ORDER BY id",
+            fixture.Sql("SELECT CONCAT(sub_type, '|', action) FROM system_operate_log WHERE tenant_id = @tenantId AND type = 'SYSTEM 用户' AND biz_id = @bizId ORDER BY id"),
             new { tenantId, bizId });
         return rows;
     }

@@ -15,6 +15,7 @@ namespace Yudao.Framework.Db;
 /// 提交或回滚后关闭连接、结束会话，锁随之释放；MySqlConnector 归还池中连接时不重置会话，这条连接不能进池。</item>
 /// <item>PostgreSQL：事务内 <c>pg_try_advisory_xact_lock(hashtextextended(名称, 0))</c>，锁本来按库隔离，事务结束（提交、回滚或会话断开）
 /// 自动释放，用连接池里的连接（<see cref="DbFactory.InTransactionAsync{T}"/>）。</item>
+/// <item>SQL Server：事务内 <c>sp_getapplock</c>（所有者为事务、不等待），同样按库隔离、随事务结束释放。</item>
 /// </list>
 /// 取锁结果分三种（<see cref="Interpret"/>）：取到（1 / true）、被其它会话持有（0 / false，调用 busy 生成异常抛出）、数据库报告出错（GET_LOCK 返回
 /// NULL，如内存不足或线程被 KILL）按系统错误抛出，不当作锁忙。
@@ -24,6 +25,9 @@ public static class DbNamedLock
     private const string MySqlLockSql = "SELECT GET_LOCK(" + MySqlLockNameSql + ", 0)";
 
     private const string MySqlReleaseSql = "SELECT RELEASE_LOCK(" + MySqlLockNameSql + ")";
+
+    internal const string SqlServerLockSql = "DECLARE @result int; EXEC @result = sp_getapplock @Resource = @name, @LockMode = 'Exclusive', "
+        + "@LockOwner = 'Transaction', @LockTimeout = 0; SELECT @result";
 
     /// <summary>MySQL 实际锁名的表达式（参数 @name）：<c>SHA1(库名:名称)</c>，同一服务器上的其它应用库用同一名称也不冲突。</summary>
     internal const string MySqlLockNameSql = "SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', @name))";
@@ -40,12 +44,19 @@ public static class DbNamedLock
     /// </summary>
     public static async Task<T> InLockedTransactionAsync<T>(DbFactory factory, string name, Func<ISqlSugarClient, Task<T>> work, Func<Exception> busy)
     {
-        if (factory.Dialect == DbDialect.PostgreSql)
+        if (factory.Dialect is DbDialect.PostgreSql or DbDialect.SqlServer)
         {
             return await factory.InTransactionAsync(async tx =>
             {
-                var sql = "SELECT pg_try_advisory_xact_lock(" + PostgreSqlLockKey(tx.Ado.Connection) + ")";
-                EnsureAcquired(await tx.Ado.GetScalarAsync(sql, new { name }).ConfigureAwait(false), busy);
+                if (factory.Dialect == DbDialect.SqlServer)
+                {
+                    EnsureSqlServerAcquired(await tx.Ado.GetScalarAsync(SqlServerLockSql, new { name }).ConfigureAwait(false), busy);
+                }
+                else
+                {
+                    var sql = "SELECT pg_try_advisory_xact_lock(" + PostgreSqlLockKey(tx.Ado.Connection) + ")";
+                    EnsureAcquired(await tx.Ado.GetScalarAsync(sql, new { name }).ConfigureAwait(false), busy);
+                }
                 return await work(tx).ConfigureAwait(false);
             }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
         }
@@ -129,6 +140,20 @@ public static class DbNamedLock
                 throw busy();
             default:
                 throw new InvalidOperationException("数据库命名锁取锁失败：数据库返回 " + Describe(result));
+        }
+    }
+
+    /// <summary>sp_getapplock 的返回值：不小于 0 取到，-1 在等待时限（0）内没取到即锁忙，其余负数是取消、死锁或参数错误，按系统错误抛出。</summary>
+    internal static void EnsureSqlServerAcquired(object? result, Func<Exception> busy)
+    {
+        switch (result)
+        {
+            case int and >= 0:
+                return;
+            case -1:
+                throw busy();
+            default:
+                throw new InvalidOperationException("数据库命名锁取锁失败：sp_getapplock 返回 " + Describe(result));
         }
     }
 

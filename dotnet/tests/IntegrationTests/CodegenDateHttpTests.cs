@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Yudao.Framework.Db;
 using Yudao.Module.Infra.Itdate;
 
 namespace Yudao.IntegrationTests;
@@ -46,6 +47,18 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
                 + $"COMMENT ON COLUMN {Table}.create_time IS '创建时间'; COMMENT ON COLUMN {Table}.updater IS '更新者'; "
                 + $"COMMENT ON COLUMN {Table}.update_time IS '更新时间'; COMMENT ON COLUMN {Table}.deleted IS '是否删除'; "
                 + $"COMMENT ON COLUMN {Table}.tenant_id IS '租户编号'; CREATE SEQUENCE {Table}_seq START 1");
+            return;
+        }
+        if (fixture.IsSqlServer)
+        {
+            await db.Ado.ExecuteCommandAsync(
+                $"CREATE TABLE {Table} (id bigint NOT NULL PRIMARY KEY IDENTITY, name nvarchar(64) NOT NULL, birthday date NULL, visit_date date NULL, "
+                + "visit_time datetime2 NULL, creator nvarchar(64) DEFAULT N'' NULL, create_time datetime2 DEFAULT CURRENT_TIMESTAMP NOT NULL, "
+                + "updater nvarchar(64) DEFAULT N'' NULL, update_time datetime2 DEFAULT CURRENT_TIMESTAMP NOT NULL, deleted bit DEFAULT 0 NOT NULL, "
+                + "tenant_id bigint DEFAULT 0 NOT NULL); "
+                + AdminSeed.SqlServerComments(Table, "日期查询演示", ("id", "编号"), ("name", "名字"), ("birthday", "出生日期"), ("visit_date", "到访日期"),
+                    ("visit_time", "到访时间"), ("creator", "创建者"), ("create_time", "创建时间"), ("updater", "更新者"), ("update_time", "更新时间"),
+                    ("deleted", "是否删除"), ("tenant_id", "租户编号")));
             return;
         }
         await db.Ado.ExecuteCommandAsync(
@@ -139,9 +152,12 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
         }
         const string First = "aaa_codegen_first";
         const string ImportedIds = "SELECT id FROM infra_codegen_table WHERE table_name = @name";
-        await AdminSeed.ExecuteAsync(fixture, fixture.IsPostgres
-            ? $"CREATE TABLE {First} (id bigint PRIMARY KEY); COMMENT ON TABLE {First} IS '首表'; COMMENT ON COLUMN {First}.id IS '编号'"
-            : $"CREATE TABLE {First} (id bigint PRIMARY KEY COMMENT '编号') COMMENT = '首表'");
+        await fixture.Db.Create().Ado.ExecuteCommandAsync(fixture.Db.Dialect switch
+        {
+            DbDialect.PostgreSql => $"CREATE TABLE {First} (id bigint PRIMARY KEY); COMMENT ON TABLE {First} IS '首表'; COMMENT ON COLUMN {First}.id IS '编号'",
+            DbDialect.SqlServer => $"CREATE TABLE {First} (id bigint PRIMARY KEY); " + AdminSeed.SqlServerComments(First, "首表", ("id", "编号")),
+            _ => $"CREATE TABLE {First} (id bigint PRIMARY KEY COMMENT '编号') COMMENT = '首表'",
+        });
         try
         {
             var first = Http.AssertSuccess(await CallAsync(HttpMethod.Get, "/infra/codegen/db/table/list?dataSourceConfigId=0", token))[0]
@@ -248,7 +264,7 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
         var dateOnlyTime = AdminSeed.AssertJavaLong(Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Post, "/create", new { name = "日期六", visitTime = "2000-01-02" })));
         Assert.Equal(fixture.Clock.ToEpochMilli(new DateTime(2000, 1, 2)),
             Http.AssertSuccess(await CallGeneratedAsync(HttpMethod.Get, $"/get?id={dateOnlyTime}")).GetProperty("visitTime").GetInt64());
-        AdminSeed.Evidence($"codegen-date {(fixture.IsPostgres ? "postgresql" : "mysql")}: ids {first},{second}; EQ/BETWEEN/>= 查询与绑定错误按 Java 断言通过；"
+        AdminSeed.Evidence($"codegen-date {fixture.Db.Dialect}: ids {first},{second}; EQ/BETWEEN/>= 查询与绑定错误按 Java 断言通过；"
             + "生成表单 DATETIME 毫秒数保存、DATE 毫秒数 500 不写库，与 Java 同 VO 实跑一致");
     }
 }

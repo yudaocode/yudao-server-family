@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Xunit;
 using Yudao.Framework.ApiLog;
+using Yudao.Framework.Db;
 
 namespace Yudao.IntegrationTests;
 
@@ -225,15 +226,22 @@ public sealed class ApiLogHttpTests(ServerFixture fixture)
         var (userId, _, _) = await AdminSeed.GrantedUserAsync(fixture, 1, []);
         var username = await UsernameAsync(userId);
         var marker = "it" + AdminSeed.Tag();
-        var remark = marker + new string('x', 600);
+        // SQL Server 脚本的列宽是 MySQL 的两倍（nvarchar(1000)）
+        var remark = marker + new string('x', fixture.IsSqlServer ? 1100 : 600);
         AdminSeed.AssertSystemError(await AdminSeed.CallAsync(fixture, HttpMethod.Put, "/system/user/update", token,
             new { id = userId, username, nickname = username, remark }));
         var id = await WaitErrorAsync(marker);
         var texts = Assert.Single(await ErrorTextsAsync(id));
-        // 驱动异常的安全摘要按方言（dotnet/AGENTS.md 第 13 节）：MySQL 记错误号、错误名与 SQLSTATE，PostgreSQL 只记 SQLSTATE（varchar(500) 超长同为 22001）
-        Assert.Equal(fixture.IsPostgres ? "PostgresException: PostgreSQL SQLSTATE 22001" : "MySqlException: MySQL 1406 DataTooLong SQLSTATE 22001",
-            texts.RootCause);
+        // 驱动异常的安全摘要按方言（dotnet/AGENTS.md 第 13 节）：MySQL 记错误号、错误名与 SQLSTATE，PostgreSQL 只记 SQLSTATE（varchar(500) 超长同为 22001），
+        // SQL Server 记错误号与状态（2628 的消息原文带被截断的值）
+        Assert.Equal(fixture.Db.Dialect switch
+        {
+            DbDialect.PostgreSql => "PostgresException: PostgreSQL SQLSTATE 22001",
+            DbDialect.SqlServer => "SqlException: SQL Server 2628 State 1",
+            _ => "MySqlException: MySQL 1406 DataTooLong SQLSTATE 22001",
+        }, texts.RootCause);
         Assert.DoesNotContain("Data too long", texts.StackTrace, StringComparison.Ordinal);
+        Assert.DoesNotContain("would be truncated", texts.StackTrace, StringComparison.Ordinal);
         Assert.DoesNotContain("value too long", texts.StackTrace, StringComparison.Ordinal);
         Assert.DoesNotContain(marker, texts.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(marker, texts.RootCause, StringComparison.Ordinal);

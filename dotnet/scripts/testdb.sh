@@ -10,8 +10,8 @@
 #   TESTDB_DATABASE_URL、TESTDB_REDIS_URL、TESTDB_DB_*、TESTDB_REDIS_* 与 TESTDB_DB_VERSION（同时写 TESTDB_MYSQL_VERSION，
 #   兼容旧引用）、TESTDB_REDIS_VERSION。
 # testdb_stop：按本轮唯一的名称与标签删除这两个容器及匿名卷，不碰其它容器。
-# 环境变量：TESTDB_DB_KIND（mysql 默认、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
-#   TESTDB_REDIS_IMAGE、TESTDB_DB_TIMEOUT（秒，默认 240）。
+# 环境变量：TESTDB_DB_KIND（mysql 默认、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss、sqlserver）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
+#   TESTDB_SQLSERVER_IMAGE、TESTDB_REDIS_IMAGE、TESTDB_DB_TIMEOUT（秒，默认 240）。
 
 TESTDB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 TESTDB_REPO_ROOT="$(cd -- "$TESTDB_SCRIPT_DIR/../.." && pwd)"
@@ -23,6 +23,7 @@ else
   TESTDB_MYSQL_IMAGE="${TESTDB_MYSQL_IMAGE:-mysql:8.4}"
 fi
 TESTDB_POSTGRES_IMAGE="${TESTDB_POSTGRES_IMAGE:-postgres:17-alpine}"
+TESTDB_SQLSERVER_IMAGE="${TESTDB_SQLSERVER_IMAGE:-mcr.microsoft.com/mssql/server:2019-latest}"
 TESTDB_REDIS_IMAGE="${TESTDB_REDIS_IMAGE:-redis:7-alpine}"
 TESTDB_DB_TIMEOUT="${TESTDB_DB_TIMEOUT:-240}"
 TESTDB_DB_CONTAINER_ID=""
@@ -59,12 +60,72 @@ testdb_db_query() {
   if [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e PGPASSWORD "$TESTDB_DB_CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$TESTDB_DB_USER" -d "$TESTDB_DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
+  elif [[ "$TESTDB_DB_KIND" == sqlserver ]]; then
+    testdb_sqlcmd "$TESTDB_DB_USER" "$TESTDB_DB_PASSWORD" -d "$TESTDB_DB_NAME" -h -1 -W -s '|' -Q "SET NOCOUNT ON; $1" </dev/null
   else
     local client=mysql
     if [[ "$TESTDB_DB_KIND" == mariadb ]]; then client=mariadb; fi
     (export MYSQL_PWD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$TESTDB_DB_CONTAINER_ID}" \
       "$client" --protocol=TCP -h127.0.0.1 -u"$TESTDB_DB_USER" -N -e "$1" "$TESTDB_DB_NAME")
   fi
+}
+
+# testdb_sqlcmd <登录名> <密码> [sqlcmd 参数…]：密码经环境变量传入容器，不出现在命令行；标准输入原样转给 sqlcmd。
+testdb_sqlcmd() {
+  local user="$1"
+  (export SQLCMDPASSWORD="$2"; shift 2
+    testdb_docker exec -i -e SQLCMDPASSWORD "$TESTDB_DB_CONTAINER_ID" \
+      /opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U "$user" -b -r 1 -f 65001 "$@")
+}
+
+# SQL Server：镜像没有初始化目录，服务就绪后用 sa 建库、建本轮登录名并导入脚本；应用使用本轮登录名（只在本轮库里是 db_owner）。
+# VIEW SERVER STATE、ALTER ANY CONNECTION 只供集成测试查持锁会话与断开会话，应用不需要。
+testdb_start_sqlserver() {
+  local init_sql="$1" env_file="$2" sa_password deadline
+  sa_password="Yd1!$(testdb_rand_hex 16)"
+  TESTDB_DB_PASSWORD="Yd1!$TESTDB_DB_PASSWORD"
+  (umask 077; printf 'ACCEPT_EULA=Y\nMSSQL_PID=Developer\nMSSQL_SA_PASSWORD=%s\n' "$sa_password" >"$env_file")
+  # 官方镜像只有 amd64；内存上限按 SQL Server 的最低要求（2 GB）留余量
+  TESTDB_DB_CONTAINER_ID="$(testdb_docker run -d --name "$TESTDB_DB_CONTAINER_NAME" --label "$TESTDB_LABEL" --platform linux/amd64 \
+    --memory 2560m --env-file "$env_file" -p 127.0.0.1::1433 "$TESTDB_SQLSERVER_IMAGE")" || return 1
+  deadline=$((SECONDS + TESTDB_DB_TIMEOUT))
+  until testdb_sqlcmd sa "$sa_password" -l 2 -Q 'SELECT 1' </dev/null >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )) || [[ "$(testdb_docker inspect -f '{{.State.Running}}' "$TESTDB_DB_CONTAINER_ID" 2>/dev/null)" != true ]]; then
+      testdb_docker logs --tail 30 "$TESTDB_DB_CONTAINER_ID" >&2 || true
+      testdb_log "SQL Server 没有就绪"; return 1
+    fi
+    sleep 1
+  done
+  # 登录名的密码经标准输入传入，不出现在命令行
+  testdb_sqlcmd sa "$sa_password" >"$TESTDB_RUN_DIR/import.log" 2>&1 <<SQL || { testdb_log "SQL Server 建库失败"; return 1; }
+CREATE DATABASE [$TESTDB_DB_NAME]
+GO
+CREATE LOGIN [$TESTDB_DB_USER] WITH PASSWORD = '$TESTDB_DB_PASSWORD', DEFAULT_DATABASE = [$TESTDB_DB_NAME]
+GO
+GRANT VIEW SERVER STATE TO [$TESTDB_DB_USER]
+GRANT ALTER ANY CONNECTION TO [$TESTDB_DB_USER]
+GO
+USE [$TESTDB_DB_NAME]
+GO
+CREATE USER [$TESTDB_DB_USER] FOR LOGIN [$TESTDB_DB_USER] WITH DEFAULT_SCHEMA = dbo
+ALTER ROLE db_owner ADD MEMBER [$TESTDB_DB_USER]
+GO
+SQL
+  testdb_sqlcmd "$TESTDB_DB_USER" "$TESTDB_DB_PASSWORD" -d "$TESTDB_DB_NAME" <"$init_sql" >>"$TESTDB_RUN_DIR/import.log" 2>&1 \
+    || { tail -n 20 "$TESTDB_RUN_DIR/import.log" >&2; testdb_log "SQL Server 导入 $init_sql 失败"; return 1; }
+  # 与 PostgreSQL 相同：租户自增值推过种子角色已用的租户编号；执行两次，核对行必须不变
+  local state again
+  state="$(testdb_sqlserver_after_import)" && again="$(testdb_sqlserver_after_import)" \
+    || { testdb_log "执行 sqlserver-after-import.sql 失败"; return 1; }
+  if [[ ! "$state" =~ ^([0-9]+)\|([0-9]+)\|([0-9]+)$ || "$state" != "$again" ]] \
+    || (( BASH_REMATCH[1] < BASH_REMATCH[2] || BASH_REMATCH[1] < BASH_REMATCH[3] )); then
+    testdb_log "sqlserver-after-import.sql 的核对行不符（${state} → ${again}）"; return 1
+  fi
+  testdb_log "system_tenant 自增值已推到 ${state%%|*}（${state}），复跑不变"
+}
+
+testdb_sqlserver_after_import() {
+  testdb_sqlcmd "$TESTDB_DB_USER" "$TESTDB_DB_PASSWORD" -d "$TESTDB_DB_NAME" -h -1 -W <"$TESTDB_SCRIPT_DIR/sqlserver-after-import.sql"
 }
 
 # PostgreSQL 导入后执行 postgresql-after-import.sql（TESTDB_PG_AFTER_IMPORT_SQL 可替换路径，供 testdb-selftest.sh 使用）并核对结果：
@@ -102,7 +163,7 @@ testdb_start() {
   local init_sql
   case "$TESTDB_DB_KIND" in
     mysql|mariadb|tidb) init_sql="$TESTDB_REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql" ;;
-    postgresql|kingbase|opengauss|highgo|oceanbase) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DB_KIND/ruoyi-vue-pro.sql" ;;
+    postgresql|kingbase|opengauss|highgo|oceanbase|sqlserver) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DB_KIND/ruoyi-vue-pro.sql" ;;
     *) testdb_log "未知数据库 $TESTDB_DB_KIND"; return 1 ;;
   esac
   [[ -f "$init_sql" ]] || { testdb_log "找不到初始化脚本 $init_sql"; return 1; }
@@ -157,6 +218,9 @@ testdb_start() {
     fi
     TESTDB_DB_CONTAINER_ID="$CONTAINER_ID"
     TESTDB_DB_PORT="$DB_PORT"
+  elif [[ "$TESTDB_DB_KIND" == sqlserver ]]; then
+    db_port=1433
+    testdb_start_sqlserver "$init_sql" "$env_file" || { rm -f "$env_file"; return 1; }
   elif [[ "$TESTDB_DB_KIND" == postgresql ]]; then
     db_port=5432
     TESTDB_DB_CONTAINER_ID="$(testdb_docker run -d --name "$TESTDB_DB_CONTAINER_NAME" --label "$TESTDB_LABEL" \
@@ -170,7 +234,7 @@ testdb_start() {
       "$TESTDB_MYSQL_IMAGE" --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci)" || { rm -f "$env_file"; return 1; }
   fi
   rm -f "$env_file"
-  if [[ "$TESTDB_DB_KIND" =~ ^(mysql|mariadb|postgresql)$ ]]; then
+  if [[ "$TESTDB_DB_KIND" =~ ^(mysql|mariadb|postgresql|sqlserver)$ ]]; then
     TESTDB_DB_PORT="$(testdb_docker port "$TESTDB_DB_CONTAINER_ID" "$db_port/tcp" | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
   fi
   [[ -n "$TESTDB_DB_PORT" ]] || { testdb_log "取不到数据库映射端口"; return 1; }
@@ -205,6 +269,8 @@ testdb_start() {
     [[ "$TESTDB_PG_SEQ_STATE" == "$first" ]] \
       || { testdb_log "复跑 postgresql-after-import.sql 后核对行改变（${first} → ${TESTDB_PG_SEQ_STATE}）"; return 1; }
     testdb_log "system_tenant_seq 已推到 ${first%%|*}（${first}），复跑不变"
+  elif [[ "$TESTDB_DB_KIND" == sqlserver ]]; then
+    TESTDB_DB_VERSION="SQL Server $(testdb_db_query "SELECT CONCAT(CONVERT(varchar(128), SERVERPROPERTY('ProductVersion')), ' ', CONVERT(varchar(128), SERVERPROPERTY('Edition')))")"
   else
     TESTDB_DB_VERSION="$TESTDB_DB_KIND $(testdb_db_query 'SELECT VERSION()')"
   fi
@@ -227,6 +293,9 @@ testdb_start() {
   if [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     TESTDB_DATABASE_URL="postgres://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
     if [[ "$TESTDB_DB_KIND" == opengauss ]]; then TESTDB_DATABASE_URL+="?pooling=false"; fi
+  elif [[ "$TESTDB_DB_KIND" == sqlserver ]]; then
+    # 容器用自签名证书
+    TESTDB_DATABASE_URL="sqlserver://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME?encrypt=true&trustServerCertificate=true"
   else
     local url_user="${TESTDB_DB_USER//@/%40}"
     TESTDB_DATABASE_URL="mysql://$url_user:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"

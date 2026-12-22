@@ -156,6 +156,15 @@ public class JobServiceTests
         Assert.True(JobWriteErrors.IsNotWritten(new InvalidOperationException("wrap", new InvalidOperationException("wrap2", server))));
     }
 
+    [Theory]
+    [InlineData(2627, 14, true)]
+    [InlineData(1222, 16, true)]
+    [InlineData(-2, 11, false)]
+    [InlineData(10054, 20, false)]
+    [InlineData(0, 20, false)]
+    public void SqlServerErrorsByNumberAndSeverity(int number, byte severity, bool rejected) =>
+        Assert.Equal(rejected, JobWriteErrors.IsSqlServerRejection(number, severity));
+
     [Fact]
     public void ClientSideErrorsMayHaveBeenWritten()
     {
@@ -167,7 +176,9 @@ public class JobServiceTests
     [Fact]
     public void CleanDeleteSqlFollowsDialect()
     {
-        Assert.Equal("DELETE FROM t WHERE c < @before LIMIT @limit", CleanQueries.DeleteBatchSql(false, "t", "c"));
-        Assert.Equal("DELETE FROM t WHERE id IN (SELECT id FROM t WHERE c < @before LIMIT @limit)", CleanQueries.DeleteBatchSql(true, "t", "c"));
+        Assert.Equal("DELETE FROM t WHERE c < @before LIMIT @limit", CleanQueries.DeleteBatchSql(DbDialect.MySql, "t", "c"));
+        Assert.Equal("DELETE FROM t WHERE id IN (SELECT id FROM t WHERE c < @before LIMIT @limit)",
+            CleanQueries.DeleteBatchSql(DbDialect.PostgreSql, "t", "c"));
+        Assert.Equal("DELETE TOP (@limit) FROM t WHERE c < @before", CleanQueries.DeleteBatchSql(DbDialect.SqlServer, "t", "c"));
     }
 }

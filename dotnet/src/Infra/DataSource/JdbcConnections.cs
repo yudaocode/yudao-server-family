@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using System.Text;
+using Microsoft.Data.SqlClient;
 using MySqlConnector;
 using Npgsql;
 
@@ -10,13 +11,15 @@ namespace Yudao.Module.Infra.DataSource;
 internal readonly record struct JdbcHost(string Host, int Port);
 
 /// <summary>
-/// 解析后的 JDBC 地址：只支持 <c>jdbc:mysql://</c> 与 <c>jdbc:postgresql://</c>（带了 MySqlConnector 与 Npgsql 两种驱动）。
+/// 解析后的 JDBC 地址：支持 <c>jdbc:mysql://</c>、<c>jdbc:postgresql://</c> 与 <c>jdbc:sqlserver://</c>（带了对应的驱动）。
 /// </summary>
 internal sealed record JdbcUrl(string Kind, IReadOnlyList<JdbcHost> Hosts, string Database, IReadOnlyDictionary<string, List<string>> Params)
 {
     public const string MySql = "mysql";
 
     public const string PostgreSql = "postgresql";
+
+    public const string SqlServer = "sqlserver";
 
     /// <summary>参数的第一个值，没有时为空串（Go <c>url.Values#Get</c>）。</summary>
     public string Param(string name) => Params.TryGetValue(name, out var values) && values.Count > 0 ? values[0] : "";
@@ -31,6 +34,8 @@ internal static class JdbcConnections
     /// <summary>连接校验的超时（Java 走 JDBC 驱动的默认值：Connector/J 不限时，pgjdbc 10 秒）。</summary>
     internal static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
 
+    private const string SqlServerPrefix = "jdbc:sqlserver://";
+
     /// <summary>
     /// <c>jdbc:类型://主机[:端口][,主机[:端口]…][/库名][?参数]</c>。主机为空时是 localhost，端口默认 3306、5432；IPv6 主机写在方括号里。
     /// 前缀区分大小写、不去空白（DriverManager 找不到接受该地址的驱动时同样失败）。其它写法（Connector/J 的 <c>address=(…)</c>、
@@ -40,6 +45,10 @@ internal static class JdbcConnections
     {
         string kind;
         string rest;
+        if (raw.StartsWith(SqlServerPrefix, StringComparison.Ordinal))
+        {
+            return ParseSqlServer(raw[SqlServerPrefix.Length..]);
+        }
         if (raw.StartsWith("jdbc:mysql://", StringComparison.Ordinal))
         {
             (kind, rest) = (JdbcUrl.MySql, raw["jdbc:mysql://".Length..]);
@@ -83,6 +92,68 @@ internal static class JdbcConnections
             hosts.Add(host);
         }
         return new JdbcUrl(kind, hosts, decodedDatabase, parameters);
+    }
+
+    /// <summary>
+    /// mssql-jdbc 的 <c>jdbc:sqlserver://主机[:端口][;属性=值]…</c>：属性名不分大小写，值可以写在花括号里（<c>}}</c> 表示一个右花括号），
+    /// 库名取 databaseName 或 database。命名实例（<c>主机\实例</c>）要查询 SQL Browser，不支持。
+    /// </summary>
+    private static JdbcUrl? ParseSqlServer(string rest)
+    {
+        var end = rest.IndexOf(';', StringComparison.Ordinal);
+        var authority = end < 0 ? rest : rest[..end];
+        if (authority.AsSpan().ContainsAny("@\\/,") || SplitHostPort(authority, 1433) is not { } host)
+        {
+            return null;
+        }
+        var parameters = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var i = end < 0 ? rest.Length : end + 1;
+        while (i < rest.Length)
+        {
+            if (rest[i] is ';' or ' ')
+            {
+                i++;
+                continue;
+            }
+            var eq = rest.IndexOf('=', i);
+            if (eq < 0)
+            {
+                return null;
+            }
+            var name = rest[i..eq].Trim();
+            var value = new StringBuilder();
+            i = eq + 1;
+            if (i < rest.Length && rest[i] == '{')
+            {
+                for (i++; ; i++)
+                {
+                    if (i >= rest.Length)
+                    {
+                        return null;
+                    }
+                    if (rest[i] == '}')
+                    {
+                        if (i + 1 >= rest.Length || rest[i + 1] != '}')
+                        {
+                            break;
+                        }
+                        i++;
+                    }
+                    value.Append(rest[i]);
+                }
+                i++;
+            }
+            else
+            {
+                var stop = rest.IndexOf(';', i);
+                stop = stop < 0 ? rest.Length : stop;
+                value.Append(rest[i..stop].Trim());
+                i = stop;
+            }
+            parameters.TryAdd(name, [value.ToString()]);
+        }
+        var parsed = new JdbcUrl(JdbcUrl.SqlServer, [host], "", parameters);
+        return parsed with { Database = parsed.Param("databaseName") is { Length: > 0 } database ? database : parsed.Param("database") };
     }
 
     private static JdbcHost? SplitHostPort(string item, int defaultPort)
@@ -222,7 +293,7 @@ internal static class JdbcConnections
     /// </summary>
     internal static async Task<(DbConnection Connection, string Kind)> OpenAsync(string rawUrl, string username, string password)
     {
-        var parsed = Parse(rawUrl) ?? throw new InvalidOperationException("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）");
+        var parsed = Parse(rawUrl) ?? throw new InvalidOperationException("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:sqlserver://）");
         using var timeout = new CancellationTokenSource(ConnectTimeout);
         Exception? last = null;
         foreach (var host in parsed.Hosts)
@@ -249,9 +320,34 @@ internal static class JdbcConnections
     }
 
     private static DbConnection Create(JdbcUrl parsed, JdbcHost host, string username, string password) =>
-        parsed.Kind == JdbcUrl.MySql
-            ? new MySqlConnection(MySqlConnectionString(parsed, host, username, password))
-            : new NpgsqlConnection(PostgreSqlConnectionString(parsed, host, username, password));
+        parsed.Kind switch
+        {
+            JdbcUrl.MySql => new MySqlConnection(MySqlConnectionString(parsed, host, username, password)),
+            JdbcUrl.SqlServer => new SqlConnection(SqlServerConnectionString(parsed, host, username, password)),
+            _ => new NpgsqlConnection(PostgreSqlConnectionString(parsed, host, username, password)),
+        };
+
+    /// <summary>
+    /// mssql-jdbc 的 encrypt（默认 true）与 trustServerCertificate（默认 false）照样转换，其余属性不影响能否连上，不转换。
+    /// 库名为空时进入登录名的默认库。
+    /// </summary>
+    internal static string SqlServerConnectionString(JdbcUrl parsed, JdbcHost host, string username, string password) =>
+        new SqlConnectionStringBuilder
+        {
+            DataSource = string.Create(CultureInfo.InvariantCulture, $"tcp:{host.Host},{host.Port}"),
+            InitialCatalog = parsed.Database,
+            UserID = username,
+            Password = password,
+            Encrypt = parsed.Param("encrypt").ToLowerInvariant() switch
+            {
+                "false" or "no" or "optional" => SqlConnectionEncryptOption.Optional,
+                "strict" => SqlConnectionEncryptOption.Strict,
+                _ => SqlConnectionEncryptOption.Mandatory,
+            },
+            TrustServerCertificate = string.Equals(parsed.Param("trustServerCertificate"), "true", StringComparison.OrdinalIgnoreCase),
+            ConnectTimeout = (int)ConnectTimeout.TotalSeconds,
+            Pooling = false,
+        }.ConnectionString;
 
     /// <summary>
     /// Connector/J 的 sslMode（默认 PREFERRED；旧参数 useSSL=false 即 DISABLED、useSSL=true 即 REQUIRED）换成 MySqlConnector 的 SslMode。

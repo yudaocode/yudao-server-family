@@ -11,7 +11,8 @@ namespace Yudao.Framework.Db;
 /// 按二进制 numeric 发送；两者在 ±10^131071 与 16383 位小数以内结果相同，超出时同为数据库错误，见 dotnet/AGENTS.md 第 13 节）；MySQL 照
 /// Connector/J 9.7.0 的客户端预处理把 <c>toPlainString</c> 写进 SQL（只含数字、小数点与负号，长度上限 <see cref="MaxPlainLength"/>）。</item>
 /// </list>
-/// 两种库都按精确数值比较（Java 9be291b8 同驱动实跑，本地 <c>artifacts/r56/bigdecimal-jdbc-probe/</c>）。
+/// SQL Server 放不下时同样写成十进制字面量，超过 38 位由数据库报错（decimal 的精度上限）。
+/// MySQL 与 PostgreSQL 都按精确数值比较（Java 9be291b8 同驱动实跑，本地 <c>artifacts/r56/bigdecimal-jdbc-probe/</c>）。
 /// </summary>
 public static class BigDecimalConditions
 {

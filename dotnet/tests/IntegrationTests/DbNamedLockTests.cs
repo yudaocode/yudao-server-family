@@ -41,7 +41,8 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
         await inserted.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var holder = await NamedLockProbe.HolderAsync(Db, name);
         Assert.NotNull(holder);
-        Assert.Equal(0, await CodeCountAsync(mobile));
+        // SQL Server 默认的读已提交要等写入方结束，这里跳过被锁住的行，只数已提交的
+        Assert.Equal(0, await CodeCountAsync(mobile, Db.Dialect == DbDialect.SqlServer ? " WITH (READPAST)" : ""));
         await NamedLockProbe.KillAsync(Db, holder.Value);
         resume.SetResult();
 
@@ -128,6 +129,23 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
                 await NamedLockProbe.ExecuteAsync(owner, "ROLLBACK");
                 await NamedLockProbe.ExecuteAsync(other, "ROLLBACK");
             }
+            else if (Db.Dialect == DbDialect.SqlServer)
+            {
+                static Exception Busy() => new TimeoutException("busy");
+                await NamedLockProbe.ExecuteAsync(owner, "BEGIN TRANSACTION");
+                await NamedLockProbe.ExecuteAsync(other, "BEGIN TRANSACTION");
+                var acquired = await NamedLockProbe.ScalarAsync(owner, DbNamedLock.SqlServerLockSql, name);
+                Assert.Equal(0, acquired);
+                DbNamedLock.EnsureSqlServerAcquired(acquired, Busy);
+                var busy = await NamedLockProbe.ScalarAsync(other, DbNamedLock.SqlServerLockSql, name);
+                Assert.Equal(-1, busy);
+                Assert.Throws<TimeoutException>(() => DbNamedLock.EnsureSqlServerAcquired(busy, Busy));
+                // -999 是 sp_getapplock 对参数错误的返回值，按系统错误抛出而不是锁忙
+                var error = await NamedLockProbe.ScalarAsync(other, "SELECT -999", name);
+                Assert.Throws<InvalidOperationException>(() => DbNamedLock.EnsureSqlServerAcquired(error, Busy));
+                await NamedLockProbe.ExecuteAsync(owner, "ROLLBACK");
+                await NamedLockProbe.ExecuteAsync(other, "ROLLBACK");
+            }
             else
             {
                 const string sql = "SELECT GET_LOCK(" + DbNamedLock.MySqlLockNameSql + ", 0)";
@@ -158,8 +176,8 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
             TenantId = 1,
         }, DateTime.Now, null);
 
-    private Task<int> CodeCountAsync(string mobile) =>
-        Db.Create().Ado.GetIntAsync("SELECT COUNT(*) FROM system_sms_code WHERE mobile = @mobile", new { mobile });
+    private Task<int> CodeCountAsync(string mobile, string tableHint = "") =>
+        Db.Create().Ado.GetIntAsync("SELECT COUNT(*) FROM system_sms_code" + tableHint + " WHERE mobile = @mobile", new { mobile });
 
     private static string NewMobile() => "138" + RandomNumberGenerator.GetInt32(0, 100_000_000).ToString("D8", CultureInfo.InvariantCulture);
 }
@@ -167,21 +185,29 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
 /// <summary>集成测试用的命名锁探测：查持有者、强制断开持有者会话、挡住整张表。</summary>
 internal static class NamedLockProbe
 {
-    /// <summary>持有命名锁 name 的会话：MySQL 连接号（IS_USED_LOCK，锁名同 <see cref="DbNamedLock"/> 带库名），PostgreSQL 后端 pid（本库的 advisory 锁）。</summary>
+    /// <summary>
+    /// 持有命名锁 name 的会话：MySQL 连接号（IS_USED_LOCK，锁名同 <see cref="DbNamedLock"/> 带库名），PostgreSQL 后端 pid（本库的 advisory 锁），
+    /// SQL Server 会话号（本库的 APPLICATION 锁，库端只显示锁名的前 32 个字符）。
+    /// </summary>
     public static async Task<long?> HolderAsync(DbFactory db, string name)
     {
         await using var connection = db.CreateConnection();
         await connection.OpenAsync(Http.Ct);
-        var sql = db.Dialect == DbDialect.PostgreSql
-            ? "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1"
-              + " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
-              + " AND ((classid::bigint << 32) | objid::bigint) = " + DbNamedLock.PostgreSqlLockKey(connection) + " LIMIT 1"
-            : "SELECT IS_USED_LOCK(" + DbNamedLock.MySqlLockNameSql + ")";
+        var sql = db.Dialect switch
+        {
+            DbDialect.PostgreSql => "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1"
+                + " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                + " AND ((classid::bigint << 32) | objid::bigint) = " + DbNamedLock.PostgreSqlLockKey(connection) + " LIMIT 1",
+            DbDialect.SqlServer => "SELECT TOP (1) request_session_id FROM sys.dm_tran_locks WHERE resource_type = 'APPLICATION'"
+                + " AND request_status LIKE 'GRANT%' AND resource_database_id = DB_ID()"
+                + " AND CHARINDEX('[' + LEFT(@name, 32) + ']', resource_description) > 0",
+            _ => "SELECT IS_USED_LOCK(" + DbNamedLock.MySqlLockNameSql + ")",
+        };
         var holder = await ScalarAsync(connection, sql, name);
         return holder is null or DBNull ? null : Convert.ToInt64(holder, CultureInfo.InvariantCulture);
     }
 
-    /// <summary>强制断开会话：MySQL <c>KILL</c> 连接，PostgreSQL <c>pg_terminate_backend</c>。</summary>
+    /// <summary>强制断开会话：MySQL、SQL Server <c>KILL</c> 连接，PostgreSQL <c>pg_terminate_backend</c>。</summary>
     public static async Task KillAsync(DbFactory db, long holder)
     {
         if (db.Dialect == DbDialect.PostgreSql)
@@ -205,7 +231,10 @@ internal static class NamedLockProbe
         }
     }
 
-    /// <summary>另开一个会话挡住整张表的读写（MySQL <c>LOCK TABLES … WRITE</c>，PostgreSQL 事务内 <c>ACCESS EXCLUSIVE</c>），用 <see cref="UnblockAsync"/> 放开。</summary>
+    /// <summary>
+    /// 另开一个会话挡住整张表的读写（MySQL <c>LOCK TABLES … WRITE</c>，PostgreSQL 事务内 <c>ACCESS EXCLUSIVE</c>，SQL Server 事务内 <c>TABLOCKX</c>），
+    /// 用 <see cref="UnblockAsync"/> 放开。
+    /// </summary>
     public static async Task<DbConnection> BlockTableAsync(DbFactory db, string table)
     {
         var connection = db.CreateConnection();
@@ -216,6 +245,11 @@ internal static class NamedLockProbe
             {
                 await ExecuteAsync(connection, "BEGIN");
                 await ExecuteAsync(connection, "LOCK TABLE " + table + " IN ACCESS EXCLUSIVE MODE");
+            }
+            else if (db.Dialect == DbDialect.SqlServer)
+            {
+                await ExecuteAsync(connection, "BEGIN TRANSACTION");
+                await ExecuteAsync(connection, "SELECT COUNT(*) FROM " + table + " WITH (TABLOCKX, HOLDLOCK)");
             }
             else
             {
@@ -234,7 +268,7 @@ internal static class NamedLockProbe
     {
         await using (connection)
         {
-            await ExecuteAsync(connection, db.Dialect == DbDialect.PostgreSql ? "ROLLBACK" : "UNLOCK TABLES");
+            await ExecuteAsync(connection, db.Dialect == DbDialect.MySql ? "UNLOCK TABLES" : "ROLLBACK");
         }
     }
 

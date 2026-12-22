@@ -30,7 +30,7 @@ public sealed class FileHttpTests(ServerFixture fixture)
             new { name, storage = 1, config = new { domain = Domain, extra = 1 }, remark = "it" })).GetInt64();
 
     private async Task RestoreMasterAsync() =>
-        await AdminSeed.ExecuteAsync(fixture, "UPDATE infra_file_config SET master = (id = 22) WHERE deleted = 0");
+        await AdminSeed.ExecuteAsync(fixture, "UPDATE infra_file_config SET master = b'0' WHERE deleted = 0; UPDATE infra_file_config SET master = b'1' WHERE id = 22");
 
     private async Task<JsonElement> UploadAsync(string token, byte[] content, string filename, string? directory = null)
     {
@@ -106,6 +106,14 @@ public sealed class FileHttpTests(ServerFixture fixture)
             Assert.Equal(ids[0] + 1, ids[1]);
             Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file_config WHERE id = @explicitId", new { explicitId }));
             AdminSeed.Evidence($"infra_file_config explicit={explicitId} ids={ids[0]},{ids[1]}");
+            return;
+        }
+        if (fixture.IsSqlServer)
+        {
+            // SQL Server 的自增列不接受请求编号（IDENTITY_INSERT 为 OFF）：系统异常、不写入
+            AdminSeed.AssertSystemError(await ConfigAsync(HttpMethod.Post, "/create", token,
+                new { id = explicitId, name, storage = 1, config = new { domain = Domain } }));
+            Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file_config WHERE id = @explicitId", new { explicitId }));
             return;
         }
         // MySQL：请求里的 id 照写
@@ -293,7 +301,8 @@ public sealed class FileHttpTests(ServerFixture fixture)
         var token = await AdminSeed.AdminTokenAsync(fixture);
         var tag = AdminSeed.Tag();
         // 编号的 JSON 形式随值而定（Java NumberSerializer）：MySQL 种子的 infra_file 自增从 2125185328793284743 起、超出 JS 安全整数，输出字符串；
-        // PostgreSQL 照 Java FileDO 的 @KeySequence("infra_file_seq") 从序列取号（根 SQL 从 1 开始），安全范围内输出数字
+        // PostgreSQL 照 Java FileDO 的 @KeySequence("infra_file_seq") 从序列取号（根 SQL 从 1 开始），安全范围内输出数字；
+        // SQL Server 的自增起点随种子数据，只核对两处形式一致
         var created = Http.AssertSuccess(await FileAsync(HttpMethod.Post, "/create", token, new
         {
             configId = 22,
@@ -308,7 +317,7 @@ public sealed class FileHttpTests(ServerFixture fixture)
         {
             Assert.Equal(await AdminSeed.SequenceLastValueAsync(fixture, "infra_file"), id);
         }
-        else
+        else if (!fixture.IsSqlServer)
         {
             Assert.Equal(JsonValueKind.String, created.ValueKind);
         }

@@ -156,6 +156,16 @@ public sealed class InfraConfigHttpTests(ServerFixture fixture)
             AdminSeed.Evidence($"infra_config explicit={explicitId} ids={ids[0]},{ids[1]} id0={zero}");
             return;
         }
+        if (fixture.IsSqlServer)
+        {
+            // SQL Server 的自增列不接受请求编号（IDENTITY_INSERT 为 OFF）：系统异常、不写入；编号 0 与不带一样自增
+            AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Post, "/create", token, Body(key, ("id", explicitId))));
+            Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_config WHERE id = @explicitId OR config_key = @key",
+                new { explicitId, key }));
+            var generated = Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/create", token, Body(key, ("id", 0)))).GetInt64();
+            Assert.Equal(key, Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/get?id={generated}", token)).GetProperty("key").GetString());
+            return;
+        }
         Assert.Equal(explicitId, Http.AssertSuccess(await CallAsync(HttpMethod.Post, "/create", token, Body(key, ("id", explicitId)))).GetInt64());
         Assert.Equal(key, Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/get?id={explicitId}", token)).GetProperty("key").GetString());
         // 主键冲突按系统异常

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Linq.Expressions;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using MySqlConnector;
 using Npgsql;
@@ -666,8 +667,8 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
 internal static class JobWriteErrors
 {
     /// <summary>
-    /// 异常链里有 MySQL、PostgreSQL 服务端自己的错误（如主键冲突、锁等待超时）：单条语句在自动提交下已在服务端失败、没有写入。
-    /// MySqlConnector 的命令超时与连不上服务器、包着 IO 异常的错误不算。
+    /// 异常链里有 MySQL、PostgreSQL、SQL Server 服务端自己的错误（如主键冲突、锁等待超时）：单条语句在自动提交下已在服务端失败、没有写入。
+    /// 客户端的命令超时、连不上服务器与连接中断、包着 IO 异常的错误不算。
     /// </summary>
     internal static bool IsNotWritten(Exception? exception)
     {
@@ -680,10 +681,15 @@ internal static class JobWriteErrors
                 case MySqlException { InnerException: null } mysql
                     when mysql.ErrorCode is not (MySqlErrorCode.CommandTimeoutExpired or MySqlErrorCode.UnableToConnectToHost):
                     return true;
+                case SqlException sqlServer when IsSqlServerRejection(sqlServer.Number, sqlServer.Class):
+                    return true;
                 default:
                     break;
             }
         }
         return false;
     }
+
+    /// <summary>SqlClient 的命令超时错误号为 -2；严重级别 20 起是连接级错误，语句结果不明。</summary>
+    internal static bool IsSqlServerRejection(int number, byte severity) => number > 0 && severity is >= 11 and < 20;
 }

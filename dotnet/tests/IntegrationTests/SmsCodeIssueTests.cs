@@ -184,6 +184,12 @@ public sealed class SmsCodeIssueTests(ServerFixture fixture)
             {
                 await NamedLockProbe.ScalarAsync(owner, "SELECT pg_advisory_lock(" + DbNamedLock.PostgreSqlLockKey(owner) + ")", lockKey);
             }
+            else if (fixture.Db.Dialect == DbDialect.SqlServer)
+            {
+                // 关闭连接时未提交的事务回滚，锁随之释放
+                await NamedLockProbe.ExecuteAsync(owner, "BEGIN TRANSACTION");
+                Assert.Equal(0, await NamedLockProbe.ScalarAsync(owner, DbNamedLock.SqlServerLockSql, lockKey));
+            }
             else
             {
                 Assert.Equal(1L, await NamedLockProbe.ScalarAsync(owner, "SELECT GET_LOCK(" + DbNamedLock.MySqlLockNameSql + ", 0)", lockKey));

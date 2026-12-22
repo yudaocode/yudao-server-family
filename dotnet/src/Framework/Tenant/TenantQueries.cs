@@ -86,7 +86,7 @@ public static class TenantQueries
     /// <summary>
     /// 插入一行并返回主键：写 create_time、update_time；operatorId 为本次请求的登录用户时写 creator、updater。
     /// 值为 null 的列不写（取列默认值，对应 MyBatis-Plus 默认的 NOT_NULL 插入策略），所以匿名请求不写 creator、updater。
-    /// 带租户的表由调用方先写好 TenantId。MySQL 用自增列；PostgreSQL 的表没有默认值，先取序列（<see cref="SequenceName"/>）的 nextval
+    /// 带租户的表由调用方先写好 TenantId。MySQL、SQL Server 用自增列；PostgreSQL 的表没有默认值，先取序列（<see cref="SequenceName"/>）的 nextval
     /// 写进主键再插入（Java 在 PostgreSQL 上的 <c>IdType.INPUT</c> + <c>@KeySequence</c>）。
     /// </summary>
     public static Task<long> InsertAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId) where T : BaseDO, new() =>
@@ -115,6 +115,7 @@ public static class TenantQueries
     /// 编号为 null 或 0（MySQL 对 0 照样自增）时与 <see cref="InsertAsync{T}(ISqlSugarClient, T, DateTime, long?)"/> 相同；
     /// 否则调用方先把编号写进 row 的主键属性，这里关闭自增列忽略后插入并返回该编号。
     /// PostgreSQL 上请求里的编号不生效：MyBatis <c>SelectKeyGenerator</c> 在插入前无条件用序列值覆盖主键（与 Go 相同）。
+    /// SQL Server 不打开 IDENTITY_INSERT，写自增列会被数据库拒绝（错误 544），这里直接按系统异常失败；编号 0 仍按没有编号处理。
     /// </summary>
     public static async Task<long> InsertAsync<T>(this ISqlSugarClient db, T row, DateTime now, long? operatorId, long? explicitId)
         where T : BaseDO, new()
@@ -122,6 +123,10 @@ public static class TenantQueries
         if (explicitId is not { } id || id == 0 || db.IsPostgreSql())
         {
             return await db.InsertAsync(row, now, operatorId).ConfigureAwait(false);
+        }
+        if (db.Dialect() == DbDialect.SqlServer)
+        {
+            throw new InvalidOperationException("SQL Server 的自增主键不接受请求编号（IDENTITY_INSERT 为 OFF），没有写入");
         }
         Fill(row, now, operatorId);
         await ExplicitIdInsertable(db, row).ExecuteCommandAsync().ConfigureAwait(false);
