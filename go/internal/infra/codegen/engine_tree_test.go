@@ -67,20 +67,23 @@ func runGeneratedTests(t *testing.T, code map[string]string, name string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	// SQL Server 用例建的是普通表：表名带上目录名里的随机串，不与库里已有的表或上次强杀留下的表重名
+	unique := strings.NewReplacer("infra_test_", "infra_test_"+strings.TrimPrefix(filepath.Base(dir), name+"-")+"_")
+	write := func(name, source string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(unique.Replace(source)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, source := range code {
 		if strings.HasSuffix(name, ".go") {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			write(name, source)
 		}
 	}
 	probe, err := os.ReadFile("testdata/" + name + "_test.go.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+"_test.go"), probe, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	write(name+"_test.go", string(probe))
 	cmd := exec.Command("go", "test", "-mod=readonly", "-count=1", "-v", "./"+filepath.ToSlash(dir))
 	output, err := cmd.CombinedOutput()
 	t.Log(string(output))

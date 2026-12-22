@@ -36,10 +36,12 @@ func TestTree(t *testing.T) {
 			if db.IsSQLServer(conn) {
 				// 驱动复用连接时重置会话，临时表不保留，改用用完即删的普通表
 				create, pk, text, stamp, flag = "CREATE TABLE", "bigint IDENTITY PRIMARY KEY", "nvarchar(64)", "datetime2", "bit"
-				defer conn.Exec("DROP TABLE infra_test_category")
 			}
 			if err := conn.Exec(create + " infra_test_category (id " + pk + ", parent_id bigint, name " + text + ", tenant_id bigint, creator " + text + ", updater " + text + ", create_time " + stamp + ", update_time " + stamp + ", deleted " + flag + " NOT NULL DEFAULT 0)").Error; err != nil {
 				t.Fatal(err)
+			}
+			if db.IsSQLServer(conn) {
+				defer conn.Exec("DROP TABLE infra_test_category")
 			}
 			ctx, svc := t.Context(), NewService(conn)
 			a, b := tenant.Of(201), tenant.Of(202)
