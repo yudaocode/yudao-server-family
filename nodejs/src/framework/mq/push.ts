@@ -108,10 +108,17 @@ export function encode(protocol: Protocol, type: SenderConfig['type'], message: 
 /** 启动时完成订阅。发布实例也只通过订阅回送，避免重复投递。 */
 export async function subscribe(protocol: Protocol, config: SenderConfig, redis: RedisClient, deliver: (message: Push) => void): Promise<Bus | undefined> {
   const receive: Receive = (body, tenant) => {
+    let message: Push;
     try {
-      deliver(decode(protocol, config.type === 'redis', body, tenant));
+      message = decode(protocol, config.type === 'redis', body, tenant);
     } catch {
       logger.warn({ protocol }, '忽略无效推送消息');
+      return;
+    }
+    try {
+      deliver(message);
+    } catch (error) {
+      logger.error({ protocol, eventId: message.eventId, err: error }, '投递推送消息失败');
     }
   };
   let transport: Transport;

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { decode, encode } from './push.js';
+import type { RedisClient } from '../redis/redis.js';
+import { decode, encode, subscribe, type Push, type SenderConfig } from './push.js';
+import { within } from './within.js';
 
 describe('Java 推送消息', () => {
   for (const protocol of ['websocket', 'sse'] as const) {
@@ -26,5 +28,34 @@ describe('Java 推送消息', () => {
     expect(decode('sse', false, body, '5').tenantId).toBeNull();
     expect(() => decode('websocket', false, body, 'bad')).toThrow();
     expect(() => decode('websocket', false, Buffer.from('{"messageType":"x","userId":1.2}'))).toThrow();
+  });
+  it('无效消息不投递；一次投递出错不影响后续消息', async () => {
+    let receive!: (body: Buffer) => void;
+    const redis = {
+      duplicate: () => ({
+        on: () => undefined,
+        connect: () => Promise.resolve(),
+        subscribe: (_channel: string, listener: typeof receive) => {
+          receive = listener;
+          return Promise.resolve();
+        },
+      }),
+    } as unknown as RedisClient;
+    const delivered: string[] = [];
+    await subscribe('websocket', { type: 'redis' } as SenderConfig, redis, ({ messageType }: Push) => {
+      delivered.push(messageType);
+      if (messageType === 'bad') {
+        throw new Error('投递失败');
+      }
+    });
+    for (const body of ['{', '{"messageType":"bad"}', '{"messageType":"good"}']) {
+      receive(Buffer.from(body));
+    }
+    expect(delivered).toEqual(['bad', 'good']);
+  });
+  it('等待确认限时，按时完成时原样返回', async () => {
+    await expect(within(new Promise(() => undefined), '超时', 20)).rejects.toThrow('超时');
+    await expect(within(Promise.resolve(1), '超时', 20)).resolves.toBe(1);
+    await expect(within(Promise.reject(new Error('原错误')), '超时', 20)).rejects.toThrow('原错误');
   });
 });

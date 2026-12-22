@@ -134,7 +134,8 @@ export class SseHub {
     });
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** 在途请求仍可能推送，等 HTTP 排空之后再关闭（onModuleDestroy、beforeApplicationShutdown 都早于排空）。 */
+  async onApplicationShutdown(): Promise<void> {
     await this.bus?.close();
   }
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Kafka, logLevel, Partitioners } from 'kafkajs';
 import { getLogger } from '../config/logger.js';
 import type { Receive, SenderConfig, Transport } from './push.js';
+import { within } from './within.js';
 
 export async function connect({ address, group, topic }: SenderConfig, receive: Receive): Promise<Transport> {
   const kafka = new Kafka({ brokers: address.split(','), logLevel: logLevel.NOTHING });
@@ -9,7 +10,10 @@ export async function connect({ address, group, topic }: SenderConfig, receive: 
   const admin = kafka.admin();
   await admin.connect();
   try {
-    await admin.createTopics({ topics: [{ topic, numPartitions: 1, replicationFactor: 1 }] });
+    // 主题已由运维建好时不发创建请求，不要求账号有创建权限。
+    if (!(await admin.listTopics()).includes(topic)) {
+      await admin.createTopics({ topics: [{ topic, numPartitions: 1, replicationFactor: 1 }] });
+    }
     offsets = await admin.fetchTopicOffsets(topic);
   } finally {
     await admin.disconnect();
@@ -35,7 +39,7 @@ export async function connect({ address, group, topic }: SenderConfig, receive: 
   return {
     async send(value, headers) {
       try {
-        await producer.send({ topic, messages: [{ value, headers }] });
+        await within(producer.send({ topic, messages: [{ value, headers }] }), 'Kafka 未在时限内确认推送消息');
       } catch {
         getLogger('mq').error({}, 'Kafka 发布推送消息失败');
       }
