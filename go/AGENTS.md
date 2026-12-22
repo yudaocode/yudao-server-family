@@ -383,7 +383,7 @@ P1-B 文件（第 9 节）的差异：
 - S3、SFTP 读取不存在的文件按系统异常、FTP 按 404，与 Java 各存储器的行为一致；DB、LOCAL 按 404。
 - 不实现 Java 的文件客户端缓存（`LoadingCache`，按编号缓存客户端与主配置），每次查库，改配置、换主配置后立即生效，Java 在缓存刷新前可能沿用旧客户端。
 - 设为主配置、单删、批删在事务里先按编号顺序锁住全部未删除的配置行（`lockConfigs`，READ COMMITTED），在锁内判断目标是否存在、是否主配置，三者串行，始终恰好一条主配置。Java `updateFileConfigMaster` 带 `@Transactional`，存在校验在事务内但只是普通读取、不持行锁，随后整表置非主、按编号置主（目标已被并发逻辑删除时更新 0 行、不报错）；`deleteFileConfig`、`deleteFileConfigList` 不带事务，读取并判断主配置后再删除。所以切换时目标被并发删除会让所有配置都不是主配置，删除时目标被并发设为主配置会删掉主配置。事务外的存在性校验照旧先做，错误码与顺序不变；只在并发时结果不同（切换回滚并返回「文件配置不存在」，删除返回主配置不允许删除）。
-- DB 存储器的上传在事务外读完内容，再在同一事务里插入内容行与文件记录，登记失败时不留内容行。Java 分开提交，登记失败时内容行留在库里。LOCAL 先把内容发布到磁盘再登记，登记失败时新内容留在磁盘上，与 Java 相同。测试上传（`/file-config/test`）照 Java 只写内容、不登记。
+- 上传先写内容再登记，不开事务，登记失败时内容留在存储器里，与 Java 相同。测试上传（`/file-config/test`）照 Java 只写内容、不登记。
 - 批删文件按编号升序处理；Java 的 `selectByIds` 没有指定顺序。中途出错时，已删内容的是哪些文件可能不同；逐个校验并删内容、全部成功才删记录的行为与 Java 相同。
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。
 - HEAD 的响应头细节没有对照 Tomcat：Go 由 net/http 丢弃响应体，处理器写出的内容不超过缓冲（2 KiB）时 `Content-Length` 与 GET 相同，更长的不带 `Content-Length`；Tomcat 的 HEAD（Servlet 6 `HttpServlet#doHead` 的无响应体包装）何时给出 `Content-Length` 没有实跑。HEAD 的状态码、权限、`Content-Type`、`Content-Disposition` 等由处理器决定的头与 GET 一致（单元测试与 E2E 覆盖）；文件下载的 HEAD 与 GET 一样会读取存储里的内容。

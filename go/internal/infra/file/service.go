@@ -48,8 +48,7 @@ var allowedFileTypes = map[string]bool{
 // allowedBinaryExtensions FileServiceImpl.ALLOWED_BINARY_EXTENSIONS：识别为 application/octet-stream 时仍允许的扩展名。
 var allowedBinaryExtensions = map[string]bool{"bin": true}
 
-// Service 文件服务（FileServiceImpl）。DB 存储器上传时，内容与文件记录在同一事务里写入（Java 没有事务）；LOCAL 的
-// 磁盘内容与记录跨资源，没有原子性（saveFile）。删除同 Java，先删内容再删记录（deleteFiles）。
+// Service 文件服务（FileServiceImpl）。同 Java 不开事务：上传先写内容再登记记录（saveFile），删除先删内容再删记录（deleteFiles）。
 type Service struct {
 	db      *gorm.DB
 	configs *ConfigService
@@ -135,31 +134,16 @@ func (s *Service) doCreateFile(ctx context.Context, operator *int64, content *bu
 	return row.URL, nil
 }
 
-// saveFile 写入内容并登记文件记录（row.URL 取存储器返回的访问 URL）。
-//   - DB 存储器：先在事务外读完内容，再在同一事务里插入内容与记录，任一失败都不留下内容行（Java 分两次提交，登记失败时
-//     内容行留在库里）；
-//   - LOCAL：先把内容发布到存储目录，再登记记录。两者跨资源，没有原子性：登记失败时新内容留在磁盘上（同路径覆盖时旧内容
-//     已被替换），与 Java 相同。
+// saveFile 写入内容并登记文件记录（row.URL 取存储器返回的访问 URL）。登记失败时已写入的内容留在存储器里，同 Java。
+// 登记不随请求取消，客户端断开不会只留下内容。
 func (s *Service) saveFile(ctx context.Context, client fileClient, content io.Reader, row *model.File, operator *int64) error {
-	if store, ok := client.(dbClient); ok {
-		data, err := io.ReadAll(content)
-		if err != nil {
-			return err
-		}
-		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			url, err := store.inTx(tx).insert(ctx, data, row.Path, operator)
-			if err != nil {
-				return err
-			}
-			row.URL = url
-			return db.InsertRow(tx, model.TableFile, row, operator)
-		})
-	}
 	url, err := client.upload(ctx, content, row.Path, *row.Type, operator)
 	if err != nil {
 		return err
 	}
 	row.URL = url
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileWriteTimeout)
+	defer cancel()
 	return db.InsertRow(s.db.WithContext(ctx), model.TableFile, row, operator)
 }
 
@@ -303,8 +287,8 @@ func (s *Service) GetFilePage(ctx context.Context, req *FilePageReqVO) (web.Page
 	return web.MapPage(total, rows, fileRespOf), nil
 }
 
-// fileDeleteTimeout 删除一个文件的内容、删除记录各自的时限，长于 MySQL innodb_lock_wait_timeout 默认的 50 秒。
-const fileDeleteTimeout = 60 * time.Second
+// fileWriteTimeout 登记记录、删除一个文件的内容、删除记录各自的时限，长于 MySQL innodb_lock_wait_timeout 默认的 50 秒。
+const fileWriteTimeout = 60 * time.Second
 
 // DeleteFile FileServiceImpl#deleteFile：删除存储器里的文件，成功后再删除记录；路径不合法时拒绝，避免误删。
 func (s *Service) DeleteFile(ctx context.Context, id int64, operator *int64) error {
@@ -332,14 +316,14 @@ func (s *Service) deleteFiles(ctx context.Context, files []model.File, ids []int
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileDeleteTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileWriteTimeout)
 	defer cancel()
 	_, err := db.MarkDeletedBy(fileQuery(ctx, s.db).Where("id IN ?", ids), model.TableFile, operator)
 	return err
 }
 
 func (s *Service) deleteContent(ctx context.Context, file model.File) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileDeleteTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fileWriteTimeout)
 	defer cancel()
 	if err := validatePath(file.Path); err != nil {
 		return err
