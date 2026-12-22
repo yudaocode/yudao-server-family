@@ -116,12 +116,23 @@ final class OpenApiDocument
             ));
         }
 
+        // 组件名取短类名，不同模块可能重名；重名时后一个会覆盖前一个，字段就对不上接口了
+        $components = [];
+        foreach ($schemas as $source => $list) {
+            foreach ($list as $schema) {
+                if (isset($components[$schema->schema])) {
+                    throw new \LogicException('OpenAPI 组件重名：' . $schema->schema . '（' . $source . '）');
+                }
+                $components[$schema->schema] = $schema;
+            }
+        }
+
         return new OA\OpenApi(
             openapi: self::VERSION,
             info: new OA\Info(version: '1.0', title: '芋道 System + Infra'),
             paths: array_values($paths),
             components: new OA\Components(
-                schemas: array_merge(...array_values($schemas)),
+                schemas: array_values($components),
                 securitySchemes: [
                     new OA\SecurityScheme(securityScheme: 'bearerAuth', type: 'http', scheme: 'bearer'),
                     new OA\SecurityScheme(securityScheme: 'queryToken', type: 'apiKey', name: 'token', in: 'query'),

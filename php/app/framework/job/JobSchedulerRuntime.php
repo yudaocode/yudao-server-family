@@ -126,9 +126,10 @@ final class JobSchedulerRuntime
             $current = $this->source->find($definition->id);
         } catch (\Throwable $e) {
             $leases->release($handler);
-            $this->logger->error('集群任务复核失败', ['jobId' => $definition->id, 'error' => $e->getMessage()]);
+            $this->logger->error('集群任务复核失败', ['jobId' => $definition->id, 'planned' => $planned, 'error' => $e->getMessage()]);
 
-            return 'error';
+            // 计划时刻已经认领过，再认领只会得到 duplicate，跳过本次；手动触发可以再试
+            return $planned === null ? 'error' : 'skip';
         }
         if ($current === null || $current->handlerName !== $handler
             || ($planned !== null && (!$current->enabled || $current->cronExpression !== $definition->cronExpression))) {

@@ -19,6 +19,7 @@
         "league/flysystem-ftp": "^3.36",
         "league/flysystem-sftp-v3": "^3.36",
         "monolog/monolog": "^3.9",
+        "phpstan/phpdoc-parser": "^2.6",
         "topthink/framework": "^8.1",
         "topthink/think-orm": "^4.0",
         "workerman/channel": "^1.2",

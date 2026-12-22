@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace tests\Unit\framework\web;
 
 use app\framework\config\YudaoConfig;
+use app\framework\web\Access;
 use app\framework\web\OpenApiDocument;
+use app\framework\web\ResponseVO;
 use app\framework\web\RouteTable;
+use app\system\post\PostDO;
+use OpenApi\Attributes as OA;
 use PHPUnit\Framework\TestCase;
 
 final class OpenApiDocumentTest extends TestCase
@@ -16,6 +20,18 @@ final class OpenApiDocumentTest extends TestCase
         $env = ['YUDAO_DATABASE_URL' => 'mysql://user@localhost/test', 'YUDAO_REDIS_URL' => 'redis://localhost/0'];
         self::assertFalse(YudaoConfig::fromEnv($env)->openapiEnable);
         self::assertTrue(YudaoConfig::fromEnv($env + ['YUDAO_OPENAPI_ENABLE' => 'true'])->openapiEnable);
+    }
+
+    public function testRejectsDuplicateComponentNames(): void
+    {
+        $controller = new #[OA\Schema(schema: 'PostRespVO', type: 'object')] class {
+            #[ResponseVO(PostDO::class)]
+            public function get(): void {}
+        };
+        $routes = new RouteTable('/admin-api');
+        $routes->get('/it/get', [$controller::class, 'get'], Access::authenticated());
+        $this->expectExceptionMessage('OpenAPI 组件重名：PostRespVO');
+        OpenApiDocument::create($routes, false);
     }
 
     public function testRegisteredMethodsAndAuthentication(): void
