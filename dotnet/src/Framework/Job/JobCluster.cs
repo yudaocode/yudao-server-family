@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
@@ -12,10 +13,24 @@ public sealed class JobCluster(IConnectionMultiplexer redis)
 
 public sealed partial class JobScheduler
 {
+    /// <summary>每轮对账的时限，数据库卡住时放开任务管理的锁，下轮重试。</summary>
+    private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(3);
+
     private JobCluster? _cluster;
     private Func<JobDefinition, bool, Task<bool>>? _current;
 
-    public bool Matches(JobDefinition definition) => EntryOf(definition.Id)?.Definition == definition;
+    public bool ClusterEnabled => _cluster is not null;
+
+    /// <summary>该定义已在调度中，或已确认不再触发（重复调度结果相同）。</summary>
+    public bool Matches(JobDefinition definition)
+    {
+        lock (_gate)
+        {
+            return _entries.TryGetValue(definition.Id, out var entry)
+                ? entry.Definition == definition
+                : _finished.GetValueOrDefault(definition.Id) == definition;
+        }
+    }
 
     public void EnableCluster(JobCluster cluster, Func<JobDefinition, bool, Task<bool>> current, Func<CancellationToken, Task> refresh)
     {
@@ -34,7 +49,9 @@ public sealed partial class JobScheduler
             {
                 try
                 {
-                    await refresh(token).ConfigureAwait(false);
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    limit.CancelAfter(RefreshTimeout);
+                    await refresh(limit.Token).ConfigureAwait(false);
                 }
 #pragma warning disable CA1031 // 数据库暂时不可用时保留现有计时器，下轮重试
                 catch (Exception error) when (!token.IsCancellationRequested)
@@ -65,13 +82,7 @@ public sealed partial class JobScheduler
                 var manual = planned is null;
                 while (!IsStopping())
                 {
-                    var result = await lease.ClaimAsync(planned).ConfigureAwait(false);
-                    // 本机到达整秒时 Redis 可能还未到点。仅复核一次原时刻，仍由 Redis 判定。
-                    if (!manual && result == "outside")
-                    {
-                        await Task.Delay(100, _stoppedCts.Token).ConfigureAwait(false);
-                        result = await lease.ClaimAsync(planned).ConfigureAwait(false);
-                    }
+                    var result = await lease.ClaimInWindowAsync(planned, _stoppedCts.Token).ConfigureAwait(false);
                     if (result == "ok")
                     {
                         if (await _current!(definition, manual).ConfigureAwait(false))
@@ -80,7 +91,7 @@ public sealed partial class JobScheduler
                         }
                         return;
                     }
-                    if (result == "outside")
+                    if (result is "early" or "late")
                     {
                         LogOutsideWindow(_logger, definition.Id, planned);
                     }
@@ -116,12 +127,16 @@ public sealed partial class JobScheduler
 
 internal sealed class JobLease : IAsyncDisposable
 {
+    private const string EarlyPrefix = "early:";
     private const string Claim = """
 -- 自动触发即使遇到忙锁，也要记下计划时刻，避免迟到的实例补跑。
 if ARGV[1] ~= 'manual' then
-    local now = tonumber(redis.call('TIME')[1])
+    local time = redis.call('TIME')
+    local now = tonumber(time[1])
     local fire = tonumber(ARGV[1])
-    if fire > now or fire < now - tonumber(ARGV[4]) then return 'outside' end
+    -- 尚早时返回还差的毫秒数，由调用方在窗口内等到点再认领。
+    if fire > now then return 'early:' .. string.format('%d', (fire - now) * 1000 - math.floor(tonumber(time[2]) / 1000)) end
+    if fire < now - tonumber(ARGV[4]) then return 'late' end
     if tonumber(redis.call('GET', KEYS[1]) or '-1') >= fire then return 'duplicate' end
     redis.call('SET', KEYS[1], ARGV[1])
 end
@@ -135,12 +150,17 @@ if ARGV[2] == 'release' then return redis.call('DEL', KEYS[1]) end
 return redis.call('PEXPIRE', KEYS[1], ARGV[2])
 """;
     private const int Duration = 30000;
+
+    /// <summary>计划时刻与 Redis 时钟允许的偏差（秒），早到和迟到相同。</summary>
+    private const int WindowSeconds = 5;
+
     private readonly IDatabase _redis;
     private readonly RedisKey _last;
     private readonly RedisKey _lock;
     private readonly string _token = Guid.NewGuid().ToString("N");
     private readonly CancellationTokenSource _lost;
     private Task? _renewal;
+    private bool _claimUnknown;
 
     public JobLease(IDatabase redis, JobDefinition job, CancellationToken shutdown)
     {
@@ -153,10 +173,35 @@ return redis.call('PEXPIRE', KEYS[1], ARGV[2])
 
     public CancellationToken Token => _lost.Token;
 
+    /// <summary>
+    /// 认领。本机时钟可能快于 Redis，尚早时不持锁等到 Redis 到点再认领，累计等待不超过 <see cref="WindowSeconds"/>，超出时返回 early。
+    /// </summary>
+    public async Task<string?> ClaimInWindowAsync(DateTimeOffset? planned, CancellationToken stop)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            var result = await ClaimAsync(planned).ConfigureAwait(false);
+            if (result?.StartsWith(EarlyPrefix, StringComparison.Ordinal) != true)
+            {
+                return result;
+            }
+            var wait = TimeSpan.FromMilliseconds(long.Parse(result.AsSpan(EarlyPrefix.Length), CultureInfo.InvariantCulture));
+            if (Stopwatch.GetElapsedTime(started) + wait > TimeSpan.FromSeconds(WindowSeconds))
+            {
+                return "early";
+            }
+            await Task.Delay(wait, stop).ConfigureAwait(false);
+        }
+    }
+
     public async Task<string?> ClaimAsync(DateTimeOffset? planned)
     {
         var at = planned?.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) ?? "manual";
-        var result = (string?)await _redis.ScriptEvaluateAsync(Claim, [_last, _lock], [at, _token, Duration, 5]).ConfigureAwait(false);
+        // 请求超时或断开时脚本可能已经加锁，释放时按令牌核对
+        _claimUnknown = true;
+        var result = (string?)await _redis.ScriptEvaluateAsync(Claim, [_last, _lock], [at, _token, Duration, WindowSeconds]).ConfigureAwait(false);
+        _claimUnknown = false;
         if (result == "ok")
         {
             _renewal = MaintainAsync();
@@ -207,6 +252,9 @@ return redis.call('PEXPIRE', KEYS[1], ARGV[2])
             {
                 await _lost.CancelAsync().ConfigureAwait(false);
                 await _renewal.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            if (_renewal is not null || _claimUnknown)
+            {
                 await _redis.ScriptEvaluateAsync(Owner, [_lock], [_token, "release"]).ConfigureAwait(false);
             }
         }

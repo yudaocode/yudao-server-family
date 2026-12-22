@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Linq.Expressions;
 using Microsoft.Extensions.Logging;
 using MySqlConnector;
@@ -53,7 +54,7 @@ public interface IJobService
 /// <para>
 /// 调度以 infra_job 为准。本地模式只有一个调度实例：任务的改动与调度对齐在同一把进程内的锁里串行——创建、修改（处理器名查重 → 写库 → 替换调度）、
 /// 改状态、删除、「执行一次」（确认存在 → 排队）、启动与「同步」（读库 → 对齐调度）。因此同一处理器名的并发创建只有一个成功，修改的查重用同一约束；
-/// 删除之后不会再有新的排队，已排队未开始的随删除取消。这把锁不是持久认领，不约束其它进程或直接写库。
+/// 删除之后不会再有新的排队，已排队未开始的随删除取消。这把锁不约束其它进程，集群模式的同名查重另取数据库锁（<see cref="InWriteTransactionAsync"/>）。
 /// </para>
 /// <para>
 /// 等锁与取消：请求在取得锁之前取消（含与取得锁同时发生）时不再等锁、不做改动。写库不随请求取消（SqlSugar 的数据库调用不接受令牌），写库成功后按
@@ -70,6 +71,9 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
 
     /// <summary>写库出错后重读任务的时限。</summary>
     internal static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>集群模式下等待其它实例释放同名处理器锁的时限。</summary>
+    private static readonly TimeSpan HandlerLockTimeout = TimeSpan.FromSeconds(5);
 
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
@@ -123,7 +127,9 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             List<JobDO> rows;
             try
             {
-                rows = await dbFactory.Create().QueryableNoTenant<JobDO>().OrderBy(it => it.Id).ToListAsync().ConfigureAwait(false);
+                // 轮询占着任务管理的锁，读库随每轮时限取消
+                rows = await dbFactory.Create().QueryableNoTenant<JobDO>().OrderBy(it => it.Id)
+                    .ToListAsync(polling ? cancellationToken : CancellationToken.None).ConfigureAwait(false);
             }
             catch
             {
@@ -212,18 +218,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
         ValidateCronExpression(request.CronExpression!);
         return WithLockAsync(cancellationToken, async () =>
         {
-            var db = dbFactory.Create();
             var handlerName = request.HandlerName!;
-            if (await FirstAsync(db, it => it.HandlerName == handlerName).ConfigureAwait(false) is not null)
-            {
-                throw ServiceException.Of(ErrorCodeConstants.JobHandlerExists);
-            }
-            ValidateJobHandlerExists(handlerName);
-            // Java 先插入（负数编号在这里失败）、再加入 Quartz（不再触发在这里失败）；PostgreSQL 的主键取序列值，请求编号不生效
-            if (!db.IsPostgreSql() && request.Id is < 0)
-            {
-                throw new InvalidOperationException("负数编号插入后回填生成键越界（Java createJob 的事务随之回滚，不留行）");
-            }
             var row = new JobDO
             {
                 // 显式编号先写进主键属性（InsertAsync 的约定），MySQL 照写；PostgreSQL 由序列覆盖
@@ -241,15 +236,26 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             long id;
             try
             {
-                id = await dbFactory.InTransactionAsync(async tx =>
+                id = await InWriteTransactionAsync(handlerName, async tx =>
                 {
+                    if (await FirstAsync(tx, it => it.HandlerName == handlerName).ConfigureAwait(false) is not null)
+                    {
+                        throw ServiceException.Of(ErrorCodeConstants.JobHandlerExists);
+                    }
+                    ValidateJobHandlerExists(handlerName);
+                    // Java 先插入（负数编号在这里失败）、再加入 Quartz（不再触发在这里失败）；PostgreSQL 的主键取序列值，请求编号不生效
+                    if (!tx.IsPostgreSql() && request.Id is < 0)
+                    {
+                        throw new InvalidOperationException("负数编号插入后回填生成键越界（Java createJob 的事务随之回滚，不留行）");
+                    }
+                    write.Started = true;
                     var inserted = await tx.InsertAsync(row, clock.Now(), operatorId, request.Id).ConfigureAwait(false);
                     write.Written = true;
                     write.Plan = ValidateWillFire(row.CronExpression);
                     return inserted;
                 }).ConfigureAwait(false);
             }
-            catch (Exception exception) when (!write.RolledBackByPlan)
+            catch (Exception exception) when (write.MayBeCommitted)
             {
                 await RefreshAfterWriteErrorAsync(exception, query => InsertedRows(query, row, request.Id), [], write.Plan).ConfigureAwait(false);
                 throw;
@@ -296,33 +302,32 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
         ValidateCronExpression(request.CronExpression!);
         return WithLockAsync(cancellationToken, async () =>
         {
-            var db = dbFactory.Create();
-            var job = await ValidateJobExistsAsync(db, request.Id).ConfigureAwait(false);
-            if (job.Status != JobStatus.Normal)
-            {
-                throw ServiceException.Of(ErrorCodeConstants.JobUpdateOnlyNormalStatus);
-            }
             var handlerName = request.HandlerName!;
-            ValidateJobHandlerExists(handlerName);
-            if (handlerName != job.HandlerName)
-            {
-                var jobId = job.Id;
-                if (await FirstAsync(db, it => it.HandlerName == handlerName && it.Id != jobId).ConfigureAwait(false) is not null)
-                {
-                    throw ServiceException.Of(ErrorCodeConstants.JobHandlerExists);
-                }
-            }
             var name = request.Name!;
             var cron = request.CronExpression!;
             var retryCount = request.RetryCount!.Value;
             var retryInterval = request.RetryInterval!.Value;
             var monitorTimeout = request.MonitorTimeout ?? 0;
-            var id = job.Id;
+            var id = request.Id ?? throw ServiceException.Of(ErrorCodeConstants.JobNotExists);
             var write = new WriteProgress();
+            JobDO job;
             try
             {
-                await dbFactory.InTransactionAsync(async tx =>
+                job = await InWriteTransactionAsync(handlerName, async tx =>
                 {
+                    // 持锁后再读：其它实例可能刚把本任务改成别的处理器名
+                    var current = await ValidateJobExistsAsync(tx, id).ConfigureAwait(false);
+                    if (current.Status != JobStatus.Normal)
+                    {
+                        throw ServiceException.Of(ErrorCodeConstants.JobUpdateOnlyNormalStatus);
+                    }
+                    ValidateJobHandlerExists(handlerName);
+                    if (handlerName != current.HandlerName
+                        && await FirstAsync(tx, it => it.HandlerName == handlerName && it.Id != id).ConfigureAwait(false) is not null)
+                    {
+                        throw ServiceException.Of(ErrorCodeConstants.JobHandlerExists);
+                    }
+                    write.Started = true;
                     var update = tx.UpdateableNoTenant<JobDO>()
                         .SetColumns(it => it.Name == name)
                         .SetColumns(it => it.HandlerName == handlerName)
@@ -337,10 +342,10 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
                     await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
                     write.Written = true;
                     write.Plan = ValidateWillFire(cron);
-                    return true;
+                    return current;
                 }).ConfigureAwait(false);
             }
-            catch (Exception exception) when (!write.RolledBackByPlan)
+            catch (Exception exception) when (write.MayBeCommitted)
             {
                 await RefreshAfterWriteErrorAsync(exception, query => query.Where(it => it.Id == id), [id], write.Plan).ConfigureAwait(false);
                 throw;
@@ -593,15 +598,47 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
     /// <summary>写库之后、提交之前算出的第一次触发，提交后按它调度。</summary>
     internal readonly record struct FirePlan(string Expression, DateTimeOffset First);
 
-    /// <summary>创建、修改事务的进度：语句已执行而没有算出第一次触发时，是 <see cref="ValidateWillFire"/> 抛出、事务已回滚，不必重读。</summary>
+    /// <summary>
+    /// 创建、修改事务的进度：还没开始写（校验失败、取锁失败）时库没有变化；语句已执行而没有算出第一次触发时，是 <see cref="ValidateWillFire"/>
+    /// 抛出、事务已回滚。这两种都不必重读。
+    /// </summary>
     private sealed class WriteProgress
     {
+        public bool Started { get; set; }
+
         public bool Written { get; set; }
 
         public FirePlan? Plan { get; set; }
 
-        public bool RolledBackByPlan => Written && Plan is null;
+        public bool MayBeCommitted => Started && !(Written && Plan is null);
     }
+
+    /// <summary>
+    /// 创建、修改任务的事务。处理器名没有唯一约束，本地模式由进程内的锁串行；集群模式再按处理器名取数据库命名锁，从查重持有到提交
+    /// （Java 由 Quartz 的 JobKey 挡住同名任务）。锁忙时短暂等待，超过 <see cref="HandlerLockTimeout"/> 按系统异常，未写库。
+    /// </summary>
+    private async Task<T> InWriteTransactionAsync<T>(string handlerName, Func<ISqlSugarClient, Task<T>> work)
+    {
+        if (!scheduler.ClusterEnabled)
+        {
+            return await dbFactory.InTransactionAsync(work).ConfigureAwait(false);
+        }
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            try
+            {
+                return await DbNamedLock.InLockedTransactionAsync(dbFactory, "infra_job:" + handlerName, work,
+                    () => new HandlerLockBusyException()).ConfigureAwait(false);
+            }
+            catch (HandlerLockBusyException) when (Stopwatch.GetElapsedTime(started) < HandlerLockTimeout)
+            {
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private sealed class HandlerLockBusyException() : TimeoutException("等待任务处理器名的数据库锁超时");
 
     [LoggerMessage(Level = LogLevel.Information, Message = "定时任务调度已启动 count={Count}")]
     private static partial void LogStarted(ILogger logger, int count);

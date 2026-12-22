@@ -343,6 +343,47 @@ public class JobSchedulerTests
         await StopNowAsync(scheduler);
     }
 
+    /// <summary>已耗尽、不再触发或表达式不正确的定义仍算一致，集群对账不会每轮重复调度；定义改变或停止调度后重新判断。</summary>
+    [Fact]
+    public async Task FinishedDefinitionStillMatches()
+    {
+        using var scheduler = NewScheduler(new FakeLogs(), [Handler("h", (_, _) => Task.FromResult<string?>(null))]);
+        var at = DateTime.UtcNow.AddSeconds(2);
+        var exhausted = new JobDefinition(9, "h", null, $"{at.Second} {at.Minute} {at.Hour} {at.Day} {at.Month} ? {at.Year}", 0, 0);
+        Assert.False(scheduler.Matches(exhausted));
+        Assert.True(scheduler.Schedule(exhausted));
+        Assert.True(scheduler.Matches(exhausted));
+        await WaitForAsync(() => scheduler.ScheduledIds().Count == 0);
+        Assert.True(scheduler.Matches(exhausted));
+        Assert.False(scheduler.Matches(exhausted with { RetryCount = 1 }));
+        scheduler.Unschedule(9);
+        Assert.False(scheduler.Matches(exhausted));
+
+        foreach (var expression in new[] { "0 0 0 1 1 ? 2000", "bad" })
+        {
+            var invalid = new JobDefinition(10, "h", null, expression, 0, 0);
+            Assert.False(scheduler.Schedule(invalid));
+            Assert.True(scheduler.Matches(invalid));
+        }
+        await StopNowAsync(scheduler);
+    }
+
+    /// <summary>集群对账有时限：数据库一直不返回时本轮取消，下一轮照常执行。</summary>
+    [Fact]
+    public async Task ClusterRefreshIsBoundedAndRetried()
+    {
+        using var scheduler = NewScheduler(new FakeLogs());
+        var rounds = 0;
+        // 只对账，不触发任务，用不到 Redis
+        scheduler.EnableCluster(new JobCluster(null!), (_, _) => Task.FromResult(true), token =>
+        {
+            Interlocked.Increment(ref rounds);
+            return Task.Delay(Timeout.Infinite, token);
+        });
+        await WaitForAsync(() => Volatile.Read(ref rounds) >= 2);
+        await StopNowAsync(scheduler);
+    }
+
     /// <summary>删除取消排队中、尚未开始的手动触发；暂停不取消；正在执行的不受影响。</summary>
     [Fact]
     public async Task RemoveCancelsQueuedTriggers()

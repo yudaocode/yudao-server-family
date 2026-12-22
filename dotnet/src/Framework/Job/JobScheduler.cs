@@ -38,6 +38,9 @@ public sealed partial class JobScheduler : IDisposable
 
     private readonly Lock _gate = new();
     private readonly Dictionary<long, Entry> _entries = new();
+
+    /// <summary>不再触发的定义（表达式不正确、已耗尽或计算出错），集群对账据此跳过，替换或停止调度时清除。</summary>
+    private readonly Dictionary<long, JobDefinition> _finished = new();
     private readonly Dictionary<string, SemaphoreSlim> _busy = new(StringComparer.Ordinal);
     private readonly Dictionary<long, HashSet<PendingTrigger>> _pending = new();
     private readonly WorkCounter _running = new();
@@ -167,6 +170,10 @@ public sealed partial class JobScheduler : IDisposable
                 _ = Task.Run(() => LoopAsync(entry));
                 scheduled = true;
             }
+            if (!scheduled)
+            {
+                _finished[definition.Id] = definition;
+            }
         }
         Cancel(cancel);
         return scheduled;
@@ -206,6 +213,7 @@ public sealed partial class JobScheduler : IDisposable
 
     private void UnscheduleLocked(long id, List<CancellationTokenSource> cancel)
     {
+        _finished.Remove(id);
         if (_entries.Remove(id, out var entry))
         {
             cancel.Add(entry.StopSource);
@@ -336,6 +344,7 @@ public sealed partial class JobScheduler : IDisposable
             if (_entries.TryGetValue(entry.Definition.Id, out var current) && ReferenceEquals(current, entry))
             {
                 UnscheduleLocked(entry.Definition.Id, cancel);
+                _finished[entry.Definition.Id] = entry.Definition;
             }
         }
         Cancel(cancel);
