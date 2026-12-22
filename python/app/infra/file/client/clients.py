@@ -2,7 +2,7 @@
 factory。
 
 - DbClient（DBFileClient）：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。读写都在
-  调用方传入的会话里，调用方决定事务边界（上传与登记、删除与逻辑删除记录各在同一事务里）。
+  调用方传入的会话里，调用方决定事务边界（上传与登记在同一事务里，删除单独提交）。
 - LocalClient（LocalFileClient）：文件写在 basePath 下，同一路径直接覆盖。basePath 之下的每一级都经目录文件描述符
   逐级打开（openat 与 O_NOFOLLOW），符号链接一律不跟随，读写不会经符号链接走出 basePath；路径本身已由
   validate_path 限定为不含空段、`.`、`..` 的相对路径。上传先写同目录的临时文件再改名替换。这些是阻塞调用，

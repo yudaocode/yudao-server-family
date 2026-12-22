@@ -1,5 +1,6 @@
-"""文件，对应 Java FileServiceImpl。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 没有事务）；LOCAL、FTP、SFTP、
-S3 的内容与记录跨资源，没有原子性（python/AGENTS.md 第 13 节）。"""
+"""文件，对应 Java FileServiceImpl。上传时 DB 存储器的内容与文件记录在同一事务里写入（Java 没有事务）；
+LOCAL、FTP、SFTP、S3 的内容与记录跨资源，没有原子性（python/AGENTS.md 第 13 节）。
+删除同 Java，先删内容再删记录，没有事务。"""
 
 from __future__ import annotations
 
@@ -262,57 +263,37 @@ class FileService:
             return await repository.select_file_page(session, page, path, type_, create_time)
 
     async def delete_file(self, operator: int | None, file_id: int) -> None:
-        """FileServiceImpl#deleteFile：删除存储器里的文件与记录；路径不合法时拒绝，避免误删。"""
-        row = await self.get_file(file_id)
-        clients = await self._content_clients([row])
-        await self._delete_files(operator, [row], clients, [file_id])
+        """FileServiceImpl#deleteFile：校验路径、删除存储内容，再删除记录；删除内容失败时记录保留。"""
+        await self._delete_content(await self.get_file(file_id))
+        await self._delete_records(operator, [file_id])
 
     async def delete_file_list(self, operator: int | None, ids: Sequence[int]) -> None:
-        """FileServiceImpl#deleteFileList：删除存储器里的文件，再批量逻辑删除；不存在的编号忽略。先校验全部文件的路径与
-        存储配置再删除，任一不通过时什么都不删（Java 逐个删到出错为止，已删的存储内容不恢复、记录全部保留）。"""
+        """FileServiceImpl#deleteFileList：按编号升序逐个校验路径并删除存储内容，最后一次删除全部记录；不存在的编号
+        忽略。中途出错时已删的内容不恢复，记录全部保留。"""
         async with self._db.session() as session:
             rows = await repository.select_files(session, ids)
-        clients = await self._content_clients(rows)
-        await self._delete_files(operator, rows, clients, ids)
-
-    async def _content_clients(self, rows: Sequence[RowMapping]) -> dict[int, FileClientType]:
-        """按顺序校验每个文件的路径与配置编号，取各自配置的存储器（同一配置只取一次）；错误与 Java 逐个删除时第一个
-        出错的文件相同。"""
-        clients: dict[int, FileClientType] = {}
         for row in rows:
-            validate_path(row["path"])
-            config_id = row["config_id"]
-            if config_id is None:
-                raise NoConfigIdError("文件记录没有配置编号")
-            if config_id not in clients:
-                clients[config_id] = await self._configs.get_file_client(config_id)
-        return clients
+            await self._delete_content(row)
+        await self._delete_records(operator, ids)
 
-    async def _delete_files(
-        self,
-        operator: int | None,
-        rows: Sequence[RowMapping],
-        clients: dict[int, FileClientType],
-        ids: Sequence[int],
-    ) -> None:
-        """在一个事务里逻辑删除编号为 ids 的记录并删除 rows 的存储内容：DB 存储器的内容行同在事务里，一起提交或回滚；
-        其它存储器（LOCAL、FTP、SFTP、S3）的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚，已删的
-        内容不恢复，提交失败时内容已删而记录保留（跨资源，没有原子性）。"""
+    async def _delete_content(self, row: RowMapping) -> None:
+        """删除一个文件的存储内容。DB 存储器的内容行单独提交，不与文件记录同一事务（同 Java）。"""
+        path = row["path"]
+        validate_path(path)
+        if row["config_id"] is None:
+            raise NoConfigIdError("文件记录没有配置编号")
+        client = await self._configs.get_file_client(row["config_id"])
+        if isinstance(client, DbClient):
+            async with self._db.session() as session, session.begin():
+                await client.delete(session, path)
+        elif isinstance(client, S3Client):
+            await client.delete(path)
+        else:
+            await asyncio.to_thread(client.delete, path)
+
+    async def _delete_records(self, operator: int | None, ids: Sequence[int]) -> None:
         async with self._db.session() as session, session.begin():
-            now = self._db.now()
-            await repository.delete_files(session, ids, now, operator)
-            external: list[tuple[FileClientType, str]] = []
-            for row in rows:
-                client = clients[row["config_id"]]
-                if isinstance(client, DbClient):
-                    await client.delete(session, row["path"])
-                else:
-                    external.append((client, row["path"]))
-            for remote, path in external:
-                if isinstance(remote, S3Client):
-                    await remote.delete(path)
-                elif not isinstance(remote, DbClient):
-                    await asyncio.to_thread(remote.delete, path)
+            await repository.delete_files(session, ids, self._db.now(), operator)
 
     async def open_file(self, config_id: int, path: str) -> BinaryIO | None:
         """FileServiceImpl#getFileStream：校验路径后打开该配置下的文件，不存在时为 None。"""
