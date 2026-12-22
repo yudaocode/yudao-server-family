@@ -1,0 +1,3 @@
+# 生成代码编译检查的临时目录（generated-compile.spec.ts），测试结束后删除
+/src/zz-codegen-check-*/
+/tsconfig.zz-codegen-check-*.json

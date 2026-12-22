@@ -768,14 +768,17 @@ function cascadeSubMethods(si: SubInfo): string {
   if (sub.many) {
     // createXxxList / updateXxxList：旧数据与新数据按编号比较（diffList），新增、修改、删除
     return `${common}
-  private async create${name}List(${operatorArgs}, items: readonly ${item}[]): Promise<void> {
-    for (const item of items) {
+  private async create${name}List(${operatorArgs}, items: readonly ${item}[] | null): Promise<void> {
+    for (const item of items ?? []) {
       await this.insert${name}(manager, ts, operator, joinId, item);
     }
   }
 
-  /** updateXxxList：编号匹配的更新，没有匹配的新增，旧数据里没有出现的删除。 */
-  private async update${name}List(${operatorArgs}, items: readonly ${item}[]): Promise<void> {
+  /** updateXxxList：编号匹配的更新，没有匹配的新增，旧数据里没有出现的删除；请求没有带列表时报错，不当作清空。 */
+  private async update${name}List(${operatorArgs}, items: readonly ${item}[] | null): Promise<void> {
+    if (items === null) {
+      throw new SystemError(${str(`${sub.fieldName} 为 null`)});
+    }
     const olds = await this.${repoVar}.selectListBy${join}(manager, this.clock, ts, joinId);
     const oldIds = new Set(olds.map((old) => old.${n.fixed.id}));
     const keptIds = new Set<bigint>();
@@ -1079,7 +1082,7 @@ ${treeMethods}${subReads}}
       [`${FRAMEWORK}/db/columns.js`, ['insertAudit', 'insertedId', 'jsonArrayText', 'setIfNotNull', 'updateAudit']],
       [`${FRAMEWORK}/db/database.js`, ['transaction']],
       [`${FRAMEWORK}/db/zone-clock.js`, ['ZoneClock']],
-      [`${FRAMEWORK}/common/exception/service-exception.js`, ['exception']],
+      [`${FRAMEWORK}/common/exception/service-exception.js`, ['exception', 'SystemError']],
       [`${FRAMEWORK}/common/pojo/page-param.js`, ['type PageParam']],
       [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/tenant/tenant-scope.js`, ['type TenantScope']],
@@ -1135,10 +1138,10 @@ function parse${s}Row(value: unknown, path: string): ${item} {
 ${parsed}  };
 }`;
   const parseMany = si.sub.many
-    ? `/** 解析请求体里的${comment(si.sub.table.classComment)}列表；缺省按空列表。 */
-export function parse${s}Items(value: unknown, path: string): ${item}[] {
+    ? `/** 解析请求体里的${comment(si.sub.table.classComment)}列表；缺省为 null。 */
+export function parse${s}Items(value: unknown, path: string): ${item}[] | null {
   if (value === null || value === undefined) {
-    return [];
+    return null;
   }
   if (!Array.isArray(value)) {
     throw typeMismatch(path);

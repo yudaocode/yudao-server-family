@@ -13,6 +13,8 @@ import type { OpenAPIObject, SchemaObject } from '@nestjs/swagger';
 import express from 'express';
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { SystemError } from '../../framework/common/exception/service-exception.js';
+import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { registerOpenAPI } from '../../framework/web/openapi.js';
 import { execute, type GenColumnInput, type GenFile, type GenSubInput, type GenTableInput } from './engine/engine.js';
 
@@ -344,7 +346,8 @@ describe('生成的 TypeScript 后端代码', () => {
     };
     run('tsc', ['-p', TSCONFIG, '--noEmit']);
     run('eslint', ['--max-warnings', '0', `src/${CHECK_NAME}`]);
-  }, 300_000);
+    // 主机繁忙时 tsc 与 ESLint 合计可到十几分钟
+  }, 1_800_000);
 
   // 加载上一条写出的控制器，生成真实的接口文档。c00 单表；x00 树表；x02～x04 普通、ERP、内嵌主子表
   it.each([
@@ -413,5 +416,38 @@ describe('生成的 TypeScript 后端代码', () => {
     } finally {
       await app.close();
     }
+  }, 60_000);
+
+  // serviceImpl.vm：updateXxxList 对 null 列表抛空指针、事务回滚，createXxxList 对空列表直接返回
+  it('主子表更新时没有带子表列表按系统异常，不删除子表；传空列表才清空', async () => {
+    const dir = join(CHECK_DIR, 'x02');
+    const business = readdirSync(dir)[0]!;
+    interface GeneratedService {
+      createDemo01Contact(ts: TenantScope, operator: bigint | null, req: unknown): Promise<bigint>;
+      updateDemo01Contact(ts: TenantScope, operator: bigint | null, req: unknown): Promise<void>;
+    }
+    const { Demo01ContactService: Service } = (await import(join(dir, business, `${business}.service.ts`))) as Record<
+      string,
+      new (...dependencies: unknown[]) => GeneratedService
+    >;
+    const removed: bigint[] = [];
+    const master = { selectById: async () => ({}), insert: async () => 9n, updateById: async () => undefined };
+    const courses = {
+      selectListByMasterId: async () => [{ id: 1n }, { id: 2n }],
+      deleteByIds: async (_manager: unknown, _ts: unknown, ids: bigint[]) => {
+        removed.push(...ids);
+      },
+    };
+    const dataSource = { manager: {}, transaction: (work: (manager: unknown) => unknown) => work({}) };
+    const service = new Service!(dataSource, master, courses, {}, { format: () => '2026-01-02 03:04:05.000' });
+    // 没有列出的字段都是 null
+    const request = (fields: Record<string, unknown>): unknown =>
+      new Proxy(fields, { get: (target, name) => target[name as string] ?? null });
+    const ts = TenantScope.of(1n);
+    await expect(service.updateDemo01Contact(ts, null, request({ id: 5n }))).rejects.toBeInstanceOf(SystemError);
+    expect(removed).toEqual([]);
+    await service.updateDemo01Contact(ts, null, request({ id: 5n, demoCourses: [] }));
+    expect(removed).toEqual([1n, 2n]);
+    expect(await service.createDemo01Contact(ts, null, request({}))).toBe(9n);
   }, 60_000);
 });
