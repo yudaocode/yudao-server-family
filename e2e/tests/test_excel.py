@@ -21,7 +21,7 @@ from xml.sax.saxutils import escape
 from e2e_support import create_admin, create_tenant, create_user, request, root_admin, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, bearer
 from file_fixtures import multipart
-from test_system_admin import FORBIDDEN, error, invalid, login_token, root_token, tag
+from test_system_admin import FORBIDDEN, error, granted_user, invalid, login_token, root_token, tag
 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -273,6 +273,16 @@ class ExportTest(unittest.TestCase):
         for row in book.data():
             self.assertLessEqual(len(row), len(header))
         return book
+
+    def test_dict_export_permissions(self):
+        # Java 9be291b8：DictTypeController#export 要求 query，DictDataController#export 要求 export。
+        types, data = "/system/dict-type/export-excel", "/system/dict-data/export-excel"
+        for permission, allowed, denied in (("system:dict:query", types, data), ("system:dict:export", data, types)):
+            with self.subTest(permission=permission):
+                _, _, username, password = granted_user(self.tenant, [permission])
+                token = login_token(self.tenant, username, password)
+                workbook(allowed, token, self.tenant)
+                self.assertEqual(export(denied, token, self.tenant), FORBIDDEN)
 
     def test_every_export_writes_headers_and_logs_export(self):
         agent = "e2e-excel-" + tag()

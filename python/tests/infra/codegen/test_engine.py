@@ -522,7 +522,7 @@ def _expected(case: dict[str, Any]) -> dict[str, Any]:
     pk_column = primary["column_name"] if primary else "id"
     base = {_base_name(case, c) for c in columns if c is not primary} - {""}
     base_columns = [name for name in BASE_COLUMNS if name in base]
-    model, save, resp = [], [primary["java_field"] if primary else "id"], []
+    model, save, resp, filters = [], [primary["java_field"] if primary else "id"], [], []
     for column in columns:
         fixed = column is primary or _base_name(case, column) != ""
         if not fixed:
@@ -532,6 +532,8 @@ def _expected(case: dict[str, Any]) -> dict[str, Any]:
             model.append(column["column_name"])
             if column["create_operation"] or column["update_operation"]:
                 save.append(column["java_field"])
+        if column["list_operation"]:
+            filters.append(column["java_field"])
         if column["list_operation_result"]:
             resp.append(column["java_field"])
     tenant = "tenant_id" in base
@@ -540,6 +542,7 @@ def _expected(case: dict[str, Any]) -> dict[str, Any]:
         "columns": [pk_column, *model, *base_columns],
         "save": save,
         "resp": resp,
+        "filters": filters,
         "admin": table["scene"] != 2,
         # [查询带租户条件, 查询带逻辑删除条件, 删除语句的类型, 删除带租户条件]
         "sql": [tenant, "deleted" in base, "Update" if "deleted" in base else "Delete", tenant],
@@ -583,6 +586,7 @@ _CHECK = textwrap.dedent(
             "columns": list(models.table.c.keys()),
             "save": list(field_types(save)),
             "resp": [info.alias or name for name, info in resp.model_fields.items()],
+            "query": {},
         }
         # 结果行的键是物理列名（固定列在 MySQL 上可能是大写，表映射的 key 是标准名）
         row = {column.name: None for column in models.table.c}
@@ -593,6 +597,21 @@ _CHECK = textwrap.dedent(
         save.model_validate({})
         routes = RouteGroup()
         router.register(routes, getattr(service, klass + "Service")(None), None)
+        for route in routes.router.routes:
+            if not route.include_in_schema:
+                continue
+            extra = route.openapi_extra
+            if route.methods & {"POST", "PUT"}:
+                ref = extra["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+                assert ref.split("/")[-1] in routes.models, route.path
+            else:
+                query = {param["name"] for param in extra["parameters"] if param["in"] == "query"}
+                if route.path.endswith(("/get", "/delete")):
+                    assert query == {"id"}, route.path
+                elif route.path.endswith("/delete-list"):
+                    assert query == {"ids"}, route.path
+                else:
+                    got["query"][route.path.rsplit("/", 1)[-1]] = sorted(query)
         got["routes"] = [
             [sorted(route.methods), route.path, (route.openapi_extra or {}).get("x-permissions")]
             for route in routes.router.routes
@@ -609,7 +628,7 @@ _CHECK = textwrap.dedent(
             type(statement).__name__,
             "tenant_id = " in where(statement),
         ]
-        for key in ("table", "columns", "save", "resp", "routes", "sql"):
+        for key in ("table", "columns", "save", "resp", "query", "routes", "sql"):
             if got[key] != want[key]:
                 failures.append([item["case"], key, got[key], want[key]])
     print(json.dumps(failures, ensure_ascii=False))
@@ -649,6 +668,9 @@ def test_generated_python_checks(tmp_path: Path) -> None:
         assert ctx.py is not None
         want = _expected(case)
         admin = want.pop("admin")
+        # 分页、列表与导出在接口文档里列出同一组查询字段
+        filters = sorted({*want.pop("filters"), *(() if ctx.is_tree else ("pageNo", "pageSize"))})
+        want["query"] = {"list" if ctx.is_tree else "page": filters, "export-excel": filters}
         ops = [("POST", "create"), ("PUT", "update"), ("DELETE", "delete"), ("DELETE", "delete-list")]
         if ctx.is_tree:
             ops.pop()  # 树表没有批量删除

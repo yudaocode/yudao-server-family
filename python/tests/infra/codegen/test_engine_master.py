@@ -240,6 +240,23 @@ _CHECK = textwrap.dedent(
         service = importlib.import_module(package + ".service")
         routes = RouteGroup()
         router.register(routes, getattr(service, item["klass"] + "Service")(None), None)
+        for route in routes.router.routes:
+            if not route.include_in_schema:
+                continue
+            extra = route.openapi_extra
+            if route.methods & {"POST", "PUT"}:
+                ref = extra["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+                assert ref.split("/")[-1] in routes.models, route.path
+            else:
+                query = {param["name"] for param in extra["parameters"] if param["in"] == "query"}
+                if route.path.endswith(("/get", "/delete")):
+                    assert query == {"id"}, route.path
+                elif route.path.endswith("/delete-list"):
+                    assert query == {"ids"}, route.path
+                elif route.path.endswith(("/page", "/export-excel")):
+                    assert {"pageNo", "pageSize"} <= query, route.path
+                elif "-by-" in route.path.rsplit("/", 1)[-1]:
+                    assert len(query) == 1, route.path
         got = sorted(
             [method, "/" + route.path.split("/", 2)[2], (route.openapi_extra or {}).get("x-permissions")]
             for route in routes.router.routes

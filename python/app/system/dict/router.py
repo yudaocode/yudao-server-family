@@ -117,7 +117,7 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
     @routes.route(
         "GET",
         "/system/dict-type/export-excel",
-        EXPORT,
+        QUERY,
         summary="导出数据类型",
         query={
             "pageNo": int | None,

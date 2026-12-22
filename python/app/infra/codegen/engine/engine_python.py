@@ -230,6 +230,17 @@ class PyColumn:
         return self.base_name != ""
 
     @property
+    def query_param_type(self) -> str:
+        """OpenAPI 描述请求串，日期时间按字符串传，区间接收同名的多个值。"""
+        if self.query_type.endswith("Range"):
+            return "list[str] | None"
+        if self.query_type in {"date | None", "datetime | None", "time | None"}:
+            return "str | None"
+        if self.query_type == "Decimal | None":
+            return "float | None"
+        return self.query_type
+
+    @property
     def resp_annotation(self) -> str:
         if self.alias is None:
             return self.resp_type
