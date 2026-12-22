@@ -135,7 +135,7 @@ func (s *Service) doCreateFile(ctx context.Context, operator *int64, content *bu
 }
 
 // saveFile 写入内容并登记文件记录（row.URL 取存储器返回的访问 URL）。登记失败时已写入的内容留在存储器里，同 Java。
-// 登记不随请求取消，客户端断开不会只留下内容。
+// 登记不随请求取消，写完内容后客户端断开仍会登记；写内容期间断开的差异见 go/AGENTS.md 第 13 节。
 func (s *Service) saveFile(ctx context.Context, client fileClient, content io.Reader, row *model.File, operator *int64) error {
 	url, err := client.upload(ctx, content, row.Path, *row.Type, operator)
 	if err != nil {
