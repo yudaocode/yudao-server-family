@@ -8,6 +8,7 @@ import (
 
 	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/util/str"
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -32,17 +33,19 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("status", "integer", false),
 		web.QueryParam("createTime", "[]string", false),
 		web.QueryParam("deptId", "integer", false),
-		web.QueryParam("roleId", "integer", false))
-	routes.Handle(http.MethodGet, "/system/user/get-import-template", web.Authenticated, h.importTemplate)
+		web.QueryParam("roleId", "integer", false),
+		excel.Download())
+	routes.Handle(http.MethodGet, "/system/user/get-import-template", web.Authenticated, h.importTemplate, excel.Download())
 	routes.Handle(http.MethodPost, "/system/user/import", web.RequirePermission("system:user:import"), h.importExcel,
 		web.FileUpload("updateSupport", "boolean"),
-		web.QueryParam("updateSupport", "boolean", false))
-	routes.Handle(http.MethodPost, "/system/user/create", web.RequirePermission("system:user:create"), h.create, web.JSONBody[UserSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/user/update", web.RequirePermission("system:user:update"), h.update, web.JSONBody[UserSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/user/delete", web.RequirePermission("system:user:delete"), h.delete, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/user/delete-list", web.RequirePermission("system:user:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodPut, "/system/user/update-password", web.RequirePermission("system:user:update-password"), h.updatePassword, web.JSONBody[UserUpdatePasswordReqVO]())
-	routes.Handle(http.MethodPut, "/system/user/update-status", web.RequirePermission("system:user:update"), h.updateStatus, web.JSONBody[UserUpdateStatusReqVO]())
+		web.QueryParam("updateSupport", "boolean", false),
+		web.Result[UserImportRespVO]())
+	routes.Handle(http.MethodPost, "/system/user/create", web.RequirePermission("system:user:create"), h.create, web.JSONBody[UserSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/user/update", web.RequirePermission("system:user:update"), h.update, web.JSONBody[UserSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/user/delete", web.RequirePermission("system:user:delete"), h.delete, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/user/delete-list", web.RequirePermission("system:user:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodPut, "/system/user/update-password", web.RequirePermission("system:user:update-password"), h.updatePassword, web.JSONBody[UserUpdatePasswordReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodPut, "/system/user/update-status", web.RequirePermission("system:user:update"), h.updateStatus, web.JSONBody[UserUpdateStatusReqVO](), web.Result[bool]())
 	routes.Handle(http.MethodGet, "/system/user/page", web.RequirePermission("system:user:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("username", "string", false),
@@ -50,17 +53,18 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("status", "integer", false),
 		web.QueryParam("createTime", "[]string", false),
 		web.QueryParam("deptId", "integer", false),
-		web.QueryParam("roleId", "integer", false))
-	routes.Handle(http.MethodGet, "/system/user/list", web.RequirePermission("system:user:query"), h.list, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/user/list-all-simple", web.Authenticated, h.simpleList, web.QueryParam("deptId", "integer", false))
-	routes.Handle(http.MethodGet, "/system/user/simple-list", web.Authenticated, h.simpleList, web.QueryParam("deptId", "integer", false))
-	routes.Handle(http.MethodGet, "/system/user/get", web.RequirePermission("system:user:query"), h.get, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodGet, "/system/user/get-simple", web.Authenticated, h.getSimple, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodGet, "/system/user/list-by-nickname", web.Authenticated, h.listByNickname, web.QueryParam("nickname", "string", true))
+		web.QueryParam("roleId", "integer", false),
+		web.Result[web.PageResult[UserRespVO]]())
+	routes.Handle(http.MethodGet, "/system/user/list", web.RequirePermission("system:user:query"), h.list, web.QueryParam("ids", "[]integer", true), web.Result[[]UserRespVO]())
+	routes.Handle(http.MethodGet, "/system/user/list-all-simple", web.Authenticated, h.simpleList, web.QueryParam("deptId", "integer", false), web.Result[[]UserSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/user/simple-list", web.Authenticated, h.simpleList, web.QueryParam("deptId", "integer", false), web.Result[[]UserSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/user/get", web.RequirePermission("system:user:query"), h.get, web.QueryParam("id", "integer", true), web.Result[UserRespVO]())
+	routes.Handle(http.MethodGet, "/system/user/get-simple", web.Authenticated, h.getSimple, web.QueryParam("id", "integer", true), web.Result[UserSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/user/list-by-nickname", web.Authenticated, h.listByNickname, web.QueryParam("nickname", "string", true), web.Result[[]UserSimpleRespVO]())
 
-	routes.Handle(http.MethodGet, "/system/user/profile/get", web.Authenticated, h.getProfile)
-	routes.Handle(http.MethodPut, "/system/user/profile/update", web.Authenticated, h.updateProfile, web.JSONBody[UserProfileUpdateReqVO]())
-	routes.Handle(http.MethodPut, "/system/user/profile/update-password", web.Authenticated, h.updateProfilePassword, web.JSONBody[UserProfileUpdatePasswordReqVO]())
+	routes.Handle(http.MethodGet, "/system/user/profile/get", web.Authenticated, h.getProfile, web.Result[UserProfileRespVO]())
+	routes.Handle(http.MethodPut, "/system/user/profile/update", web.Authenticated, h.updateProfile, web.JSONBody[UserProfileUpdateReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodPut, "/system/user/profile/update-password", web.Authenticated, h.updateProfilePassword, web.JSONBody[UserProfileUpdatePasswordReqVO](), web.Result[bool]())
 }
 
 func (h *Handler) create(c *gin.Context) {

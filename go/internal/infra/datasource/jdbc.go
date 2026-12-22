@@ -27,32 +27,38 @@ type jdbcHost struct {
 	port int
 }
 
-// jdbcURL 解析后的 JDBC 地址：只支持 `jdbc:mysql://` 与 `jdbc:postgresql://`（Go 编入了这两种驱动）。
+// jdbcURL 解析后的 JDBC 地址：支持 `jdbc:mysql://`、`jdbc:postgresql://`，以及同样走 PostgreSQL 协议的
+// `jdbc:opengauss://`、`jdbc:kingbase8://`（Java 自带这两种驱动）。
 type jdbcURL struct {
-	kind     string // mysql、postgresql
+	kind     string // 使用的驱动：mysql、postgresql
 	hosts    []jdbcHost
 	database string
 	params   url.Values
 }
 
 // parseJDBCURL 按 Connector/J 与 pgjdbc 的常见写法解析：`jdbc:类型://主机[:端口][,主机[:端口]…][/库名][?参数]`。
-// 主机为空时是 localhost，端口默认 3306、5432；IPv6 主机写在方括号里。前缀区分大小写、不去空白
+// 主机为空时是 localhost，端口默认 3306、5432（金仓 54321）；IPv6 主机写在方括号里。前缀区分大小写、不去空白
 // （DriverManager 找不到接受该地址的驱动时同样失败）。其它写法（Connector/J 的 `address=(…)`、带 `用户@` 的主机）
 // 不支持，按无法连接处理。
 func parseJDBCURL(raw string) (*jdbcURL, bool) {
-	var parsed jdbcURL
-	var rest string
-	switch {
-	case strings.HasPrefix(raw, "jdbc:mysql://"):
-		parsed.kind, rest = "mysql", strings.TrimPrefix(raw, "jdbc:mysql://")
-	case strings.HasPrefix(raw, "jdbc:postgresql://"):
-		parsed.kind, rest = "postgresql", strings.TrimPrefix(raw, "jdbc:postgresql://")
-	default:
+	address, ok := strings.CutPrefix(raw, "jdbc:")
+	if !ok {
 		return nil, false
 	}
-	defaultPort := 3306
-	if parsed.kind == "postgresql" {
-		defaultPort = 5432
+	subprotocol, rest, ok := strings.Cut(address, "://")
+	if !ok {
+		return nil, false
+	}
+	parsed := jdbcURL{kind: "postgresql"}
+	defaultPort := 5432
+	switch subprotocol {
+	case "mysql":
+		parsed.kind, defaultPort = "mysql", 3306
+	case "postgresql", "opengauss":
+	case "kingbase8":
+		defaultPort = 54321
+	default:
+		return nil, false
 	}
 	rest, query, _ := strings.Cut(rest, "?")
 	params, err := url.ParseQuery(query)
@@ -194,7 +200,7 @@ func (u jdbcURL) dbType() fwdb.DbType {
 func OpenJDBC(ctx context.Context, rawURL, username, password string) (*sql.DB, fwdb.DbType, error) {
 	parsed, ok := parseJDBCURL(rawURL)
 	if !ok {
-		return nil, "", errors.New("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）")
+		return nil, "", errors.New("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:opengauss://、jdbc:kingbase8://）")
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()

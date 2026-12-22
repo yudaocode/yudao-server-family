@@ -72,19 +72,21 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("name", "string", false),
 		web.QueryParam("key", "string", false),
 		web.QueryParam("type", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodPost, "/infra/config/create", web.RequirePermission("infra:config:create"), h.create, web.JSONBody[ConfigSaveReqVO]())
-	routes.Handle(http.MethodPut, "/infra/config/update", web.RequirePermission("infra:config:update"), h.update, web.JSONBody[ConfigSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/infra/config/delete", web.RequirePermission("infra:config:delete"), h.delete, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/infra/config/delete-list", web.RequirePermission("infra:config:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/infra/config/get", web.RequirePermission("infra:config:query"), h.get, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodGet, "/infra/config/get-value-by-key", web.Authenticated, h.getValueByKey, web.QueryParam("key", "string", true))
+		web.QueryParam("createTime", "[]string", false),
+		excel.Download())
+	routes.Handle(http.MethodPost, "/infra/config/create", web.RequirePermission("infra:config:create"), h.create, web.JSONBody[ConfigSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/infra/config/update", web.RequirePermission("infra:config:update"), h.update, web.JSONBody[ConfigSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/infra/config/delete", web.RequirePermission("infra:config:delete"), h.delete, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/infra/config/delete-list", web.RequirePermission("infra:config:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/infra/config/get", web.RequirePermission("infra:config:query"), h.get, web.QueryParam("id", "integer", true), web.Result[ConfigRespVO]())
+	routes.Handle(http.MethodGet, "/infra/config/get-value-by-key", web.Authenticated, h.getValueByKey, web.QueryParam("key", "string", true), web.Result[string]())
 	routes.Handle(http.MethodGet, "/infra/config/page", web.RequirePermission("infra:config:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("name", "string", false),
 		web.QueryParam("key", "string", false),
 		web.QueryParam("type", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[ConfigRespVO]]())
 }
 
 func (h *Handler) create(c *gin.Context) {

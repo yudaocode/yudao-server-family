@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/common/enums"
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -130,38 +131,42 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("name", "string", false),
 		web.QueryParam("type", "string", false),
 		web.QueryParam("status", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		excel.Download())
 	routes.Handle(http.MethodGet, "/system/dict-data/export-excel", web.RequirePermission("system:dict:export"), h.exportData,
 		web.PageParams(),
 		web.QueryParam("label", "string", false),
 		web.QueryParam("dictType", "string", false),
-		web.QueryParam("status", "integer", false))
-	routes.Handle(http.MethodPost, "/system/dict-type/create", web.RequirePermission("system:dict:create"), h.createType, web.JSONBody[DictTypeSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/dict-type/update", web.RequirePermission("system:dict:update"), h.updateType, web.JSONBody[DictTypeSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/dict-type/delete", web.RequirePermission("system:dict:delete"), h.deleteType, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/dict-type/delete-list", web.RequirePermission("system:dict:delete"), h.deleteTypeList, web.QueryParam("ids", "[]integer", true))
+		web.QueryParam("status", "integer", false),
+		excel.Download())
+	routes.Handle(http.MethodPost, "/system/dict-type/create", web.RequirePermission("system:dict:create"), h.createType, web.JSONBody[DictTypeSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/dict-type/update", web.RequirePermission("system:dict:update"), h.updateType, web.JSONBody[DictTypeSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/dict-type/delete", web.RequirePermission("system:dict:delete"), h.deleteType, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/dict-type/delete-list", web.RequirePermission("system:dict:delete"), h.deleteTypeList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
 	routes.Handle(http.MethodGet, "/system/dict-type/page", web.RequirePermission("system:dict:query"), h.typePage,
 		web.PageParams(),
 		web.QueryParam("name", "string", false),
 		web.QueryParam("type", "string", false),
 		web.QueryParam("status", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/dict-type/get", web.RequirePermission("system:dict:query"), h.getType, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodGet, "/system/dict-type/list-all-simple", web.Authenticated, h.simpleTypeList)
-	routes.Handle(http.MethodGet, "/system/dict-type/simple-list", web.Authenticated, h.simpleTypeList)
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[DictTypeRespVO]]())
+	routes.Handle(http.MethodGet, "/system/dict-type/get", web.RequirePermission("system:dict:query"), h.getType, web.QueryParam("id", "integer", true), web.Result[DictTypeRespVO]())
+	routes.Handle(http.MethodGet, "/system/dict-type/list-all-simple", web.Authenticated, h.simpleTypeList, web.Result[[]DictTypeSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/dict-type/simple-list", web.Authenticated, h.simpleTypeList, web.Result[[]DictTypeSimpleRespVO]())
 
-	routes.Handle(http.MethodPost, "/system/dict-data/create", web.RequirePermission("system:dict:create"), h.createData, web.JSONBody[DictDataSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/dict-data/update", web.RequirePermission("system:dict:update"), h.updateData, web.JSONBody[DictDataSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/dict-data/delete", web.RequirePermission("system:dict:delete"), h.deleteData, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/dict-data/delete-list", web.RequirePermission("system:dict:delete"), h.deleteDataList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/dict-data/list-all-simple", web.Authenticated, h.simpleDataList)
-	routes.Handle(http.MethodGet, "/system/dict-data/simple-list", web.Authenticated, h.simpleDataList)
+	routes.Handle(http.MethodPost, "/system/dict-data/create", web.RequirePermission("system:dict:create"), h.createData, web.JSONBody[DictDataSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/dict-data/update", web.RequirePermission("system:dict:update"), h.updateData, web.JSONBody[DictDataSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/dict-data/delete", web.RequirePermission("system:dict:delete"), h.deleteData, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/dict-data/delete-list", web.RequirePermission("system:dict:delete"), h.deleteDataList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/dict-data/list-all-simple", web.Authenticated, h.simpleDataList, web.Result[[]DictDataSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/dict-data/simple-list", web.Authenticated, h.simpleDataList, web.Result[[]DictDataSimpleRespVO]())
 	routes.Handle(http.MethodGet, "/system/dict-data/page", web.RequirePermission("system:dict:query"), h.dataPage,
 		web.PageParams(),
 		web.QueryParam("label", "string", false),
 		web.QueryParam("dictType", "string", false),
-		web.QueryParam("status", "integer", false))
-	routes.Handle(http.MethodGet, "/system/dict-data/get", web.RequirePermission("system:dict:query"), h.getData, web.QueryParam("id", "integer", true))
+		web.QueryParam("status", "integer", false),
+		web.Result[web.PageResult[DictDataRespVO]]())
+	routes.Handle(http.MethodGet, "/system/dict-data/get", web.RequirePermission("system:dict:query"), h.getData, web.QueryParam("id", "integer", true), web.Result[DictDataRespVO]())
 }
 
 func (h *Handler) createType(c *gin.Context) {
@@ -317,7 +322,7 @@ func (h *Handler) deleteDataList(c *gin.Context) {
 
 // RegisterApp AppDictDataController 免登录，仍需通过租户校验。
 func (h *Handler) RegisterApp(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/dict-data/type", web.PermitAll, h.getDictDataListByType, web.QueryParam("type", "string", true))
+	routes.Handle(http.MethodGet, "/system/dict-data/type", web.PermitAll, h.getDictDataListByType, web.QueryParam("type", "string", true), web.Result[[]AppDictDataRespVO]())
 }
 
 func (h *Handler) getDictDataListByType(c *gin.Context) {

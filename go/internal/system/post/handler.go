@@ -78,19 +78,21 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.PageParams(),
 		web.QueryParam("code", "string", false),
 		web.QueryParam("name", "string", false),
-		web.QueryParam("status", "integer", false))
-	routes.Handle(http.MethodPost, "/system/post/create", web.RequirePermission("system:post:create"), h.create, web.JSONBody[PostSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/post/update", web.RequirePermission("system:post:update"), h.update, web.JSONBody[PostSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/post/delete", web.RequirePermission("system:post:delete"), h.delete, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/post/delete-list", web.RequirePermission("system:post:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/post/get", web.RequirePermission("system:post:query"), h.get, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodGet, "/system/post/list-all-simple", web.Authenticated, h.simpleList)
-	routes.Handle(http.MethodGet, "/system/post/simple-list", web.Authenticated, h.simpleList)
+		web.QueryParam("status", "integer", false),
+		excel.Download())
+	routes.Handle(http.MethodPost, "/system/post/create", web.RequirePermission("system:post:create"), h.create, web.JSONBody[PostSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/post/update", web.RequirePermission("system:post:update"), h.update, web.JSONBody[PostSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/post/delete", web.RequirePermission("system:post:delete"), h.delete, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/post/delete-list", web.RequirePermission("system:post:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/post/get", web.RequirePermission("system:post:query"), h.get, web.QueryParam("id", "integer", true), web.Result[PostRespVO]())
+	routes.Handle(http.MethodGet, "/system/post/list-all-simple", web.Authenticated, h.simpleList, web.Result[[]PostSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/post/simple-list", web.Authenticated, h.simpleList, web.Result[[]PostSimpleRespVO]())
 	routes.Handle(http.MethodGet, "/system/post/page", web.RequirePermission("system:post:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("code", "string", false),
 		web.QueryParam("name", "string", false),
-		web.QueryParam("status", "integer", false))
+		web.QueryParam("status", "integer", false),
+		web.Result[web.PageResult[PostRespVO]]())
 }
 
 func (h *Handler) create(c *gin.Context) {

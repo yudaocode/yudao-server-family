@@ -42,6 +42,11 @@ const (
 	maxCellLength = 32767
 )
 
+// Download 导出接口的响应文档。
+func Download() web.OperationOption {
+	return web.Download("application/vnd.ms-excel")
+}
+
 type cellKind uint8
 
 const (

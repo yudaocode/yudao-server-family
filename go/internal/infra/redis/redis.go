@@ -27,7 +27,7 @@ func NewHandler(client *goredis.Client) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/infra/redis/get-monitor-info", web.RequirePermission("infra:redis:get-monitor-info"), h.getMonitorInfo)
+	routes.Handle(http.MethodGet, "/infra/redis/get-monitor-info", web.RequirePermission("infra:redis:get-monitor-info"), h.getMonitorInfo, web.Result[RedisMonitorRespVO]())
 }
 
 // RedisMonitorRespVO 管理后台 - Redis 监控信息 Response VO。info 是 Properties：键值都是字符串，

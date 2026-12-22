@@ -257,6 +257,19 @@ func goQuery(c *genColumn, g goColumn) (queryType, bind, condition string) {
 	return queryType, bind, condition
 }
 
+// QueryDoc 查询条件在接口文档里的类型。
+func (c *genColumn) QueryDoc() string {
+	switch c.Go.QueryType {
+	case "*int32", "*int64":
+		return "integer"
+	case "*bool":
+		return "boolean"
+	case "web.TimeRange":
+		return "[]string"
+	}
+	return "string"
+}
+
 func newGoContext(ctx *genContext) goContext {
 	g := goContext{Package: ctx.Table.BusinessName, Struct: goFieldName(ctx.SimpleClassName), AdminScene: ctx.Table.Scene != enums.CodegenSceneApp}
 	g.ErrNotExists = g.Struct + "NotExists"

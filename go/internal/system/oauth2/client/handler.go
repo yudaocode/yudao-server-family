@@ -101,15 +101,16 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/oauth2-client/create", web.RequirePermission("system:oauth2-client:create"), h.create, web.JSONBody[OAuth2ClientSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/oauth2-client/update", web.RequirePermission("system:oauth2-client:update"), h.update, web.JSONBody[OAuth2ClientSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/oauth2-client/delete", web.RequirePermission("system:oauth2-client:delete"), h.delete, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/oauth2-client/delete-list", web.RequirePermission("system:oauth2-client:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/oauth2-client/get", web.RequirePermission("system:oauth2-client:query"), h.get, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodPost, "/system/oauth2-client/create", web.RequirePermission("system:oauth2-client:create"), h.create, web.JSONBody[OAuth2ClientSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/oauth2-client/update", web.RequirePermission("system:oauth2-client:update"), h.update, web.JSONBody[OAuth2ClientSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/oauth2-client/delete", web.RequirePermission("system:oauth2-client:delete"), h.delete, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/oauth2-client/delete-list", web.RequirePermission("system:oauth2-client:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/oauth2-client/get", web.RequirePermission("system:oauth2-client:query"), h.get, web.QueryParam("id", "integer", true), web.Result[OAuth2ClientRespVO]())
 	routes.Handle(http.MethodGet, "/system/oauth2-client/page", web.RequirePermission("system:oauth2-client:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("name", "string", false),
-		web.QueryParam("status", "integer", false))
+		web.QueryParam("status", "integer", false),
+		web.Result[web.PageResult[OAuth2ClientRespVO]]())
 }
 
 func (h *Handler) create(c *gin.Context) {

@@ -201,8 +201,9 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("type", "string", false),
 		web.QueryParam("subType", "string", false),
 		web.QueryParam("action", "string", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/operate-log/get", web.RequirePermission("system:operate-log:query"), h.get, web.QueryParam("id", "integer", true))
+		web.QueryParam("createTime", "[]string", false),
+		excel.Download())
+	routes.Handle(http.MethodGet, "/system/operate-log/get", web.RequirePermission("system:operate-log:query"), h.get, web.QueryParam("id", "integer", true), web.Result[OperateLogRespVO]())
 	routes.Handle(http.MethodGet, "/system/operate-log/page", web.RequirePermission("system:operate-log:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("userId", "integer", false),
@@ -210,7 +211,8 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("type", "string", false),
 		web.QueryParam("subType", "string", false),
 		web.QueryParam("action", "string", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[OperateLogRespVO]]())
 }
 
 // get Java OperateLogController#getOperateLog（没有 @TransMethodResult，userName 为 null）。

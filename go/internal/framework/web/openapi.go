@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -20,10 +21,11 @@ type OpenAPI struct {
 	parser  *swag.Parser
 	paths   map[string]gin.H
 	schemas gin.H
+	types   map[string]reflect.Type
 }
 
 func NewOpenAPI() *OpenAPI {
-	return &OpenAPI{swag.New(), make(map[string]gin.H), gin.H{}}
+	return &OpenAPI{swag.New(), make(map[string]gin.H), gin.H{}, make(map[string]reflect.Type)}
 }
 
 func (g RouteGroup) WithOpenAPI(doc *OpenAPI) RouteGroup {
@@ -93,12 +95,37 @@ func EventStream() OperationOption {
 	}
 }
 
+// Download 成功时返回文件，失败时仍是统一响应。
+func Download(media string) OperationOption {
+	return func(o *operation) {
+		o.fields["responses"] = gin.H{"200": gin.H{"description": "文件内容", "content": content(media, gin.H{"type": "string", "format": "binary"})}}
+	}
+}
+
+// JSONResponse 不套统一响应的接口，如验证码。
+func JSONResponse[T any]() OperationOption {
+	return func(o *operation) {
+		o.fields["responses"] = gin.H{"200": gin.H{"description": "请求结果", "content": content("application/json", o.doc.schema(reflect.TypeFor[T]()))}}
+	}
+}
+
 func Result[T any]() OperationOption {
 	return func(o *operation) {
 		data := o.doc.schema(reflect.TypeFor[T]())
 		schema := gin.H{"type": "object", "properties": gin.H{"code": gin.H{"type": "integer"}, "msg": gin.H{"type": "string"}, "data": data}}
 		o.fields["responses"] = gin.H{"200": gin.H{"description": "统一响应", "content": content("application/json", schema)}}
 	}
+}
+
+var (
+	importPath   = regexp.MustCompile(`[\w.~-]+/`)
+	notInSchemas = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+)
+
+// OpenAPI 组件名只允许字母、数字、点、下划线和连字符。泛型的类型参数去掉导入路径，
+// web.PageResult[yudao-server-family/go/…/role.RoleRespVO] 写成 web.PageResult_role.RoleRespVO。
+func schemaName(t reflect.Type) string {
+	return strings.Trim(notInSchemas.ReplaceAllString(importPath.ReplaceAllString(t.String(), ""), "_"), "_")
 }
 
 // 按绑定用的 json、validate 标签构造组件。先登记再展开字段，菜单 children 等递归引用同一个组件。
@@ -115,6 +142,8 @@ func (d *OpenAPI) schema(t reflect.Type) gin.H {
 		return gin.H{"type": "integer", "format": "int64", "description": "毫秒时间戳"}
 	case reflect.TypeFor[LocalDate]():
 		return gin.H{"type": "string", "format": "date"}
+	case reflect.TypeFor[json.Number]():
+		return gin.H{"type": "number"}
 	case reflect.TypeFor[json.RawMessage]():
 		return gin.H{}
 	}
@@ -132,13 +161,17 @@ func (d *OpenAPI) schema(t reflect.Type) gin.H {
 	case reflect.Map:
 		return gin.H{"type": "object", "additionalProperties": d.schema(t.Elem())}
 	case reflect.Struct:
-		name := t.String()
+		name := schemaName(t)
 		ref := gin.H{"$ref": "#/components/schemas/" + name}
-		if _, ok := d.schemas[name]; ok {
+		if known, ok := d.types[name]; ok {
+			if known != t {
+				panic(fmt.Sprintf("接口文档的组件重名：%s 与 %s 都是 %s", known.PkgPath(), t.PkgPath(), name))
+			}
 			return ref
 		}
 		props := gin.H{}
 		model := gin.H{"type": "object", "properties": props}
+		d.types[name] = t
 		d.schemas[name] = model
 		var required []string
 		for _, f := range reflect.VisibleFields(t) {
@@ -147,6 +180,12 @@ func (d *OpenAPI) schema(t reflect.Type) gin.H {
 				continue
 			}
 			props[key] = d.schema(f.Type)
+			// 嵌套对象先以 XxxRaw 保留原文、再解析到同名的 Xxx（DecodeNestedJSON、DecodeNestedArray），文档写解析后的结构
+			if name, ok := strings.CutSuffix(f.Name, "Raw"); ok && f.Type == reflect.TypeFor[json.RawMessage]() {
+				if parsed, ok := t.FieldByName(name); ok {
+					props[key] = d.schema(parsed.Type)
+				}
+			}
 			check, _, _ := strings.Cut(f.Tag.Get("validate"), ",")
 			if check == "required" || check == "notblank" || check == "notempty" {
 				required = append(required, key)

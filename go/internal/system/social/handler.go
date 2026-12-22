@@ -166,28 +166,30 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/social-user/bind", web.Authenticated, h.bind, web.JSONBody[SocialUserBindReqVO]())
-	routes.Handle(http.MethodDelete, "/system/social-user/unbind", web.Authenticated, h.unbind, web.JSONBody[SocialUserUnbindReqVO]())
-	routes.Handle(http.MethodGet, "/system/social-user/get-bind-list", web.Authenticated, h.getBindList)
-	routes.Handle(http.MethodGet, "/system/social-user/get", web.RequirePermission("system:social-user:query"), h.getUser, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodPost, "/system/social-user/bind", web.Authenticated, h.bind, web.JSONBody[SocialUserBindReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/social-user/unbind", web.Authenticated, h.unbind, web.JSONBody[SocialUserUnbindReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/social-user/get-bind-list", web.Authenticated, h.getBindList, web.Result[[]SocialUserRespVO]())
+	routes.Handle(http.MethodGet, "/system/social-user/get", web.RequirePermission("system:social-user:query"), h.getUser, web.QueryParam("id", "integer", true), web.Result[SocialUserRespVO]())
 	routes.Handle(http.MethodGet, "/system/social-user/page", web.RequirePermission("system:social-user:query"), h.userPage,
 		web.PageParams(),
 		web.QueryParam("type", "integer", false),
 		web.QueryParam("nickname", "string", false),
 		web.QueryParam("openid", "string", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodPost, "/system/social-client/create", web.RequirePermission("system:social-client:create"), h.createClient, web.JSONBody[SocialClientSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/social-client/update", web.RequirePermission("system:social-client:update"), h.updateClient, web.JSONBody[SocialClientSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/social-client/delete", web.RequirePermission("system:social-client:delete"), h.deleteClient, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/social-client/delete-list", web.RequirePermission("system:social-client:delete"), h.deleteClientList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/social-client/get", web.RequirePermission("system:social-client:query"), h.getClient, web.QueryParam("id", "integer", true))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[SocialUserRespVO]]())
+	routes.Handle(http.MethodPost, "/system/social-client/create", web.RequirePermission("system:social-client:create"), h.createClient, web.JSONBody[SocialClientSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/social-client/update", web.RequirePermission("system:social-client:update"), h.updateClient, web.JSONBody[SocialClientSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/social-client/delete", web.RequirePermission("system:social-client:delete"), h.deleteClient, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/social-client/delete-list", web.RequirePermission("system:social-client:delete"), h.deleteClientList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/social-client/get", web.RequirePermission("system:social-client:query"), h.getClient, web.QueryParam("id", "integer", true), web.Result[SocialClientRespVO]())
 	routes.Handle(http.MethodGet, "/system/social-client/page", web.RequirePermission("system:social-client:query"), h.clientPage,
 		web.PageParams(),
 		web.QueryParam("name", "string", false),
 		web.QueryParam("socialType", "integer", false),
 		web.QueryParam("userType", "integer", false),
 		web.QueryParam("clientId", "string", false),
-		web.QueryParam("status", "integer", false))
+		web.QueryParam("status", "integer", false),
+		web.Result[web.PageResult[SocialClientRespVO]]())
 }
 
 // ownTenant 本人的绑定、解绑与绑定列表按登录用户自己的租户读写，不随 visit-tenant-id 切换（Java 这三个接口不在

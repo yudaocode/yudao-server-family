@@ -144,37 +144,40 @@ func NewHandler(service *Service) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/notify-template/create", web.RequirePermission("system:notify-template:create"), h.createTemplate, web.JSONBody[NotifyTemplateSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/notify-template/update", web.RequirePermission("system:notify-template:update"), h.updateTemplate, web.JSONBody[NotifyTemplateSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/notify-template/delete", web.RequirePermission("system:notify-template:delete"), h.deleteTemplate, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/notify-template/delete-list", web.RequirePermission("system:notify-template:delete"), h.deleteTemplateList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/notify-template/get", web.RequirePermission("system:notify-template:query"), h.getTemplate, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodPost, "/system/notify-template/create", web.RequirePermission("system:notify-template:create"), h.createTemplate, web.JSONBody[NotifyTemplateSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/notify-template/update", web.RequirePermission("system:notify-template:update"), h.updateTemplate, web.JSONBody[NotifyTemplateSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/notify-template/delete", web.RequirePermission("system:notify-template:delete"), h.deleteTemplate, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/notify-template/delete-list", web.RequirePermission("system:notify-template:delete"), h.deleteTemplateList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/notify-template/get", web.RequirePermission("system:notify-template:query"), h.getTemplate, web.QueryParam("id", "integer", true), web.Result[NotifyTemplateRespVO]())
 	routes.Handle(http.MethodGet, "/system/notify-template/page", web.RequirePermission("system:notify-template:query"), h.templatePage,
 		web.PageParams(),
 		web.QueryParam("code", "string", false),
 		web.QueryParam("name", "string", false),
 		web.QueryParam("status", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/notify-template/list-all-simple", web.Authenticated, h.simpleTemplateList)
-	routes.Handle(http.MethodGet, "/system/notify-template/simple-list", web.Authenticated, h.simpleTemplateList)
-	routes.Handle(http.MethodPost, "/system/notify-template/send-notify", web.RequirePermission("system:notify-template:send-notify"), h.sendNotify, web.JSONBody[NotifyTemplateSendReqVO]())
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[NotifyTemplateRespVO]]())
+	routes.Handle(http.MethodGet, "/system/notify-template/list-all-simple", web.Authenticated, h.simpleTemplateList, web.Result[[]NotifyTemplateSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/notify-template/simple-list", web.Authenticated, h.simpleTemplateList, web.Result[[]NotifyTemplateSimpleRespVO]())
+	routes.Handle(http.MethodPost, "/system/notify-template/send-notify", web.RequirePermission("system:notify-template:send-notify"), h.sendNotify, web.JSONBody[NotifyTemplateSendReqVO](), web.Result[web.Long]())
 
-	routes.Handle(http.MethodGet, "/system/notify-message/get", web.RequirePermission("system:notify-message:query"), h.getMessage, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodGet, "/system/notify-message/get", web.RequirePermission("system:notify-message:query"), h.getMessage, web.QueryParam("id", "integer", true), web.Result[NotifyMessageRespVO]())
 	routes.Handle(http.MethodGet, "/system/notify-message/page", web.RequirePermission("system:notify-message:query"), h.messagePage,
 		web.PageParams(),
 		web.QueryParam("userId", "integer", false),
 		web.QueryParam("userType", "integer", false),
 		web.QueryParam("templateCode", "string", false),
 		web.QueryParam("templateType", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[NotifyMessageRespVO]]())
 	routes.Handle(http.MethodGet, "/system/notify-message/my-page", web.Authenticated, h.myMessagePage,
 		web.PageParams(),
 		web.QueryParam("readStatus", "boolean", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodPut, "/system/notify-message/update-read", web.Authenticated, h.updateRead, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodPut, "/system/notify-message/update-all-read", web.Authenticated, h.updateAllRead)
-	routes.Handle(http.MethodGet, "/system/notify-message/get-unread-list", web.Authenticated, h.unreadList, web.QueryParam("size", "integer", false))
-	routes.Handle(http.MethodGet, "/system/notify-message/get-unread-count", web.Authenticated, h.unreadCount)
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[NotifyMessageRespVO]]())
+	routes.Handle(http.MethodPut, "/system/notify-message/update-read", web.Authenticated, h.updateRead, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodPut, "/system/notify-message/update-all-read", web.Authenticated, h.updateAllRead, web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/notify-message/get-unread-list", web.Authenticated, h.unreadList, web.QueryParam("size", "integer", false), web.Result[[]NotifyMessageRespVO]())
+	routes.Handle(http.MethodGet, "/system/notify-message/get-unread-count", web.Authenticated, h.unreadCount, web.Result[web.Long]())
 }
 
 func (h *Handler) createTemplate(c *gin.Context) {

@@ -33,36 +33,39 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("contactName", "string", false),
 		web.QueryParam("contactMobile", "string", false),
 		web.QueryParam("status", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/tenant/get-id-by-name", web.PermitAllTenantIgnore, h.getTenantIDByName, web.QueryParam("name", "string", true))
-	routes.Handle(http.MethodGet, "/system/tenant/simple-list", web.PermitAllTenantIgnore, h.getTenantSimpleList)
-	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getTenantByWebsite, web.QueryParam("website", "string", true))
-	routes.Handle(http.MethodPost, "/system/tenant/create", web.RequirePermission("system:tenant:create"), h.createTenant, web.JSONBody[TenantSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/tenant/update", web.RequirePermission("system:tenant:update"), h.updateTenant, web.JSONBody[TenantSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/tenant/delete", web.RequirePermission("system:tenant:delete"), h.deleteTenant, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/tenant/delete-list", web.RequirePermission("system:tenant:delete"), h.deleteTenantList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/tenant/get", web.RequirePermission("system:tenant:query"), h.getTenant, web.QueryParam("id", "integer", true))
+		web.QueryParam("createTime", "[]string", false),
+		excel.Download())
+	routes.Handle(http.MethodGet, "/system/tenant/get-id-by-name", web.PermitAllTenantIgnore, h.getTenantIDByName, web.QueryParam("name", "string", true), web.Result[web.Long]())
+	routes.Handle(http.MethodGet, "/system/tenant/simple-list", web.PermitAllTenantIgnore, h.getTenantSimpleList, web.Result[[]TenantRespVO]())
+	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getTenantByWebsite, web.QueryParam("website", "string", true), web.Result[TenantRespVO]())
+	routes.Handle(http.MethodPost, "/system/tenant/create", web.RequirePermission("system:tenant:create"), h.createTenant, web.JSONBody[TenantSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/tenant/update", web.RequirePermission("system:tenant:update"), h.updateTenant, web.JSONBody[TenantSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/tenant/delete", web.RequirePermission("system:tenant:delete"), h.deleteTenant, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/tenant/delete-list", web.RequirePermission("system:tenant:delete"), h.deleteTenantList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/tenant/get", web.RequirePermission("system:tenant:query"), h.getTenant, web.QueryParam("id", "integer", true), web.Result[TenantRespVO]())
 	routes.Handle(http.MethodGet, "/system/tenant/page", web.RequirePermission("system:tenant:query"), h.tenantPage,
 		web.PageParams(),
 		web.QueryParam("name", "string", false),
 		web.QueryParam("contactName", "string", false),
 		web.QueryParam("contactMobile", "string", false),
 		web.QueryParam("status", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[TenantRespVO]]())
 
-	routes.Handle(http.MethodPost, "/system/tenant-package/create", web.RequirePermission("system:tenant-package:create"), h.createPackage, web.JSONBody[TenantPackageSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/tenant-package/update", web.RequirePermission("system:tenant-package:update"), h.updatePackage, web.JSONBody[TenantPackageSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/tenant-package/delete", web.RequirePermission("system:tenant-package:delete"), h.deletePackage, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/tenant-package/delete-list", web.RequirePermission("system:tenant-package:delete"), h.deletePackageList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/tenant-package/get", web.RequirePermission("system:tenant-package:query"), h.getPackage, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodPost, "/system/tenant-package/create", web.RequirePermission("system:tenant-package:create"), h.createPackage, web.JSONBody[TenantPackageSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/tenant-package/update", web.RequirePermission("system:tenant-package:update"), h.updatePackage, web.JSONBody[TenantPackageSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/tenant-package/delete", web.RequirePermission("system:tenant-package:delete"), h.deletePackage, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/tenant-package/delete-list", web.RequirePermission("system:tenant-package:delete"), h.deletePackageList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/tenant-package/get", web.RequirePermission("system:tenant-package:query"), h.getPackage, web.QueryParam("id", "integer", true), web.Result[TenantPackageRespVO]())
 	routes.Handle(http.MethodGet, "/system/tenant-package/page", web.RequirePermission("system:tenant-package:query"), h.packagePage,
 		web.PageParams(),
 		web.QueryParam("name", "string", false),
 		web.QueryParam("status", "integer", false),
 		web.QueryParam("remark", "string", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/tenant-package/get-simple-list", web.Authenticated, h.simplePackageList)
-	routes.Handle(http.MethodGet, "/system/tenant-package/simple-list", web.Authenticated, h.simplePackageList)
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[TenantPackageRespVO]]())
+	routes.Handle(http.MethodGet, "/system/tenant-package/get-simple-list", web.Authenticated, h.simplePackageList, web.Result[[]TenantPackageSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/tenant-package/simple-list", web.Authenticated, h.simplePackageList, web.Result[[]TenantPackageSimpleRespVO]())
 }
 
 // getTenantIDByName 使用租户名，获得租户编号。Java：TenantController#getTenantIdByName。
@@ -101,7 +104,7 @@ func (h *Handler) getTenantSimpleList(c *gin.Context) {
 
 // RegisterApp AppTenantController 的域名查询同时标注 @PermitAll 和 @TenantIgnore。
 func (h *Handler) RegisterApp(routes web.RouteGroup) {
-	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getAppTenantByWebsite, web.QueryParam("website", "string", true))
+	routes.Handle(http.MethodGet, "/system/tenant/get-by-website", web.PermitAllTenantIgnore, h.getAppTenantByWebsite, web.QueryParam("website", "string", true), web.Result[AppTenantRespVO]())
 }
 
 func (h *Handler) getAppTenantByWebsite(c *gin.Context) {

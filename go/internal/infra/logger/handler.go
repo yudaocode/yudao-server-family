@@ -111,7 +111,8 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("requestUrl", "string", false),
 		web.QueryParam("beginTime", "[]string", false),
 		web.QueryParam("duration", "integer", false),
-		web.QueryParam("resultCode", "integer", false))
+		web.QueryParam("resultCode", "integer", false),
+		excel.Download())
 	routes.Handle(http.MethodGet, "/infra/api-error-log/export-excel", web.RequirePermission("infra:api-error-log:export"), h.exportErrorLog,
 		web.PageParams(),
 		web.QueryParam("userId", "integer", false),
@@ -119,8 +120,9 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("applicationName", "string", false),
 		web.QueryParam("requestUrl", "string", false),
 		web.QueryParam("exceptionTime", "[]string", false),
-		web.QueryParam("processStatus", "integer", false))
-	routes.Handle(http.MethodGet, "/infra/api-access-log/get", web.RequirePermission("infra:api-access-log:query"), h.getAccessLog, web.QueryParam("id", "integer", true))
+		web.QueryParam("processStatus", "integer", false),
+		excel.Download())
+	routes.Handle(http.MethodGet, "/infra/api-access-log/get", web.RequirePermission("infra:api-access-log:query"), h.getAccessLog, web.QueryParam("id", "integer", true), web.Result[AccessLogRespVO]())
 	routes.Handle(http.MethodGet, "/infra/api-access-log/page", web.RequirePermission("infra:api-access-log:query"), h.accessLogPage,
 		web.PageParams(),
 		web.QueryParam("userId", "integer", false),
@@ -129,11 +131,13 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("requestUrl", "string", false),
 		web.QueryParam("beginTime", "[]string", false),
 		web.QueryParam("duration", "integer", false),
-		web.QueryParam("resultCode", "integer", false))
+		web.QueryParam("resultCode", "integer", false),
+		web.Result[web.PageResult[AccessLogRespVO]]())
 	routes.Handle(http.MethodPut, "/infra/api-error-log/update-status", web.RequirePermission("infra:api-error-log:update-status"), h.updateErrorLogStatus,
 		web.QueryParam("id", "integer", true),
-		web.QueryParam("processStatus", "integer", true))
-	routes.Handle(http.MethodGet, "/infra/api-error-log/get", web.RequirePermission("infra:api-error-log:query"), h.getErrorLog, web.QueryParam("id", "integer", true))
+		web.QueryParam("processStatus", "integer", true),
+		web.Result[bool]())
+	routes.Handle(http.MethodGet, "/infra/api-error-log/get", web.RequirePermission("infra:api-error-log:query"), h.getErrorLog, web.QueryParam("id", "integer", true), web.Result[ErrorLogRespVO]())
 	routes.Handle(http.MethodGet, "/infra/api-error-log/page", web.RequirePermission("infra:api-error-log:query"), h.errorLogPage,
 		web.PageParams(),
 		web.QueryParam("userId", "integer", false),
@@ -141,7 +145,8 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("applicationName", "string", false),
 		web.QueryParam("requestUrl", "string", false),
 		web.QueryParam("exceptionTime", "[]string", false),
-		web.QueryParam("processStatus", "integer", false))
+		web.QueryParam("processStatus", "integer", false),
+		web.Result[web.PageResult[ErrorLogRespVO]]())
 }
 
 func (h *Handler) getAccessLog(c *gin.Context) {

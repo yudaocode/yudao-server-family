@@ -413,9 +413,7 @@ func executeWithSubs(dbType string, table model.CodegenTable, columns []model.Co
 	if err != nil {
 		return nil, err
 	}
-	if isMasterTemplate(table.TemplateType) && len(subTables) == 0 {
-		return nil, exception.New(enums.CodegenMasterGenerationFailNoSub)
-	}
+	// 主表有子表、子表关联字段存在由 GenerationCodes 校验。
 	for i, sub := range subTables {
 		child, err := newGenContext(dbType, sub, subColumns[i])
 		if err != nil {
@@ -426,9 +424,6 @@ func executeWithSubs(dbType string, table model.CodegenTable, columns []model.Co
 				child.Join = child.Columns[j]
 				break
 			}
-		}
-		if child.Join == nil {
-			return nil, exception.New(enums.CodegenSubColumnNotExists, sub.ID)
 		}
 		if child.Join.Go.Base || (!child.Join.Go.Primary && child.Join.Go.ReqType != "*int64" && child.Join.Go.ReqType != "*int32") {
 			return nil, exception.InvalidParam("子表关联列必须是整型业务字段")

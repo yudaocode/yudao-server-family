@@ -13,6 +13,7 @@ import (
 	"yudao-server-family/go/internal/framework/common/util/json"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/dict"
+	"yudao-server-family/go/internal/framework/excel"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/enums"
 	"yudao-server-family/go/internal/system/model"
@@ -249,24 +250,25 @@ func NewHandler(service *Service, users UserLookup, dicts dict.DictAPI) *Handler
 
 // Register 登记路由。精简列表另有 `simple-list` 别名。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/sms-channel/create", web.RequirePermission("system:sms-channel:create"), h.createChannel, web.JSONBody[SmsChannelSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/sms-channel/update", web.RequirePermission("system:sms-channel:update"), h.updateChannel, web.JSONBody[SmsChannelSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/sms-channel/delete", web.RequirePermission("system:sms-channel:delete"), h.deleteChannel, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/sms-channel/delete-list", web.RequirePermission("system:sms-channel:delete"), h.deleteChannelList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/sms-channel/get", web.RequirePermission("system:sms-channel:query"), h.getChannel, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodPost, "/system/sms-channel/create", web.RequirePermission("system:sms-channel:create"), h.createChannel, web.JSONBody[SmsChannelSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/sms-channel/update", web.RequirePermission("system:sms-channel:update"), h.updateChannel, web.JSONBody[SmsChannelSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/sms-channel/delete", web.RequirePermission("system:sms-channel:delete"), h.deleteChannel, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/sms-channel/delete-list", web.RequirePermission("system:sms-channel:delete"), h.deleteChannelList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/sms-channel/get", web.RequirePermission("system:sms-channel:query"), h.getChannel, web.QueryParam("id", "integer", true), web.Result[SmsChannelRespVO]())
 	routes.Handle(http.MethodGet, "/system/sms-channel/page", web.RequirePermission("system:sms-channel:query"), h.channelPage,
 		web.PageParams(),
 		web.QueryParam("status", "integer", false),
 		web.QueryParam("signature", "string", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/sms-channel/list-all-simple", web.Authenticated, h.simpleChannelList)
-	routes.Handle(http.MethodGet, "/system/sms-channel/simple-list", web.Authenticated, h.simpleChannelList)
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[SmsChannelRespVO]]())
+	routes.Handle(http.MethodGet, "/system/sms-channel/list-all-simple", web.Authenticated, h.simpleChannelList, web.Result[[]SmsChannelSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/sms-channel/simple-list", web.Authenticated, h.simpleChannelList, web.Result[[]SmsChannelSimpleRespVO]())
 
-	routes.Handle(http.MethodPost, "/system/sms-template/create", web.RequirePermission("system:sms-template:create"), h.createTemplate, web.JSONBody[SmsTemplateSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/sms-template/update", web.RequirePermission("system:sms-template:update"), h.updateTemplate, web.JSONBody[SmsTemplateSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/sms-template/delete", web.RequirePermission("system:sms-template:delete"), h.deleteTemplate, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/sms-template/delete-list", web.RequirePermission("system:sms-template:delete"), h.deleteTemplateList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/system/sms-template/get", web.RequirePermission("system:sms-template:query"), h.getTemplate, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodPost, "/system/sms-template/create", web.RequirePermission("system:sms-template:create"), h.createTemplate, web.JSONBody[SmsTemplateSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/sms-template/update", web.RequirePermission("system:sms-template:update"), h.updateTemplate, web.JSONBody[SmsTemplateSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/sms-template/delete", web.RequirePermission("system:sms-template:delete"), h.deleteTemplate, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/sms-template/delete-list", web.RequirePermission("system:sms-template:delete"), h.deleteTemplateList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/system/sms-template/get", web.RequirePermission("system:sms-template:query"), h.getTemplate, web.QueryParam("id", "integer", true), web.Result[SmsTemplateRespVO]())
 	routes.Handle(http.MethodGet, "/system/sms-template/page", web.RequirePermission("system:sms-template:query"), h.templatePage,
 		web.PageParams(),
 		web.QueryParam("type", "integer", false),
@@ -275,7 +277,8 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("content", "string", false),
 		web.QueryParam("apiTemplateId", "string", false),
 		web.QueryParam("channelId", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[SmsTemplateRespVO]]())
 	routes.Handle(http.MethodGet, "/system/sms-template/export-excel", web.RequirePermission("system:sms-template:export"), h.exportTemplate,
 		web.PageParams(),
 		web.QueryParam("type", "integer", false),
@@ -284,10 +287,11 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("content", "string", false),
 		web.QueryParam("apiTemplateId", "string", false),
 		web.QueryParam("channelId", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/sms-template/list-all-simple", web.Authenticated, h.simpleTemplateList)
-	routes.Handle(http.MethodGet, "/system/sms-template/simple-list", web.Authenticated, h.simpleTemplateList)
-	routes.Handle(http.MethodPost, "/system/sms-template/send-sms", web.RequirePermission("system:sms-template:send-sms"), h.sendSms, web.JSONBody[SmsTemplateSendReqVO]())
+		web.QueryParam("createTime", "[]string", false),
+		excel.Download())
+	routes.Handle(http.MethodGet, "/system/sms-template/list-all-simple", web.Authenticated, h.simpleTemplateList, web.Result[[]SmsTemplateSimpleRespVO]())
+	routes.Handle(http.MethodGet, "/system/sms-template/simple-list", web.Authenticated, h.simpleTemplateList, web.Result[[]SmsTemplateSimpleRespVO]())
+	routes.Handle(http.MethodPost, "/system/sms-template/send-sms", web.RequirePermission("system:sms-template:send-sms"), h.sendSms, web.JSONBody[SmsTemplateSendReqVO](), web.Result[web.Long]())
 
 	routes.Handle(http.MethodGet, "/system/sms-log/page", web.RequirePermission("system:sms-log:query"), h.logPage,
 		web.PageParams(),
@@ -297,8 +301,9 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("sendStatus", "integer", false),
 		web.QueryParam("sendTime", "[]string", false),
 		web.QueryParam("receiveStatus", "integer", false),
-		web.QueryParam("receiveTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/sms-log/get", web.RequirePermission("system:sms-log:query"), h.getLog, web.QueryParam("id", "integer", true))
+		web.QueryParam("receiveTime", "[]string", false),
+		web.Result[web.PageResult[SmsLogRespVO]]())
+	routes.Handle(http.MethodGet, "/system/sms-log/get", web.RequirePermission("system:sms-log:query"), h.getLog, web.QueryParam("id", "integer", true), web.Result[SmsLogRespVO]())
 	routes.Handle(http.MethodGet, "/system/sms-log/export-excel", web.RequirePermission("system:sms-log:export"), h.exportLog,
 		web.PageParams(),
 		web.QueryParam("channelId", "integer", false),
@@ -307,12 +312,13 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("sendStatus", "integer", false),
 		web.QueryParam("sendTime", "[]string", false),
 		web.QueryParam("receiveStatus", "integer", false),
-		web.QueryParam("receiveTime", "[]string", false))
+		web.QueryParam("receiveTime", "[]string", false),
+		excel.Download())
 
-	routes.Handle(http.MethodPost, "/system/sms/callback/aliyun", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelAliyun, false), web.RawBody(false))
-	routes.Handle(http.MethodPost, "/system/sms/callback/tencent", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelTencent, false), web.RawBody(false))
-	routes.Handle(http.MethodPost, "/system/sms/callback/huawei", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelHuawei, true), web.RawBody(true))
-	routes.Handle(http.MethodPost, "/system/sms/callback/qiniu", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelQiniu, true), web.RawBody(true))
+	routes.Handle(http.MethodPost, "/system/sms/callback/aliyun", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelAliyun, false), web.RawBody(false), web.Result[bool]())
+	routes.Handle(http.MethodPost, "/system/sms/callback/tencent", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelTencent, false), web.RawBody(false), web.Result[bool]())
+	routes.Handle(http.MethodPost, "/system/sms/callback/huawei", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelHuawei, true), web.RawBody(true), web.Result[bool]())
+	routes.Handle(http.MethodPost, "/system/sms/callback/qiniu", web.PermitAllTenantIgnore, h.callback(enums.SmsChannelQiniu, true), web.RawBody(true), web.Result[bool]())
 }
 
 func (h *Handler) createChannel(c *gin.Context) {

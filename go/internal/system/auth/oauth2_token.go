@@ -46,9 +46,10 @@ func (h *OAuth2TokenHandler) Register(routes web.RouteGroup) {
 		web.PageParams(),
 		web.QueryParam("userId", "integer", false),
 		web.QueryParam("userType", "integer", false),
-		web.QueryParam("clientId", "string", false))
-	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete", web.RequirePermission("system:oauth2-token:delete"), h.delete, web.QueryParam("accessToken", "string", true))
-	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete-list", web.RequirePermission("system:oauth2-token:delete"), h.deleteList, web.QueryParam("accessTokens", "[]string", true))
+		web.QueryParam("clientId", "string", false),
+		web.Result[web.PageResult[OAuth2AccessTokenRespVO]]())
+	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete", web.RequirePermission("system:oauth2-token:delete"), h.delete, web.QueryParam("accessToken", "string", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/oauth2-token/delete-list", web.RequirePermission("system:oauth2-token:delete"), h.deleteList, web.QueryParam("accessTokens", "[]string", true), web.Result[bool]())
 }
 
 func (h *OAuth2TokenHandler) page(c *gin.Context) {

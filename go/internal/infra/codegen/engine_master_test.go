@@ -49,5 +49,14 @@ func TestGenerateMaster(t *testing.T) {
 			t.Errorf("%s 缺少 %s", name, token)
 		}
 	}
+	// 生成的路由同步声明接口文档
+	for _, token := range []string{
+		`web.JSONBody[OrderSaveReqVO](), web.Result[web.Long]()`, `web.Result[web.PageResult[OrderRespVO]]()`,
+		`web.QueryParam("orderId", "integer", true), web.Result[[]Item]()`, `web.QueryParam("id", "integer", true), web.Result[Detail]()`,
+	} {
+		if !strings.Contains(code["handler.go"], token) {
+			t.Errorf("handler.go 缺少 %s", token)
+		}
+	}
 	runGeneratedTests(t, code, "master")
 }

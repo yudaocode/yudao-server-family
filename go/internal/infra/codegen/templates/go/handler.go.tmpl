@@ -102,23 +102,36 @@ func NewHandler(service *Service{{if .Go.HasDict}}, dicts dict.DictAPI{{end}}) *
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-    routes.Handle(http.MethodGet, {{quote (print .BaseURL "/export-excel")}}, {{.Access "export"}}, h.exportExcel)
-	routes.Handle(http.MethodPost, {{quote (print .BaseURL "/create")}}, {{.Access "create"}}, h.create)
-	routes.Handle(http.MethodPut, {{quote (print .BaseURL "/update")}}, {{.Access "update"}}, h.update)
-	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete")}}, {{.Access "delete"}}, h.delete)
+	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/export-excel")}}, {{.Access "export"}}, h.exportExcel,
+{{template "queryDoc" .}}		excel.Download())
+	routes.Handle(http.MethodPost, {{quote (print .BaseURL "/create")}}, {{.Access "create"}}, h.create,
+		web.JSONBody[{{.Go.Struct}}SaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, {{quote (print .BaseURL "/update")}}, {{.Access "update"}}, h.update,
+		web.JSONBody[{{.Go.Struct}}SaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete")}}, {{.Access "delete"}}, h.delete,
+		web.QueryParam("id", "integer", true), web.Result[bool]())
 {{if not .TreeParent}}
-	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete-list")}}, {{.Access "delete"}}, h.deleteList)
+	routes.Handle(http.MethodDelete, {{quote (print .BaseURL "/delete-list")}}, {{.Access "delete"}}, h.deleteList,
+		web.QueryParam("ids", "[]integer", true), web.Result[bool]())
 {{end}}
-	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/get")}}, {{.Access "query"}}, h.get)
+	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/get")}}, {{.Access "query"}}, h.get,
+		web.QueryParam("id", "integer", true), web.Result[{{.Go.Struct}}RespVO]())
 {{if .TreeParent}}
-	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/list")}}, {{.Access "query"}}, h.list)
+	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/list")}}, {{.Access "query"}}, h.list,
+{{template "queryDoc" .}}		web.Result[[]{{.Go.Struct}}RespVO]())
 {{else}}
-	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/page")}}, {{.Access "query"}}, h.page)
+	routes.Handle(http.MethodGet, {{quote (print .BaseURL "/page")}}, {{.Access "query"}}, h.page,
+{{template "queryDoc" .}}		web.Result[web.PageResult[{{.Go.Struct}}RespVO]]())
 {{end}}
 {{range .Subs}}
-	routes.Handle(http.MethodGet, {{quote .SubURL}}, {{$.Access "query"}}, h.get{{.Go.Struct}})
+	routes.Handle(http.MethodGet, {{quote .SubURL}}, {{$.Access "query"}}, h.get{{.Go.Struct}},
+		web.QueryParam({{quote .Join.JavaField}}, "integer", true), web.Result[{{if .Many}}[]{{end}}{{.Go.Struct}}]())
 {{end}}
 }
+
+{{define "queryDoc"}}{{if not .TreeParent}}		web.PageParams(),
+{{end}}{{range .Go.PageColumns}}		web.QueryParam({{quote .JavaField}}, {{quote .QueryDoc}}, false),
+{{end}}{{end}}
 
 {{range .Subs}}
 func (h *Handler) get{{.Go.Struct}}(c *gin.Context) {

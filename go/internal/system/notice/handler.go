@@ -85,18 +85,20 @@ func NewHandler(service *Service, webSocket api.WebSocketSenderAPI, sse api.SseS
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/notice/create", web.RequirePermission("system:notice:create"), h.create, web.JSONBody[NoticeSaveReqVO]())
-	routes.Handle(http.MethodPut, "/system/notice/update", web.RequirePermission("system:notice:update"), h.update, web.JSONBody[NoticeSaveReqVO]())
-	routes.Handle(http.MethodDelete, "/system/notice/delete", web.RequirePermission("system:notice:delete"), h.delete, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/system/notice/delete-list", web.RequirePermission("system:notice:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
+	routes.Handle(http.MethodPost, "/system/notice/create", web.RequirePermission("system:notice:create"), h.create, web.JSONBody[NoticeSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/system/notice/update", web.RequirePermission("system:notice:update"), h.update, web.JSONBody[NoticeSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/notice/delete", web.RequirePermission("system:notice:delete"), h.delete, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/system/notice/delete-list", web.RequirePermission("system:notice:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
 	routes.Handle(http.MethodGet, "/system/notice/page", web.RequirePermission("system:notice:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("title", "string", false),
-		web.QueryParam("status", "integer", false))
-	routes.Handle(http.MethodGet, "/system/notice/get", web.RequirePermission("system:notice:query"), h.get, web.QueryParam("id", "integer", true))
+		web.QueryParam("status", "integer", false),
+		web.Result[web.PageResult[NoticeRespVO]]())
+	routes.Handle(http.MethodGet, "/system/notice/get", web.RequirePermission("system:notice:query"), h.get, web.QueryParam("id", "integer", true), web.Result[NoticeRespVO]())
 	routes.Handle(http.MethodPost, "/system/notice/push", web.RequirePermission("system:notice:update"), h.push,
 		web.QueryParam("id", "integer", true),
-		web.QueryParam("transport", "string", false))
+		web.QueryParam("transport", "string", false),
+		web.Result[bool]())
 }
 
 // push NoticeController#push：按 transport 经 WebSocket 或 SSE 发给当前租户全部在线的管理员。先查公告（不存在按

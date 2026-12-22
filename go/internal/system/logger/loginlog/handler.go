@@ -104,14 +104,16 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("userIp", "string", false),
 		web.QueryParam("username", "string", false),
 		web.QueryParam("status", "boolean", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/system/login-log/get", web.RequirePermission("system:login-log:query"), h.get, web.QueryParam("id", "integer", true))
+		web.QueryParam("createTime", "[]string", false),
+		excel.Download())
+	routes.Handle(http.MethodGet, "/system/login-log/get", web.RequirePermission("system:login-log:query"), h.get, web.QueryParam("id", "integer", true), web.Result[LoginLogRespVO]())
 	routes.Handle(http.MethodGet, "/system/login-log/page", web.RequirePermission("system:login-log:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("userIp", "string", false),
 		web.QueryParam("username", "string", false),
 		web.QueryParam("status", "boolean", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[LoginLogRespVO]]())
 }
 
 func (h *Handler) get(c *gin.Context) {

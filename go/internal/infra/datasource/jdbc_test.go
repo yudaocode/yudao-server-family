@@ -24,6 +24,8 @@ func TestParseJDBCURL(t *testing.T) {
 		{"jdbc:postgresql://127.0.0.1/yudao?sslmode=disable&currentSchema=s1", "postgresql",
 			[]jdbcHost{{"127.0.0.1", 5432}}, "yudao"},
 		{"jdbc:postgresql://[::1]/", "postgresql", []jdbcHost{{"::1", 5432}}, ""},
+		{"jdbc:opengauss://h1,h2:15400/yudao?currentSchema=s1", "postgresql", []jdbcHost{{"h1", 5432}, {"h2", 15400}}, "yudao"},
+		{"jdbc:kingbase8://h/yudao", "postgresql", []jdbcHost{{"h", 54321}}, "yudao"},
 	}
 	for _, c := range cases {
 		parsed, ok := parseJDBCURL(c.raw)
@@ -32,7 +34,7 @@ func TestParseJDBCURL(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
-		"", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe", "jdbc:sqlserver://h;databaseName=x",
+		"", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "mysql://h/x", "jdbc:mysql:h/x", "jdbc:dm://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe", "jdbc:sqlserver://h;databaseName=x",
 		"jdbc:mysql://user:pw@h/x", "jdbc:mysql://address=(host=h)(port=3306)/x", "jdbc:mysql://h:0/x", "jdbc:mysql://h:70000/x",
 		"jdbc:mysql://h:abc/x", "jdbc:mysql://[::1/x", "jdbc:mysql://h/x?a=%zz",
 	} {

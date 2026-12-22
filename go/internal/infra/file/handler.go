@@ -79,24 +79,27 @@ func NewHandler(service *Service) *Handler {
 func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodPost, "/infra/file/upload", web.Authenticated, h.upload,
 		web.FileUpload("directory", "string"),
-		web.QueryParam("directory", "string", false))
+		web.QueryParam("directory", "string", false),
+		web.Result[string]())
 	routes.Handle(http.MethodGet, "/infra/file/presigned-url", web.Authenticated, h.presignedURL,
 		web.QueryParam("name", "string", true),
-		web.QueryParam("directory", "string", false))
-	routes.Handle(http.MethodPost, "/infra/file/create", web.Authenticated, h.create, web.JSONBody[FileCreateReqVO]())
-	routes.Handle(http.MethodGet, "/infra/file/get", web.RequirePermission("infra:file:query"), h.get, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/infra/file/delete", web.RequirePermission("infra:file:delete"), h.delete, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/infra/file/delete-list", web.RequirePermission("infra:file:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
+		web.QueryParam("directory", "string", false),
+		web.Result[FilePresignedURLRespVO]())
+	routes.Handle(http.MethodPost, "/infra/file/create", web.Authenticated, h.create, web.JSONBody[FileCreateReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodGet, "/infra/file/get", web.RequirePermission("infra:file:query"), h.get, web.QueryParam("id", "integer", true), web.Result[FileRespVO]())
+	routes.Handle(http.MethodDelete, "/infra/file/delete", web.RequirePermission("infra:file:delete"), h.delete, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/infra/file/delete-list", web.RequirePermission("infra:file:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
 	download := web.Access{PermitAll: true, PathPermitAll: true, TenantIgnore: true}
-	routes.Handle(http.MethodGet, "/infra/file/:configId/get/*path", download, h.download)
+	routes.Handle(http.MethodGet, "/infra/file/:configId/get/*path", download, h.download, web.Download("*/*"))
 	// `/{configId}/get/**` 的 `/**` 也匹配零段：没有尾斜杠的 `/{configId}/get` 同样进下载接口（路径为空，系统异常）。
 	// Gin 的 `*path` 只匹配带尾斜杠的写法（RedirectTrailingSlash 已关），另登记一条
-	routes.Handle(http.MethodGet, "/infra/file/:configId/get", download, h.download)
+	routes.Handle(http.MethodGet, "/infra/file/:configId/get", download, h.download, web.Download("*/*"))
 	routes.Handle(http.MethodGet, "/infra/file/page", web.RequirePermission("infra:file:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("path", "string", false),
 		web.QueryParam("type", "string", false),
-		web.QueryParam("createTime", "[]string", false))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[FileRespVO]]())
 }
 
 // upload FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录）。

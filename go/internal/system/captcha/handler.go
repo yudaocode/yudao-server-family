@@ -82,8 +82,8 @@ func NewHandler(e *engine.Engine) *Handler {
 
 // Register 登记路由。
 func (h *Handler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/system/captcha/get", web.PermitAllTenantIgnore, h.get, web.JSONBody[captchaRequest]())
-	routes.Handle(http.MethodPost, "/system/captcha/check", web.PermitAllTenantIgnore, h.check, web.JSONBody[captchaRequest]())
+	routes.Handle(http.MethodPost, "/system/captcha/get", web.PermitAllTenantIgnore, h.get, web.JSONBody[captchaRequest](), web.JSONResponse[ResponseModel]())
+	routes.Handle(http.MethodPost, "/system/captcha/check", web.PermitAllTenantIgnore, h.check, web.JSONBody[captchaRequest](), web.JSONResponse[ResponseModel]())
 }
 
 // get 获得验证码。一次部署只启用一种类型（aj.captcha.type），请求里的 captchaType 不参与分发。

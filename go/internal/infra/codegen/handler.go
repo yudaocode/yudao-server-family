@@ -252,22 +252,24 @@ func (h *Handler) Register(routes web.RouteGroup) {
 	routes.Handle(http.MethodGet, "/infra/codegen/db/table/list", web.RequirePermission("infra:codegen:query"), h.databaseTableList,
 		web.QueryParam("dataSourceConfigId", "integer", true),
 		web.QueryParam("name", "string", false),
-		web.QueryParam("comment", "string", false))
-	routes.Handle(http.MethodGet, "/infra/codegen/table/list", web.RequirePermission("infra:codegen:query"), h.tableList, web.QueryParam("dataSourceConfigId", "integer", true))
+		web.QueryParam("comment", "string", false),
+		web.Result[[]DatabaseTableRespVO]())
+	routes.Handle(http.MethodGet, "/infra/codegen/table/list", web.RequirePermission("infra:codegen:query"), h.tableList, web.QueryParam("dataSourceConfigId", "integer", true), web.Result[[]CodegenTableRespVO]())
 	routes.Handle(http.MethodGet, "/infra/codegen/table/page", web.RequirePermission("infra:codegen:query"), h.tablePage,
 		web.PageParams(),
 		web.QueryParam("tableName", "string", false),
 		web.QueryParam("tableComment", "string", false),
 		web.QueryParam("className", "string", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/infra/codegen/detail", web.RequirePermission("infra:codegen:query"), h.detail, web.QueryParam("tableId", "integer", true))
-	routes.Handle(http.MethodPost, "/infra/codegen/create-list", web.RequirePermission("infra:codegen:create"), h.createList, web.JSONBody[CodegenCreateListReqVO]())
-	routes.Handle(http.MethodPut, "/infra/codegen/update", web.RequirePermission("infra:codegen:update"), h.update, web.JSONBody[CodegenUpdateReqVO]())
-	routes.Handle(http.MethodPut, "/infra/codegen/sync-from-db", web.RequirePermission("infra:codegen:update"), h.syncFromDB, web.QueryParam("tableId", "integer", true))
-	routes.Handle(http.MethodDelete, "/infra/codegen/delete", web.RequirePermission("infra:codegen:delete"), h.delete, web.QueryParam("tableId", "integer", true))
-	routes.Handle(http.MethodDelete, "/infra/codegen/delete-list", web.RequirePermission("infra:codegen:delete"), h.deleteList, web.QueryParam("tableIds", "[]integer", true))
-	routes.Handle(http.MethodGet, "/infra/codegen/preview", web.RequirePermission("infra:codegen:preview"), h.preview, web.QueryParam("tableId", "integer", true))
-	routes.Handle(http.MethodGet, "/infra/codegen/download", web.RequirePermission("infra:codegen:download"), h.download, web.QueryParam("tableId", "integer", true))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[CodegenTableRespVO]]())
+	routes.Handle(http.MethodGet, "/infra/codegen/detail", web.RequirePermission("infra:codegen:query"), h.detail, web.QueryParam("tableId", "integer", true), web.Result[CodegenDetailRespVO]())
+	routes.Handle(http.MethodPost, "/infra/codegen/create-list", web.RequirePermission("infra:codegen:create"), h.createList, web.JSONBody[CodegenCreateListReqVO](), web.Result[[]web.Long]())
+	routes.Handle(http.MethodPut, "/infra/codegen/update", web.RequirePermission("infra:codegen:update"), h.update, web.JSONBody[CodegenUpdateReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodPut, "/infra/codegen/sync-from-db", web.RequirePermission("infra:codegen:update"), h.syncFromDB, web.QueryParam("tableId", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/infra/codegen/delete", web.RequirePermission("infra:codegen:delete"), h.delete, web.QueryParam("tableId", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/infra/codegen/delete-list", web.RequirePermission("infra:codegen:delete"), h.deleteList, web.QueryParam("tableIds", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/infra/codegen/preview", web.RequirePermission("infra:codegen:preview"), h.preview, web.QueryParam("tableId", "integer", true), web.Result[[]CodegenPreviewRespVO]())
+	routes.Handle(http.MethodGet, "/infra/codegen/download", web.RequirePermission("infra:codegen:download"), h.download, web.QueryParam("tableId", "integer", true), web.Download("application/zip"))
 }
 
 func (h *Handler) databaseTableList(c *gin.Context) {

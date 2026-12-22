@@ -61,18 +61,19 @@ func NewConfigHandler(service *ConfigService) *ConfigHandler {
 
 // Register 登记路由。
 func (h *ConfigHandler) Register(routes web.RouteGroup) {
-	routes.Handle(http.MethodPost, "/infra/file-config/create", web.RequirePermission("infra:file-config:create"), h.create, web.JSONBody[FileConfigSaveReqVO]())
-	routes.Handle(http.MethodPut, "/infra/file-config/update", web.RequirePermission("infra:file-config:update"), h.update, web.JSONBody[FileConfigSaveReqVO]())
-	routes.Handle(http.MethodPut, "/infra/file-config/update-master", web.RequirePermission("infra:file-config:update"), h.updateMaster, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/infra/file-config/delete", web.RequirePermission("infra:file-config:delete"), h.delete, web.QueryParam("id", "integer", true))
-	routes.Handle(http.MethodDelete, "/infra/file-config/delete-list", web.RequirePermission("infra:file-config:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true))
-	routes.Handle(http.MethodGet, "/infra/file-config/get", web.RequirePermission("infra:file-config:query"), h.get, web.QueryParam("id", "integer", true))
+	routes.Handle(http.MethodPost, "/infra/file-config/create", web.RequirePermission("infra:file-config:create"), h.create, web.JSONBody[FileConfigSaveReqVO](), web.Result[web.Long]())
+	routes.Handle(http.MethodPut, "/infra/file-config/update", web.RequirePermission("infra:file-config:update"), h.update, web.JSONBody[FileConfigSaveReqVO](), web.Result[bool]())
+	routes.Handle(http.MethodPut, "/infra/file-config/update-master", web.RequirePermission("infra:file-config:update"), h.updateMaster, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/infra/file-config/delete", web.RequirePermission("infra:file-config:delete"), h.delete, web.QueryParam("id", "integer", true), web.Result[bool]())
+	routes.Handle(http.MethodDelete, "/infra/file-config/delete-list", web.RequirePermission("infra:file-config:delete"), h.deleteList, web.QueryParam("ids", "[]integer", true), web.Result[bool]())
+	routes.Handle(http.MethodGet, "/infra/file-config/get", web.RequirePermission("infra:file-config:query"), h.get, web.QueryParam("id", "integer", true), web.Result[FileConfigRespVO]())
 	routes.Handle(http.MethodGet, "/infra/file-config/page", web.RequirePermission("infra:file-config:query"), h.page,
 		web.PageParams(),
 		web.QueryParam("name", "string", false),
 		web.QueryParam("storage", "integer", false),
-		web.QueryParam("createTime", "[]string", false))
-	routes.Handle(http.MethodGet, "/infra/file-config/test", web.RequirePermission("infra:file-config:query"), h.test, web.QueryParam("id", "integer", true))
+		web.QueryParam("createTime", "[]string", false),
+		web.Result[web.PageResult[FileConfigRespVO]]())
+	routes.Handle(http.MethodGet, "/infra/file-config/test", web.RequirePermission("infra:file-config:query"), h.test, web.QueryParam("id", "integer", true), web.Result[string]())
 }
 
 func (h *ConfigHandler) create(c *gin.Context) {
