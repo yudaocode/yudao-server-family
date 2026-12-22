@@ -9,15 +9,19 @@ import (
 )
 
 // DeleteBatchByLessThan SqlDialectUtils#deleteBatchByLessThan：MySQL `DELETE FROM 表 WHERE 列 < ? LIMIT ?`，PostgreSQL
-// `DELETE FROM 表 WHERE id IN (SELECT id FROM 表 WHERE 列 < ? LIMIT ?)`；
+// `DELETE FROM 表 WHERE id IN (SELECT id FROM 表 WHERE 列 < ? LIMIT ?)`，SQL Server 的子查询用 `SELECT TOP (?) id`；
 // 物理删除、不看 deleted 与租户（清理任务标注 @TenantIgnore）。table、column 只能是代码里的常量；before 是
 // 墙上日期时间文本（见 CleanCutoff）。
 func DeleteBatchByLessThan(ctx context.Context, gdb *gorm.DB, table, column, before string, limit int) (int, error) {
 	sql := "DELETE FROM " + table + " WHERE " + column + " < ? LIMIT ?"
+	args := []any{before, limit}
 	if IsPostgres(gdb) {
 		sql = "DELETE FROM " + table + " WHERE id IN (SELECT id FROM " + table + " WHERE " + column + " < ? LIMIT ?)"
+	} else if IsSQLServer(gdb) {
+		sql = "DELETE FROM " + table + " WHERE id IN (SELECT TOP (?) id FROM " + table + " WHERE " + column + " < ?)"
+		args = []any{limit, before}
 	}
-	result := gdb.WithContext(ctx).Exec(sql, before, limit)
+	result := gdb.WithContext(ctx).Exec(sql, args...)
 	return int(result.RowsAffected), result.Error
 }
 

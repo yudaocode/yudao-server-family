@@ -45,16 +45,16 @@ type Service struct {
 }
 
 // NewService 构造数据源配置服务。masterURL 是本服务的 YUDAO_DATABASE_URL，转成 JDBC 形式作为编号 0 的主库展示；
-// 不是 mysql://、postgres://（postgresql://）或解析失败时主库为 nil（列表不含主库）。
+// 不是 mysql://、postgres://（postgresql://）、sqlserver:// 或解析失败时主库为 nil（列表不含主库）。
 func NewService(gdb *gorm.DB, encryptor *fwdb.Encryptor, masterURL string) *Service {
 	return &Service{db: gdb, encryptor: encryptor, master: masterConfig(masterURL)}
 }
 
 // masterParams 主库展示时保留的连接参数（不含证书、密钥路径等），其余参数与密码不展示。
-var masterParams = []string{"ssl-mode", "sslmode", "charset", "collation", "timezone", "application_name"}
+var masterParams = []string{"ssl-mode", "sslmode", "charset", "collation", "timezone", "application_name", "encrypt"}
 
 // masterConfig 本服务的 `mysql://用户:密码@主机:端口/库名?参数` 转成 `jdbc:mysql://主机:端口/库名[?白名单参数]` 与用户名，
-// `postgres://` 同样转成 `jdbc:postgresql://…`。
+// `postgres://` 同样转成 `jdbc:postgresql://…`，`sqlserver://` 转成 `jdbc:sqlserver://主机:端口;databaseName=库名[;参数]`。
 // Java 展示 spring.datasource.dynamic 主库的原始 JDBC 地址与用户名。
 func masterConfig(raw string) *DataSourceConfig {
 	parsed, err := url.Parse(raw)
@@ -62,11 +62,15 @@ func masterConfig(raw string) *DataSourceConfig {
 		return nil
 	}
 	var jdbc string
+	first, separator := "?", "&"
 	switch parsed.Scheme {
 	case "mysql":
 		jdbc = "jdbc:mysql://" + parsed.Host + parsed.EscapedPath()
 	case "postgres", "postgresql":
 		jdbc = "jdbc:postgresql://" + parsed.Host + parsed.EscapedPath()
+	case "sqlserver":
+		jdbc = "jdbc:sqlserver://" + parsed.Host + ";databaseName=" + strings.TrimPrefix(parsed.Path, "/")
+		first, separator = ";", ";"
 	default:
 		return nil
 	}
@@ -78,7 +82,7 @@ func masterConfig(raw string) *DataSourceConfig {
 		}
 	}
 	if len(kept) > 0 {
-		jdbc += "?" + strings.Join(kept, "&")
+		jdbc += first + strings.Join(kept, separator)
 	}
 	return &DataSourceConfig{ID: IDMaster, Name: masterName, URL: jdbc, Username: parsed.User.Username()}
 }
@@ -206,6 +210,8 @@ func (s *Service) OpenDataSource(ctx context.Context, id int64) (conn *sql.DB, d
 		dbType = fwdb.DbTypeMySQL
 		if fwdb.IsPostgres(s.db) {
 			dbType = fwdb.DbTypePostgreSQL
+		} else if fwdb.IsSQLServer(s.db) {
+			dbType = fwdb.DbTypeSQLServer
 		}
 		return conn, dbType, func() {}, nil
 	}

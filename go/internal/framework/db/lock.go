@@ -30,7 +30,8 @@ var namedLockReleaseTimeout = 3 * time.Second
 // 先取锁、再开事务，提交或回滚后 RELEASE_LOCK。GET_LOCK 只有返回 0 才是被占用（ErrLockBusy）；返回 NULL（服务端出错）
 // 或其它值按数据库错误返回；查询本身出错时服务端可能已经取得锁，同样按错误返回。这几种情况和释放失败、超过
 // namedLockReleaseTimeout 一样丢弃该连接（会话结束，可能取得的锁随之释放），不放回连接池。PostgreSQL 用事务级
-// pg_try_advisory_xact_lock(hashtextextended(name, 0))：锁按库隔离，事务结束自动释放。
+// pg_try_advisory_xact_lock(hashtextextended(name, 0))，SQL Server 用事务所有的 sp_getapplock（锁名最多 255 个字符）：锁按库
+// 隔离，事务结束自动释放。
 func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *gorm.DB) error) error {
 	if IsPostgres(gdb) {
 		return gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -49,6 +50,22 @@ func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *g
 			}
 			if !locked {
 				return ErrLockBusy
+			}
+			return fn(tx)
+		}, ReadCommitted)
+	}
+	if IsSQLServer(gdb) {
+		return gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var result int
+			if err := tx.Raw("DECLARE @result int; EXEC @result = sp_getapplock @Resource = ?, @LockMode = 'Exclusive', "+
+				"@LockOwner = 'Transaction', @LockTimeout = 0; SELECT @result", name).Scan(&result).Error; err != nil {
+				return err
+			}
+			switch {
+			case result == -1:
+				return ErrLockBusy
+			case result < 0:
+				return fmt.Errorf("取命名锁失败: sp_getapplock 返回 %d", result)
 			}
 			return fn(tx)
 		}, ReadCommitted)

@@ -104,7 +104,7 @@ func MarkDeletedBy(query *gorm.DB, table string, operator *int64) (int64, error)
 	return result.RowsAffected, result.Error
 }
 
-// Insert 插入一行并回填主键。MySQL 用 AUTO_INCREMENT；PostgreSQL 先取 `<表名>_seq` 的下一个值写入 ID（见 assignSequenceID）。
+// Insert 插入一行并回填主键。MySQL 用 AUTO_INCREMENT，SQL Server 用 IDENTITY；PostgreSQL 先取 `<表名>_seq` 的下一个值写入 ID（见 assignSequenceID）。
 func Insert(tx *gorm.DB, table string, row any) error {
 	if IsPostgres(tx) {
 		value := reflect.ValueOf(row)
@@ -153,6 +153,8 @@ func CheckColumns(ctx context.Context, gdb *gorm.DB, required map[string][]strin
 	schema := "DATABASE()"
 	if IsPostgres(gdb) {
 		schema = "current_schema()"
+	} else if IsSQLServer(gdb) {
+		schema = "SCHEMA_NAME()"
 	}
 	err := gdb.WithContext(ctx).Raw(
 		"SELECT table_name AS table_name, column_name AS column_name FROM information_schema.columns WHERE table_schema = " + schema,

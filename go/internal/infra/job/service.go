@@ -25,6 +25,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+	mssql "github.com/microsoft/go-mssqldb"
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/common/exception"
@@ -88,14 +89,15 @@ func writeContext(ctx context.Context) (context.Context, context.CancelFunc, err
 	return writeCtx, cancel, nil
 }
 
-// notWritten 写库返回数据库自己的错误（MySQL、PostgreSQL 服务端报的主键或唯一键冲突、锁等待超时等）：这条语句在
+// notWritten 写库返回数据库自己的错误（MySQL、PostgreSQL、SQL Server 服务端报的主键或唯一键冲突、锁等待超时等）：这条语句在
 // 服务端失败、没有写入（自动提交下即失败；创建、修改的事务随之回滚，见 writePlanned）。事务里重新校验得到的业务错误
 // 同样已回滚。连接中断、超时等其它错误不能确定是否已提交。
 func notWritten(err error) bool {
 	var mysqlErr *mysql.MySQLError
 	var pgErr *pgconn.PgError
+	var sqlServerErr mssql.Error
 	var serviceErr *exception.ServiceError
-	return errors.As(err, &mysqlErr) || errors.As(err, &pgErr) || errors.As(err, &serviceErr)
+	return errors.As(err, &mysqlErr) || errors.As(err, &pgErr) || errors.As(err, &sqlServerErr) || errors.As(err, &serviceErr)
 }
 
 // refreshLocked 写库出错后对齐调度。writeErr 是 MySQL 自己的错误时没有写入，保持当前调度；其它错误（写入可能已

@@ -18,7 +18,7 @@ import (
 // tinyInt1isBit=true、yearIsDateType=true）报告的一致，Java 类型按 Generator 的 TypeRegistry（DateType.TIME_PACK）换算；
 // 对照结果是 Java 读取同一批 MySQL 8.4 表的实测（e2e/go/fixtures/codegen_mysql_meta.json）。PostgreSQL 经 pg_catalog
 // 读取当前 schema（current_schema()）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14 getColumns 报告的一致（同 Rust
-// infra::codegen::meta 的 postgres_jdbc_type，其期望值来自 Java 读取同一批 PostgreSQL 17 表的实测）。
+// infra::codegen::meta 的 postgres_jdbc_type，其期望值来自 Java 读取同一批 PostgreSQL 17 表的实测）。SQL Server 见 meta_sqlserver.go。
 
 // excludeTables 列表时排除的表名（Java StrategyConfig.addExclude）：工作流、定时任务、Oracle 系统表与带 `$` 的表。
 var excludeTables = []string{
@@ -171,10 +171,11 @@ type metaReader struct {
 }
 
 func (r metaReader) checkDialect() error {
-	if r.dialect != fwdb.DbTypeMySQL && r.dialect != fwdb.DbTypePostgreSQL {
-		return fmt.Errorf("代码生成只支持读取 MySQL、PostgreSQL 数据源的表结构（当前为 %s）", r.dialect)
+	switch r.dialect {
+	case fwdb.DbTypeMySQL, fwdb.DbTypePostgreSQL, fwdb.DbTypeSQLServer:
+		return nil
 	}
-	return nil
+	return fmt.Errorf("代码生成只支持读取 MySQL、PostgreSQL、SQL Server 数据源的表结构（当前为 %s）", r.dialect)
 }
 
 // postgresJDBCType PostgreSQL 列的 JDBC 类型名（pgjdbc getColumns 的 DATA_TYPE）：域、复合、枚举按 typtype 判断，
@@ -252,6 +253,8 @@ func (r metaReader) allTables(ctx context.Context) ([]dbTable, error) {
 		query = "SELECT c.relname::text, obj_description(c.oid, 'pg_class') " +
 			"FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
 			"WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')"
+	} else if r.dialect == fwdb.DbTypeSQLServer {
+		query = sqlServerTables
 	}
 	rows, err := r.conn.QueryContext(ctx, query)
 	if err != nil {
@@ -342,6 +345,8 @@ func (r metaReader) getTable(ctx context.Context, name string) (*dbTableInfo, er
 	readFields := r.mysqlFields
 	if r.dialect == fwdb.DbTypePostgreSQL {
 		readFields = r.postgresFields
+	} else if r.dialect == fwdb.DbTypeSQLServer {
+		readFields = r.sqlServerFields
 	}
 	columns, err := readFields(ctx, table.Name)
 	if err != nil {

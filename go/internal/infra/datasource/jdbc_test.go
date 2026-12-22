@@ -26,6 +26,9 @@ func TestParseJDBCURL(t *testing.T) {
 		{"jdbc:postgresql://[::1]/", "postgresql", []jdbcHost{{"::1", 5432}}, ""},
 		{"jdbc:opengauss://h1,h2:15400/yudao?currentSchema=s1", "postgresql", []jdbcHost{{"h1", 5432}, {"h2", 15400}}, "yudao"},
 		{"jdbc:kingbase8://h/yudao", "postgresql", []jdbcHost{{"h", 54321}}, "yudao"},
+		{"jdbc:sqlserver://127.0.0.1:1434;DatabaseName=ruoyi-vue-pro;SelectMethod=cursor;encrypt=false", "sqlserver",
+			[]jdbcHost{{"127.0.0.1", 1434}}, "ruoyi-vue-pro"},
+		{"jdbc:sqlserver://h", "sqlserver", []jdbcHost{{"h", 1433}}, ""},
 	}
 	for _, c := range cases {
 		parsed, ok := parseJDBCURL(c.raw)
@@ -34,7 +37,7 @@ func TestParseJDBCURL(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
-		"", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "mysql://h/x", "jdbc:mysql:h/x", "jdbc:dm://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe", "jdbc:sqlserver://h;databaseName=x",
+		"", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "mysql://h/x", "jdbc:mysql:h/x", "jdbc:dm://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe", `jdbc:sqlserver://h\sqlexpress;databaseName=x`, "jdbc:sqlserver://h:0;databaseName=x",
 		"jdbc:mysql://user:pw@h/x", "jdbc:mysql://address=(host=h)(port=3306)/x", "jdbc:mysql://h:0/x", "jdbc:mysql://h:70000/x",
 		"jdbc:mysql://h:abc/x", "jdbc:mysql://[::1/x", "jdbc:mysql://h/x?a=%zz",
 	} {
@@ -68,6 +71,10 @@ func TestMasterConfig(t *testing.T) {
 	if config == nil || config.Username != "u" || config.URL != "jdbc:postgresql://127.0.0.1:5432/yudao?sslmode=disable" {
 		t.Fatalf("masterConfig(postgresql) = %+v", config)
 	}
+	config = masterConfig("sqlserver://sa:secret-pw@127.0.0.1:1433/yudao?encrypt=disable&password=leak")
+	if config == nil || config.Username != "sa" || config.URL != "jdbc:sqlserver://127.0.0.1:1433;databaseName=yudao;encrypt=disable" {
+		t.Fatalf("masterConfig(sqlserver) = %+v", config)
+	}
 	for _, raw := range []string{"", "redis://u:p@h/0", "mysql:///db", "postgres:///db", "::"} {
 		if config := masterConfig(raw); config != nil {
 			t.Errorf("masterConfig(%q) = %+v，期望 nil", raw, config)
@@ -82,7 +89,7 @@ func TestUnsupportedAndUnreachable(t *testing.T) {
 		t.Error("Oracle 地址不应连上")
 	}
 	start := time.Now()
-	for _, raw := range []string{"jdbc:mysql://127.0.0.1:1/x", "jdbc:postgresql://127.0.0.1:1/x"} {
+	for _, raw := range []string{"jdbc:mysql://127.0.0.1:1/x", "jdbc:postgresql://127.0.0.1:1/x", "jdbc:sqlserver://127.0.0.1:1;databaseName=x"} {
 		if isConnectionOK(ctx, raw, "u", "p") {
 			t.Errorf("%s 不应连上", raw)
 		}

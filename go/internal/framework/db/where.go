@@ -25,13 +25,14 @@ func LikeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 
 // LikeDateIfPresent DATE 列的 likeIfPresent（代码生成里 DATE 列选了 LIKE 条件；固定 Java 的 mapper 调
 // likeIfPresent(String)、传 LocalDate 编译不过，没有 Java 结果）：值按文本绑定，对列显式格式化成的 `yyyy-MM-dd` 做包含
-// 匹配——MySQL `DATE_FORMAT(列, '%Y-%m-%d')`，PostgreSQL `to_char(列, 'YYYY-MM-DD')`，不随会话的 DateStyle 变化（r18
+// 匹配——MySQL `DATE_FORMAT(列, '%Y-%m-%d')`，PostgreSQL `to_char(列, 'YYYY-MM-DD')`，SQL Server `CONVERT` 样式 23，不随会话的 DateStyle 变化（r18
 // 之前 PostgreSQL 用 `CAST(列 AS TEXT)`，`SQL, DMY` 会话下文本为 `02/01/2000`，ISO 写法查不到）。列为 NULL 不命中。
 // PostgreSQL 的年份按 ISO（同 Java LocalDate#toString 与 db.LocalDateValue）写出：to_char 的 YYYY 不带纪元，公元前 1 年
 // 与公元 1 年都写成 0001（查 `0000-01-01` 不命中、查 `0001-01-01` 两行都命中）；这里公元前 1 年为 0000、公元前 n 年为
 // -(n-1) 补足 4 位，超过 9999 年带 `+`（postgresISODate）。MySQL 的 DATE 没有公元前，0000 年照 DATE_FORMAT 写出。
 func LikeDateIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
-	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d')", postgresISODate(column, "-MM-DD"), value)
+	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d')", postgresISODate(column, "-MM-DD"),
+		"CONVERT(varchar(10), "+column+", 23)", value)
 }
 
 // postgresISODate PostgreSQL 把列格式化成 ISO 年份（见 LikeDateIfPresent）加 rest（to_char 模式，以 `-MM` 开头）。
@@ -45,21 +46,24 @@ func postgresISODate(column, rest string) string {
 
 // LikeDateTimeIfPresent DATETIME 列的 likeIfPresent（同 LikeDateIfPresent，Java 同样编译不过）：对列显式格式化到
 // 微秒的 `yyyy-MM-dd HH:mm:ss.ffffff` 做包含匹配——MySQL `DATE_FORMAT(列, '%Y-%m-%d %H:%i:%s.%f')`，PostgreSQL
-// `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`。小数固定 6 位，与列的小数位数和会话设置无关，两库对同一值命中相同：
+// `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`，SQL Server `CONVERT` 样式 121。小数固定 6 位，与列的小数位数和会话设置无关，两库对同一值命中相同：
 // `.1`、`.100000` 都命中 `.100000`（r18 之前 PostgreSQL 的文本去掉小数尾零，`.100000` 只在 MySQL 命中），
 // `12:00:00` 命中这一秒内任意小数，带 `T` 的写法不命中。
 func LikeDateTimeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d %H:%i:%s.%f')",
-		postgresISODate(column, "-MM-DD HH24:MI:SS.US"), value)
+		postgresISODate(column, "-MM-DD HH24:MI:SS.US"),
+		"CONVERT(varchar(26), CAST("+column+" AS datetime2(6)), 121)", value)
 }
 
-func likeFormatted(query *gorm.DB, mysqlExpr, postgresExpr string, value *string) *gorm.DB {
+func likeFormatted(query *gorm.DB, mysqlExpr, postgresExpr, sqlServerExpr string, value *string) *gorm.DB {
 	if value == nil || !hasText(*value) {
 		return query
 	}
 	expr := mysqlExpr
 	if IsPostgres(query) {
 		expr = postgresExpr
+	} else if IsSQLServer(query) {
+		expr = sqlServerExpr
 	}
 	return query.Where(expr+" LIKE ?", "%"+*value+"%")
 }
@@ -227,7 +231,12 @@ func JSONArrayContainsIfPresent[T any](query *gorm.DB, column string, value *T, 
 	}
 	element := strings.TrimSuffix(buf.String(), "\n")
 	contains := "(" + column + " = ? OR " + column + " LIKE ? OR " + column + " LIKE ? OR " + column + " LIKE ?)"
-	args := []any{"[" + element + "]", "[" + element + ",%", "%," + element + ",%", "%," + element + "]"}
+	// SQL Server 的 LIKE 把 `[` 当字符集的开头，字面的 `[` 写成 `[[]`
+	open := "["
+	if IsSQLServer(query) {
+		open = "[[]"
+	}
+	args := []any{"[" + element + "]", open + element + ",%", "%," + element + ",%", "%," + element + "]"}
 	if negate {
 		return query.Where("("+column+" IS NULL OR NOT "+contains+")", args...)
 	}

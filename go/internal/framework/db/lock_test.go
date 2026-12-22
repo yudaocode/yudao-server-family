@@ -38,11 +38,11 @@ func TestSequenceName(t *testing.T) {
 }
 
 // TestWithNamedLock 在真实库上核对命名锁：持锁期间同名再取报 ErrLockBusy、不同名照常，fn 返回（提交或回滚）后
-// 锁已释放，单连接池时 fn 用 tx 查询不会等连接。只在设置 YUDAO_TEST_MYSQL_URL 或 YUDAO_TEST_POSTGRES_URL（指向
-// 专门为测试启动的库）时运行，不建表、不写数据。
+// 锁已释放，单连接池时 fn 用 tx 查询不会等连接。只在设置 YUDAO_TEST_MYSQL_URL、YUDAO_TEST_POSTGRES_URL 或
+// YUDAO_TEST_SQLSERVER_URL（指向专门为测试启动的库）时运行，不建表、不写数据。
 func TestWithNamedLock(t *testing.T) {
 	ran := false
-	for _, env := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL"} {
+	for _, env := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL", "YUDAO_TEST_SQLSERVER_URL"} {
 		rawURL := os.Getenv(env)
 		if rawURL == "" {
 			continue
@@ -97,7 +97,7 @@ func TestWithNamedLock(t *testing.T) {
 		})
 	}
 	if !ran {
-		t.Skip("未设置 YUDAO_TEST_MYSQL_URL 或 YUDAO_TEST_POSTGRES_URL")
+		t.Skip("未设置 YUDAO_TEST_MYSQL_URL、YUDAO_TEST_POSTGRES_URL 或 YUDAO_TEST_SQLSERVER_URL")
 	}
 }
 

@@ -1,6 +1,7 @@
 package datasource
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	mssql "github.com/microsoft/go-mssqldb"
 
 	fwdb "yudao-server-family/go/internal/framework/db"
 )
@@ -28,12 +30,12 @@ type jdbcHost struct {
 }
 
 // jdbcURL 解析后的 JDBC 地址：支持 `jdbc:mysql://`、`jdbc:postgresql://`，以及同样走 PostgreSQL 协议的
-// `jdbc:opengauss://`、`jdbc:kingbase8://`（Java 自带这两种驱动）。
+// `jdbc:opengauss://`、`jdbc:kingbase8://`（Java 自带这两种驱动）和 `jdbc:sqlserver://`。
 type jdbcURL struct {
-	kind     string // 使用的驱动：mysql、postgresql
+	kind     string // 使用的驱动：mysql、postgresql、sqlserver
 	hosts    []jdbcHost
 	database string
-	params   url.Values
+	params   url.Values // SQL Server 的属性名不分大小写，这里一律小写
 }
 
 // parseJDBCURL 按 Connector/J 与 pgjdbc 的常见写法解析：`jdbc:类型://主机[:端口][,主机[:端口]…][/库名][?参数]`。
@@ -57,6 +59,8 @@ func parseJDBCURL(raw string) (*jdbcURL, bool) {
 	case "postgresql", "opengauss":
 	case "kingbase8":
 		defaultPort = 54321
+	case "sqlserver":
+		return parseSQLServerURL(rest)
 	default:
 		return nil, false
 	}
@@ -81,6 +85,24 @@ func parseJDBCURL(raw string) (*jdbcURL, bool) {
 		parsed.hosts = append(parsed.hosts, jdbcHost{host: host, port: port})
 	}
 	return &parsed, true
+}
+
+// parseSQLServerURL mssql-jdbc 的 `主机[:端口][;属性=值]…`，端口默认 1433。实例名（`主机\实例`）不支持。
+func parseSQLServerURL(rest string) (*jdbcURL, bool) {
+	authority, properties, _ := strings.Cut(rest, ";")
+	host, port, ok := splitHostPort(authority, 1433)
+	if !ok || strings.ContainsAny(authority, `\/?@,`) {
+		return nil, false
+	}
+	params := url.Values{}
+	for _, property := range strings.Split(properties, ";") {
+		key, value, _ := strings.Cut(property, "=")
+		params.Set(strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value))
+	}
+	return &jdbcURL{
+		kind: "sqlserver", hosts: []jdbcHost{{host: host, port: port}}, params: params,
+		database: cmp.Or(params.Get("databasename"), params.Get("database")),
+	}, true
 }
 
 func splitHostPort(item string, defaultPort int) (string, int, bool) {
@@ -124,9 +146,12 @@ func isConnectionOK(ctx context.Context, rawURL, username, password string) bool
 	defer cancel()
 	for _, host := range parsed.hosts {
 		var err error
-		if parsed.kind == "mysql" {
+		switch parsed.kind {
+		case "mysql":
 			err = pingMySQL(ctx, parsed, host, username, password)
-		} else {
+		case "sqlserver":
+			err = pingSQLServer(ctx, parsed, host, username, password)
+		default:
 			err = pingPostgreSQL(ctx, parsed, host, username, password)
 		}
 		if err == nil {
@@ -187,12 +212,45 @@ func openMySQL(parsed *jdbcURL, host jdbcHost, username, password string) (*sql.
 	return sql.OpenDB(connector), nil
 }
 
+func pingSQLServer(ctx context.Context, parsed *jdbcURL, host jdbcHost, username, password string) error {
+	conn, err := openSQLServer(parsed, host, username, password)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.PingContext(ctx)
+}
+
+// openSQLServer mssql-jdbc 的 encrypt（默认 true，校验服务器证书）与 trustServerCertificate 交给 go-mssqldb，其余属性不转换。
+func openSQLServer(parsed *jdbcURL, host jdbcHost, username, password string) (*sql.DB, error) {
+	query := url.Values{
+		"encrypt":                {strings.ToLower(cmp.Or(parsed.params.Get("encrypt"), "true"))},
+		"trustservercertificate": {strings.ToLower(cmp.Or(parsed.params.Get("trustservercertificate"), "false"))},
+		"dial timeout":           {strconv.Itoa(int(connectTimeout / time.Second))},
+	}
+	if parsed.database != "" {
+		query.Set("database", parsed.database)
+	}
+	connector, err := mssql.NewConnector((&url.URL{
+		Scheme: "sqlserver", User: url.UserPassword(username, password),
+		Host: net.JoinHostPort(host.host, strconv.Itoa(host.port)), RawQuery: query.Encode(),
+	}).String())
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
+}
+
 // dbType 地址对应的数据库类型。
 func (u jdbcURL) dbType() fwdb.DbType {
-	if u.kind == "mysql" {
+	switch u.kind {
+	case "mysql":
 		return fwdb.DbTypeMySQL
+	case "sqlserver":
+		return fwdb.DbTypeSQLServer
+	default:
+		return fwdb.DbTypePostgreSQL
 	}
-	return fwdb.DbTypePostgreSQL
 }
 
 // OpenJDBC 按 JDBC 地址打开一个外部数据源的连接（代码生成读取表结构用，每次请求新建、用完即关）。多个主机依次尝试，
@@ -200,7 +258,7 @@ func (u jdbcURL) dbType() fwdb.DbType {
 func OpenJDBC(ctx context.Context, rawURL, username, password string) (*sql.DB, fwdb.DbType, error) {
 	parsed, ok := parseJDBCURL(rawURL)
 	if !ok {
-		return nil, "", errors.New("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:opengauss://、jdbc:kingbase8://）")
+		return nil, "", errors.New("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:opengauss://、jdbc:kingbase8://、jdbc:sqlserver://）")
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
@@ -208,9 +266,12 @@ func OpenJDBC(ctx context.Context, rawURL, username, password string) (*sql.DB, 
 	for _, host := range parsed.hosts {
 		var conn *sql.DB
 		var err error
-		if parsed.kind == "mysql" {
+		switch parsed.kind {
+		case "mysql":
 			conn, err = openMySQL(parsed, host, username, password)
-		} else {
+		case "sqlserver":
+			conn, err = openSQLServer(parsed, host, username, password)
+		default:
 			var config *pgx.ConnConfig
 			if config, err = postgreSQLConfig(parsed, host, username, password); err == nil {
 				conn = stdlib.OpenDB(*config)

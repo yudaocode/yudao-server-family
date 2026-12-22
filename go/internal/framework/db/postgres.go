@@ -16,13 +16,18 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// Open 按连接串的协议打开连接池：`mysql://` 为 MySQL，`postgres://`、`postgresql://` 为 PostgreSQL。
+// Open 按连接串的协议打开连接池：`mysql://` 为 MySQL，`postgres://`、`postgresql://` 为 PostgreSQL，`sqlserver://` 为
+// SQL Server。
 func Open(rawURL string, loc *time.Location, maxOpen int) (*gorm.DB, error) {
-	scheme, _, found := strings.Cut(rawURL, "://")
-	if found && (scheme == "postgres" || scheme == "postgresql") {
+	scheme, _, _ := strings.Cut(rawURL, "://")
+	switch scheme {
+	case "postgres", "postgresql":
 		return OpenPostgres(rawURL, loc, maxOpen)
+	case "sqlserver":
+		return OpenSQLServer(rawURL, loc, maxOpen)
+	default:
+		return OpenMySQL(rawURL, loc, maxOpen)
 	}
-	return OpenMySQL(rawURL, loc, maxOpen)
 }
 
 // OpenPostgres 按 `postgres://用户:密码@主机:端口/库名` 打开连接池，最多 maxOpen 个连接。timestamp（不带时区）按 loc
@@ -80,10 +85,14 @@ func IsPostgres(gdb *gorm.DB) bool {
 }
 
 // FindInSet yudao MyBatisUtils#findInSet：值（一个 `?` 参数）是否为逗号分隔列 column 的一项，模板取自
-// DbTypeEnum（MySQL `FIND_IN_SET(?, 列) <> 0`，PostgreSQL `POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || 列 || ',') > 0`）。
+// DbTypeEnum（MySQL `FIND_IN_SET(?, 列) <> 0`，PostgreSQL `POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || 列 || ',') > 0`，
+// SQL Server `CHARINDEX(',' + CAST(? AS varchar(255)) + ',', ',' + 列 + ',') > 0`）。
 func FindInSet(gdb *gorm.DB, column string) string {
 	if IsPostgres(gdb) {
 		return "POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || " + column + " || ',') > 0"
+	}
+	if IsSQLServer(gdb) {
+		return "CHARINDEX(',' + CAST(? AS varchar(255)) + ',', ',' + " + column + " + ',') > 0"
 	}
 	return "FIND_IN_SET(?, " + column + ") <> 0"
 }
