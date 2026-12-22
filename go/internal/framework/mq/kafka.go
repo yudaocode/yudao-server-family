@@ -26,8 +26,15 @@ func (t *transport) kafka(ctx context.Context, c Config, receive receiver) error
 		}
 	}()
 	admin := kadm.NewClient(client)
-	if _, err = admin.CreateTopic(ctx, 1, 1, nil, c.Topic); err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
+	// 主题已预建时不请求创建，账号可以没有建主题的权限。多实例同时创建时以先成功的为准。
+	topics, err := admin.ListTopics(ctx, c.Topic)
+	if err != nil {
 		return err
+	}
+	if errors.Is(topics[c.Topic].Err, kerr.UnknownTopicOrPartition) {
+		if _, err = admin.CreateTopic(ctx, 1, 1, nil, c.Topic); err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
+			return err
+		}
 	}
 	ends, err := admin.ListEndOffsets(ctx, c.Topic)
 	if err != nil {
@@ -50,8 +57,8 @@ func (t *transport) kafka(ctx context.Context, c Config, receive receiver) error
 			if batch.IsClientClosed() {
 				return
 			}
-			if batch.Err() != nil {
-				slog.Warn("Kafka 拉取推送消息失败")
+			if err := batch.Err(); err != nil {
+				slog.Warn("Kafka 拉取推送消息失败", "error", err)
 			}
 			batch.EachRecord(func(r *kgo.Record) {
 				var tenant string
@@ -70,8 +77,8 @@ func (t *transport) kafka(ctx context.Context, c Config, receive receiver) error
 			r.Headers = append(r.Headers, kgo.RecordHeader{Key: k, Value: []byte(v)})
 		}
 		// Java Kafka 发送器记录发送异常后返回。
-		if client.ProduceSync(ctx, r).FirstErr() != nil {
-			slog.Error("Kafka 发布推送消息失败")
+		if err := client.ProduceSync(ctx, r).FirstErr(); err != nil {
+			slog.Error("Kafka 发布推送消息失败", "error", err)
 		}
 		return nil
 	}
