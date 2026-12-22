@@ -19,7 +19,7 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import type { RedisClient } from '../redis/redis.js';
-import { JobCluster, type Lease } from './cluster.js';
+import { CLAIM_WINDOW_MS, JobCluster, type LatestJob, type Lease } from './cluster.js';
 import { getLogger } from '../config/logger.js';
 import { ZoneOffsets } from './calendar.js';
 import { type Cron, InvalidCronError, parseCron } from './cron.js';
@@ -97,9 +97,11 @@ export class JobScheduler {
   /** standby 时中止：重试等待随即结束。 */
   private readonly standbyAbort = new AbortController();
   private cluster?: JobCluster;
+  /** 按任务编号：表达式不能解析、没有下一次触发或计算出错而不再调度的定义，定义不变就不必重算。 */
+  private readonly settled = new Map<bigint, JobDefinition>();
 
-  enableCluster(redis: RedisClient, current: JobCluster['current'], refresh: () => Promise<number>): void {
-    this.cluster = new JobCluster(redis, current);
+  enableCluster(redis: RedisClient, latest: LatestJob, refresh: () => Promise<number>): void {
+    this.cluster = new JobCluster(redis, latest);
     const poll = () => {
       this.track(refresh().then(() => undefined).finally(() => {
         if (!this.stopping) timer = setTimeout(poll, 1000).unref();
@@ -109,8 +111,10 @@ export class JobScheduler {
     this.standbyAbort.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   }
 
+  /** 该定义已在调度中，或已判定不再触发：集群轮询时不必重新调度。 */
   matches(definition: JobDefinition): boolean {
-    return isDeepStrictEqual(this.entries.get(definition.id)?.definition, definition);
+    const known = this.entries.get(definition.id)?.definition ?? this.settled.get(definition.id);
+    return isDeepStrictEqual(known, definition);
   }
 
   private stopping = false;
@@ -164,7 +168,7 @@ export class JobScheduler {
     try {
       first = nextAfter(cron, Date.now(), this.zone);
     } catch (error) {
-      this.unschedule(definition.id);
+      this.settle(definition);
       logger.error({ jobId: String(definition.id), err: error }, '定时任务计算第一次触发时间失败，不调度');
       return false;
     }
@@ -194,10 +198,12 @@ export class JobScheduler {
       return false;
     }
     if (cron === null) {
+      this.settle(definition);
       logger.warn({ jobId: String(definition.id), cron: definition.cronExpression }, '定时任务的 CRON 表达式不正确，不调度');
       return false;
     }
     if (first === null) {
+      this.settle(definition);
       logger.info({ jobId: String(definition.id) }, '定时任务没有下一次触发时间，不调度');
       return false;
     }
@@ -209,6 +215,7 @@ export class JobScheduler {
 
   /** 停止该任务的调度（暂停）；正在执行的处理器与排队中的手动触发不受影响。 */
   unschedule(id: bigint): void {
+    this.settled.delete(id);
     const entry = this.entries.get(id);
     if (entry) {
       entry.stopped = true;
@@ -217,6 +224,12 @@ export class JobScheduler {
       }
       this.entries.delete(id);
     }
+  }
+
+  /** 移出调度并记住这个定义不会再触发。 */
+  private settle(definition: JobDefinition): void {
+    this.unschedule(definition.id);
+    this.settled.set(definition.id, definition);
   }
 
   /**
@@ -236,9 +249,9 @@ export class JobScheduler {
     return [...this.entries.keys()].sort(compareBigInt);
   }
 
-  /** 调度中或有排队中手动触发的任务编号，升序（「同步」据此找出库里已没有的任务）。 */
+  /** 调度中、不再触发或有排队中手动触发的任务编号，升序（「同步」据此找出库里已没有的任务）。 */
   knownIds(): bigint[] {
-    return [...new Set([...this.entries.keys(), ...this.pending.keys()])].sort(compareBigInt);
+    return [...new Set([...this.entries.keys(), ...this.settled.keys(), ...this.pending.keys()])].sort(compareBigInt);
   }
 
   /** 计时：到 at 时触发；超过 setTimeout 上限的分段等待。 */
@@ -267,12 +280,12 @@ export class JobScheduler {
       next = nextAfter(entry.cron, Math.max(Date.now(), at), this.zone);
     } catch (error) {
       logger.error({ jobId: String(entry.definition.id), err: error }, '定时任务计算下一次触发时间失败，停止调度');
-      this.unschedule(entry.definition.id);
+      this.settle(entry.definition);
       return;
     }
     if (next === null) {
       logger.info({ jobId: String(entry.definition.id) }, '定时任务没有下一次触发时间，停止调度');
-      this.unschedule(entry.definition.id);
+      this.settle(entry.definition);
       return;
     }
     this.arm(entry, next);
@@ -317,26 +330,60 @@ export class JobScheduler {
     this.track(this.runTriggered(definition, pending));
   }
 
+  /**
+   * 集群模式的一次执行：认领后按库复核再执行。自动触发忙锁即跳过；手动触发（at 为 null）排队等锁。
+   *
+   * 本机时钟快于 Redis 时认领「尚早」，不占锁，按 Redis 给出的差值等到点再认领，合计不超过 CLAIM_WINDOW_MS；超过或已迟到的
+   * 放弃本次并记警告。
+   */
   private async runCluster(cluster: JobCluster, definition: JobDefinition, at: number | null): Promise<void> {
-    const manual = at === null;
+    const job = { jobId: String(definition.id), handler: definition.handlerName };
     const lease = cluster.lease(definition);
+    let waited = 0;
     while (!this.stopping) {
-      let result = await lease.claim(at);
-      // 整秒边界可能早于 Redis 时间，只复核一次原计划，不重试忙锁。
-      if (!manual && result === 'outside' && (await this.sleep(100))) {
-        result = await lease.claim(at);
-      }
+      const result = await lease.claim(at);
       if (result === 'ok') {
         try {
-          if (await cluster.current(definition, manual)) {
-            await this.execute(definition, manual ? 0 : definition.retryCount, definition.retryInterval, lease);
+          const latest = await cluster.latest(definition, at === null);
+          if (latest !== null && (at === null || this.coversFire(definition, latest, at))) {
+            await this.execute(latest, at === null ? 0 : latest.retryCount, latest.retryInterval, lease);
           }
         } finally {
           await lease.release();
         }
         return;
       }
-      if (!manual || result !== 'busy' || !(await this.sleep(200))) return;
+      if (typeof result === 'number') {
+        waited += result;
+        if (waited > CLAIM_WINDOW_MS) {
+          logger.warn({ ...job, aheadMs: waited }, '本机时钟比 Redis 快太多，跳过本次触发');
+          return;
+        }
+        if (!(await this.sleep(result))) return;
+        continue;
+      }
+      if (result === 'late') {
+        logger.warn(job, '计划时刻已超出认领窗口，跳过本次触发');
+      }
+      if (at !== null || result !== 'busy' || !(await this.sleep(200))) return;
+    }
+  }
+
+  /**
+   * 认领之后才发现任务已被其它实例修改：该时刻已记为认领，其它实例不会再执行，新定义仍在这一刻触发时由本次按新定义执行。
+   * 处理器名改了的，锁与计划时刻都换了键，由已更新的实例执行。
+   */
+  private coversFire(claimed: JobDefinition, latest: JobDefinition, at: number): boolean {
+    if (latest.handlerName !== claimed.handlerName) {
+      return false;
+    }
+    if (latest.cronExpression === claimed.cronExpression) {
+      return true;
+    }
+    try {
+      return nextAfter(parseCron(latest.cronExpression), at - 1_000, this.zone) === at;
+    } catch {
+      return false; // 新表达式不能解析或计算出错：不触发，由轮询记日志
     }
   }
 

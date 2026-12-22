@@ -177,7 +177,7 @@ nodejs/
 
 - **进程内事件**：邮件发送使用 Node.js 原生 `EventEmitter`。单例 `MailService` 初始化时订阅 `mailSend`，模板开启且 INIT 日志写入成功（单条自动提交）后才发布。监听器用 `runBackground` 登记独立任务并异步投递，对应 Java `MailProducer` 和 `MailSendConsumer`。异常日志只记编号和类型，不打印事件或异常正文。HTTP 排空后沿用邮件的停机等待和取消机制。事件不持久化、不跨进程。
 
-- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。处理器里的同步重计算会卡住事件循环上的时钟和续租，这类处理器放到 `worker_threads`。不用 `@nestjs/schedule` 的代码内定义任务，也不用 BullMQ。默认本地模式只在一个进程里调度。设置 `YUDAO_JOB_CLUSTER_ENABLE=true` 后以 Redis 认领，见 `framework/job/cluster.ts`。每秒同步任务，未变更的计时器保留。失锁中止执行信号并停止重试。
+- **调度**：任务生命周期、本地模式、执行约束（含手动触发）与集群模式按 Go 第 9 节「调度」「两种模式共用的执行约束」「集群模式」三条。处理器里的同步重计算会卡住事件循环上的时钟和续租，这类处理器放到 `worker_threads`。不用 `@nestjs/schedule` 的代码内定义任务，也不用 BullMQ。默认本地模式只在一个进程里调度。设置 `YUDAO_JOB_CLUSTER_ENABLE=true` 后以 Redis 认领，见 `framework/job/cluster.ts`。每秒同步任务，未变更的计时器保留。认领时按 Redis 时间判断：尚早的等到点再认领（最多 5 秒、不占锁），迟到超过 5 秒的跳过。认领后按库里的最新定义执行。创建、修改在写库事务里先锁首行系统内置配置再查重，不同实例不会建出同名任务。续租失败或失锁都中止执行信号并停止重试。
   - Cron（`framework/job/cron.ts`、`cron-next.ts`）：croner 用 Go 同一份 Quartz 样本试过，9740 条只有 6783 条一致（2894 条合法性判断不同、63 条下一次触发不同，记录在 `output/family-six-system-infra.PUzvG2/nodejs/job/croner-summary.json`），没有采用；改为逐行移植 Quartz 2.5.2 `CronExpression` 的解析与 `getTimeAfter`（同 Go `framework/job`，许可见该目录 `LICENSE`、`NOTICE`）。`calendar.ts` 用纯算术模拟 lenient `GregorianCalendar`：时区偏移取 `Intl.DateTimeFormat`（按时区与年份缓存、逐日采样后二分到秒），1600 年以前用 1600 年的偏移、2500 年以后按 400 年周期平移；墙上毫秒绝对值超过 2^52 时改用 BigInt 并按 int64 回绕，与 Java long 溢出一致（极端步长的年份上界样本依赖这一点）。`java-chars.ts` 是 JDK 17 `Character#toUpperCase`、`Character#digit` 的生成表（生成脚本在 `output/family-six-system-infra.PUzvG2/nodejs/job/gen-java-chars.mjs`）。`cron.spec.ts` 对照 Go 的 Java 实跑样本：`testdata/quartz_probe.tsv.gz` 9740 条（解析结果、错误文案、下一次触发，含 Africa/Casablanca 等时区）与 `year_bound_probe.tsv` 210 条全部一致；Node ICU 的时区数据（2026b）与 JDK 对照数据相同时成立，升级 Node 后重跑。
   - 调度器（`framework/job/scheduler.ts`）照 Go `framework/job.Scheduler`：每个调度中的任务一个计时器（超过 2^31-1 毫秒分段重排，计时器 `unref`），同一处理器同一时刻只执行一次，到点时仍在执行则跳过、手动触发排队，删除取消排队、暂停不取消；执行日志的创建与记结果各自限时 10 秒（超时只放弃等待，不取消已发出的语句）。处理器签名 `execute(param, signal)`，停止时到期中止 `signal`。
   - 生命周期：`onModuleInit` 登记处理器（infra 三个清理任务、system 的 `tokenCleanJob` 与 `demoJob`），`onApplicationBootstrap` 读库调度（跳过处理器未登记的开启任务），`beforeApplicationShutdown` 先 standby（不再触发、不开始新的尝试），`onApplicationShutdown` 至多等 10 秒、到期中止处理器后再等 3 秒。
@@ -347,7 +347,7 @@ WebSocket 与 SSE（`framework/websocket`、`framework/sse`）：握手、消息
 
 定时任务与执行日志（P1，本地模式，同 Go 第 13 节的对应条目）：
 
-- 停机期间错过的触发直接跳过，重启后从下一次有效触发开始；Java 默认补跑一次。启动时只调度处理器已登记的开启任务（根 SQL 里 ai2、cms 等四个开启任务的处理器没有登记，Java 全新库同样不跑），「同步」后处理器未登记的开启任务也调度、到点写失败日志。集群模式没有实现，认领语义见 Go 第 9 节。
+- 停机期间错过的触发直接跳过，重启后从下一次有效触发开始；Java 默认补跑一次。启动时只调度处理器已登记的开启任务（根 SQL 里 ai2、cms 等四个开启任务的处理器没有登记，Java 全新库同样不跑），「同步」后处理器未登记的开启任务也调度、到点写失败日志。
 - 修改时处理器名改成其它未删除任务在用的名字报 1_001_001_001（Java 不校验）；同一处理器名的并发创建或改名只有一个成功（Java 由 Quartz 的 JobKey 冲突回滚）。
 - 表达式合法但不再触发（如过去的年份）时创建、修改按系统异常且不写库（Java 在事务里加入 Quartz 时失败回滚，结果相同）。显式负数编号的创建在写库前按系统异常（Java 插入后回填生成键越界、回滚）；PostgreSQL 上编号取序列值，请求里的负数不生效、照常创建（同 Java，`job.service.ts` 只在 MySQL 上做这项检查）。
 - `get_next_times` 的 `count` 上限 10000，超过按系统异常；负数按 `ArrayList` 的「Illegal Capacity」系统异常（同 Java）。

@@ -1,10 +1,12 @@
 /**
- * 定时任务（JobServiceImpl），调度在 framework/job（本地模式，nodejs/AGENTS.md 第 9 节）。做法同 Go infra/job/service.go。
+ * 定时任务（JobServiceImpl），调度在 framework/job（nodejs/AGENTS.md 第 9 节）。做法同 Go infra/job/service.go。
  *
- * 调度以 infra_job 为准。本地模式只有一个调度实例，任务的改动与调度对齐在同一把进程内的锁里串行：创建、修改（处理器名
- * 查重 → 写库 → 替换调度）、改状态、删除、「执行一次」（确认存在 → 排队）、启动与「同步」（读库 → 对齐调度）。因此同一
- * 处理器名的并发创建只有一个成功，修改的查重用同一约束；删除之后不会再有新的排队，已排队未开始的随删除取消。这把锁不是
- * 持久认领，不约束其它进程或直接写库。
+ * 调度以 infra_job 为准。任务的改动与本实例的调度对齐在同一把进程内的锁里串行：创建、修改（处理器名查重 → 写库 → 替换
+ * 调度）、改状态、删除、「执行一次」（确认存在 → 排队）、启动与「同步」（读库 → 对齐调度）。本地模式只有一个实例，同一处理器
+ * 名的并发创建因此只有一个成功，修改的查重用同一约束；删除之后不会再有新的排队，已排队未开始的随删除取消。
+ *
+ * 进程内的锁不约束其它实例。集群模式下创建、修改另在写库事务里持有数据库行锁，锁后重新读任务和查重（lockJobWrites，对应
+ * Quartz 以处理器名为 JobKey 拒绝同名任务），其它实例的改动靠每秒轮询和认领后的复核对齐。
  *
  * 客户端断开不会取消处理函数（nodejs/AGENTS.md 第 7 节），写库成功后按写入的值（锁内与库一致）替换调度、不再读库。写库
  * 返回 MySQL 自己的错误（如主键冲突）时语句没有写入，保持当前调度；其它错误（连接中断、超时，提交与否不确定）另读一次
@@ -18,10 +20,10 @@ import { insertAudit, type InsertKey, isPostgres, setIfNotNull, sqlValue, update
 import { param } from '../../framework/db/where.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
-import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
+import { readCommittedTransaction } from '../../framework/db/database.js';
+import { exception, ServiceException, SystemError } from '../../framework/common/exception/service-exception.js';
 import { type Cron, InvalidCronError, parseCron, validCron } from '../../framework/job/cron.js';
 import { nextAfter, nextTimes } from '../../framework/job/cron-next.js';
-import { isDeepStrictEqual } from 'node:util';
 import type { RedisClient } from '../../framework/redis/redis.js';
 import { type JobDefinition, JobScheduler } from '../../framework/job/scheduler.js';
 import { getLogger } from '../../framework/config/logger.js';
@@ -52,6 +54,8 @@ class TriggerWillNeverFireError extends SystemError {
 export class JobService {
   /** 任务改动与调度对齐的锁（见文件注释）。 */
   private tail: Promise<void> = Promise.resolve();
+  /** 集群模式（start 传入 redis）。 */
+  private clustered = false;
 
   constructor(
     @Inject(DataSource) private readonly dataSource: DataSource,
@@ -80,9 +84,17 @@ export class JobService {
    */
   async start(redis?: RedisClient): Promise<void> {
     if (redis) {
+      this.clustered = true;
       this.scheduler.enableCluster(redis, async (definition, manual) => {
         const row = await this.getJob(definition.id);
-        return row !== null && (manual || row.status === JobStatus.NORMAL) && isDeepStrictEqual(definitionOf(row), definition);
+        if (row === null) {
+          return null;
+        }
+        // 手动触发按触发时的定义执行（Java 触发时把参数放进 JobDataMap），暂停的任务也执行
+        if (manual) {
+          return definition;
+        }
+        return row.status === JobStatus.NORMAL ? definitionOf(row) : null;
       }, () => this.reconcileAll(false, true));
     }
     const count = await this.reconcileAll(false);
@@ -195,10 +207,7 @@ export class JobService {
     const handlerName = req.handlerName ?? '';
     validateCronExpression(cronExpression);
     return this.locked(async () => {
-      const found = await this.repository.selectList(this.manager, this.clock, byHandlerName(handlerName), 1);
-      if (found.length > 0) {
-        throw exception(ErrorCodes.JOB_HANDLER_EXISTS);
-      }
+      await this.validateHandlerUnused(this.manager, handlerName, null);
       this.validateJobHandlerExists(handlerName);
       // Java 先插入（负数编号在这里失败）、再加入 Quartz（不再触发在这里失败）。PostgreSQL 上主键取序列值、不回填
       // 自增键，负数编号不生效、照常创建
@@ -227,14 +236,17 @@ export class JobService {
       // 发出 INSERT 前确定的实际主键：PostgreSQL 上是序列值（请求里的 id 不生效），写库结果不确定时按它重读
       const key: InsertKey = { id: null };
       try {
-        id = await this.manager.transaction(async (tx) => {
+        id = await this.writeTransaction(async (tx) => {
+          if (this.clustered) {
+            await this.validateHandlerUnused(tx, handlerName, null);
+          }
           const inserted = await this.repository.insert(tx, values, key);
           // Java 在事务里 INSERT 之后才 scheduleJob：等锁期间唯一的触发时刻已过时这里失败，事务回滚
           scheduled = this.firstFireAfterWrite(cronExpression);
           return inserted;
         });
       } catch (error) {
-        if (!(error instanceof TriggerWillNeverFireError)) {
+        if (!rolledBack(error)) {
           await this.refresh(error, insertedRow(values, key.id, this.clock, now), [], plan);
         }
         throw error;
@@ -268,25 +280,7 @@ export class JobService {
     const handlerName = req.handlerName ?? '';
     validateCronExpression(cronExpression);
     await this.locked(async () => {
-      const job = await this.validateJobExists(req.id);
-      if (job.status !== JobStatus.NORMAL) {
-        throw exception(ErrorCodes.JOB_UPDATE_ONLY_NORMAL_STATUS);
-      }
-      this.validateJobHandlerExists(handlerName);
-      if (handlerName !== job.handlerName) {
-        const others = await this.repository.selectList(
-          this.manager,
-          this.clock,
-          (query) => {
-            const name = param();
-            return byHandlerName(handlerName)(query).andWhere(`j.id <> :${name}`, { [name]: sqlValue(job.id) });
-          },
-          1,
-        );
-        if (others.length > 0) {
-          throw exception(ErrorCodes.JOB_HANDLER_EXISTS);
-        }
-      }
+      let job = await this.validateJobUpdatable(this.manager, req.id, handlerName);
       const plan = this.validateWillFire(cronExpression);
       const values: Record<string, unknown> = {
         name: req.name,
@@ -300,13 +294,17 @@ export class JobService {
       setIfNotNull(values, 'handler_param', req.handlerParam);
       let scheduled = plan;
       try {
-        await this.manager.transaction(async (tx) => {
+        await this.writeTransaction(async (tx) => {
+          if (this.clustered) {
+            // 等锁期间其它实例可能改过处理器名、暂停或删除了任务
+            job = await this.validateJobUpdatable(tx, req.id, handlerName);
+          }
           await this.repository.updateById(tx, job.id, values);
           // Java 在事务里 updateById 之后才 rescheduleJob，同 createJob
           scheduled = this.firstFireAfterWrite(cronExpression);
         });
       } catch (error) {
-        if (!(error instanceof TriggerWillNeverFireError)) {
+        if (!rolledBack(error)) {
           await this.refresh(error, byIds([job.id]), [job.id], plan);
         }
         throw error;
@@ -420,12 +418,56 @@ export class JobService {
     return nextTimes(cron, Date.now(), count, this.scheduler.zoneOffsets()).map((millis) => new Date(millis));
   }
 
-  private async validateJobExists(id: bigint | null): Promise<Job> {
-    const job = id === null ? null : await this.getJob(id); // selectById(null) 返回 null
+  private async validateJobExists(id: bigint | null, manager = this.manager): Promise<Job> {
+    const job = id === null ? null : await this.repository.selectById(manager, this.clock, id); // selectById(null) 返回 null
     if (job === null) {
       throw exception(ErrorCodes.JOB_NOT_EXISTS);
     }
     return job;
+  }
+
+  /** updateJob 的校验：任务存在且开启、处理器已登记，改名时新名字没有被其它任务占用。 */
+  private async validateJobUpdatable(manager: EntityManager, id: bigint | null, handlerName: string): Promise<Job> {
+    const job = await this.validateJobExists(id, manager);
+    if (job.status !== JobStatus.NORMAL) {
+      throw exception(ErrorCodes.JOB_UPDATE_ONLY_NORMAL_STATUS);
+    }
+    this.validateJobHandlerExists(handlerName);
+    if (handlerName !== job.handlerName) {
+      await this.validateHandlerUnused(manager, handlerName, job.id);
+    }
+    return job;
+  }
+
+  /** 处理器名没有被其它未删除的任务占用；exceptId 为修改中的任务。 */
+  private async validateHandlerUnused(manager: EntityManager, handlerName: string, exceptId: bigint | null): Promise<void> {
+    const found = await this.repository.selectList(
+      manager,
+      this.clock,
+      (query) => {
+        const filtered = byHandlerName(handlerName)(query);
+        if (exceptId === null) {
+          return filtered;
+        }
+        const name = param();
+        return filtered.andWhere(`j.id <> :${name}`, { [name]: sqlValue(exceptId) });
+      },
+      1,
+    );
+    if (found.length > 0) {
+      throw exception(ErrorCodes.JOB_HANDLER_EXISTS);
+    }
+  }
+
+  /** 创建、修改的写库事务；集群模式先取各实例共用的行锁，READ COMMITTED 保证锁后读到已提交的结果。 */
+  private writeTransaction<T>(work: (tx: EntityManager) => Promise<T>): Promise<T> {
+    if (!this.clustered) {
+      return this.manager.transaction(work);
+    }
+    return readCommittedTransaction(this.dataSource, async (tx) => {
+      await this.repository.lockJobWrites(tx);
+      return work(tx);
+    });
   }
 
   /** Java 按 Bean 名查找 JobHandler；这里只在登记的处理器里找，Java 的「Bean 类型不正确」（1_001_001_007）不会出现。 */
@@ -467,6 +509,11 @@ export class JobService {
     }
     return { expression, first };
   }
+}
+
+/** 事务里主动抛出的业务异常与「不再触发」：事务已回滚、没有写入，不用回读。 */
+function rolledBack(error: unknown): boolean {
+  return error instanceof ServiceException || error instanceof TriggerWillNeverFireError;
 }
 
 function validateCronExpression(expression: string): void {

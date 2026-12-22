@@ -1,0 +1,210 @@
+/**
+ * 定时任务集群模式：认领脚本连本轮真实的 Redis，创建与修改连本轮的 MySQL 或 PostgreSQL。
+ *
+ * 两个「实例」在同一进程里各有自己的 JobScheduler / JobService（进程内的锁互不相干），共用 Redis 与数据库；没有启动两个应用
+ * 进程，跨进程由 e2e/tests/test_job_cluster.py 覆盖。
+ */
+import type { DataSource } from 'typeorm';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { ZoneOffsets } from '../../src/framework/job/calendar.js';
+import { JobCluster } from '../../src/framework/job/cluster.js';
+import { type JobDefinition, type JobLogWriter, JobScheduler } from '../../src/framework/job/scheduler.js';
+import type { RedisClient } from '../../src/framework/redis/redis.js';
+import { JobRepository } from '../../src/infra/job/job.repository.js';
+import { JobService } from '../../src/infra/job/job.service.js';
+import { clock, connect, disconnect, exec, suffix } from './support.js';
+
+let resources: { dataSource: DataSource; redis: RedisClient };
+
+beforeAll(async () => {
+  resources = await connect();
+});
+
+afterAll(async () => {
+  await disconnect(resources);
+});
+
+function definition(handlerName: string, extra: Partial<JobDefinition> = {}): JobDefinition {
+  return { id: 1n, handlerName, handlerParam: null, cronExpression: '0 0 0 1 1 ? 2099', retryCount: 0, retryInterval: 0, ...extra };
+}
+
+const same = (job: JobDefinition): Promise<JobDefinition> => Promise.resolve(job);
+
+async function redisMillis(): Promise<number> {
+  const [seconds, micros] = (await resources.redis.sendCommand(['TIME'])) as [string, string];
+  return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+}
+
+describe('认领脚本（真实 Redis）', () => {
+  it('尚早返回还差的毫秒数，不写任何键；到点后可以认领', async () => {
+    const { redis } = resources;
+    const job = definition(`itClaimEarly${suffix()}`);
+    const lease = new JobCluster(redis, same).lease(job);
+    const at = Math.floor((await redisMillis()) / 1000) * 1000 + 2_000;
+    const early = await lease.claim(at);
+    expect(early).toBeTypeOf('number');
+    expect(early as number).toBeGreaterThan(0);
+    expect(early as number).toBeLessThanOrEqual(2_000);
+    expect(await redis.keys(`job:{${job.handlerName}}:*`)).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, early as number));
+    expect(await lease.claim(at)).toBe('ok');
+    await lease.release();
+  });
+
+  it('迟到超过窗口返回 late，不写任何键；窗口内的同一时刻只认领一次，释放后也不能重复', async () => {
+    const { redis } = resources;
+    const job = definition(`itClaimOnce${suffix()}`);
+    const cluster = new JobCluster(redis, same);
+    const now = Math.floor((await redisMillis()) / 1000) * 1000;
+    expect(await cluster.lease(job).claim(now - 10_000)).toBe('late');
+    expect(await redis.keys(`job:{${job.handlerName}}:*`)).toEqual([]);
+    const [a, b] = [cluster.lease(job), cluster.lease(job)];
+    const results = await Promise.all([a.claim(now), b.claim(now)]);
+    expect([...results].sort()).toEqual(['duplicate', 'ok']);
+    await (results[0] === 'ok' ? a : b).release();
+    expect(await cluster.lease(job).claim(now)).toBe('duplicate');
+  });
+
+  it('锁被别人取走后续租失败并中止，释放不删别人的锁', async () => {
+    const { redis } = resources;
+    const job = definition(`itClaimLost${suffix()}`);
+    const lease = new JobCluster(redis, same).lease(job);
+    expect(await lease.claim(null)).toBe('ok');
+    const lock = `job:{${job.handlerName}}:lock`;
+    await redis.set(lock, 'other');
+    expect(await lease.renew()).toBe(false);
+    expect(lease.signal.aborted).toBe(true);
+    await lease.release();
+    expect(await redis.get(lock)).toBe('other');
+    await redis.del(lock);
+  });
+});
+
+describe('两个实例的调度', () => {
+  const schedulers: JobScheduler[] = [];
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await Promise.all(schedulers.splice(0).map((scheduler) => scheduler.stop(1_000)));
+  });
+
+  function instance(name: string, runs: string[], latest: (job: JobDefinition) => Promise<JobDefinition | null>): JobScheduler {
+    const logs: JobLogWriter = { createJobLog: () => Promise.resolve(1n), updateJobLogResult: () => Promise.resolve() };
+    const scheduler = new JobScheduler(logs, 'Asia/Shanghai', [
+      {
+        name,
+        execute: (param) => {
+          runs.push(param ?? '');
+          return Promise.resolve(null);
+        },
+      },
+    ]);
+    scheduler.enableCluster(resources.redis, latest, () => Promise.resolve(0));
+    schedulers.push(scheduler);
+    return scheduler;
+  }
+
+  it('本机时钟快 2 秒：同一时刻仍由其中一个实例执行一次，且不早于 Redis 的计划时刻', async () => {
+    const handler = `itClockAhead${suffix()}`;
+    const runs: string[] = [];
+    const [a, b] = [instance(handler, runs, same), instance(handler, runs, same)];
+    // 两个实例的时钟都比 Redis 快约 2 秒
+    const skew = (await redisMillis()) - Date.now() + 2_000;
+    const real = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + skew);
+    const at = Math.floor(Date.now() / 1000) * 1000 + 1_000;
+    a.scheduleFirst(definition(handler), at);
+    b.scheduleFirst(definition(handler), at);
+    await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 6_000, interval: 20 });
+    expect(await redisMillis()).toBeGreaterThanOrEqual(at);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(runs).toHaveLength(1);
+  });
+
+  it('持有旧定义的实例先认领：按库里的新定义执行，这次触发不丢失', async () => {
+    const handler = `itStaleJob${suffix()}`;
+    const runs: string[] = [];
+    const current = definition(handler, { handlerParam: 'new' });
+    const latest = (): Promise<JobDefinition> => Promise.resolve(current);
+    const [stale, fresh] = [instance(handler, runs, latest), instance(handler, runs, latest)];
+    const at = Math.floor((await redisMillis()) / 1000) * 1000;
+    stale.scheduleFirst(definition(handler, { handlerParam: 'old' }), at);
+    fresh.scheduleFirst(current, at);
+    await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 3_000, interval: 20 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(runs).toEqual(['new']);
+  });
+});
+
+describe('两个实例并发创建、修改同名任务', () => {
+  async function newService(): Promise<{ service: JobService; scheduled: string[] }> {
+    const scheduled: string[] = [];
+    const scheduler = {
+      enableCluster: () => undefined,
+      hasHandler: () => true,
+      zoneOffsets: () => ZoneOffsets.of('Asia/Shanghai'),
+      scheduleFirst: (job: JobDefinition) => {
+        scheduled.push(job.handlerName);
+        return true;
+      },
+      schedule: () => true,
+      matches: () => true,
+      remove: () => undefined,
+      unschedule: () => undefined,
+      knownIds: () => [],
+    } as unknown as JobScheduler;
+    const service = new JobService(resources.dataSource, new JobRepository(), clock, scheduler);
+    await service.start(resources.redis);
+    return { service, scheduled };
+  }
+
+  const request = (handlerName: string, id: bigint | null = null) =>
+    ({
+      id,
+      name: handlerName,
+      handlerName,
+      handlerParam: '',
+      cronExpression: '0 0 1 * * ?',
+      retryCount: 0,
+      retryInterval: 0,
+      monitorTimeout: 0,
+    }) as never;
+
+  async function count(handlerName: string): Promise<number> {
+    const [row] = await exec<{ c: unknown }[]>(resources.dataSource, 'SELECT COUNT(*) AS c FROM infra_job WHERE handler_name = ?', [handlerName]);
+    return Number(row!.c);
+  }
+
+  function expectOneWinner(results: PromiseSettledResult<unknown>[]): void {
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const failed = results.find((result) => result.status === 'rejected');
+    expect(failed?.reason).toMatchObject({ name: 'ServiceException', code: 1_001_001_001 });
+  }
+
+  it('同名创建只有一个成功，另一个返回处理器已存在，只调度一次', async () => {
+    const [a, b] = [await newService(), await newService()];
+    for (let round = 0; round < 10; round++) {
+      const handler = `itSameName${suffix()}`;
+      const results = await Promise.allSettled([a.service.createJob(1n, request(handler)), b.service.createJob(1n, request(handler))]);
+      expectOneWinner(results);
+      expect(await count(handler)).toBe(1);
+      expect([...a.scheduled, ...b.scheduled].filter((name) => name === handler)).toHaveLength(1);
+    }
+  });
+
+  it('两个任务同时改成同一个处理器名，只有一个成功', async () => {
+    const [a, b] = [await newService(), await newService()];
+    for (let round = 0; round < 10; round++) {
+      const target = `itRename${suffix()}`;
+      const first = await a.service.createJob(1n, request(`${target}A`));
+      const second = await b.service.createJob(1n, request(`${target}B`));
+      const results = await Promise.allSettled([
+        a.service.updateJob(1n, request(target, first)),
+        b.service.updateJob(1n, request(target, second)),
+      ]);
+      expectOneWinner(results);
+      expect(await count(target)).toBe(1);
+    }
+  });
+});

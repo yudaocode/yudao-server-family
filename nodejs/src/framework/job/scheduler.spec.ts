@@ -99,6 +99,21 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
+/** 按顺序应答脚本调用的 Redis；actions 记录每次调用的最后一个参数（释放锁为 release）。 */
+function scripted(...replies: (string | number)[]): { redis: RedisClient; replies: (string | number)[]; actions: string[] } {
+  const actions: string[] = [];
+  const redis = {
+    eval: (_script: string, options: { arguments: string[] }) => {
+      actions.push(options.arguments.at(-1) ?? '');
+      return Promise.resolve(replies.shift());
+    },
+  } as unknown as RedisClient;
+  return { redis, replies, actions };
+}
+
+/** 库里的任务没有变化。 */
+const sameJob = (job: JobDefinition): Promise<JobDefinition> => Promise.resolve(job);
+
 const schedulers: JobScheduler[] = [];
 
 function newScheduler(logs: JobLogWriter, ...handlers: JobHandler[]): JobScheduler {
@@ -116,22 +131,102 @@ describe('JobScheduler', () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h');
     const scheduler = newScheduler(logs, handler);
-    const replies = ['outside', 'ok', 0, 0];
-    const redis = { eval: () => Promise.resolve(replies.shift()) } as unknown as RedisClient;
-    scheduler.enableCluster(redis, () => Promise.resolve(true), () => Promise.resolve(0));
+    const { redis, replies } = scripted('ok', 0, 0);
+    scheduler.enableCluster(redis, sameJob, () => Promise.resolve(0));
     scheduler.scheduleFirst(definition(1, 'h', { retryCount: 3 }), Date.now() - 1);
     await until(() => replies.length === 0);
     expect(handler.calls).toBe(0);
     expect(logs.rows.map((row) => row.status)).toEqual(['FAILURE']);
   });
 
+  it('本机时钟快于 Redis：按差值等到点再认领，只执行一次', async () => {
+    const logs = new MemoryLogs();
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(logs, handler);
+    const { redis, replies } = scripted(40, 20, 'ok', 1, 1);
+    scheduler.enableCluster(redis, sameJob, () => Promise.resolve(0));
+    const begin = Date.now();
+    scheduler.scheduleFirst(definition(1, 'h'), begin - 1);
+    await until(() => replies.length === 0);
+    expect(Date.now() - begin).toBeGreaterThanOrEqual(55);
+    expect(handler.calls).toBe(1);
+    expect(logs.rows.map((row) => row.status)).toEqual(['SUCCESS']);
+  });
+
+  it('本机时钟快于 Redis 超出窗口，或计划时刻已过期：放弃本次，不执行、不再认领', async () => {
+    const logs = new MemoryLogs();
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(logs, handler);
+    const { redis, replies } = scripted(5_001, 'late', 'ok');
+    scheduler.enableCluster(redis, sameJob, () => Promise.resolve(0));
+    scheduler.scheduleFirst(definition(1, 'h'), Date.now() - 1);
+    await until(() => replies.length === 2);
+    scheduler.scheduleFirst(definition(2, 'h'), Date.now() - 1);
+    await until(() => replies.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(replies).toEqual(['ok']);
+    expect(handler.calls).toBe(0);
+    expect(logs.rows).toEqual([]);
+  });
+
+  it('等到点期间停机，不再认领', async () => {
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(new MemoryLogs(), handler);
+    const { redis, replies } = scripted(3_000, 'ok');
+    scheduler.enableCluster(redis, sameJob, () => Promise.resolve(0));
+    scheduler.scheduleFirst(definition(1, 'h'), Date.now() - 1);
+    await until(() => replies.length === 1);
+    expect(await scheduler.stop(500)).toBe(true);
+    expect(replies).toEqual(['ok']);
+    expect(handler.calls).toBe(0);
+  });
+
+  it('认领后任务已被其它实例修改：新定义仍在这一刻触发时按新定义执行，否则不执行', async () => {
+    const at = Math.floor(Date.now() / 1000) * 1000;
+    const run = async (latest: JobDefinition | null): Promise<LogRow[]> => {
+      const logs = new MemoryLogs();
+      const scheduler = newScheduler(logs, new TestHandler('h'), new TestHandler('other'));
+      // 执行时认领、续租、释放；不执行时认领、释放
+      const { redis, actions } = scripted('ok', 1, 1);
+      scheduler.enableCluster(redis, () => Promise.resolve(latest), () => Promise.resolve(0));
+      scheduler.scheduleFirst(definition(1, 'h', { handlerParam: 'old' }), at);
+      await until(() => actions.includes('release'));
+      return logs.rows;
+    };
+    expect(await run(definition(1, 'h', { handlerParam: 'new' }))).toMatchObject([{ handlerParam: 'new', status: 'SUCCESS' }]);
+    expect(await run(definition(1, 'h', { handlerParam: 'new', cronExpression: '* * * * * ?' }))).toMatchObject([
+      { handlerParam: 'new', status: 'SUCCESS' },
+    ]);
+    expect(await run(definition(1, 'h', { cronExpression: '0 0 0 1 1 ? 2098' }))).toEqual([]);
+    expect(await run(definition(1, 'h', { cronExpression: 'bad' }))).toEqual([]);
+    expect(await run(definition(1, 'other'))).toEqual([]);
+    expect(await run(null)).toEqual([]);
+  });
+
+  it('不再触发或表达式不正确的定义记住结论，定义改变后重新调度', () => {
+    const scheduler = newScheduler(new MemoryLogs(), new TestHandler('h'));
+    const exhausted = definition(1, 'h', { cronExpression: '0 0 0 1 1 ? 2020' });
+    expect(scheduler.matches(exhausted)).toBe(false);
+    expect(scheduler.schedule(exhausted)).toBe(false);
+    expect(scheduler.matches({ ...exhausted })).toBe(true);
+    expect(scheduler.knownIds()).toEqual([1n]);
+    expect(scheduler.schedule(definition(2, 'h', { cronExpression: 'bad' }))).toBe(false);
+    expect(scheduler.matches(definition(2, 'h', { cronExpression: 'bad' }))).toBe(true);
+    const changed = definition(1, 'h');
+    expect(scheduler.matches(changed)).toBe(false);
+    expect(scheduler.schedule(changed)).toBe(true);
+    expect(scheduler.scheduledIds()).toEqual([1n]);
+    scheduler.remove(1n);
+    scheduler.remove(2n);
+    expect(scheduler.knownIds()).toEqual([]);
+  });
+
   it('手动触发排队后重新核对任务，已删除的任务不执行', async () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h');
     const scheduler = newScheduler(logs, handler);
-    const replies = ['busy', 'ok', 1];
-    const redis = { eval: () => Promise.resolve(replies.shift()) } as unknown as RedisClient;
-    scheduler.enableCluster(redis, () => Promise.resolve(false), () => Promise.resolve(0));
+    const { redis, replies } = scripted('busy', 'ok', 1);
+    scheduler.enableCluster(redis, () => Promise.resolve(null), () => Promise.resolve(0));
     scheduler.trigger(definition(1, 'h'));
     await until(() => replies.length === 0);
     expect(handler.calls).toBe(0);

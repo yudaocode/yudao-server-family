@@ -21,6 +21,9 @@ import { eqIfPresent, likeIfPresent, param, selectPage } from '../../framework/d
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { PageParam } from '../../framework/common/pojo/page-param.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
+import { CONFIG_TABLE } from '../config/config.repository.js';
+import { ConfigType } from '../enums/index.js';
 
 export const JOB_TABLE = 'infra_job';
 export const JOB_LOG_TABLE = 'infra_job_log';
@@ -143,6 +146,23 @@ export class JobRepository {
 
   private columns(): string[] {
     return JOB_COLUMNS.map((column) => `j.${column} AS ${column}`);
+  }
+
+  /**
+   * 集群模式下串行化各实例的任务创建与修改：锁定首行系统内置配置（ConfigDO 忽略租户，系统配置不能删除或改类型），任务表
+   * 为空时也能锁住，随事务结束释放（同 PHP JobRepository#lockJobWrites）。调用方用 READ COMMITTED，锁后另发语句查重。
+   */
+  async lockJobWrites(manager: EntityManager): Promise<void> {
+    const row = await notDeleted(manager.createQueryBuilder().from(CONFIG_TABLE, 'c'), 'c')
+      .andWhere('c.type = :type', { type: ConfigType.SYSTEM })
+      .select('c.id', 'id')
+      .orderBy('c.id')
+      .limit(1)
+      .setLock('pessimistic_write')
+      .getRawOne<Row>();
+    if (row === undefined) {
+      throw new SystemError('缺少用于定时任务加锁的系统内置配置');
+    }
   }
 
   /** 未删除的任务，按编号升序；filter 加筛选条件、limit 限制行数。 */
