@@ -1,14 +1,15 @@
 package db
 
 import (
-	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/golang-sql/civil"
+	mssql "github.com/microsoft/go-mssqldb"
 	gormsqlserver "gorm.io/driver/sqlserver"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -34,7 +35,7 @@ func TestSQLServerStatements(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for strength, hint := range map[string]string{"UPDATE": "UPDLOCK", "SHARE": "REPEATABLEREAD"} {
+	for strength, hint := range map[string]string{"UPDATE": "XLOCK", "SHARE": "REPEATABLEREAD"} {
 		stmt := gdb.Table("probe").Where("create_time < ?", at).Clauses(clause.Locking{Strength: strength}).Find(&[]sqlServerProbe{}).Statement
 		want := `SELECT * FROM "probe" WITH (` + hint + `, ROWLOCK) WHERE create_time < @p1`
 		if got := strings.TrimSpace(stmt.SQL.String()); got != want {
@@ -131,16 +132,33 @@ func TestSQLServerLive(t *testing.T) {
 		}
 	}
 
-	// 行锁保持到事务结束：另一事务更新同一行会等待
-	for _, strength := range []string{clause.LockingStrengthUpdate, clause.LockingStrengthShare} {
+	// 行锁保持到事务结束。与 MySQL 相同：只有共享锁之间相容，更新锁与共享锁互斥，两种锁都挡住写入
+	const update, share, write = clause.LockingStrengthUpdate, clause.LockingStrengthShare, "写入"
+	acquire := func(tx *gorm.DB, kind string) error {
+		query := tx.Table(table).Where("id = ?", row.ID)
+		if kind == write {
+			return query.Update("name", "x").Error
+		}
+		return query.Clauses(clause.Locking{Strength: kind}).Take(&sqlServerProbe{}).Error
+	}
+	for _, c := range []struct {
+		held, wanted string
+		blocked      bool
+	}{{update, update, true}, {update, share, true}, {share, update, true}, {share, share, false}, {update, write, true}, {share, write, true}} {
 		must(gdb.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Table(table).Where("id = ?", row.ID).Clauses(clause.Locking{Strength: strength}).Take(&got).Error; err != nil {
+			if err := acquire(tx, c.held); err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			if err := gdb.WithContext(ctx).Table(table).Where("id = ?", row.ID).Update("name", "x").Error; err == nil {
-				t.Errorf("%s 没有锁住行", strength)
+			err := gdb.Transaction(func(other *gorm.DB) error {
+				if err := other.Exec("SET LOCK_TIMEOUT 500").Error; err != nil {
+					return err
+				}
+				return acquire(other, c.wanted)
+			}, ReadCommitted)
+			// 1222 为等锁超时，其它错误不算互斥
+			var timeout mssql.Error
+			if blocked := errors.As(err, &timeout) && timeout.Number == 1222; blocked != c.blocked || (err != nil && !blocked) {
+				t.Errorf("持有 %s 时取 %s：%v，应等待 %v", c.held, c.wanted, err, c.blocked)
 			}
 			return nil
 		}, ReadCommitted))

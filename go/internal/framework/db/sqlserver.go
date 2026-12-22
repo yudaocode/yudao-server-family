@@ -73,7 +73,8 @@ func newSQLServerDialector(config gormsqlserver.Config, loc *time.Location) *sql
 	return &sqlServerDialector{Dialector: &gormsqlserver.Dialector{Config: &config}, loc: loc}
 }
 
-// Initialize 行锁写成表提示：SQL Server 没有 FOR UPDATE、FOR SHARE。两种提示都把锁保持到事务结束。
+// Initialize 行锁写成表提示：SQL Server 没有 FOR UPDATE、FOR SHARE。两种提示都把锁保持到事务结束。更新锁用 XLOCK：
+// UPDLOCK 与共享锁相容，删套餐不会等正在创建的租户提交。
 func (d *sqlServerDialector) Initialize(gdb *gorm.DB) error {
 	if err := d.Dialector.Initialize(gdb); err != nil {
 		return err
@@ -89,7 +90,7 @@ func (d *sqlServerDialector) Initialize(gdb *gorm.DB) error {
 			builder.WriteString(" WITH (REPEATABLEREAD, ROWLOCK)")
 			return
 		}
-		builder.WriteString(" WITH (UPDLOCK, ROWLOCK)")
+		builder.WriteString(" WITH (XLOCK, ROWLOCK)")
 	}
 	gdb.ClauseBuilders["FOR"] = func(clause.Clause, clause.Builder) {}
 	return nil
