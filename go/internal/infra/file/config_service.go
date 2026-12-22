@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -32,15 +33,24 @@ var testImage []byte
 
 // ConfigService 文件配置服务。
 //
-// Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端，修改、删除、切换主配置后清除对应的键；这里每次按库里的
-// 配置构造客户端，不缓存，没有多实例下最长 10 秒的延迟（go/AGENTS.md 第 13 节）。
+// 配置每次查库，没有 Java Guava 缓存（10 秒刷新）的延迟（go/AGENTS.md 第 13 节）。clients 对应 FileClientFactoryImpl
+// 的客户端 Map：本进程建过的客户端不移除，类型以首次创建时为准。
 type ConfigService struct {
 	db *gorm.DB
+
+	mu      sync.Mutex
+	clients map[int64]builtClient
+}
+
+// builtClient 建过的客户端：创建时的存储器，与最近一次读到的配置。
+type builtClient struct {
+	storage int
+	config  ClientConfig
 }
 
 // NewConfigService 构造文件配置服务。
 func NewConfigService(gdb *gorm.DB) *ConfigService {
-	return &ConfigService{db: gdb}
+	return &ConfigService{db: gdb, clients: map[int64]builtClient{}}
 }
 
 func configQuery(ctx context.Context, gdb *gorm.DB) *gorm.DB {
@@ -241,17 +251,23 @@ func (s *ConfigService) TestFileConfig(ctx context.Context, operator *int64, id 
 	return client.upload(ctx, bytes.NewReader(testImage), path, "image/jpeg", operator)
 }
 
-// GetFileClient FileConfigServiceImpl#getFileClient：配置不存在时 Java 的缓存加载得到 null（Guava 抛
-// InvalidCacheLoadException），按系统异常返回。
+// GetFileClient FileConfigServiceImpl#getFileClient：配置已删除时沿用本进程建过的客户端；没有建过时 Java 的缓存加载
+// 得到 null（Guava 抛 InvalidCacheLoadException），按系统异常返回。
 func (s *ConfigService) GetFileClient(ctx context.Context, id int64) (fileClient, error) {
 	found, err := s.GetFileConfig(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if found == nil {
+	if found != nil {
+		return s.clientOf(*found)
+	}
+	s.mu.Lock()
+	built, ok := s.clients[id]
+	s.mu.Unlock()
+	if !ok {
 		return nil, fmt.Errorf("文件配置 %d 不存在，无法取得客户端", id)
 	}
-	return s.clientOf(*found)
+	return s.newClient(id, built)
 }
 
 // GetMasterFileClient FileConfigServiceImpl#getMasterFileClient：FileConfigMapper#selectByMaster 是 selectOne，
@@ -271,6 +287,8 @@ func (s *ConfigService) GetMasterFileClient(ctx context.Context) (fileClient, er
 	}
 }
 
+// clientOf FileClientFactoryImpl#createOrUpdateFileClient：首次按库里的 storage 创建，建成才记下；之后只换配置，
+// 忽略 storage 的变化。
 func (s *ConfigService) clientOf(row model.FileConfig) (fileClient, error) {
 	stored, err := readStoredConfig(row.Config)
 	if err != nil {
@@ -279,12 +297,26 @@ func (s *ConfigService) clientOf(row model.FileConfig) (fileClient, error) {
 	if stored == nil {
 		return nil, fmt.Errorf("文件配置 %d: %w", row.ID, errBlankStoredConfig)
 	}
-	config := *stored
-	// Java 按库里的 storage 选客户端、按 @class 解析配置，两者不一致时构造客户端失败
-	if config.Storage() != row.Storage {
-		return nil, fmt.Errorf("文件配置 %d 的存储器 %d 与配置类型不一致", row.ID, row.Storage)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	built, exists := s.clients[row.ID]
+	if !exists {
+		built.storage = row.Storage
 	}
-	return newFileClient(s.db, row.ID, config)
+	built.config = *stored
+	client, err := s.newClient(row.ID, built)
+	if exists || err == nil {
+		s.clients[row.ID] = built
+	}
+	return client, err
+}
+
+// newClient 按记下的存储器与配置构造客户端。配置的类型由 @class 决定，与存储器不一致时 Java 构造或使用客户端失败。
+func (s *ConfigService) newClient(id int64, built builtClient) (fileClient, error) {
+	if built.config.Storage() != built.storage {
+		return nil, fmt.Errorf("文件配置 %d 的存储器 %d 与配置类型不一致", id, built.storage)
+	}
+	return newFileClient(s.db, id, built.config)
 }
 
 func (s *ConfigService) validateFileConfigExists(ctx context.Context, id *int64) (*model.FileConfig, error) {
