@@ -11,6 +11,7 @@ require __DIR__ . '/../../vendor/autoload.php';
 use app\infra\codegen\CodegenColumnDO;
 use app\infra\codegen\CodegenTableDO;
 use app\infra\codegen\engine\CodegenEngine;
+use tests\Unit\infra\codegen\CodegenEngineMasterTest;
 
 $root = __DIR__ . '/../../var/codegen-check/gen';
 if (is_dir($root)) {
@@ -31,18 +32,25 @@ if (!is_array($fixtures) || !is_array($fixtures['cases'] ?? null)) {
 }
 $tree = json_decode((string) file_get_contents(__DIR__ . '/../fixtures/infra/codegen/tree.json'), true, 512, JSON_THROW_ON_ERROR);
 $fixtures['cases'][] = $tree['fixture'];
-$count = 0;
+$generators = [];
 foreach ($fixtures['cases'] as $index => $case) {
     /** @var array{name: string, dbType?: string, table: array<string, mixed>, columns: list<array<string, mixed>>} $case */
     $table = CodegenTableDO::fromArray($case['table']);
     $columns = array_map(static fn(array $column): CodegenColumnDO => CodegenColumnDO::fromArray($column), $case['columns']);
+    $generators[] = [sprintf('c%02d', (int) $index), $case['name'], static fn(): array => CodegenEngine::execute($case['dbType'] ?? 'MYSQL', $table, $columns)];
+}
+// 主子表
+foreach (CodegenEngineMasterTest::load()[0] as $index => $case) {
+    $generators[] = [sprintf('m%02d', $index), (string) $case['name'], static fn(): array => CodegenEngineMasterTest::execute($case)];
+}
+$count = 0;
+foreach ($generators as [$prefix, $name, $generate]) {
     try {
-        $files = CodegenEngine::execute($case['dbType'] ?? 'MYSQL', $table, $columns);
+        $files = $generate();
     } catch (RuntimeException $e) {
-        echo $case['name'], '：', $e->getMessage(), "\n";
+        echo $name, '：', $e->getMessage(), "\n";
         continue;
     }
-    $prefix = sprintf('c%02d', (int) $index);
     foreach ($files as [$path, $code]) {
         if (!str_ends_with($path, '.php')) {
             continue;

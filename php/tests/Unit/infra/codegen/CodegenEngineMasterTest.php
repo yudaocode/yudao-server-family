@@ -18,9 +18,11 @@ final class CodegenEngineMasterTest extends TestCase
     private const string FIXTURES = __DIR__ . '/../../../fixtures/infra/codegen/';
 
     /**
+     * tests/tools/codegen-check.php 也用这组用例。
+     *
      * @return array{0: list<array<string, mixed>>, 1: array<string, array<string, mixed>>}
      */
-    private static function load(): array
+    public static function load(): array
     {
         $single = json_decode((string) file_get_contents(self::FIXTURES . 'fixtures.json'), true, 512, JSON_THROW_ON_ERROR);
         $master = json_decode((string) file_get_contents(self::FIXTURES . 'master-fixtures.json'), true, 512, JSON_THROW_ON_ERROR);
@@ -104,7 +106,7 @@ final class CodegenEngineMasterTest extends TestCase
      * @param array<string, mixed> $case
      * @return list<array{0: string, 1: string}>
      */
-    private static function execute(array $case): array
+    public static function execute(array $case): array
     {
         $columns = static fn(array $list): array => array_values(array_map(static fn(array $column): CodegenColumnDO => CodegenColumnDO::fromArray($column), $list));
         $subTables = [];
@@ -194,6 +196,10 @@ final class CodegenEngineMasterTest extends TestCase
                 self::assertStringStartsWith("<?php\n\ndeclare(strict_types=1);\n\nnamespace app\\" . $table['moduleName'] . '\\' . $table['businessName'] . ";\n", $code);
                 self::assertStringNotContainsString("\n\n\n", $code, $path);
                 self::assertDoesNotMatchRegularExpression('/[ \t]$/m', $code, $path);
+                // 只有主表生成 PageReqVO
+                if (str_ends_with($path, 'Repository.php') && $path !== $prefix . 'Repository.php') {
+                    self::assertStringNotContainsString('PageReqVO', $code, $path);
+                }
                 $count++;
             }
         }

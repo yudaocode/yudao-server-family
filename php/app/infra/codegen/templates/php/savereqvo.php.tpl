@@ -121,7 +121,7 @@ final readonly class <?= $ctx->php->name ?>SaveReqVO
         ];
     }
 <?php endif ?>
-<?php if ($subFields): ?>
+<?php if (array_filter($subFields, static fn($s): bool => $s->many)): ?>
 
     /**
      * 一对多子表的值必须是数组（Jackson 反序列化 List 失败时报「请求参数类型错误」）。
@@ -136,6 +136,8 @@ final readonly class <?= $ctx->php->name ?>SaveReqVO
 
         return $value;
     }
+<?php endif ?>
+<?php if ($subFields): ?>
 
     /**
      * 子表的值必须是对象；数组里的 null 成员 Java 绑定成 null，Service 设置关联字段时空指针，按系统异常。

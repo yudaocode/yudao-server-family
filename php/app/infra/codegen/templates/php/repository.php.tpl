@@ -67,7 +67,7 @@ final class <?= $ctx->php->name ?>Repository
         return $query->count() > 0;
     }
 
-<?php else: ?>
+<?php elseif ($ctx->master === null): ?>
     /**
      * <?= $ctx->php->name ?>Mapper#selectPage：按编号倒序。
      *

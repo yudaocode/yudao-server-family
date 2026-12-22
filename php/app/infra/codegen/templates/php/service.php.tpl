@@ -210,6 +210,7 @@ final class <?= $ctx->php->name ?>Service
     }
 <?php foreach ($ctx->subs as $s): ?>
 <?php $repo = '$this->' . $s->php->var . 'Repository' ?>
+<?php $idGiven = $s->php->joinColumnLiteral === $s->php->pkColumnLiteral ? '' : '$id !== null && ' ?>
 
     // ==================== 子表（<?= $s->php->classComment ?>） ====================
 <?php if ($erp): ?>
@@ -321,7 +322,7 @@ final class <?= $ctx->php->name ?>Service
             $row = $item->toRow();
             $row[<?= $s->php->joinColumnLiteral ?>] = $masterId;
             $id = $row[<?= $s->php->pkColumnLiteral ?>];
-            if ($id !== null && isset($old[$id])) {
+            if (<?= $idGiven ?>isset($old[$id])) {
                 $kept[$id] = true;
                 unset($row[<?= $s->php->pkColumnLiteral ?>]);
                 <?= $repo ?>->updateById($conn, $tenant, $id, self::withoutNulls($row), $operator);
@@ -362,7 +363,7 @@ final class <?= $ctx->php->name ?>Service
         $row = $item->toRow();
         $row[<?= $s->php->joinColumnLiteral ?>] = $masterId;
         $id = $row[<?= $s->php->pkColumnLiteral ?>];
-        if ($id !== null && <?= $repo ?>->selectById($conn, $tenant, $id) !== null) {
+        if (<?= $idGiven ?><?= $repo ?>->selectById($conn, $tenant, $id) !== null) {
             unset($row[<?= $s->php->pkColumnLiteral ?>]);
             <?= $repo ?>->updateById($conn, $tenant, $id, self::withoutNulls($row), $operator);
 
