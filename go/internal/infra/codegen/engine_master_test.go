@@ -58,5 +58,8 @@ func TestGenerateMaster(t *testing.T) {
 			t.Errorf("handler.go 缺少 %s", token)
 		}
 	}
+	if n := strings.Count(code["model.go"], "autoIncrement:false"); n != 1 {
+		t.Errorf("只有共享主键的子表关掉自增，实际 %d 处", n)
+	}
 	runGeneratedTests(t, code, "master")
 }

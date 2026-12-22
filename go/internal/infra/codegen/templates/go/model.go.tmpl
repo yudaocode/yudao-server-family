@@ -55,7 +55,8 @@ func boolOf(value *db.Bit) *bool {
 // {{.Go.Struct}} {{comment .Table.ClassComment}}子表。租户与审计字段只由服务端赋值。
 type {{.Go.Struct}} struct {
 {{if .PrimaryColumn}}
-	ID int64 `gorm:"column:{{.Go.PrimaryColumn}};primaryKey" json:{{quote .Go.PKJSON}}`
+{{/* 共享主键的子表不是自增列，不关掉时 GORM 在 SQL Server 上先执行 SET IDENTITY_INSERT 而报错 */}}
+	ID int64 `gorm:"column:{{.Go.PrimaryColumn}};primaryKey{{if .Join.Go.Primary}};autoIncrement:false{{end}}" json:{{quote .Go.PKJSON}}`
 {{end}}
 {{range .Go.ModelColumns}}
 	{{.Go.Field}} {{.Go.ModelType}} `gorm:"column:{{.ColumnName}}{{.Go.GormTag}}" json:{{quote .JavaField}}`

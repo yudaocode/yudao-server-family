@@ -33,7 +33,7 @@ func TestBindMaster(t *testing.T) {
 }
 
 func TestMaster(t *testing.T) {
-	for _, key := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL"} {
+	for _, key := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL", "YUDAO_TEST_SQLSERVER_URL"} {
 		t.Run(key, func(t *testing.T) {
 			url := os.Getenv(key)
 			if url == "" {
@@ -48,7 +48,11 @@ func TestMaster(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer pool.Close()
-			pk := "bigint PRIMARY KEY AUTO_INCREMENT"
+			create, pk, text, stamp, flag := "CREATE TEMPORARY TABLE", "bigint PRIMARY KEY AUTO_INCREMENT", "varchar(64)", "timestamp", "smallint"
+			if db.IsSQLServer(conn) {
+				// 驱动复用连接时重置会话，临时表不保留，改用用完即删的普通表
+				create, pk, text, stamp, flag = "CREATE TABLE", "bigint IDENTITY PRIMARY KEY", "nvarchar(64)", "datetime2", "bit"
+			}
 			if db.IsPostgres(conn) {
 				pk = "bigint PRIMARY KEY"
 				for _, table := range []string{"infra_test_order", "infra_test_item"} {
@@ -63,8 +67,11 @@ func TestMaster(t *testing.T) {
 				"infra_test_detail": "id bigint PRIMARY KEY",
 				"infra_test_nopk":   "sort integer",
 			} {
-				if err := conn.Exec("CREATE TEMPORARY TABLE " + table + " (" + cols + ", name varchar(64) NOT NULL, tenant_id bigint, creator varchar(64), updater varchar(64), create_time timestamp, update_time timestamp, deleted smallint NOT NULL DEFAULT 0)").Error; err != nil {
+				if err := conn.Exec(create + " " + table + " (" + cols + ", name " + text + " NOT NULL, tenant_id bigint, creator " + text + ", updater " + text + ", create_time " + stamp + ", update_time " + stamp + ", deleted " + flag + " NOT NULL DEFAULT 0)").Error; err != nil {
 					t.Fatal(err)
+				}
+				if db.IsSQLServer(conn) {
+					defer conn.Exec("DROP TABLE " + table)
 				}
 			}
 			ctx, svc := t.Context(), NewService(conn)
@@ -94,24 +101,38 @@ func TestMaster(t *testing.T) {
 				t.Fatal(err)
 			}
 			change := "修改"
-			for _, req := range []*OrderSaveReqVO{{ID: &id, Name: &change, Nopks: []Nopk{}}, {ID: &id, Name: &change, Items: []Item{}}} {
-				if err := svc.UpdateOrder(ctx, a, nil, req); err == nil {
-					t.Fatal("缺少子表列表应报错")
-				}
+			// 主表名称与三类子表的行数
+			check := func(wantName string, items, nopks int) {
+				t.Helper()
 				order, err := svc.GetOrder(ctx, a, id)
-				if err != nil || *order.Name != name {
-					t.Fatalf("主表没有回滚 %v %v", order, err)
+				if err != nil || order == nil || *order.Name != wantName {
+					t.Fatalf("主表 %v %v，名称应为 %s", order, err, wantName)
 				}
-				items, err := svc.GetItemList(ctx, a, id)
-				if err != nil || len(items) != 2 {
-					t.Fatalf("子表被误删 %v %v", items, err)
+				if rows, err := svc.GetItemList(ctx, a, id); err != nil || len(rows) != items {
+					t.Fatalf("一对多子表 %v %v，应为 %d 行", rows, err, items)
+				}
+				if rows, err := svc.GetNopkList(ctx, a, id); err != nil || len(rows) != nopks {
+					t.Fatalf("无主键子表 %v %v，应为 %d 行", rows, err, nopks)
+				}
+				if rows, err := svc.GetDetailList(ctx, a, id); err != nil || len(rows) != 1 || rows[0].ID != id || *rows[0].Name != name {
+					t.Fatalf("一对一子表 %v %v，应保留原记录", rows, err)
 				}
 			}
-			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id, Items: []Item{{ID: items[0].ID, Name: &change, OrderId: &id2}}, Nopks: []Nopk{}}); err != nil {
+			for missing, req := range map[string]*OrderSaveReqVO{
+				"items": {ID: &id, Name: &change, Nopks: []Nopk{}},
+				"nopks": {ID: &id, Name: &change, Items: []Item{}},
+			} {
+				if err := svc.UpdateOrder(ctx, a, nil, req); err == nil || err.Error() != "更新时缺少子表 "+missing {
+					t.Fatalf("缺少 %s：%v", missing, err)
+				}
+				check(name, 2, 1)
+			}
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id, Name: &change, Items: []Item{{ID: items[0].ID, Name: &change, OrderId: &id2}}, Nopks: []Nopk{}}); err != nil {
 				t.Fatal(err)
 			}
+			check(change, 1, 0)
 			rows, err := svc.GetItemList(ctx, a, id)
-			if err != nil || len(rows) != 1 || *rows[0].Name != change || rows[0].ID != items[0].ID {
+			if err != nil || *rows[0].Name != change || rows[0].ID != items[0].ID {
 				t.Fatalf("差量更新 %v %v", rows, err)
 			}
 			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id2, Items: []Item{{Name: &name}}, Nopks: []Nopk{}}); err != nil {

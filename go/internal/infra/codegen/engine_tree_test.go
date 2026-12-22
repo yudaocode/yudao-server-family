@@ -12,7 +12,7 @@ import (
 )
 
 // TestGenerateTree 覆盖 CodegenEngine 的树表配置、前端树组件和 Go 生成物。
-// 设置专用库 YUDAO_TEST_MYSQL_URL、YUDAO_TEST_POSTGRES_URL 时也执行生成代码中的父级、唯一性和删除校验。
+// 设置专用库 YUDAO_TEST_MYSQL_URL、YUDAO_TEST_POSTGRES_URL、YUDAO_TEST_SQLSERVER_URL 时也执行生成代码中的父级、唯一性和删除校验。
 func TestGenerateTree(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	table := fixtures[0].Table
@@ -86,5 +86,12 @@ func runGeneratedTests(t *testing.T, code map[string]string, name string) {
 	t.Log(string(output))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// 没有指定数据库时生成代码的真库用例没有执行，在外层同样标成跳过
+	for _, line := range strings.Split(string(output), "\n") {
+		if skipped, ok := strings.CutPrefix(strings.TrimSpace(line), "--- SKIP: "); ok {
+			skipped, _, _ = strings.Cut(skipped, " ")
+			t.Run(skipped, func(t *testing.T) { t.Skip("生成代码的用例没有执行") })
+		}
 	}
 }

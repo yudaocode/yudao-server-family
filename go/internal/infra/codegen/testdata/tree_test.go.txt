@@ -11,7 +11,7 @@ import (
 )
 
 func TestTree(t *testing.T) {
-	for _, key := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL"} {
+	for _, key := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL", "YUDAO_TEST_SQLSERVER_URL"} {
 		t.Run(key, func(t *testing.T) {
 			url := os.Getenv(key)
 			if url == "" {
@@ -26,14 +26,19 @@ func TestTree(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer pool.Close()
-			pk := "bigint PRIMARY KEY AUTO_INCREMENT"
+			create, pk, text, stamp, flag := "CREATE TEMPORARY TABLE", "bigint PRIMARY KEY AUTO_INCREMENT", "varchar(64)", "timestamp", "smallint"
 			if db.IsPostgres(conn) {
 				pk = "bigint PRIMARY KEY"
 				if err := conn.Exec("CREATE TEMP SEQUENCE infra_test_category_seq").Error; err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := conn.Exec("CREATE TEMPORARY TABLE infra_test_category (id " + pk + ", parent_id bigint, name varchar(64), tenant_id bigint, creator varchar(64), updater varchar(64), create_time timestamp, update_time timestamp, deleted smallint NOT NULL DEFAULT 0)").Error; err != nil {
+			if db.IsSQLServer(conn) {
+				// 驱动复用连接时重置会话，临时表不保留，改用用完即删的普通表
+				create, pk, text, stamp, flag = "CREATE TABLE", "bigint IDENTITY PRIMARY KEY", "nvarchar(64)", "datetime2", "bit"
+				defer conn.Exec("DROP TABLE infra_test_category")
+			}
+			if err := conn.Exec(create + " infra_test_category (id " + pk + ", parent_id bigint, name " + text + ", tenant_id bigint, creator " + text + ", updater " + text + ", create_time " + stamp + ", update_time " + stamp + ", deleted " + flag + " NOT NULL DEFAULT 0)").Error; err != nil {
 				t.Fatal(err)
 			}
 			ctx, svc := t.Context(), NewService(conn)
