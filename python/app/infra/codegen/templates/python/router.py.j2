@@ -75,13 +75,14 @@ async def _bind_save(request: Request) -> <%= py.klass %>SaveReqVO:
 
 
 <% if sub.many %>
-def _bind_<%= sub.method %>_sub(member: RawMember, zone: tzinfo) -> list[<%= sub.klass %>SaveReqVO] | None:
-    """<%= py_comment(sub.comment) %>数组：null 成员跳过（Java 写子表时空指针）。"""
+def _bind_<%= sub.method %>_sub(member: RawMember, zone: tzinfo) -> list[<%= sub.klass %>SaveReqVO | None] | None:
+    """<%= py_comment(sub.comment) %>数组：null 成员保留，由 service 报错。"""
     if member.value is None:
         return None
-    items: list[<%= sub.klass %>SaveReqVO] = []
+    items: list[<%= sub.klass %>SaveReqVO | None] = []
     for index, element in enumerate(array_elements(member, <%= py_str(sub.field_name) %>)):
         if element.value is None:
+            items.append(None)
             continue
         path = <%= py_str(sub.field_name) %> + f"[{index}]"
         values = decode_nested_object(element, field_types(<%= sub.klass %>SaveReqVO), zone, path)

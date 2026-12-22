@@ -170,7 +170,7 @@ def test_normal_outline() -> None:
     schemas = files[root + "schemas.py"]
     assert "class DemoCourseSaveReqVO(" in schemas and "class InfraDemoGradeRespVO(" in schemas
     save = schemas.partition("class Demo01ContactSaveReqVO(")[2].partition("\nclass ")[0]
-    assert "list[DemoCourseSaveReqVO] | None" in save and "InfraDemoGradeSaveReqVO | None" in save
+    assert "list[DemoCourseSaveReqVO | None] | None" in save and "InfraDemoGradeSaveReqVO | None" in save
     assert "FieldType.RAW" in save
     models = files[root + "models.py"]
     assert models.count(" = Table(") == 3
@@ -272,12 +272,14 @@ _CHECK = textwrap.dedent(
 )
 
 
-_UPDATE = textwrap.dedent(
+_SAVE = textwrap.dedent(
     """
     import asyncio, datetime, importlib, inspect, json, sys
+    from app.framework.web.body import FieldType, iter_object
 
     item = json.loads(sys.stdin.read())
     service = importlib.import_module(item["package"] + ".service")
+    bind_sub = getattr(importlib.import_module(item["package"] + ".router"), f"_bind_{item['sub']}_sub")
     calls, exits = [], []
 
 
@@ -310,24 +312,26 @@ _UPDATE = textwrap.dedent(
 
     def stub(name):
         async def call(*args):
-            calls.append(name)
-            return {"id": 1} if name == "select_by_id" else [] if "_list_" in name else None
+            calls.append([name, args[2]] if name.startswith("delete_") else name)
+            return {"id": 1} if name == "select_by_id" else [{item["sub_pk"]: 5}] if "_list_" in name else None
 
         return call
 
 
     for name, function in inspect.getmembers(service.repository, inspect.iscoroutinefunction):
         setattr(service.repository, name, stub(name))
-    update = getattr(getattr(service, item["klass"] + "Service")(Database()), "update_" + item["method"])
+    target = getattr(service, item["klass"] + "Service")(Database())
     results = []
-    for value in (None, []):
+    for operation, value in item["requests"]:
         calls.clear()
         exits.clear()
         req = Request()
         setattr(req, item["pk"], 1)
-        setattr(req, item["field"], value)
+        body = json.dumps({} if value == "missing" else {item["json"]: value}).encode()
+        for _, member in iter_object(body, {item["json"]: FieldType.RAW}, datetime.timezone.utc):
+            setattr(req, item["field"], bind_sub(member, datetime.timezone.utc))
         try:
-            asyncio.run(update(None, None, req))
+            asyncio.run(getattr(target, operation + "_" + item["method"])(None, None, req))
             error = None
         except Exception as raised:
             error = [type(raised).__name__, str(raised)]
@@ -338,9 +342,9 @@ _UPDATE = textwrap.dedent(
 
 
 @pytest.mark.parametrize("name", ["master-normal", "master-inner"])
-def test_update_without_sub_list_rolls_back(name: str, tmp_path: Path) -> None:
-    """更新请求没有一对多子表的列表：同 Java 按系统异常，异常传出事务（主表的修改回滚），子表不动；
-    空列表照常按编号比对；一对一子表没有传时不改动、不报错。"""
+def test_save_sub_list_like_java(name: str, tmp_path: Path) -> None:
+    """一对多子表的列表：更新时缺少或为 null、新增与更新时含 null 成员，同 Java 按系统异常，异常传出事务（主表的
+    写入回滚），子表不写不删；更新时空列表删除全部旧行，新增时没有列表照常成功；一对一子表没有传时不改动。"""
     case = _BY_NAME[name]
     ctx = engine.new_context("MYSQL", case["table"], case["columns"], case["sub_tables"], case["sub_columns_list"])
     assert ctx.py is not None
@@ -359,23 +363,44 @@ def test_update_without_sub_list_rolls_back(name: str, tmp_path: Path) -> None:
             code = file.code.replace(f"app.{ctx.py.module_dir}.{ctx.py.business_dir}", f"app.generated.{target.name}")
             (target / Path(file.path).name).write_text(code, encoding="utf-8")
     item = {"package": f"app.generated.{target.name}", "klass": ctx.py.klass, "method": ctx.py.method}
+    requests = [
+        ("update", "missing"),
+        ("update", None),
+        ("update", [None]),
+        ("create", [None]),
+        ("update", []),
+        ("create", "missing"),
+    ]
+    sub = {"sub": many.method, "sub_pk": many.pk_column, "json": many.field_name, "field": many.field_attr}
     run = subprocess.run(
-        [sys.executable, "-c", _UPDATE],
-        input=json.dumps({**item, "pk": ctx.py.pk_attr, "field": many.field_attr}),
+        [sys.executable, "-c", _SAVE],
+        input=json.dumps({**item, **sub, "pk": ctx.py.pk_attr, "requests": requests}),
         capture_output=True,
         text=True,
         cwd=tmp_path,
     )
     assert run.returncode == 0, run.stderr
-    missing, empty = json.loads(run.stdout)
-    assert missing == {
-        "error": ["RuntimeError", "更新请求缺少子表列表"],
-        "calls": ["select_by_id", "update_by_id"],
-        "exits": [["transaction", "RuntimeError"], ["session", "RuntimeError"]],
+    *failed, empty, created = json.loads(run.stdout)
+    for result, (operation, value) in zip(failed, requests, strict=False):
+        has_null = value == [None]
+        message = "子表列表含有 null 成员" if has_null else "更新请求缺少子表列表"
+        assert result["error"] == ["RuntimeError", message], (operation, value)
+        assert result["exits"] == [["transaction", "RuntimeError"], ["session", "RuntimeError"]]
+        master = ["insert_row"] if operation == "create" else ["select_by_id", "update_by_id"]
+        listed = [f"select_{many.method}_list_by_join"] if operation == "update" and has_null else []
+        assert result["calls"] == master + listed, (operation, value)
+    done = [["transaction", None], ["session", None]]
+    assert empty == {
+        "error": None,
+        "calls": [
+            "select_by_id",
+            "update_by_id",
+            f"select_{many.method}_list_by_join",
+            [f"delete_{many.method}_by_ids", [5]],
+        ],
+        "exits": done,
     }
-    assert empty["error"] is None and empty["exits"] == [["transaction", None], ["session", None]]
-    assert f"select_{many.method}_list_by_join" in empty["calls"]
-    assert not any(single.method in call for call in empty["calls"])
+    assert created == {"error": None, "calls": ["insert_row"], "exits": done}
 
 
 def test_generated_python_checks(tmp_path: Path) -> None:

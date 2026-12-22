@@ -47,7 +47,7 @@ class <%= py.klass %>SaveReqVO(ReqModel):
 <% if py.merges %>
 <% for sub in py.subs %>
     <%= sub.field_attr %>: Annotated[
-        <% if sub.many %>list[<%= sub.klass %>SaveReqVO]<% else %><%= sub.klass %>SaveReqVO<% endif %> | None,
+        <% if sub.many %>list[<%= sub.klass %>SaveReqVO | None]<% else %><%= sub.klass %>SaveReqVO<% endif %> | None,
 <% if sub.field_alias is not none %>
         Field(alias=<%= py_str(sub.field_alias) %>),
 <% endif %>

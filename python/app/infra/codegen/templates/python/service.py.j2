@@ -313,10 +313,13 @@ class <%= py.klass %>Service:
         operator: int | None,
         now: datetime,
         master_id: int,
-        items: list[<%= vo %>] | None,
+        items: list[<%= vo %> | None] | None,
     ) -> None:
-        """插入<%= py_comment(sub.comment) %>：关联字段写主表编号（Java create…List，空列表不写）。"""
+        """插入<%= py_comment(sub.comment) %>：关联字段写主表编号（Java create…List，空列表不写）。有 null 成员时报
+        系统异常，主表的新增一起回滚。"""
         for item in items or []:
+            if item is None:
+                raise RuntimeError("子表列表含有 null 成员")
             values = {**_<%= m %>_values(item), <%= py_str(sub.join_key) %>: master_id}
             await repository.insert_<%= m %>_row(session, scope, values, now, operator)
 
@@ -327,16 +330,19 @@ class <%= py.klass %>Service:
         operator: int | None,
         now: datetime,
         master_id: int,
-        items: list[<%= vo %>] | None,
+        items: list[<%= vo %> | None] | None,
     ) -> None:
         """更新<%= py_comment(sub.comment) %>：按编号与库里的列表比对，编号相同的修改，其余新增，库里多出的删除（Java
-        update…List 的 diffList），空列表删除全部。请求没有该字段（null）时报系统异常，主表的修改一起回滚。"""
+        update…List 的 diffList），空列表删除全部。请求没有该字段（null）或有 null 成员时报系统异常，主表的修改
+        一起回滚。"""
         if items is None:
             raise RuntimeError("更新请求缺少子表列表")
         rows = await repository.select_<%= m %>_list_by_join(session, scope, master_id)
         old_ids = {int(row[<%= py_str(sub.pk_column) %>]) for row in rows}
         kept: set[int] = set()
         for item in items:
+            if item is None:
+                raise RuntimeError("子表列表含有 null 成员")
             values = {**_<%= m %>_values(item), <%= py_str(sub.join_key) %>: master_id}
             if item.<%= sub.pk_attr %> is not None and item.<%= sub.pk_attr %> in old_ids:
                 kept.add(item.<%= sub.pk_attr %>)
