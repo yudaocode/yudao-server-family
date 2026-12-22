@@ -368,6 +368,8 @@ def test_save_sub_list_like_java(name: str, tmp_path: Path) -> None:
         ("update", None),
         ("update", [None]),
         ("create", [None]),
+        ("update", [{}, None]),
+        ("create", [{}, None]),
         ("update", []),
         ("create", "missing"),
     ]
@@ -382,13 +384,15 @@ def test_save_sub_list_like_java(name: str, tmp_path: Path) -> None:
     assert run.returncode == 0, run.stderr
     *failed, empty, created = json.loads(run.stdout)
     for result, (operation, value) in zip(failed, requests, strict=False):
-        has_null = value == [None]
+        has_null = isinstance(value, list)
         message = "子表列表含有 null 成员" if has_null else "更新请求缺少子表列表"
         assert result["error"] == ["RuntimeError", message], (operation, value)
         assert result["exits"] == [["transaction", "RuntimeError"], ["session", "RuntimeError"]]
         master = ["insert_row"] if operation == "create" else ["select_by_id", "update_by_id"]
         listed = [f"select_{many.method}_list_by_join"] if operation == "update" and has_null else []
-        assert result["calls"] == master + listed, (operation, value)
+        # null 成员之前的有效行已经写了，随事务回滚；没有走到删除
+        written = [f"insert_{many.method}_row"] if has_null and len(value) > 1 else []
+        assert result["calls"] == master + listed + written, (operation, value)
     done = [["transaction", None], ["session", None]]
     assert empty == {
         "error": None,
