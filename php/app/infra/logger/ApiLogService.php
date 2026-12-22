@@ -241,7 +241,13 @@ final class ApiLogService implements ApiLogWriter
      * ApiAccessLogRespVO（responseBody 列 Java 不写，恒为 null）。
      *
      * @param array<string, mixed> $row
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, traceId: string, userId: int, userType: int, applicationName: string, requestMethod: string,
+     *     requestUrl: string, requestParams: ?string, responseBody: ?string, userIp: string, userAgent: string,
+     *     operateModule: ?string, operateName: ?string, operateType: ?int, beginTime: ?\DateTimeImmutable,
+     *     endTime: ?\DateTimeImmutable, duration: int, resultCode: int, resultMsg: ?string,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     private function accessRespVO(array $row): array
     {
@@ -273,7 +279,14 @@ final class ApiLogService implements ApiLogWriter
      * ApiErrorLogRespVO（processUserId 在 Java VO 里是 Integer，列默认 0）。
      *
      * @param array<string, mixed> $row
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, traceId: string, userId: int, userType: int, applicationName: string, requestMethod: string,
+     *     requestUrl: string, requestParams: string, userIp: string, userAgent: string,
+     *     exceptionTime: ?\DateTimeImmutable, exceptionName: string, exceptionMessage: string,
+     *     exceptionRootCauseMessage: string, exceptionStackTrace: string, exceptionClassName: string,
+     *     exceptionFileName: string, exceptionMethodName: string, exceptionLineNumber: int, processStatus: int,
+     *     processTime: ?\DateTimeImmutable, processUserId: ?int, createTime: ?\DateTimeImmutable,
+     * }
      */
     private function errorRespVO(array $row): array
     {

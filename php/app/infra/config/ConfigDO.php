@@ -44,7 +44,10 @@ final readonly class ConfigDO
     /**
      * ConfigRespVO（ConfigConvert：configKey 对应 key）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, category: string, name: string, key: string, value: string, type: int, visible: bool,
+     *     remark: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

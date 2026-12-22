@@ -69,11 +69,17 @@ final readonly class OAuth2ClientDO
     /**
      * OAuth2ClientRespVO（字段顺序同 VO 声明）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, clientId: string, secret: string, name: string, logo: string, description: ?string, status: int,
+     *     accessTokenValiditySeconds: int, refreshTokenValiditySeconds: int, redirectUris: list<string|null>|null,
+     *     authorizedGrantTypes: list<string|null>|null, scopes: list<string|null>|null,
+     *     autoApproveScopes: list<string|null>|null, authorities: list<string|null>|null,
+     *     resourceIds: list<string|null>|null, additionalInformation: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
-        $resp = [
+        return [
             'id' => $this->id,
             'clientId' => $this->clientId,
             'secret' => $this->secret,
@@ -83,13 +89,14 @@ final readonly class OAuth2ClientDO
             'status' => $this->status,
             'accessTokenValiditySeconds' => $this->accessTokenValiditySeconds,
             'refreshTokenValiditySeconds' => $this->refreshTokenValiditySeconds,
+            'redirectUris' => NotifyJson::decodeParams($this->lists['redirectUris'] ?? null),
+            'authorizedGrantTypes' => NotifyJson::decodeParams($this->lists['authorizedGrantTypes'] ?? null),
+            'scopes' => NotifyJson::decodeParams($this->lists['scopes'] ?? null),
+            'autoApproveScopes' => NotifyJson::decodeParams($this->lists['autoApproveScopes'] ?? null),
+            'authorities' => NotifyJson::decodeParams($this->lists['authorities'] ?? null),
+            'resourceIds' => NotifyJson::decodeParams($this->lists['resourceIds'] ?? null),
+            'additionalInformation' => $this->additionalInformation,
+            'createTime' => $this->createTime,
         ];
-        foreach (array_keys(self::LIST_COLUMNS) as $field) {
-            $resp[$field] = NotifyJson::decodeParams($this->lists[$field] ?? null);
-        }
-        $resp['additionalInformation'] = $this->additionalInformation;
-        $resp['createTime'] = $this->createTime;
-
-        return $resp;
     }
 }

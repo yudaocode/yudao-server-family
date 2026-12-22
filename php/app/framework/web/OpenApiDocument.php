@@ -6,11 +6,26 @@ namespace app\framework\web;
 
 use app\framework\apilog\ApiRoutes;
 use OpenApi\Attributes as OA;
+use OpenApi\Context;
+use OpenApi\Generator;
 
 /** 路径、请求方法与安全规则来自实际路由，参数与正文由 Controller 的 swagger-php 属性描述。 */
 final class OpenApiDocument
 {
+    private const string VERSION = '3.1.0';
+
     public static function create(RouteTable $table, bool $sseEnabled): OA\OpenApi
+    {
+        // 标注不经 swagger-php 扫描，版本要由上下文给出，否则可空字段按 3.0 的 nullable 输出
+        Generator::$context = new Context(['version' => self::VERSION]);
+        try {
+            return self::build($table, $sseEnabled);
+        } finally {
+            Generator::$context = null;
+        }
+    }
+
+    private static function build(RouteTable $table, bool $sseEnabled): OA\OpenApi
     {
         $security = [['bearerAuth' => []], ['queryToken' => []]];
         $paths = [];
@@ -41,7 +56,14 @@ final class OpenApiDocument
                     schema: new OA\Schema(ref: '#/components/schemas/' . $requestVO->schemaName()),
                 ));
             }
-            $response = $handler->getAttributes(OA\Response::class);
+            $response = ($handler->getAttributes(OA\Response::class)[0] ?? null)?->newInstance();
+            $responseVO = ($handler->getAttributes(ResponseVO::class)[0] ?? null)?->newInstance();
+            if ($responseVO !== null) {
+                $response = $responseVO->response();
+                if ($responseVO->schemaName() !== null) {
+                    $schemas[$responseVO->type . '::' . $responseVO->method] ??= [$responseVO->schema()];
+                }
+            }
             $metadata = ApiRoutes::ROUTES[$method . ' ' . $route['path']] ?? null;
             $arguments = [
                 'summary' => $metadata[1] ?? $handler->getName(),
@@ -49,7 +71,7 @@ final class OpenApiDocument
                 'security' => $access->permitAll ? [] : $security,
                 'parameters' => $parameters,
                 'requestBody' => $body,
-                'responses' => [$response ? $response[0]->newInstance() : new OA\Response(response: 200, description: '操作结果')],
+                'responses' => [$response ?? new OA\Response(response: 200, description: '操作结果')],
                 'x' => $access->permissions ? ['permissions' => $access->permissions] : null,
             ];
             $item = $paths[$path] ??= new OA\PathItem(path: $path);
@@ -95,7 +117,7 @@ final class OpenApiDocument
         }
 
         return new OA\OpenApi(
-            openapi: '3.1.0',
+            openapi: self::VERSION,
             info: new OA\Info(version: '1.0', title: '芋道 System + Infra'),
             paths: array_values($paths),
             components: new OA\Components(

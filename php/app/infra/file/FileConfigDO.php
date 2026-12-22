@@ -54,7 +54,10 @@ final readonly class FileConfigDO
     /**
      * FileConfigRespVO：config 按 Jackson 输出（`@class` 在前、字段按声明顺序），库里为空白时是 null。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, storage: int, master: bool, config: array<string, mixed>|null, remark: ?string,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

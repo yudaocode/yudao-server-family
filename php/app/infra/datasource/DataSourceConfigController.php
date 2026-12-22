@@ -7,6 +7,7 @@ namespace app\infra\datasource;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -16,6 +17,7 @@ final class DataSourceConfigController
     public function __construct(private readonly DataSourceConfigService $service) {}
 
     #[RequestVO(DataSourceConfigSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createDataSourceConfig(HttpRequest $request): Response
     {
         $req = DataSourceConfigSaveReqVO::fromJson($request->jsonBody());
@@ -25,6 +27,7 @@ final class DataSourceConfigController
     }
 
     #[RequestVO(DataSourceConfigSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateDataSourceConfig(HttpRequest $request): Response
     {
         $req = DataSourceConfigSaveReqVO::fromJson($request->jsonBody());
@@ -35,6 +38,7 @@ final class DataSourceConfigController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteDataSourceConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -45,6 +49,7 @@ final class DataSourceConfigController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteDataSourceConfigList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -55,6 +60,7 @@ final class DataSourceConfigController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(DataSourceConfigDO::class)]
     public function getDataSourceConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -63,6 +69,7 @@ final class DataSourceConfigController
         return Responses::success($this->service->getDataSourceConfig($id)?->toRespVO());
     }
 
+    #[ResponseVO(DataSourceConfigDO::class, list: true)]
     public function getDataSourceConfigList(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);

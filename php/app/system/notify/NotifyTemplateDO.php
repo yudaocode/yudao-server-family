@@ -47,7 +47,10 @@ final readonly class NotifyTemplateDO
     /**
      * NotifyTemplateRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, code: string, type: int, nickname: string, content: string,
+     *     params: list<string|null>|null, status: int, remark: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -68,7 +71,7 @@ final readonly class NotifyTemplateDO
     /**
      * NotifyTemplateSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string, code: string}
      */
     public function toSimpleRespVO(): array
     {

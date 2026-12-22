@@ -15,6 +15,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
 use OpenApi\Attributes as OA;
@@ -29,6 +30,7 @@ final class LoginLogController
     ) {}
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(LoginLogService::class)]
     public function getLoginLog(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -45,6 +47,7 @@ final class LoginLogController
     #[OA\Parameter(name: 'username', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'boolean'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(LoginLogService::class, page: true)]
     public function pageLoginLog(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -76,6 +79,7 @@ final class LoginLogController
     #[OA\Parameter(name: 'username', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'boolean'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function exportLoginLog(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

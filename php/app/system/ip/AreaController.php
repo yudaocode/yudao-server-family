@@ -9,6 +9,7 @@ use app\framework\ip\AreaUtils;
 use app\framework\ip\IPUtils;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -19,6 +20,7 @@ final class AreaController
      * 获得地区树（AreaController#getAreaTree）：中国的下级节点，每个节点 id、name、children，叶子的 children 为空数组
      * （BeanUtils.toBean 复制 Area 的空列表）。只要求登录。
      */
+    #[ResponseVO(AreaController::class, 'toNodes')]
     public function getAreaTree(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);
@@ -36,6 +38,7 @@ final class AreaController
      * （同 Java）。只要求登录。
      */
     #[OA\Parameter(name: 'ip', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('string')]
     public function getAreaByIp(HttpRequest $request): Response
     {
         $ip = $request->parameters()->requiredString('ip');

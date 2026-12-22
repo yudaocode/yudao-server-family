@@ -15,6 +15,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
 use OpenApi\Attributes as OA;
@@ -29,6 +30,7 @@ final class JobLogController
     ) {}
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(JobLogDO::class)]
     public function getJobLog(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -44,6 +46,7 @@ final class JobLogController
     #[OA\Parameter(name: 'beginTime', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'endTime', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(JobLogDO::class, page: true)]
     public function getJobLogPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -70,6 +73,7 @@ final class JobLogController
     #[OA\Parameter(name: 'beginTime', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'endTime', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function exportJobLogExcel(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

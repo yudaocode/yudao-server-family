@@ -14,6 +14,7 @@ use app\framework\excel\Sheet;
 use app\framework\excel\XlsxReader;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
 use OpenApi\Attributes as OA;
@@ -29,6 +30,7 @@ final class UserImportController
     /**
      * UserController#importTemplate：两行示例数据，性别、状态按字典标签输出。
      */
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function importTemplate(HttpRequest $request): Response
     {
         $sheet = new Sheet('用户列表', UserImportExcelVO::HEADERS);
@@ -59,6 +61,7 @@ final class UserImportController
         new OA\Property(property: 'file', type: 'string', format: 'binary'),
         new OA\Property(property: 'updateSupport', type: 'boolean'),
     ], type: 'object')))]
+    #[ResponseVO('array{createUsernames: list<string>, updateUsernames: list<string>, failureUsernames: array<string, string>}')]
     public function importExcel(HttpRequest $request): Response
     {
         $file = $request->multipartForm()?->file('file') ?? throw ServiceException::missingParam('file');

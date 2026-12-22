@@ -115,7 +115,13 @@ final readonly class CodegenTableDO
     /**
      * CodegenTableRespVO（字段顺序同 Java：先 CodegenTableBaseVO，再 id 等；E2E 的 TABLE_KEYS）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, scene: int, tableName: string, tableComment: string, remark: ?string, moduleName: string,
+     *     businessName: string, className: string, classComment: string, author: ?string, templateType: int,
+     *     frontType: int, parentMenuId: ?int, masterTableId: ?int, subJoinColumnId: ?int, subJoinMany: ?bool,
+     *     treeParentColumnId: ?int, treeNameColumnId: ?int, dataSourceConfigId: int, createTime: ?\DateTimeImmutable,
+     *     updateTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

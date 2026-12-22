@@ -13,6 +13,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -28,6 +29,7 @@ final class SocialUserController
      * 个人中心绑定：只向平台换码，不取用社交登录留下的接续记录。
      */
     #[RequestVO(SocialUserBindReqVO::class)]
+    #[ResponseVO('bool')]
     public function bindSocialUser(HttpRequest $request): Response
     {
         $req = SocialUserBindReqVO::fromJson($request->jsonBody());
@@ -38,6 +40,7 @@ final class SocialUserController
     }
 
     #[RequestVO(SocialUserUnbindReqVO::class)]
+    #[ResponseVO('bool')]
     public function unbindSocialUser(HttpRequest $request): Response
     {
         $req = SocialUserUnbindReqVO::fromJson($request->jsonBody());
@@ -47,6 +50,7 @@ final class SocialUserController
         return Responses::success(true);
     }
 
+    #[ResponseVO(SocialUserDO::class, 'toBriefRespVO', list: true)]
     public function getSocialUserList(HttpRequest $request): Response
     {
         [$tenant, $user] = self::ownTenant($request);
@@ -56,6 +60,7 @@ final class SocialUserController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(SocialUserDO::class)]
     public function getSocialUser(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -73,6 +78,7 @@ final class SocialUserController
     #[OA\Parameter(name: 'nickname', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'openid', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(SocialUserDO::class, page: true)]
     public function getSocialUserPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

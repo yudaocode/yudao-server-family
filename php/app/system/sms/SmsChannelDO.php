@@ -44,7 +44,10 @@ final readonly class SmsChannelDO
     /**
      * SmsChannelRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, signature: string, code: string, status: int, remark: ?string, apiKey: string, apiSecret: ?string,
+     *     callbackUrl: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -64,7 +67,7 @@ final readonly class SmsChannelDO
     /**
      * SmsChannelSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, signature: string, code: string}
      */
     public function toSimpleRespVO(): array
     {

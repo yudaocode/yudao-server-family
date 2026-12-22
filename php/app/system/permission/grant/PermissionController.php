@@ -8,6 +8,7 @@ use app\framework\web\binding\LongList;
 use app\framework\web\HttpRequest;
 use app\framework\web\json\JsonBody;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
 use app\system\permission\role\RoleService;
@@ -26,6 +27,7 @@ final class PermissionController
     ) {}
 
     #[OA\Parameter(name: 'roleId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('list<int>')]
     public function listRoleMenus(HttpRequest $request): Response
     {
         $roleId = $request->parameters()->requiredLong('roleId');
@@ -37,6 +39,7 @@ final class PermissionController
         new OA\Property(property: 'roleId', type: 'integer', format: 'int64'),
         new OA\Property(property: 'menuIds', type: 'array', items: new OA\Items(type: 'integer', format: 'int64')),
     ], type: 'object')))]
+    #[ResponseVO('bool')]
     public function assignRoleMenu(HttpRequest $request): Response
     {
         $body = $request->jsonBody();
@@ -53,6 +56,7 @@ final class PermissionController
         new OA\Property(property: 'dataScope', type: 'integer', enum: [1, 2, 3, 4, 5]),
         new OA\Property(property: 'dataScopeDeptIds', type: 'array', items: new OA\Items(type: 'integer', format: 'int64')),
     ], type: 'object')))]
+    #[ResponseVO('bool')]
     public function assignRoleDataScope(HttpRequest $request): Response
     {
         $body = $request->jsonBody();
@@ -77,6 +81,7 @@ final class PermissionController
     }
 
     #[OA\Parameter(name: 'userId', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('list<int>')]
     public function listUserRoles(HttpRequest $request): Response
     {
         $userId = $request->parameters()->requiredLong('userId');
@@ -91,6 +96,7 @@ final class PermissionController
         new OA\Property(property: 'userId', type: 'integer', format: 'int64'),
         new OA\Property(property: 'roleIds', type: 'array', items: new OA\Items(type: 'integer', format: 'int64')),
     ], type: 'object')))]
+    #[ResponseVO('bool')]
     public function assignUserRole(HttpRequest $request): Response
     {
         $body = $request->jsonBody();

@@ -7,6 +7,7 @@ namespace app\system\user;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use think\Response;
 
@@ -14,6 +15,7 @@ final class UserProfileController
 {
     public function __construct(private readonly AdminUserManageService $service) {}
 
+    #[ResponseVO(AdminUserManageService::class, 'getUserProfile')]
     public function getUserProfile(HttpRequest $request): Response
     {
         $tenant = WebSecurity::tenantScope($request);
@@ -22,6 +24,7 @@ final class UserProfileController
     }
 
     #[RequestVO(UserProfileUpdateReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateUserProfile(HttpRequest $request): Response
     {
         $req = UserProfileUpdateReqVO::fromJson($request->jsonBody());
@@ -32,6 +35,7 @@ final class UserProfileController
     }
 
     #[RequestVO(UserProfileUpdatePasswordReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateUserProfilePassword(HttpRequest $request): Response
     {
         $req = UserProfileUpdatePasswordReqVO::fromJson($request->jsonBody());

@@ -52,7 +52,11 @@ final readonly class SmsTemplateDO
     /**
      * SmsTemplateRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, type: int, status: int, code: string, name: string, content: string,
+     *     params: list<string|null>|null, remark: ?string, apiTemplateId: string, channelId: int, channelCode: string,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -75,7 +79,7 @@ final readonly class SmsTemplateDO
     /**
      * SmsTemplateSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string, code: string}
      */
     public function toSimpleRespVO(): array
     {

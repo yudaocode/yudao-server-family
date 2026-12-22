@@ -46,7 +46,10 @@ final readonly class DeptDO
     /**
      * DeptRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, parentId: int, sort: int, leaderUserId: ?int, phone: ?string, email: ?string,
+     *     status: int, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -66,7 +69,7 @@ final readonly class DeptDO
     /**
      * DeptSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string, parentId: int}
      */
     public function toSimpleRespVO(): array
     {

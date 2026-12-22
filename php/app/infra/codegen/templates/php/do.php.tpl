@@ -71,7 +71,23 @@ final readonly class <?= $ctx->php->name ?>DO
      * 子表的接口直接返回 DO（Java 的子表 DO）：主键、各字段加上 BaseDO 的字段。
 <?php endif ?>
      *
-     * @return array<string, mixed>
+     * @return array{
+<?php if ($ctx->master === null): ?>
+<?php foreach ($ctx->php->respColumns as $c): ?>
+     *     <?= $c->php->respDocType($ctx->php->pkProp) ?>,<?= "\n" ?>
+<?php endforeach ?>
+<?php else: ?>
+     *     <?= $ctx->php->pkKeyLiteral ?>: int,<?= "\n" ?>
+<?php foreach ($ctx->php->modelColumns as $c): ?>
+     *     <?= $c->php->respDocType($ctx->php->pkProp) ?>,<?= "\n" ?>
+<?php endforeach ?>
+     *     createTime: ?\DateTimeImmutable,
+     *     updateTime: ?\DateTimeImmutable,
+     *     creator: ?string,
+     *     updater: ?string,
+     *     deleted: false,
+<?php endif ?>
+     * }
      */
     public function toRespVO(): array
     {

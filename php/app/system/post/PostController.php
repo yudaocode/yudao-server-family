@@ -16,6 +16,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
 use OpenApi\Attributes as OA;
@@ -30,6 +31,7 @@ final class PostController
     ) {}
 
     #[RequestVO(PostSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createPost(HttpRequest $request): Response
     {
         $req = PostSaveReqVO::fromJson($request->jsonBody());
@@ -39,6 +41,7 @@ final class PostController
     }
 
     #[RequestVO(PostSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updatePost(HttpRequest $request): Response
     {
         $req = PostSaveReqVO::fromJson($request->jsonBody());
@@ -49,6 +52,7 @@ final class PostController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deletePost(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -59,6 +63,7 @@ final class PostController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deletePostList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -69,6 +74,7 @@ final class PostController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(PostDO::class)]
     public function getPost(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -77,6 +83,7 @@ final class PostController
         return Responses::success($this->service->getPost($tenant, $id)?->toRespVO());
     }
 
+    #[ResponseVO(PostDO::class, 'toSimpleRespVO', list: true)]
     public function getSimplePostList(HttpRequest $request): Response
     {
         $tenant = WebSecurity::tenantScope($request);
@@ -92,6 +99,7 @@ final class PostController
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO(PostDO::class, page: true)]
     public function getPostPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -114,6 +122,7 @@ final class PostController
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function export(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

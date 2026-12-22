@@ -66,7 +66,10 @@ final readonly class SocialClientDO
     /**
      * SocialClientRespVO：与 Java 一样返回密钥（编辑表单回显）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, socialType: int, userType: int, clientId: string, clientSecret: string,
+     *     agentId: ?string, publicKey: ?string, status: int, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

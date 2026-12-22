@@ -113,7 +113,11 @@ final class OperateLogService implements OperateLogWriter
      * OperateLogRespVO。
      *
      * @param array<string, mixed> $row
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, traceId: string, userId: int, userName: ?string, userType: int, type: string, subType: string,
+     *     bizId: int, action: string, extra: string, requestMethod: ?string, requestUrl: ?string, userIp: ?string,
+     *     userAgent: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     private function toRespVO(array $row, ?string $userName): array
     {

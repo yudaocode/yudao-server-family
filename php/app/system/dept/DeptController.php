@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -22,6 +23,7 @@ final class DeptController
     ) {}
 
     #[RequestVO(DeptSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createDept(HttpRequest $request): Response
     {
         $req = DeptSaveReqVO::fromJson($request->jsonBody());
@@ -31,6 +33,7 @@ final class DeptController
     }
 
     #[RequestVO(DeptSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateDept(HttpRequest $request): Response
     {
         $req = DeptSaveReqVO::fromJson($request->jsonBody());
@@ -41,6 +44,7 @@ final class DeptController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteDept(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -51,6 +55,7 @@ final class DeptController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteDeptList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -65,6 +70,7 @@ final class DeptController
      */
     #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(DeptDO::class, list: true)]
     public function getDeptList(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -77,6 +83,7 @@ final class DeptController
         return Responses::success(array_map(static fn(DeptDO $dept): array => $dept->toRespVO(), $rows));
     }
 
+    #[ResponseVO(DeptDO::class, 'toSimpleRespVO', list: true)]
     public function getSimpleDeptList(HttpRequest $request): Response
     {
         $tenant = WebSecurity::tenantScope($request);
@@ -86,6 +93,7 @@ final class DeptController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(DeptDO::class)]
     public function getDept(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');

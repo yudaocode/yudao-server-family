@@ -50,7 +50,10 @@ final readonly class MailTemplateDO
     /**
      * MailTemplateRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, code: string, accountId: int, nickname: ?string, title: string, content: string,
+     *     params: list<string|null>|null, status: int, remark: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -72,7 +75,7 @@ final readonly class MailTemplateDO
     /**
      * MailTemplateSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string, code: string}
      */
     public function toSimpleRespVO(): array
     {

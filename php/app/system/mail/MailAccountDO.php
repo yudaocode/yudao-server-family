@@ -48,7 +48,10 @@ final readonly class MailAccountDO
     /**
      * MailAccountRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, mail: string, username: string, password: string, host: string, port: int, sslEnable: bool,
+     *     starttlsEnable: bool, timeout: int, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -69,7 +72,7 @@ final readonly class MailAccountDO
     /**
      * MailAccountSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, mail: string}
      */
     public function toSimpleRespVO(): array
     {

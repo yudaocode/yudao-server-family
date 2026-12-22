@@ -70,7 +70,13 @@ final readonly class MailLogDO
     /**
      * MailLogRespVO：收件人列按 StrUtil.splitTrim 拆分，templateParams 按库里的 JSON 读回后再写出。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, userId: ?int, userType: ?int, toMails: list<string>|null, ccMails: list<string>|null,
+     *     bccMails: list<string>|null, accountId: int, fromMail: string, templateId: int, templateCode: string,
+     *     templateNickname: ?string, templateTitle: string, templateContent: string, templateParams: ?RawJson,
+     *     sendStatus: int, sendTime: ?\DateTimeImmutable, sendMessageId: ?string, sendException: ?string,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

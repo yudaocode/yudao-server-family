@@ -44,6 +44,17 @@ final class OpenApiDocumentTest extends TestCase
                     $schema = isset($schema['$ref']) ? $schemas[substr($schema['$ref'], strlen('#/components/schemas/'))] : $schema;
                     self::assertNotEmpty($schema['properties'] ?? [], $path);
                 }
+                // 握手与 SSE 不返回 CommonResult；文件路径为空的两种请求固定报错
+                if (str_starts_with($path, '/infra/') || str_ends_with(rtrim($path, '/'), '/get') && str_contains($path, '{configId}')) {
+                    continue;
+                }
+                $content = $operation['responses']['200']['content'] ?? [];
+                self::assertCount(1, $content, $path);
+                $schema = $content['application/json']['schema'] ?? null;
+                if ($schema !== null) {
+                    $schema = isset($schema['$ref']) ? $schemas[substr($schema['$ref'], strlen('#/components/schemas/'))] : $schema;
+                    self::assertTrue(isset($schema['properties']['data']) || isset($schema['properties']['repData']), $path);
+                }
             }
         }
         self::assertSame(['name', 'handlerName', 'cronExpression', 'retryCount', 'retryInterval'], $schemas['JobSaveReqVO']['required']);
@@ -55,6 +66,18 @@ final class OpenApiDocumentTest extends TestCase
         self::assertSame(['type' => 'string'], $schemas['CodegenUpdateReqVO']['properties']['table']['properties']['tableName']);
         self::assertSame(['type' => 'boolean'], $schemas['CodegenUpdateReqVO']['properties']['columns']['items']['properties']['primaryKey']);
         self::assertSame('integer', $schemas['TenantSaveReqVO']['properties']['expireTime']['type']);
+        $data = static fn(string $path): array => $paths[$path]['get']['responses']['200']['content']['application/json']['schema']['properties']['data'];
+        self::assertSame([['$ref' => '#/components/schemas/PostRespVO'], ['type' => 'null']], $data('/admin-api/system/post/get')['anyOf']);
+        self::assertSame(['id', 'name', 'code', 'sort', 'status', 'remark', 'createTime'], array_keys($schemas['PostRespVO']['properties']));
+        self::assertSame(['id', 'name'], $schemas['PostSimpleRespVO']['required']);
+        self::assertSame(['type' => 'array', 'items' => ['$ref' => '#/components/schemas/PostRespVO']], $data('/admin-api/system/post/page')['properties']['list']);
+        self::assertSame(['array', 'null'], $data('/admin-api/system/post/simple-list')['type']);
+        self::assertSame(['object', 'null'], $schemas['AuthLoginResult']['properties']['data']['type']);
+        self::assertStringNotContainsString('"nullable":true', json_encode($doc, JSON_THROW_ON_ERROR));
+        self::assertSame('integer', $data('/admin-api/infra/job/get_next_times')['items']['type']);
+        self::assertSame('object', $data('/admin-api/infra/codegen/detail')['properties']['columns']['items']['type']);
+        self::assertSame(['object', 'null'], $schemas['FileConfigRespVO']['properties']['config']['type']);
+        self::assertSame('binary', $paths['/admin-api/system/post/export-excel']['get']['responses']['200']['content']['application/vnd.ms-excel']['schema']['format']);
         $login = $paths['/admin-api/system/auth/login']['post'];
         self::assertSame('header', $login['parameters'][0]['in']);
         self::assertSame('#/components/schemas/AuthLoginReqVO', $login['requestBody']['content']['application/json']['schema']['$ref']);

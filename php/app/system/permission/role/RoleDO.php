@@ -52,7 +52,10 @@ final readonly class RoleDO
     /**
      * RoleRespVO（dataScopeDeptIds 为 null 时输出 null：空白列读成 null）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, code: string, sort: int, status: int, type: ?int, remark: ?string, dataScope: ?int,
+     *     dataScopeDeptIds: list<int|null>|null, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

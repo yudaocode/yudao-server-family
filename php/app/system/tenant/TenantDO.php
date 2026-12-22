@@ -75,7 +75,11 @@ final readonly class TenantDO
     /**
      * TenantRespVO（管理接口填全部字段）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, contactName: string, contactMobile: ?string, status: int,
+     *     websites: list<string>|null, packageId: int, expireTime: \DateTimeImmutable, accountCount: int,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

@@ -9,6 +9,7 @@ use app\framework\web\ClientInfo;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\system\social\SocialUserBindReqVO;
 use OpenApi\Attributes as OA;
@@ -96,6 +97,7 @@ final class AuthController
      */
     #[OA\Parameter(name: 'type', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'redirectUri', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('string')]
     public function socialAuthRedirect(HttpRequest $request): Response
     {
         $params = $request->parameters();
@@ -135,6 +137,7 @@ final class AuthController
     /**
      * 生成扫码登录二维码（@PermitAll，API 日志不记请求与响应）。
      */
+    #[ResponseVO(AuthService::class, 'createAuthQrcode')]
     public function createAuthQrcode(HttpRequest $request): Response
     {
         return Responses::success($this->service->createAuthQrcode(WebSecurity::tenantScope($request)));
@@ -160,6 +163,7 @@ final class AuthController
      * 电脑轮询领取扫码登录结果（@PermitAll，API 日志不记请求与响应）。
      */
     #[RequestVO(AuthQrcodePollReqVO::class)]
+    #[ResponseVO('array{status: int, login: array{userId: int, accessToken: string, refreshToken: string, expiresTime: \DateTimeImmutable}|null}')]
     public function qrcodeLogin(HttpRequest $request): Response
     {
         $req = AuthQrcodePollReqVO::fromJson($request->jsonBody());

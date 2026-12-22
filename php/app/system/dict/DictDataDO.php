@@ -46,7 +46,10 @@ final readonly class DictDataDO
     /**
      * DictDataRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, sort: int, label: string, value: string, dictType: string, status: int, colorType: ?string,
+     *     cssClass: ?string, remark: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -67,7 +70,7 @@ final readonly class DictDataDO
     /**
      * DictDataSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{dictType: string, value: string, label: string, colorType: ?string, cssClass: ?string}
      */
     public function toSimpleRespVO(): array
     {

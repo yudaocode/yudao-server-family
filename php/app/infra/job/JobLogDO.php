@@ -48,7 +48,11 @@ final readonly class JobLogDO
     /**
      * JobLogRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, jobId: int, handlerName: string, handlerParam: ?string, executeIndex: int,
+     *     beginTime: ?\DateTimeImmutable, endTime: ?\DateTimeImmutable, duration: ?int, status: int, result: ?string,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

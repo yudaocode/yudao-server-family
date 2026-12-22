@@ -63,7 +63,11 @@ final readonly class AdminUserDO
      * UserConvert#convert(user, dept)：UserRespVO。
      *
      * @param array<int, string> $deptNames 部门编号 → 名称（查不到的部门没有名称）
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, username: string, nickname: string, remark: ?string, deptId: ?int, deptName: ?string,
+     *     postIds: list<int>|null, email: ?string, mobile: ?string, sex: ?int, avatar: ?string, status: int,
+     *     loginIp: ?string, loginDate: ?\DateTimeImmutable, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(array $deptNames): array
     {
@@ -90,7 +94,7 @@ final readonly class AdminUserDO
      * UserConvert#convertSimpleList 的单个元素：UserSimpleRespVO。
      *
      * @param array<int, string> $deptNames
-     * @return array<string, mixed>
+     * @return array{id: int, nickname: string, avatar: ?string, sex: ?int, deptId: ?int, deptName: ?string}
      */
     public function toSimpleRespVO(array $deptNames): array
     {

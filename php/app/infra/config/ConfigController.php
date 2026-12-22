@@ -17,6 +17,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
 use app\infra\enums\ErrorCode;
@@ -35,6 +36,7 @@ final class ConfigController
     ) {}
 
     #[RequestVO(ConfigSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createConfig(HttpRequest $request): Response
     {
         $req = ConfigSaveReqVO::fromJson($request->jsonBody());
@@ -44,6 +46,7 @@ final class ConfigController
     }
 
     #[RequestVO(ConfigSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateConfig(HttpRequest $request): Response
     {
         $req = ConfigSaveReqVO::fromJson($request->jsonBody());
@@ -54,6 +57,7 @@ final class ConfigController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -64,6 +68,7 @@ final class ConfigController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteConfigList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -74,6 +79,7 @@ final class ConfigController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(ConfigDO::class)]
     public function getConfig(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -86,6 +92,7 @@ final class ConfigController
      * ConfigController#getConfigKey：只需登录；不存在返回 null，不可见的配置不返回给前端。
      */
     #[OA\Parameter(name: 'key', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('string')]
     public function getConfigKey(HttpRequest $request): Response
     {
         $key = $request->parameters()->requiredString('key');
@@ -109,6 +116,7 @@ final class ConfigController
     #[OA\Parameter(name: 'key', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(ConfigDO::class, page: true)]
     public function getConfigPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -134,6 +142,7 @@ final class ConfigController
     #[OA\Parameter(name: 'key', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function exportConfig(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

@@ -67,7 +67,10 @@ final readonly class JobDO
     /**
      * JobRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, status: int, handlerName: string, handlerParam: ?string, cronExpression: string,
+     *     retryCount: int, retryInterval: int, monitorTimeout: int, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

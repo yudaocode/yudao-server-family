@@ -80,7 +80,13 @@ final readonly class SmsLogDO
      * SmsLogRespVO：templateParams 按库里的 JSON 读回后再写出。认证验证码模板的日志读出时遮蔽验证码
      * （maskStoredCode），库里 Java 或旧版写入的明文不返回（同 Go）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, channelId: int, channelCode: string, templateId: int, templateCode: string, templateType: int,
+     *     templateContent: string, templateParams: ?RawJson, apiTemplateId: string, mobile: string, userId: ?int,
+     *     userType: ?int, sendStatus: int, sendTime: ?\DateTimeImmutable, apiSendCode: ?string, apiSendMsg: ?string,
+     *     apiRequestId: ?string, apiSerialNo: ?string, receiveStatus: int, receiveTime: ?\DateTimeImmutable,
+     *     apiReceiveCode: ?string, apiReceiveMsg: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

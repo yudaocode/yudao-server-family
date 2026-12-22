@@ -132,7 +132,7 @@ final class AuthService
      * AdminAuthQrcodeServiceImpl#createAuthQrcode：编号与领取凭证各是一个 simpleUUID，Redis 只存凭证的 SHA-256 摘要；
      * 二维码内容不含凭证。
      *
-     * @return array<string, mixed>
+     * @return array{qrcodeId: string, secret: string, qrContent: string, expiresIn: int}
      */
     public function createAuthQrcode(TenantScope $scope): array
     {

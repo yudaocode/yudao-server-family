@@ -18,6 +18,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\Validation;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
@@ -36,6 +37,7 @@ final class DictDataController
     ) {}
 
     #[RequestVO(DictDataSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createDictData(HttpRequest $request): Response
     {
         $req = DictDataSaveReqVO::fromJson($request->jsonBody());
@@ -45,6 +47,7 @@ final class DictDataController
     }
 
     #[RequestVO(DictDataSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateDictData(HttpRequest $request): Response
     {
         $req = DictDataSaveReqVO::fromJson($request->jsonBody());
@@ -55,6 +58,7 @@ final class DictDataController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteDictData(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -65,6 +69,7 @@ final class DictDataController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteDictDataList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -77,6 +82,7 @@ final class DictDataController
     /**
      * 开启的字典数据（DictDataController#getSimpleDictDataList），按字典类型、sort 排序。
      */
+    #[ResponseVO(DictDataDO::class, 'toSimpleRespVO', list: true)]
     public function getSimpleDictDataList(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);
@@ -87,6 +93,7 @@ final class DictDataController
 
     /** AppDictDataController#getDictDataListByType：仅返回已开启的字典数据。 */
     #[OA\Parameter(name: 'type', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('list<array{id: int, label: string, value: string, dictType: string}>')]
     public function getDictDataListByType(HttpRequest $request): Response
     {
         $type = $request->parameters()->requiredString('type');
@@ -108,6 +115,7 @@ final class DictDataController
     #[OA\Parameter(name: 'label', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'dictType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(DictDataDO::class, page: true)]
     public function getDictTypePage(HttpRequest $request): Response
     {
         [$page, $label, $dictType, $status] = $this->bindPage($request);
@@ -125,6 +133,7 @@ final class DictDataController
     #[OA\Parameter(name: 'label', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'dictType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function export(HttpRequest $request): Response
     {
         [, $label, $dictType, $status] = $this->bindPage($request);
@@ -174,6 +183,7 @@ final class DictDataController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(DictDataDO::class)]
     public function getDictData(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');

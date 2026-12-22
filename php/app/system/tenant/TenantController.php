@@ -19,6 +19,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
 use OpenApi\Attributes as OA;
@@ -40,6 +41,7 @@ final class TenantController
     ) {}
 
     #[OA\Parameter(name: 'name', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('int')]
     public function getTenantIdByName(HttpRequest $request): Response
     {
         $name = $request->parameters()->requiredString('name');
@@ -48,10 +50,11 @@ final class TenantController
         return Responses::success($tenant?->id);
     }
 
+    #[ResponseVO(self::class, 'toLoginRespVO', list: true)]
     public function getTenantSimpleList(HttpRequest $request): Response
     {
         $list = array_map(
-            static fn(TenantDO $tenant): array => self::respVO($tenant),
+            static fn(TenantDO $tenant): array => self::toLoginRespVO($tenant),
             $this->service->getTenantListByStatus(CommonStatus::ENABLE),
         );
 
@@ -59,15 +62,17 @@ final class TenantController
     }
 
     #[OA\Parameter(name: 'website', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO(self::class, 'toLoginRespVO')]
     public function getTenantByWebsite(HttpRequest $request): Response
     {
         $tenant = $this->enabledTenantByWebsite($request);
 
-        return Responses::success($tenant === null ? null : self::respVO($tenant));
+        return Responses::success($tenant === null ? null : self::toLoginRespVO($tenant));
     }
 
     /** AppTenantRespVO 只包含编号和租户名。 */
     #[OA\Parameter(name: 'website', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('array{id: int, name: string}')]
     public function getAppTenantByWebsite(HttpRequest $request): Response
     {
         $tenant = $this->enabledTenantByWebsite($request);
@@ -87,6 +92,7 @@ final class TenantController
     }
 
     #[RequestVO(TenantSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createTenant(HttpRequest $request): Response
     {
         $req = TenantSaveReqVO::fromJson($request->jsonBody());
@@ -96,6 +102,7 @@ final class TenantController
     }
 
     #[RequestVO(TenantSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateTenant(HttpRequest $request): Response
     {
         $req = TenantSaveReqVO::fromJson($request->jsonBody());
@@ -106,6 +113,7 @@ final class TenantController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteTenant(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -116,6 +124,7 @@ final class TenantController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteTenantList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -126,6 +135,7 @@ final class TenantController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(TenantDO::class)]
     public function getTenant(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -144,6 +154,7 @@ final class TenantController
     #[OA\Parameter(name: 'contactMobile', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(TenantDO::class, page: true)]
     public function getTenantPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -163,9 +174,12 @@ final class TenantController
     /**
      * TenantRespVO：登录前接口只填 id、name，其余字段照 Java 输出 null。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, contactName: null, contactMobile: null, status: null, websites: null,
+     *     packageId: null, expireTime: null, accountCount: null, createTime: null,
+     * }
      */
-    private static function respVO(TenantDO $tenant): array
+    private static function toLoginRespVO(TenantDO $tenant): array
     {
         return [
             'id' => $tenant->id,
@@ -191,6 +205,7 @@ final class TenantController
     #[OA\Parameter(name: 'contactMobile', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function exportTenantExcel(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

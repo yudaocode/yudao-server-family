@@ -52,7 +52,11 @@ final readonly class NotifyMessageDO
     /**
      * NotifyMessageRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, userId: int, userType: int, templateId: int, templateCode: string, templateNickname: string,
+     *     templateContent: string, templateType: int, templateParams: ?RawJson, readStatus: bool,
+     *     readTime: ?\DateTimeImmutable, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

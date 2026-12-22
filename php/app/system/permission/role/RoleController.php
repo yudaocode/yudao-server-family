@@ -17,6 +17,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\system\enums\DictTypes;
 use OpenApi\Attributes as OA;
@@ -31,6 +32,7 @@ final class RoleController
     ) {}
 
     #[RequestVO(RoleSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createRole(HttpRequest $request): Response
     {
         $req = RoleSaveReqVO::fromJson($request->jsonBody());
@@ -40,6 +42,7 @@ final class RoleController
     }
 
     #[RequestVO(RoleSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateRole(HttpRequest $request): Response
     {
         $req = RoleSaveReqVO::fromJson($request->jsonBody());
@@ -50,6 +53,7 @@ final class RoleController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteRole(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -60,6 +64,7 @@ final class RoleController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteRoleList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -70,6 +75,7 @@ final class RoleController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(RoleDO::class)]
     public function getRole(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -86,6 +92,7 @@ final class RoleController
     #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(RoleDO::class, page: true)]
     public function getRolePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -100,6 +107,7 @@ final class RoleController
         return Responses::success(PageResult::of($total, $rows, static fn(RoleDO $role): array => $role->toRespVO()));
     }
 
+    #[ResponseVO(RoleDO::class, list: true)]
     public function getSimpleRoleList(HttpRequest $request): Response
     {
         $rows = $this->service->getSimpleRoleList(WebSecurity::tenantScope($request));
@@ -117,6 +125,7 @@ final class RoleController
     #[OA\Parameter(name: 'code', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function export(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

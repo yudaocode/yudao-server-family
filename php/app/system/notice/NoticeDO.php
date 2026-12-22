@@ -44,7 +44,9 @@ final readonly class NoticeDO
     /**
      * NoticeRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, title: string, type: int, content: ?string, status: ?int, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

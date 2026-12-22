@@ -16,6 +16,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\infra\enums\DictTypes;
 use OpenApi\Attributes as OA;
@@ -30,6 +31,7 @@ final class JobController
     ) {}
 
     #[RequestVO(JobSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createJob(HttpRequest $request): Response
     {
         $req = JobSaveReqVO::fromJson($request->jsonBody());
@@ -39,6 +41,7 @@ final class JobController
     }
 
     #[RequestVO(JobSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateJob(HttpRequest $request): Response
     {
         $req = JobSaveReqVO::fromJson($request->jsonBody());
@@ -50,6 +53,7 @@ final class JobController
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'status', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function updateJobStatus(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -61,6 +65,7 @@ final class JobController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteJob(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -71,6 +76,7 @@ final class JobController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteJobList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -81,6 +87,7 @@ final class JobController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function triggerJob(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -90,6 +97,7 @@ final class JobController
         return Responses::success(true);
     }
 
+    #[ResponseVO('bool')]
     public function syncJob(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);
@@ -99,6 +107,7 @@ final class JobController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(JobDO::class)]
     public function getJob(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -112,6 +121,7 @@ final class JobController
     #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'handlerName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO(JobDO::class, page: true)]
     public function getJobPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -134,6 +144,7 @@ final class JobController
     #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'handlerName', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function exportJobExcel(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -163,6 +174,7 @@ final class JobController
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'count', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('list<\DateTimeImmutable>')]
     public function getJobNextTimes(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');

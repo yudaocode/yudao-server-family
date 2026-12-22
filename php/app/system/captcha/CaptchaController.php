@@ -51,6 +51,18 @@ final class CaptchaController
         new OA\Property(property: 'clientUid', type: 'string'),
         new OA\Property(property: 'ts', type: 'integer', format: 'int64'),
     ], type: 'object')))]
+    #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(required: ['repCode', 'repMsg', 'repData', 'success'], properties: [
+        new OA\Property(property: 'repCode', description: '0000 为成功', type: 'string'),
+        new OA\Property(property: 'repMsg', type: ['string', 'null']),
+        new OA\Property(property: 'repData', properties: [
+            new OA\Property(property: 'secretKey', type: ['string', 'null']),
+            new OA\Property(property: 'originalImageBase64', type: ['string', 'null']),
+            new OA\Property(property: 'jigsawImageBase64', type: ['string', 'null']),
+            new OA\Property(property: 'wordList', type: ['array', 'null'], items: new OA\Items(type: 'string')),
+            new OA\Property(property: 'token', type: 'string'),
+        ], type: ['object', 'null']),
+        new OA\Property(property: 'success', type: 'boolean'),
+    ], type: 'object')))]
     public function get(HttpRequest $request): Response
     {
         self::read($request);
@@ -79,6 +91,16 @@ final class CaptchaController
         new OA\Property(property: 'token', type: 'string'),
         new OA\Property(property: 'clientUid', type: 'string'),
         new OA\Property(property: 'ts', type: 'integer', format: 'int64'),
+    ], type: 'object')))]
+    #[OA\Response(response: 200, description: '操作结果', content: new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(required: ['repCode', 'repMsg', 'repData', 'success'], properties: [
+        new OA\Property(property: 'repCode', description: '0000 为成功', type: 'string'),
+        new OA\Property(property: 'repMsg', type: ['string', 'null']),
+        new OA\Property(property: 'repData', properties: [
+            new OA\Property(property: 'token', type: ['string', 'null']),
+            new OA\Property(property: 'pointJson', type: ['string', 'null']),
+            new OA\Property(property: 'result', type: 'boolean'),
+        ], type: ['object', 'null']),
+        new OA\Property(property: 'success', type: 'boolean'),
     ], type: 'object')))]
     public function check(HttpRequest $request): Response
     {

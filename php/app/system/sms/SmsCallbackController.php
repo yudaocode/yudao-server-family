@@ -7,6 +7,7 @@ namespace app\system\sms;
 use app\framework\common\exception\ServiceException;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\system\enums\SmsChannel;
 use app\system\sms\client\JavaLang;
 use OpenApi\Attributes as OA;
@@ -20,24 +21,28 @@ final class SmsCallbackController
     public function __construct(private readonly SmsSendService $service) {}
 
     #[OA\RequestBody(required: false, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
+    #[ResponseVO('bool')]
     public function receiveAliyunSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::ALIYUN, false);
     }
 
     #[OA\RequestBody(required: false, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
+    #[ResponseVO('bool')]
     public function receiveTencentSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::TENCENT, false);
     }
 
     #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
+    #[ResponseVO('bool')]
     public function receiveHuaweiSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::HUAWEI, true);
     }
 
     #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: '*/*', schema: new OA\Schema(type: 'string')))]
+    #[ResponseVO('bool')]
     public function receiveQiniuSmsStatus(HttpRequest $request): Response
     {
         return $this->receive($request, SmsChannel::QINIU, true);

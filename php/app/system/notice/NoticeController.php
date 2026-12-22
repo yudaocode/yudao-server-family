@@ -13,6 +13,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\json\Json;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\framework\websocket\message_bus\channel\ChannelPublisher;
 use app\framework\websocket\message_bus\channel\PushMessage;
@@ -31,6 +32,7 @@ final class NoticeController
     ) {}
 
     #[RequestVO(NoticeSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createNotice(HttpRequest $request): Response
     {
         $req = NoticeSaveReqVO::fromJson($request->jsonBody());
@@ -40,6 +42,7 @@ final class NoticeController
     }
 
     #[RequestVO(NoticeSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateNotice(HttpRequest $request): Response
     {
         $req = NoticeSaveReqVO::fromJson($request->jsonBody());
@@ -50,6 +53,7 @@ final class NoticeController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteNotice(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -60,6 +64,7 @@ final class NoticeController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteNoticeList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -76,6 +81,7 @@ final class NoticeController
     #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'title', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(NoticeDO::class, page: true)]
     public function getNoticePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -90,6 +96,7 @@ final class NoticeController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(NoticeDO::class)]
     public function getNotice(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -105,6 +112,7 @@ final class NoticeController
      */
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'transport', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('bool')]
     public function push(HttpRequest $request): Response
     {
         $params = $request->parameters();

@@ -11,6 +11,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -24,6 +25,7 @@ final class MailTemplateController
     ) {}
 
     #[RequestVO(MailTemplateSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createMailTemplate(HttpRequest $request): Response
     {
         $req = MailTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -33,6 +35,7 @@ final class MailTemplateController
     }
 
     #[RequestVO(MailTemplateSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateMailTemplate(HttpRequest $request): Response
     {
         $req = MailTemplateSaveReqVO::fromJson($request->jsonBody());
@@ -43,6 +46,7 @@ final class MailTemplateController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteMailTemplate(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -53,6 +57,7 @@ final class MailTemplateController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteMailTemplateList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -63,6 +68,7 @@ final class MailTemplateController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(MailTemplateDO::class)]
     public function getMailTemplate(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -81,6 +87,7 @@ final class MailTemplateController
     #[OA\Parameter(name: 'name', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'accountId', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(MailTemplateDO::class, page: true)]
     public function getMailTemplatePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -102,6 +109,7 @@ final class MailTemplateController
     /**
      * 只含开启的模板，按编号升序，只要求登录。
      */
+    #[ResponseVO(MailTemplateDO::class, 'toSimpleRespVO', list: true)]
     public function getSimpleMailTemplateList(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);
@@ -116,6 +124,7 @@ final class MailTemplateController
      * MailTemplateController#sendMail：按当前管理员发送（getLoginUserId），管理员的邮箱按请求租户读取、不套数据权限。
      */
     #[RequestVO(MailTemplateSendReqVO::class)]
+    #[ResponseVO('int')]
     public function sendMail(HttpRequest $request): Response
     {
         $req = MailTemplateSendReqVO::fromJson($request->jsonBody());

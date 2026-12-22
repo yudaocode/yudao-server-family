@@ -241,9 +241,24 @@ final class OAuth2TokenService
     public function getAccessTokenPage(TenantScope $scope, PageParam $page, ?int $userId, ?int $userType, ?string $clientId): array
     {
         [$total, $rows] = $this->repository->selectAccessTokenPage($this->conn, $scope, $page, $userId, $userType, $clientId);
+
+        return [$total, array_map($this->toRespVO(...), $rows)];
+    }
+
+    /**
+     * OAuth2AccessTokenRespVO。
+     *
+     * @param array<string, mixed> $row
+     * @return array{
+     *     id: int, accessToken: string, refreshToken: string, userId: int, userType: int, clientId: string,
+     *     createTime: ?\DateTimeImmutable, expiresTime: ?\DateTimeImmutable,
+     * }
+     */
+    private function toRespVO(array $row): array
+    {
         $zone = $this->config->zone();
 
-        return [$total, array_values(array_map(static fn(array $row): array => [
+        return [
             'id' => (int) $row['id'],
             'accessToken' => (string) $row['access_token'],
             'refreshToken' => (string) $row['refresh_token'],
@@ -252,7 +267,7 @@ final class OAuth2TokenService
             'clientId' => (string) $row['client_id'],
             'createTime' => Db::parseTime($row['create_time'] === null ? null : (string) $row['create_time'], $zone),
             'expiresTime' => Db::parseTime((string) $row['expires_time'], $zone),
-        ], $rows))];
+        ];
     }
 
     /**

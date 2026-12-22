@@ -38,7 +38,9 @@ final readonly class DictTypeDO
     /**
      * DictTypeRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, type: string, status: int, remark: ?string, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -55,7 +57,7 @@ final readonly class DictTypeDO
     /**
      * DictTypeSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string, type: string}
      */
     public function toSimpleRespVO(): array
     {

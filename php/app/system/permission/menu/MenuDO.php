@@ -67,7 +67,11 @@ final readonly class MenuDO
     /**
      * MenuRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, permission: string, type: int, sort: int, parentId: int, path: ?string,
+     *     icon: ?string, component: ?string, componentName: ?string, status: int, visible: bool, keepAlive: bool,
+     *     alwaysShow: bool, createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -93,7 +97,7 @@ final readonly class MenuDO
     /**
      * MenuSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string, parentId: int, type: int}
      */
     public function toSimpleRespVO(): array
     {

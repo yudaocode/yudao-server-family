@@ -23,6 +23,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -38,6 +39,7 @@ final class <?= $ctx->php->name ?>Controller
     ) {}
 
     <?= $ctx->php->requestVO() . "\n" ?>
+    #[ResponseVO('int')]
     public function create<?= $ctx->php->name ?>(HttpRequest $request): Response
     {
         $req = <?= $ctx->php->name ?>SaveReqVO::fromJson($request->jsonBody());
@@ -47,6 +49,7 @@ final class <?= $ctx->php->name ?>Controller
     }
 
     <?= $ctx->php->requestVO() . "\n" ?>
+    #[ResponseVO('bool')]
     public function update<?= $ctx->php->name ?>(HttpRequest $request): Response
     {
         $req = <?= $ctx->php->name ?>SaveReqVO::fromJson($request->jsonBody());
@@ -57,6 +60,7 @@ final class <?= $ctx->php->name ?>Controller
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function delete<?= $ctx->php->name ?>(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -68,6 +72,7 @@ final class <?= $ctx->php->name ?>Controller
 
 <?php if (!$ctx->isTree()): ?>
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function delete<?= $ctx->php->name ?>List(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -79,6 +84,7 @@ final class <?= $ctx->php->name ?>Controller
 
 <?php endif ?>
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(<?= $ctx->php->name ?>DO::class)]
     public function get<?= $ctx->php->name ?>(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -95,6 +101,7 @@ final class <?= $ctx->php->name ?>Controller
     <?= $c->php->queryParameter() . "\n" ?>
 <?php endforeach ?>
 <?php if ($ctx->isTree()): ?>
+    #[ResponseVO(<?= $ctx->php->name ?>DO::class, list: true)]
     public function get<?= $ctx->php->name ?>List(HttpRequest $request): Response
     {
         $req = <?= $ctx->php->name ?>ListReqVO::fromQuery(QueryBinder::of($request, $this->config->zone()));
@@ -103,6 +110,7 @@ final class <?= $ctx->php->name ?>Controller
         return Responses::success(array_map(static fn(<?= $ctx->php->name ?>DO $row): array => $row->toRespVO(), $rows));
     }
 <?php else: ?>
+    #[ResponseVO(<?= $ctx->php->name ?>DO::class, page: true)]
     public function get<?= $ctx->php->name ?>Page(HttpRequest $request): Response
     {
         $req = <?= $ctx->php->name ?>PageReqVO::fromQuery(QueryBinder::of($request, $this->config->zone()));
@@ -116,6 +124,7 @@ final class <?= $ctx->php->name ?>Controller
 <?php foreach ($ctx->php->pageColumns as $c): ?>
     <?= $c->php->queryParameter() . "\n" ?>
 <?php endforeach ?>
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function export<?= $ctx->php->name ?>Excel(HttpRequest $request): Response
     {
 <?php if ($ctx->isTree()): ?>
@@ -151,6 +160,7 @@ final class <?= $ctx->php->name ?>Controller
     #[OA\Parameter(name: 'pageNo', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     <?= $s->php->joinParameter() . "\n" ?>
+    #[ResponseVO(<?= $s->php->name ?>DO::class, page: true)]
     public function get<?= $s->php->name ?>Page(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -164,6 +174,7 @@ final class <?= $ctx->php->name ?>Controller
     }
 
     #[RequestVO(<?= $s->php->name ?>SaveReqVO::class)]
+    #[ResponseVO('int')]
     public function create<?= $s->php->name ?>(HttpRequest $request): Response
     {
         $req = <?= $s->php->name ?>SaveReqVO::fromJson($request->jsonBody());
@@ -173,6 +184,7 @@ final class <?= $ctx->php->name ?>Controller
     }
 
     #[RequestVO(<?= $s->php->name ?>SaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function update<?= $s->php->name ?>(HttpRequest $request): Response
     {
         $req = <?= $s->php->name ?>SaveReqVO::fromJson($request->jsonBody());
@@ -183,6 +195,7 @@ final class <?= $ctx->php->name ?>Controller
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function delete<?= $s->php->name ?>(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -193,6 +206,7 @@ final class <?= $ctx->php->name ?>Controller
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function delete<?= $s->php->name ?>List(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -203,6 +217,7 @@ final class <?= $ctx->php->name ?>Controller
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(<?= $s->php->name ?>DO::class)]
     public function get<?= $s->php->name ?>(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -213,6 +228,7 @@ final class <?= $ctx->php->name ?>Controller
 <?php elseif ($s->many): ?>
 
     <?= $s->php->joinParameter() . "\n" ?>
+    #[ResponseVO(<?= $s->php->name ?>DO::class, list: true)]
     public function get<?= $s->php->name ?>ListBy<?= $s->joinName ?>(HttpRequest $request): Response
     {
         $joinValue = $request->parameters()-><?= $s->php->joinParam ?>(<?= $s->php->joinKeyLiteral ?>);
@@ -224,6 +240,7 @@ final class <?= $ctx->php->name ?>Controller
 <?php else: ?>
 
     <?= $s->php->joinParameter() . "\n" ?>
+    #[ResponseVO(<?= $s->php->name ?>DO::class)]
     public function get<?= $s->php->name ?>By<?= $s->joinName ?>(HttpRequest $request): Response
     {
         $joinValue = $request->parameters()-><?= $s->php->joinParam ?>(<?= $s->php->joinKeyLiteral ?>);

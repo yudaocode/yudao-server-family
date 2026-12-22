@@ -40,7 +40,10 @@ final readonly class PostDO
     /**
      * PostRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, code: string, sort: int, status: int, remark: ?string,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -58,7 +61,7 @@ final readonly class PostDO
     /**
      * PostSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string}
      */
     public function toSimpleRespVO(): array
     {

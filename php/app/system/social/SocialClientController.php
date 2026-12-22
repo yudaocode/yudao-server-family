@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -22,6 +23,7 @@ final class SocialClientController
     ) {}
 
     #[RequestVO(SocialClientSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createSocialClient(HttpRequest $request): Response
     {
         $req = SocialClientSaveReqVO::fromJson($request->jsonBody());
@@ -31,6 +33,7 @@ final class SocialClientController
     }
 
     #[RequestVO(SocialClientSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateSocialClient(HttpRequest $request): Response
     {
         $req = SocialClientSaveReqVO::fromJson($request->jsonBody());
@@ -41,6 +44,7 @@ final class SocialClientController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteSocialClient(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -51,6 +55,7 @@ final class SocialClientController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteSocialClientList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -62,6 +67,7 @@ final class SocialClientController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(SocialClientDO::class)]
     public function getSocialClient(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -80,6 +86,7 @@ final class SocialClientController
     #[OA\Parameter(name: 'userType', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'clientId', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'status', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(SocialClientDO::class, page: true)]
     public function getSocialClientPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

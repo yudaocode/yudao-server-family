@@ -12,6 +12,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\json\Json;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use app\framework\websocket\message_bus\channel\ChannelPublisher;
 use app\framework\websocket\message_bus\channel\PushMessage;
@@ -29,6 +30,7 @@ final class SseController
     /**
      * 获得 SSE 配置（只要求登录）。SSE 关闭时路径、心跳与重连间隔为 null。
      */
+    #[ResponseVO('array{sseEnabled: bool, ssePath: ?string, sseHeartbeatInterval: ?int, sseRetryInterval: ?int, websocketEnabled: bool}')]
     public function getConfig(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);
@@ -48,6 +50,7 @@ final class SseController
      * 指定 toUserId 时只发给该管理员，否则发给请求租户的全部管理员；返回 eventId。
      */
     #[RequestVO(SseDemoSendReqVO::class)]
+    #[ResponseVO('string')]
     public function sendDemo(HttpRequest $request): Response
     {
         $req = SseDemoSendReqVO::fromJson($request->jsonBody());

@@ -389,7 +389,12 @@ final class AdminUserManageService
     /**
      * UserProfileController#getUserProfile（@DataPermission(enable = false)）：取不到登录用户时 Java NPE，按系统异常返回。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, username: string, nickname: string, email: ?string, mobile: ?string, sex: ?int, avatar: ?string,
+     *     loginIp: ?string, loginDate: ?\DateTimeImmutable, createTime: ?\DateTimeImmutable,
+     *     roles: list<array{id: int, name: string}>, dept: array{id: int, name: string, parentId: int}|null,
+     *     posts: list<array{id: int, name: string}>|null,
+     * }
      */
     public function getUserProfile(TenantScope $scope, int $userId): array
     {

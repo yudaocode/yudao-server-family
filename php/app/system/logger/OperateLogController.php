@@ -13,6 +13,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\PageParam;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -25,6 +26,7 @@ final class OperateLogController
     ) {}
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(OperateLogService::class)]
     public function getOperateLog(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -43,6 +45,7 @@ final class OperateLogController
     #[OA\Parameter(name: 'subType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'action', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(OperateLogService::class, page: true)]
     public function pageOperateLog(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -80,6 +83,7 @@ final class OperateLogController
     #[OA\Parameter(name: 'subType', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'action', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(mediaType: 'application/vnd.ms-excel')]
     public function exportOperateLog(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

@@ -42,7 +42,10 @@ final readonly class FileDO
     /**
      * FileRespVO（BeanUtils.toBean 同名拷贝）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, configId: ?int, path: string, name: ?string, url: string, type: ?string, size: int,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

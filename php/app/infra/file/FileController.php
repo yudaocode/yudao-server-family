@@ -13,6 +13,7 @@ use app\framework\web\HttpRequest;
 use app\framework\web\HttpUtils;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use Psr\Log\LoggerInterface;
@@ -34,6 +35,7 @@ final class FileController
         new OA\Property(property: 'file', type: 'string', format: 'binary'),
         new OA\Property(property: 'directory', type: 'string'),
     ], type: 'object')))]
+    #[ResponseVO('string')]
     public function uploadFile(HttpRequest $request): Response
     {
         $directory = $request->parameters()->propString('directory');
@@ -51,6 +53,7 @@ final class FileController
 
     #[OA\Parameter(name: 'name', in: 'query', required: true, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'directory', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO('array{configId: int, uploadUrl: string, url: string, path: string}')]
     public function getFilePresignedUrl(HttpRequest $request): Response
     {
         $params = $request->parameters();
@@ -60,6 +63,7 @@ final class FileController
     }
 
     #[RequestVO(FileCreateReqVO::class)]
+    #[ResponseVO('int')]
     public function createFile(HttpRequest $request): Response
     {
         $req = FileCreateReqVO::fromJson($request->jsonBody());
@@ -74,6 +78,7 @@ final class FileController
      */
     #[OA\Parameter(name: 'configId', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'path', in: 'path', required: true, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO(mediaType: 'application/octet-stream')]
     public function getFileContent(HttpRequest $request, string $configId): Response
     {
         $id = Params::parse('configId=' . rawurlencode($configId))->requiredLong('configId');
@@ -97,6 +102,7 @@ final class FileController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(FileDO::class)]
     public function getFile(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -106,6 +112,7 @@ final class FileController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteFile(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -116,6 +123,7 @@ final class FileController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteFileList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -133,6 +141,7 @@ final class FileController
     #[OA\Parameter(name: 'path', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'type', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'createTime', in: 'query', required: false, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'string')))]
+    #[ResponseVO(FileDO::class, page: true)]
     public function getFilePage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());

@@ -72,6 +72,18 @@ final readonly class PhpColumn
         };
     }
 
+    /** toRespVO 返回形状里的一项，与 respValue 对应。 */
+    public function respDocType(string $pkProp): string
+    {
+        return self::comment($this->keyLiteral) . ': ' . match (true) {
+            $this->respValue === 'false' => 'false',
+            $this->prop === $pkProp => 'int',
+            $this->collection => 'list<mixed>|null',
+            $this->kind === 'decimal' => '?RawJson',
+            default => $this->type,
+        };
+    }
+
     /** 查询参数的 OpenAPI 标注。 */
     public function queryParameter(): string
     {

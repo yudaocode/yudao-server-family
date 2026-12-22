@@ -105,7 +105,10 @@ final class LoginLogService
      * LoginLogRespVO（字段顺序同 Java 声明）。
      *
      * @param array<string, mixed> $row
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, logType: int, userId: int, userType: int, traceId: string, username: string, result: int,
+     *     userIp: string, userAgent: string, createTime: ?\DateTimeImmutable,
+     * }
      */
     private function toRespVO(array $row): array
     {

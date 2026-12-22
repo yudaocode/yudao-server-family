@@ -46,7 +46,11 @@ final readonly class SocialUserDO
     /**
      * SocialUserRespVO（详情、分页）：token、code、state 为 null，原始数据去掉凭据字段、不是合法 JSON 时为 null。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, type: int, openid: string, token: null, rawTokenInfo: ?string, nickname: string, avatar: ?string,
+     *     rawUserInfo: ?string, code: null, state: null, createTime: ?\DateTimeImmutable,
+     *     updateTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -69,7 +73,10 @@ final readonly class SocialUserDO
     /**
      * get-bind-list 的精简信息：只填编号、类型、openid、昵称、头像，其余为 null（同 Java）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, type: int, openid: string, token: null, rawTokenInfo: ?string, nickname: string, avatar: ?string,
+     *     rawUserInfo: ?string, code: null, state: null, createTime: null, updateTime: null,
+     * }
      */
     public function toBriefRespVO(): array
     {

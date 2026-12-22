@@ -10,6 +10,7 @@ use app\framework\web\binding\QueryBinder;
 use app\framework\web\HttpRequest;
 use app\framework\web\RequestVO;
 use app\framework\web\Responses;
+use app\framework\web\ResponseVO;
 use app\framework\web\WebSecurity;
 use OpenApi\Attributes as OA;
 use think\Response;
@@ -22,6 +23,7 @@ final class MailAccountController
     ) {}
 
     #[RequestVO(MailAccountSaveReqVO::class)]
+    #[ResponseVO('int')]
     public function createMailAccount(HttpRequest $request): Response
     {
         $req = MailAccountSaveReqVO::fromJson($request->jsonBody());
@@ -31,6 +33,7 @@ final class MailAccountController
     }
 
     #[RequestVO(MailAccountSaveReqVO::class)]
+    #[ResponseVO('bool')]
     public function updateMailAccount(HttpRequest $request): Response
     {
         $req = MailAccountSaveReqVO::fromJson($request->jsonBody());
@@ -41,6 +44,7 @@ final class MailAccountController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO('bool')]
     public function deleteMailAccount(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -51,6 +55,7 @@ final class MailAccountController
     }
 
     #[OA\Parameter(name: 'ids', in: 'query', required: true, schema: new OA\Schema(type: 'array', items: new OA\Items(type: 'integer')))]
+    #[ResponseVO('bool')]
     public function deleteMailAccountList(HttpRequest $request): Response
     {
         $ids = $request->parameters()->requiredLongList('ids');
@@ -61,6 +66,7 @@ final class MailAccountController
     }
 
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
+    #[ResponseVO(MailAccountDO::class)]
     public function getMailAccount(HttpRequest $request): Response
     {
         $id = $request->parameters()->requiredLong('id');
@@ -76,6 +82,7 @@ final class MailAccountController
     #[OA\Parameter(name: 'pageSize', in: 'query', required: false, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'mail', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'username', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
+    #[ResponseVO(MailAccountDO::class, page: true)]
     public function getMailAccountPage(HttpRequest $request): Response
     {
         $binder = QueryBinder::of($request, $this->config->zone());
@@ -91,6 +98,7 @@ final class MailAccountController
     /**
      * 全部账号，按编号升序，只要求登录。
      */
+    #[ResponseVO(MailAccountDO::class, 'toSimpleRespVO', list: true)]
     public function getSimpleMailAccountList(HttpRequest $request): Response
     {
         WebSecurity::authorize($request);

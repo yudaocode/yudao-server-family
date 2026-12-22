@@ -98,7 +98,13 @@ final readonly class CodegenColumnDO
     /**
      * CodegenColumnRespVO（字段顺序同 Java；E2E 的 COLUMN_RESP_KEYS）。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, tableId: int, columnName: string, dataType: string, columnComment: string, nullable: bool,
+     *     primaryKey: bool, ordinalPosition: int, javaType: string, javaField: string, dictType: ?string,
+     *     example: ?string, createOperation: bool, updateOperation: bool, listOperation: bool,
+     *     listOperationCondition: string, listOperationResult: bool, htmlType: string,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {

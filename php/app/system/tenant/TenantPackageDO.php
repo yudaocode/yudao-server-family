@@ -43,7 +43,10 @@ final readonly class TenantPackageDO
     /**
      * TenantPackageRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{
+     *     id: int, name: string, status: int, remark: ?string, menuIds: list<int|null>|null,
+     *     createTime: ?\DateTimeImmutable,
+     * }
      */
     public function toRespVO(): array
     {
@@ -60,7 +63,7 @@ final readonly class TenantPackageDO
     /**
      * TenantPackageSimpleRespVO。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string}
      */
     public function toSimpleRespVO(): array
     {
