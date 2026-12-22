@@ -1,12 +1,46 @@
 package mq
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 )
+
+func TestWaitEndOffsets(t *testing.T) {
+	for name, tc := range map[string]struct {
+		replies []error
+		want    error
+	}{
+		"传播后成功":   {[]error{kerr.UnknownTopicOrPartition, kerr.LeaderNotAvailable, nil}, nil},
+		"没有权限不重试": {[]error{kerr.TopicAuthorizationFailed}, kerr.TopicAuthorizationFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			_, err := waitEndOffsets(t.Context(), func() (kadm.ListedOffsets, error) {
+				calls++
+				return kadm.ListedOffsets{"t": {0: {Topic: "t", Err: tc.replies[calls-1]}}}, nil
+			})
+			if !errors.Is(err, tc.want) || calls != len(tc.replies) {
+				t.Fatalf("查询 %d 次：%v", calls, err)
+			}
+		})
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	_, err := waitEndOffsets(ctx, func() (kadm.ListedOffsets, error) {
+		return kadm.ListedOffsets{"t": {-1: {Topic: "t", Partition: -1, Err: kerr.UnknownTopicOrPartition}}}, nil
+	})
+	if !errors.Is(err, kerr.UnknownTopicOrPartition) {
+		t.Fatalf("到时限应返回最后的错误：%v", err)
+	}
+}
 
 // TestKafkaBroadcast 两个实例同时启动，随后的推送各收到一次。
 // 只在设置 YUDAO_TEST_KAFKA_BOOTSTRAP_SERVERS 时运行。默认用不存在的主题，核对首次启动自动创建；

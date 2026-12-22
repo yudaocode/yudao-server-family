@@ -12,6 +12,24 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+// waitEndOffsets 刚建好的主题可能还没传播到应答的节点，在启动时限内重试，不可重试的错误立即返回。
+func waitEndOffsets(ctx context.Context, list func() (kadm.ListedOffsets, error)) (kadm.ListedOffsets, error) {
+	for {
+		ends, err := list()
+		if err == nil {
+			err = ends.Error()
+		}
+		if err == nil || !kerr.IsRetriable(err) {
+			return ends, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
 // 启动时固定每个分区的末端偏移，全实例独立读取，避免首次拉取前丢消息。
 func (t *transport) kafka(ctx context.Context, c Config, receive receiver) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -36,11 +54,8 @@ func (t *transport) kafka(ctx context.Context, c Config, receive receiver) error
 			return err
 		}
 	}
-	ends, err := admin.ListEndOffsets(ctx, c.Topic)
+	ends, err := waitEndOffsets(ctx, func() (kadm.ListedOffsets, error) { return admin.ListEndOffsets(ctx, c.Topic) })
 	if err != nil {
-		return err
-	}
-	if err = ends.Error(); err != nil {
 		return err
 	}
 	offsets := map[int32]kgo.Offset{}
