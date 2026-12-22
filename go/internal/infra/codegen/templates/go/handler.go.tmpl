@@ -167,6 +167,8 @@ func bindSave(c *gin.Context) (*{{.Go.Struct}}SaveReqVO, error) {
 {{range .Subs}}
 	if req.{{.SubField}}Raw != nil {
 {{if .Many}}
+		// 空数组（清空子表）与省略、null（更新时报错）要能区分
+		req.{{.SubField}} = []{{.Go.Struct}}{}
 		if err := web.DecodeNestedArray(req.{{.SubField}}Raw, {{quote .SubJSON}}, func(i int, raw json.RawMessage) error {
 			var row {{.Go.Struct}}
 			if err := web.DecodeNestedJSON(raw, &row, fmt.Sprintf({{quote (print .SubJSON "[%d]")}}, i)); err != nil {

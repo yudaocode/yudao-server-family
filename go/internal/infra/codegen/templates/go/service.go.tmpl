@@ -2,6 +2,9 @@ package {{.Go.Package}}
 
 import (
 	"context"
+{{if .HasMany}}
+	"errors"
+{{end}}
 
 	"gorm.io/gorm"
 
@@ -85,6 +88,14 @@ func (s *Service) Update{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, ope
 		if err := service.update{{.Go.Struct}}(ctx, ts, operator, req); err != nil {
 			return err
 		}
+{{range .Subs}}
+{{if .Many}}
+		// 同 Java 遍历 null 列表抛异常：省略或 null 时回滚，不当成清空；清空传空数组
+		if req.{{.SubField}} == nil {
+			return errors.New({{quote (print "更新时缺少子表 " .SubJSON)}})
+		}
+{{end}}
+{{end}}
 		return service.saveChildren(ctx, ts, operator, *req.{{.Go.PKField}}, req)
 	})
 }

@@ -21,6 +21,15 @@ func TestBindMaster(t *testing.T) {
 	if err != nil || len(req.Items) != 1 || req.Items[0].ID != 13 || req.Items[0].TenantID != 0 || *req.Items[0].Name != "测试" || *req.Detail.Name != "详情" {
 		t.Fatalf("子表请求绑定 %v %v", req, err)
 	}
+	// 省略、null 与空数组不同：更新时前两者报错，空数组清空子表
+	for body, empty := range map[string]bool{`{}`: false, `{"items":null,"detail":null}`: false, `{"items":[]}`: true} {
+		c.Request = httptest.NewRequest("PUT", "/", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		req, err := bindSave(c)
+		if err != nil || len(req.Items) != 0 || (req.Items != nil) != empty || req.Detail != nil {
+			t.Errorf("%s：%+v %v", body, req, err)
+		}
+	}
 }
 
 func TestMaster(t *testing.T) {
@@ -85,12 +94,34 @@ func TestMaster(t *testing.T) {
 				t.Fatal(err)
 			}
 			change := "修改"
-			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id, Items: []Item{{ID: items[0].ID, Name: &change, OrderId: &id2}}}); err != nil {
+			for _, req := range []*OrderSaveReqVO{{ID: &id, Name: &change, Nopks: []Nopk{}}, {ID: &id, Name: &change, Items: []Item{}}} {
+				if err := svc.UpdateOrder(ctx, a, nil, req); err == nil {
+					t.Fatal("缺少子表列表应报错")
+				}
+				order, err := svc.GetOrder(ctx, a, id)
+				if err != nil || *order.Name != name {
+					t.Fatalf("主表没有回滚 %v %v", order, err)
+				}
+				items, err := svc.GetItemList(ctx, a, id)
+				if err != nil || len(items) != 2 {
+					t.Fatalf("子表被误删 %v %v", items, err)
+				}
+			}
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id, Items: []Item{{ID: items[0].ID, Name: &change, OrderId: &id2}}, Nopks: []Nopk{}}); err != nil {
 				t.Fatal(err)
 			}
 			rows, err := svc.GetItemList(ctx, a, id)
 			if err != nil || len(rows) != 1 || *rows[0].Name != change || rows[0].ID != items[0].ID {
 				t.Fatalf("差量更新 %v %v", rows, err)
+			}
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id2, Items: []Item{{Name: &name}}, Nopks: []Nopk{}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id2, Items: []Item{}, Nopks: []Nopk{}}); err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := svc.GetItemList(ctx, a, id2); err != nil || len(rows) != 0 {
+				t.Fatalf("空数组没有清空子表 %v %v", rows, err)
 			}
 			if err := svc.DeleteOrderList(ctx, a, nil, []int64{id, id2}); err != nil {
 				t.Fatal(err)

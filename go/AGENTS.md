@@ -245,7 +245,7 @@ internal/system/permission/
   - 生成的 Go 文件：`go/internal/{模块}/{业务}/model.go`、`service.go`、`handler.go`、`errorcode.go`，对应 Java 后端的 DO、Mapper、Service、Controller 与 VO，用本仓库的 `framework/db`、`web`、`exception`，按租户读写，删除写删除人。文件顺序：Go 文件、`sql/sql.sql`、`index.vue`、表单、API。错误码编号留 TODO 由使用者补。
   - Vben2 单表和独立子表输出 data.ts、列表、Modal 与 API，沿用 Java 9be291b 的 vue3_vben 结构。TestVben2MatchesJava 对 one 夹具的四个文件做逐字节比对。
   - 树表按 Java 的列表接口生成，父级列为可编辑的 Long，名称列须可编辑。生成物检查本租户父节点、上下级循环、同级重名和删除前是否有子节点。前端使用树选择器和 handleTree，去掉普通表的分页、批量删除。
-  - 标准主子表将子表模型、按关联列查询和保存逻辑并入主表包。主表与子表事务内一起新增、差量更新和删除，关联值取主表主键，查询与删除同时受租户和关联列约束。无主键子表按主表编号整体替换，共享主键时不另取序列。业务表沿用生成包的租户、逻辑删除及审计列约定。
+  - 标准主子表将子表模型、按关联列查询和保存逻辑并入主表包。主表与子表事务内一起新增、差量更新和删除，关联值取主表主键，查询与删除同时受租户和关联列约束。更新时一对多子表省略或为 null 按系统异常回滚（同 Java 遍历 null 列表抛异常），传空数组才清空；一对一子表为 null 时不改旧数据。无主键子表按主表编号整体替换，共享主键时不另取序列。业务表沿用生成包的租户、逻辑删除及审计列约定。
   - 下载按预览的同一组文件打 ZIP（DEFLATE，不含目录项），文件名 `codegen.zip`。
 - **短信**（`internal/system/sms`）：
   - 管理端照 Java 的 `SmsChannelController`、`SmsTemplateController`、`SmsLogController`；渠道与模板的精简列表另有 `simple-list` 别名。模板保存前依次校验渠道存在且开启、编码唯一、渠道侧模板（经客户端查询，异常按 1_002_012_002 带根因文案，审核中、未通过各自报错），参数名按 `notify` 的 `\{(.*?)}` 解析。删除渠道前校验没有模板，批量删除不校验存在。
