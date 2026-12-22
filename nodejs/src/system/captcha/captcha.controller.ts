@@ -1,4 +1,4 @@
-import { ApiBody } from '@nestjs/swagger';
+import { ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import { Controller, Inject } from '@nestjs/common';
 
 import { CaptchaEngine, type RepError } from '../../framework/captcha/captcha-engine.js';
@@ -92,12 +92,40 @@ function failure(rep: RepError): ResponseModel {
   return { repCode: rep.code, repMsg: rep.msg, repData: null, success: false };
 }
 
+const text = { type: 'string', nullable: true };
+
+/** 接口文档里的 ResponseModel，repData 只列前端用到的字段。 */
+const ApiResponseModel = (): MethodDecorator =>
+  ApiOkResponse({
+    schema: {
+      type: 'object',
+      properties: {
+        repCode: { type: 'string' },
+        repMsg: text,
+        repData: {
+          type: 'object',
+          nullable: true,
+          properties: {
+            secretKey: text,
+            originalImageBase64: text,
+            jigsawImageBase64: text,
+            wordList: { type: 'array', items: { type: 'string' }, nullable: true },
+            token: text,
+            result: { type: 'boolean' },
+          },
+        },
+        success: { type: 'boolean' },
+      },
+    },
+  });
+
 /** 管理后台 - 验证码。Java CaptchaController（@PermitAll + @TenantIgnore），返回 AJ-Captcha 原生的 ResponseModel。 */
 @Controller()
 export class CaptchaController {
   constructor(@Inject(CaptchaEngine) private readonly engine: CaptchaEngine) {}
 
   /** 获得验证码。一次部署只启用一种类型（aj.captcha.type），请求里的 captchaType 不参与分发。 */
+  @ApiResponseModel()
   @ApiBody({ type: CaptchaReqVO })
   @Route('POST', '/system/captcha/get', PERMIT_ALL_TENANT_IGNORE)
   async get(@JsonBody(CaptchaReqVO) _body: CaptchaReqVO): Promise<ResponseModel> {
@@ -119,6 +147,7 @@ export class CaptchaController {
    * 校验验证码。成功时回显请求并置 result=true，清空 browserInfo 与 clientUid（resetClientFlag）。
    * 单一类型模式没有前置的 token 判空：token 为 null 时按 `RUNNING:CAPTCHA:null` 查不到处理。
    */
+  @ApiResponseModel()
   @ApiBody({ type: CaptchaReqVO })
   @Route('POST', '/system/captcha/check', PERMIT_ALL_TENANT_IGNORE)
   async check(@JsonBody(CaptchaReqVO) body: CaptchaReqVO): Promise<ResponseModel> {

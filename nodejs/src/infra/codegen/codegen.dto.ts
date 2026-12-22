@@ -1,3 +1,5 @@
+import { ApiProperty } from '@nestjs/swagger';
+
 import { invalidParam } from '../../framework/common/exception/service-exception.js';
 import { Field, notNull, pattern, type SelfChecking, validateDto } from '../../framework/web/binding/dto.js';
 import type { JsonValue } from '../../framework/web/json/json-decode.js';
@@ -145,9 +147,11 @@ export class CodegenColumnSaveReqVO {
 
 /** CodegenUpdateReqVO 的原始请求体：table、columns 是嵌套对象（@Valid @NotNull），由 {@link parseCodegenUpdate} 逐层解析。 */
 export class CodegenUpdateBody {
+  @ApiProperty({ type: CodegenTableSaveReqVO, required: true })
   @Field('any')
   table!: JsonValue | null;
 
+  @ApiProperty({ type: CodegenColumnSaveReqVO, isArray: true, required: true })
   @Field('any')
   columns!: JsonValue | null;
 }

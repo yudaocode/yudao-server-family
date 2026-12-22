@@ -15,24 +15,11 @@ import { CommonStatus } from '../../framework/common/enums/common-status.js';
 import { DATE_TIME_FORMAT_THEN_SCHEMA } from '../../framework/web/binding/request-params.js';
 import type { TenantPageQuery } from './tenant-admin.repository.js';
 import { TenantAdminService } from './tenant-admin.service.js';
-import { tenantResp, type TenantRespVO as FullTenantRespVO, TenantSaveReqVO } from './tenant.dto.js';
+import { tenantResp, type TenantRespVO, TenantSaveReqVO } from './tenant.dto.js';
 import { exportTenantExcel } from './tenant.excel.js';
 import { TenantService } from './tenant.service.js';
 
-/** TenantRespVO：登录前接口只填 id、name，其余字段输出 null（字段顺序同 Java）。 */
-interface TenantRespVO {
-  id: bigint;
-  name: string;
-  contactName: null;
-  contactMobile: null;
-  status: null;
-  websites: null;
-  packageId: null;
-  expireTime: null;
-  accountCount: null;
-  createTime: null;
-}
-
+/** 登录前接口的 TenantRespVO：只填 id、name，其余字段输出 null。 */
 function simpleTenant(id: bigint, name: string): TenantRespVO {
   return {
     id,
@@ -144,7 +131,7 @@ export class TenantController {
 
   @ApiQuery({ name: 'id', type: 'integer' })
   @Route('GET', '/system/tenant/get', requirePermission('system:tenant:query'))
-  async getTenant(@Ctx() ctx: WebContext): Promise<CommonResult<FullTenantRespVO | null>> {
+  async getTenant(@Ctx() ctx: WebContext): Promise<CommonResult<TenantRespVO | null>> {
     const id = ctx.requiredLong('id');
     await ctx.authorize();
     const tenant = await this.admin.getTenant(id);
@@ -160,7 +147,7 @@ export class TenantController {
   @ApiQuery({ name: 'status', type: 'integer', required: false })
   @ApiQuery({ name: 'createTime', type: 'string', isArray: true, required: false })
   @Route('GET', '/system/tenant/page', requirePermission('system:tenant:query'))
-  async getTenantPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<FullTenantRespVO>>> {
+  async getTenantPage(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<TenantRespVO>>> {
     const query = this.tenantPageQuery(ctx);
     await ctx.authorize();
     const result = await this.admin.getTenantPage(query);

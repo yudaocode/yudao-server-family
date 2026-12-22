@@ -12,6 +12,7 @@ import { sendExcel } from '../../framework/excel/excel-response.js';
 import { formFile } from '../../framework/web/binding/multipart.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { sendSuccessJson } from '../../framework/web/json/json-response.js';
+import { ApiFile } from '../../framework/web/openapi-response.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
@@ -159,6 +160,7 @@ export class UserController {
   }
 
   /** UserController#importTemplate：没有 @PreAuthorize，只要求登录。 */
+  @ApiFile()
   @Route('GET', '/system/user/get-import-template', AUTHENTICATED)
   async importTemplate(@Res() response: Response): Promise<void> {
     sendExcel(response, await exportUserImportTemplate(this.excelContext()));

@@ -1,12 +1,22 @@
+import 'reflect-metadata';
+
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { Module, type Type } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import type { OpenAPIObject, SchemaObject } from '@nestjs/swagger';
+import express from 'express';
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { registerOpenAPI } from '../../framework/web/openapi.js';
 import { execute, type GenColumnInput, type GenFile, type GenSubInput, type GenTableInput } from './engine/engine.js';
+
+type OperationObject = NonNullable<OpenAPIObject['paths'][string]['get']>;
 
 interface FixtureCase {
   name: string;
@@ -335,4 +345,73 @@ describe('生成的 TypeScript 后端代码', () => {
     run('tsc', ['-p', TSCONFIG, '--noEmit']);
     run('eslint', ['--max-warnings', '0', `src/${CHECK_NAME}`]);
   }, 300_000);
+
+  // 加载上一条写出的控制器，生成真实的接口文档。c00 单表；x00 树表；x02～x04 普通、ERP、内嵌主子表
+  it.each([
+    ['c00', 'page', []],
+    ['x00', 'list', []],
+    ['x02', 'page', ['list-by-master-id', 'get-by-master-id']],
+    ['x03', 'page', ['page', 'create', 'update', 'delete', 'delete-list', 'get']],
+    ['x04', 'page', ['list-by-master-id', 'get-by-master-id']],
+  ] as const)('接口文档写明参数、请求与响应：%s', async (dir, query, subPaths) => {
+    const business = readdirSync(join(CHECK_DIR, dir))[0]!;
+    const file = join(CHECK_DIR, dir, business, `${business}.controller.ts`);
+    const controller = Object.values((await import(file)) as Record<string, Type>)[0]!;
+    const dependencies = Reflect.getMetadata('self:paramtypes', controller) as Array<{ param: Type }>;
+    class DocsModule {}
+    Module({ controllers: [controller], providers: dependencies.map(({ param }) => ({ provide: param, useValue: {} })) })(DocsModule);
+    const server = express();
+    const app = await NestFactory.create(DocsModule, new ExpressAdapter(server), { logger: false, abortOnError: false });
+    try {
+      registerOpenAPI(app, server, false);
+      await app.listen(0, '127.0.0.1');
+      const doc = (await (await fetch(`${await app.getUrl()}/v3/api-docs`)).json()) as OpenAPIObject;
+      const text = JSON.stringify(doc);
+      for (const [, name] of text.matchAll(/"#\/components\/schemas\/([^"]+)"/g)) {
+        expect(doc.components?.schemas).toHaveProperty(name!);
+      }
+      const base = Object.keys(doc.paths).find((path) => path.endsWith('/export-excel'))!.replace(/\/export-excel$/, '');
+      const data = (operation: OperationObject | undefined): SchemaObject =>
+        (operation?.responses['200'] as { content: Record<string, { schema: SchemaObject }> }).content['application/json']!.schema.properties!
+          .data as SchemaObject;
+      for (const [path, item] of Object.entries(doc.paths)) {
+        for (const method of ['get', 'post', 'put', 'delete'] as const) {
+          const operation = item[method];
+          if (operation === undefined) {
+            continue;
+          }
+          expect(operation.summary, `${method} ${path}`).toMatch(/^(创建|更新|删除|批量删除|获得|导出)/);
+          expect(operation.tags).toEqual([expect.stringMatching(/^(管理后台|用户 App) - /)]);
+          if (!path.endsWith('/export-excel')) {
+            expect(Object.keys(data(operation)).length, `${method} ${path}`).toBeGreaterThan(0);
+          }
+          if (method === 'post' || method === 'put') {
+            expect(operation.requestBody).toMatchObject({ content: { 'application/json': { schema: { $ref: expect.any(String) as string } } } });
+          } else {
+            expect(operation.parameters?.filter((p) => 'in' in p && p.in === 'query').length, `${method} ${path}`).toBeGreaterThan(0);
+          }
+        }
+      }
+      expect(doc.paths[`${base}/export-excel`]!.get!.responses['200']).toMatchObject({
+        content: { 'application/vnd.ms-excel': { schema: { type: 'string', format: 'binary' } } },
+      });
+      const rows = data(doc.paths[`${base}/${query}`]!.get);
+      const names = doc.paths[`${base}/${query}`]!.get!.parameters!.map((p) => ('name' in p ? p.name : ''));
+      const item = (query === 'page' ? (rows.properties!.list as SchemaObject) : rows).items as SchemaObject;
+      expect(item.properties).toHaveProperty('id');
+      expect(names.includes('pageNo')).toBe(query === 'page');
+      expect(doc.paths[`${base}/delete-list`] === undefined).toBe(query === 'list');
+      // 子表接口在 `{base}/{子表}/…` 下
+      const subs = Object.keys(doc.paths).filter((path) => path.startsWith(`${base}/`) && path.slice(base.length + 1).includes('/'));
+      expect([...new Set(subs.map((path) => path.slice(path.lastIndexOf('/') + 1)))].sort()).toEqual([...subPaths].sort());
+      if (dir === 'x02' || dir === 'x04') {
+        // 主表保存时带子表：一对多是数组，一对一是对象，都引用子表的请求结构
+        const save = Object.entries(doc.components!.schemas!).find(([name]) => name.endsWith('SaveReqVO'))![1] as SchemaObject;
+        expect(save.properties!.demoCourses).toMatchObject({ type: 'array', items: { $ref: '#/components/schemas/DemoCourseItem' } });
+        expect(save.properties!.demoProfile).toMatchObject({ allOf: [{ $ref: '#/components/schemas/DemoProfileItem' }] });
+      }
+    } finally {
+      await app.close();
+    }
+  }, 60_000);
 });

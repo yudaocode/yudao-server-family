@@ -10,7 +10,10 @@
 import { applyDecorators, HttpCode, RequestMapping, RequestMethod, SetMetadata } from '@nestjs/common';
 import { ApiBearerAuth, ApiExtension, ApiHeader, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 
+import { OperateType } from '../apilog/enums/operate-type.js';
 import { lookupRoute } from '../apilog/routes.js';
+import { ApiFile, ApiResult } from './openapi-response.js';
+import { RESPONSE_DATA } from './openapi-responses.generated.js';
 
 export interface Access {
   /** Java @PermitAll：免登录。 */
@@ -83,7 +86,12 @@ export function Route(method: HttpMethodName, path: string, access: Access, opti
   if (access.permissions) {
     docs.push(ApiExtension('x-permissions', access.permissions));
   }
-  if (!access.tenantIgnore && (fullPath.startsWith('/admin-api/') || fullPath.startsWith('/app-api/'))) {
+  const api = fullPath.startsWith('/admin-api/') || fullPath.startsWith('/app-api/');
+  if (api) {
+    // 默认响应；代码生成物与非 CommonResult 的响应由写在 @Route 上方的注解覆盖
+    docs.push(meta?.operateType === OperateType.EXPORT ? ApiFile() : ApiResult(RESPONSE_DATA[`${method} ${fullPath}`]));
+  }
+  if (api && !access.tenantIgnore) {
     docs.push(ApiHeader({ name: 'tenant-id', required: access.permitAll === true, schema: { type: 'integer' } }));
   }
   for (const [, name] of fullPath.matchAll(/\/[:*](\w+)/g)) {

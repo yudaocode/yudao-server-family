@@ -8,6 +8,7 @@ import { getLogger } from '../../framework/config/logger.js';
 import { formFile } from '../../framework/web/binding/multipart.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { type ParamSource, requiredLong, SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
+import { ApiFile } from '../../framework/web/openapi-response.js';
 import { AUTHENTICATED, requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
@@ -149,6 +150,7 @@ export class FileController {
    *
    * Express 的 `*path` 至少匹配一个字符：`/{configId}/get` 与 `/{configId}/get/` 由 {@link getFileContentWithoutPath} 处理。
    */
+  @ApiFile('*/*')
   @Route('GET', '/infra/file/:configId/get/*path', { permitAll: true, pathPermitAll: true, tenantIgnore: true })
   async getFileContent(@Req() request: Request, @Res() response: Response): Promise<void> {
     const configId = requiredLong(pathVariable('configId', request.params.configId as string | undefined), 'configId');

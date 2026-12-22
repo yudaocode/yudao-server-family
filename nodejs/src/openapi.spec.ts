@@ -1,5 +1,8 @@
 import 'reflect-metadata';
 
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
@@ -7,7 +10,11 @@ import type { OpenAPIObject } from '@nestjs/swagger';
 import express from 'express';
 import { expect, it } from 'vitest';
 
+import { AppModule } from './app.module.js';
+import { OperateType } from './framework/apilog/enums/operate-type.js';
+import { lookupRoute } from './framework/apilog/routes.js';
 import { registerOpenAPI } from './framework/web/openapi.js';
+import { RESPONSE_DATA, RESPONSE_SCHEMAS } from './framework/web/openapi-responses.generated.js';
 import { registeredRoutes } from './framework/web/route.js';
 import { AuthQrcodeService } from './system/auth/auth-qrcode.service.js';
 import { AuthController } from './system/auth/auth.controller.js';
@@ -50,3 +57,21 @@ it('匿名读取登录文档，查询参数、租户和令牌要求与控制器�
     await app.close();
   }
 }, 30_000);
+
+it('响应结构与处理函数的返回类型一致（过期时重跑生成脚本）', () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/gen-openapi-responses.mjs', import.meta.url)), '--check'], { stdio: 'pipe' });
+}, 180_000);
+
+it('除导出与文件外，每条 /admin-api、/app-api 路由都写明 data 的结构，引用都能找到', () => {
+  expect(AppModule).toBeDefined(); // 导入时加载全部控制器，登记路由
+  // 验证码的响应不是 CommonResult；文件、订阅消息由控制器声明响应
+  const other = /^\/admin-api\/(system\/captcha\/|infra\/file\/:configId\/get|infra\/codegen\/download$|system\/user\/get-import-template$|system\/social-client\/send-subscribe-message$)/;
+  const missing = registeredRoutes()
+    .filter(({ method, path }) => /^\/(admin|app)-api\//.test(path) && !other.test(path) && lookupRoute(method, path)?.operateType !== OperateType.EXPORT)
+    .map(({ method, path }) => `${method} ${path}`)
+    .filter((key) => !(key in RESPONSE_DATA));
+  expect(missing).toEqual([]);
+  for (const [, name] of JSON.stringify([RESPONSE_DATA, RESPONSE_SCHEMAS]).matchAll(/"#\/components\/schemas\/([^"]+)"/g)) {
+    expect(RESPONSE_SCHEMAS).toHaveProperty(name!);
+  }
+});

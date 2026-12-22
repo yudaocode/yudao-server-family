@@ -5,6 +5,7 @@ import type { Response } from 'express';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
+import { ApiFile } from '../../framework/web/openapi-response.js';
 import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
@@ -144,6 +145,7 @@ export class CodegenController {
    * CodegenController#downloadCodegen：hutool ZipUtil.zip 按生成顺序写入各文件（DEFLATED，不写目录项），经
    * FileTypeUtils#writeAttachment 以附件输出 codegen.zip。
    */
+  @ApiFile('application/zip')
   @ApiQuery({ name: 'tableId', type: 'integer' })
   @Route('GET', '/infra/codegen/download', requirePermission('infra:codegen:download'))
   async downloadCodegen(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {

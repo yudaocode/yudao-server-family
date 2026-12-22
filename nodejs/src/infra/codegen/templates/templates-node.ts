@@ -177,6 +177,59 @@ function respField(c: NodeColumn, primary: boolean, n: Names): { type: string; v
   return { type: `${modelType(c)} | null`, value };
 }
 
+/** 接口文档里响应字段的结构（OpenAPI SchemaObject 的源码），与 {@link respField} 的类型对应。 */
+function respSchema(c: NodeColumn, primary: boolean, n: Names): string {
+  const { type } = respField(c, primary, n);
+  const base = type.replace(/ \| null$/, '');
+  const parts =
+    {
+      bigint: ['...LONG_SCHEMA'],
+      number: [`type: '${c.kind === 'int' ? 'integer' : 'number'}'`],
+      boolean: [`type: 'boolean'`],
+      Date: ['...TIME_SCHEMA'],
+      LocalDate: ['...DATE_SCHEMA'],
+      'bigint[]': [`type: 'array'`, 'items: LONG_SCHEMA'],
+      'number[]': [`type: 'array'`, `items: { type: 'integer' }`],
+      'Array<string | null>': [`type: 'array'`, `items: { type: 'string', nullable: true }`],
+    }[base] ?? [`type: 'string'`];
+  return `{ ${[...parts, `description: ${str(c.column.columnComment)}`, ...(base === type ? [] : ['nullable: true'])].join(', ')} }`;
+}
+
+/** 响应 VO 在接口文档里的结构：VO 是接口，运行时没有字段元数据。 */
+function respSchemaConst(name: string, voName: string, fields: ReadonlyArray<readonly [NodeColumn, boolean]>, n: Names): string {
+  const properties = fields.map(([c, primary]) => `    ${key(c.column.javaField)}: ${respSchema(c, primary, n)},\n`).join('');
+  return `/** 接口文档里的 ${voName}。 */
+export const ${name}Schema: SchemaObject = {
+  type: 'object',
+  properties: {${properties === '' ? '' : `\n${properties}  `}},
+};
+`;
+}
+
+/** 请求字段在接口文档里的说明；BigDecimal 等按数字原文绑定，文档仍写数字。 */
+function apiProperty(c: NodeColumn): string {
+  const type = c.kind === 'decimal' && !c.collection ? `, type: 'number'` : '';
+  return `@ApiProperty({ description: ${str(c.column.columnComment)}${type} })`;
+}
+
+/** 查询参数在接口文档里的声明：类型随 {@link pageQuery} 的绑定方法。 */
+function queryDoc(c: NodeColumn): string {
+  const { type, bind } = pageQuery(c);
+  const range = type === 'TimeRange' || type === 'DateRange';
+  const docType = { 'number | null': 'integer', 'bigint | null': 'integer', 'boolean | null': 'boolean' }[type] ?? 'string';
+  const format = bind.startsWith('query.localDateTime(') ? `, format: 'date-time'` : bind.startsWith('query.localDate(') ? `, format: 'date'` : '';
+  return `  @ApiQuery({ name: ${str(c.column.javaField)}, description: ${str(c.column.columnComment)}, type: '${docType}'${range ? ', isArray: true' : ''}${format}, required: false })\n`;
+}
+
+const PAGE_DOCS = `  @ApiQuery({ name: 'pageNo', description: '页码', type: 'integer', required: false })
+  @ApiQuery({ name: 'pageSize', description: '每页条数', type: 'integer', required: false })
+`;
+
+/** 必填的编号参数；list 为逗号分隔或重复传递的多个编号。 */
+function idDoc(name: string, description: string, list = false): string {
+  return `@ApiQuery({ name: ${str(name)}, description: ${str(description)}, type: 'integer'${list ? ', isArray: true' : ''} })`;
+}
+
 /** 分页查询的参数绑定（QueryBinder）与条件（LambdaQueryWrapperX 的 xxxIfPresent）。 */
 function pageQuery(c: NodeColumn): { type: string; bind: string; condition: string } {
   const name = str(c.column.javaField);
@@ -1048,7 +1101,7 @@ function subDtoSection(si: SubInfo): string {
   const fields = n.model
     .map((c) => {
       const { kind, type } = dtoField(c);
-      return `\n  /** ${comment(c.column.columnComment)} */\n  @Field(${str(kind)})\n  ${key(c.column.javaField)}!: ${type} | null;\n`;
+      return `\n  /** ${comment(c.column.columnComment)} */\n  ${apiProperty(c)}\n  @Field(${str(kind)})\n  ${key(c.column.javaField)}!: ${type} | null;\n`;
     })
     .join('');
   const read = (name: string, kind: string): string =>
@@ -1115,7 +1168,8 @@ export function ${si.resp}(row: ${s}): ${si.respVO} {
   return {
 ${respValues}  };
 }
-`;
+
+${respSchemaConst(si.resp, si.respVO, resp, n)}`;
 }
 
 function dtoFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
@@ -1124,7 +1178,7 @@ function dtoFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
   const subFields = erp
     ? ''
     : subs
-        .map((si) => `\n  /** ${comment(si.sub.table.classComment)}（子表）：${si.sub.many ? '列表' : '一对一'}，保存时随主表一起写入。 */\n  @Field('any')\n  ${key(si.sub.fieldName)}!: unknown;\n`)
+        .map((si) => `\n  /** ${comment(si.sub.table.classComment)}（子表）：${si.sub.many ? '列表' : '一对一'}，保存时随主表一起写入。 */\n  @ApiProperty({ description: ${str(si.sub.table.classComment + (si.sub.many ? '列表' : ''))}, type: () => ${si.item}${si.sub.many ? ', isArray: true' : ''} })\n  @Field('any')\n  ${key(si.sub.fieldName)}!: unknown;\n`)
         .join('');
   const fields = n.save
     .map((c) => {
@@ -1139,7 +1193,7 @@ function dtoFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
           rule = c.column.javaType === 'String' ? `, notEmpty(${message})` : `, notNull(${message})`;
         }
       }
-      return `\n  /** ${comment(c.column.columnComment)} */\n  @Field(${str(kind)}${rule})\n  ${key(c.column.javaField)}!: ${type} | null;\n`;
+      return `\n  /** ${comment(c.column.columnComment)} */\n  ${apiProperty(c)}\n  @Field(${str(kind)}${rule})\n  ${key(c.column.javaField)}!: ${type} | null;\n`;
     })
     .join('');
   const respFields = n.resp
@@ -1159,13 +1213,16 @@ export function ${s.charAt(0).toLowerCase()}${s.slice(1)}Resp(${respFields === '
   return {
 ${respValues}  };
 }
-${subs.map(subDtoSection).join('')}`;
+
+${respSchemaConst(`${lowerFirst(s)}Resp`, `${s}RespVO`, n.resp, n)}${subs.map(subDtoSection).join('')}`;
   return (
     imports(body, [
+      ['@nestjs/swagger', ['ApiProperty', 'type SchemaObject']],
       [`${FRAMEWORK}/common/exception/service-exception.js`, ['typeMismatch']],
       [`${FRAMEWORK}/common/util/date/local-date.js`, ['type LocalDate']],
       [`${FRAMEWORK}/web/binding/dto.js`, ['Field', 'notEmpty', 'notNull']],
       [`${FRAMEWORK}/web/json/json-decode.js`, ['coerceField', 'type DateTimeInput', 'JsonNumber', 'type JsonValue']],
+      [`${FRAMEWORK}/web/openapi-response.js`, ['DATE_SCHEMA', 'LONG_SCHEMA', 'TIME_SCHEMA']],
       [`./${n.business}.repository.js`, [`type ${s}`]],
       ...subs.map((si): [string, string[]] => [`./${si.base}.repository.js`, [`type ${si.s}`]]),
     ]).replace(/^\n/, '') +
@@ -1175,18 +1232,22 @@ ${subs.map(subDtoSection).join('')}`;
 }
 
 /** 主表控制器里的子表接口（controller.vm 的子表段）：ERP 是分页与单条增删改查，其它是按关联字段取列表（一对多）或一条（一对一）。 */
-function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: string, op: string) => string): string {
+function subRoutes(si: SubInfo, erp: boolean, route: RouteWriter): string {
   const { sub, name, item, resp, respVO, join } = si;
   const strike = sub.simpleClassNameStrikeCase;
   const joinName = sub.joinColumn.javaField;
   const joinStrike = sub.joinStrikeCase;
+  const subComment = sub.table.classComment;
+  const joinDoc = idDoc(joinName, sub.joinColumn.columnComment);
   const head = `
   // ==================== 子表（${comment(sub.table.classComment)}） ====================
 `;
   if (!erp) {
     return sub.many
       ? `${head}
-  ${route('GET', `/${strike}/list-by-${joinStrike}`, 'query')}
+  @ApiResult(listSchema(${resp}Schema))
+  ${joinDoc}
+  ${route('GET', `/${strike}/list-by-${joinStrike}`, 'query', `获得${subComment}列表`)}
   async get${name}ListBy${join}(@Ctx() ctx: WebContext): Promise<CommonResult<${respVO}[]>> {
     const joinId = ctx.requiredLong(${str(joinName)});
     const ts = await ctx.tenantScope();
@@ -1194,7 +1255,9 @@ function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: stri
   }
 `
       : `${head}
-  ${route('GET', `/${strike}/get-by-${joinStrike}`, 'query')}
+  @ApiResult(${resp}Schema)
+  ${joinDoc}
+  ${route('GET', `/${strike}/get-by-${joinStrike}`, 'query', `获得${subComment}`)}
   async get${name}By${join}(@Ctx() ctx: WebContext): Promise<CommonResult<${respVO} | null>> {
     const joinId = ctx.requiredLong(${str(joinName)});
     const ts = await ctx.tenantScope();
@@ -1204,7 +1267,9 @@ function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: stri
 `;
   }
   return `${head}
-  ${route('GET', `/${strike}/page`, 'query')}
+  @ApiResult(pageSchema(${resp}Schema))
+${PAGE_DOCS}  ${joinDoc}
+  ${route('GET', `/${strike}/page`, 'query', `获得${subComment}分页`)}
   async get${name}Page(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<${respVO}>>> {
     const joinId = ctx.requiredLong(${str(joinName)});
     const query = ctx.query();
@@ -1215,20 +1280,26 @@ function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: stri
     return success({ list: result.list.map(${resp}), total: result.total });
   }
 
-  ${route('POST', `/${strike}/create`, 'create')}
+  @ApiResult(LONG_SCHEMA)
+  @ApiBody({ type: ${item} })
+  ${route('POST', `/${strike}/create`, 'create', `创建${subComment}`)}
   async create${name}(@Ctx() ctx: WebContext, @JsonBody(${item}) req: ${item}): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.service.create${name}(ts, ctx.client().operator, req));
   }
 
-  ${route('PUT', `/${strike}/update`, 'update')}
+  @ApiResult({ type: 'boolean' })
+  @ApiBody({ type: ${item} })
+  ${route('PUT', `/${strike}/update`, 'update', `更新${subComment}`)}
   async update${name}(@Ctx() ctx: WebContext, @JsonBody(${item}) req: ${item}): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
     await this.service.update${name}(ts, ctx.client().operator, req);
     return success(true);
   }
 
-  ${route('DELETE', `/${strike}/delete`, 'delete')}
+  @ApiResult({ type: 'boolean' })
+  ${idDoc('id', '编号')}
+  ${route('DELETE', `/${strike}/delete`, 'delete', `删除${subComment}`)}
   async delete${name}(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
     const ts = await ctx.tenantScope();
@@ -1236,7 +1307,9 @@ function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: stri
     return success(true);
   }
 
-  ${route('DELETE', `/${strike}/delete-list`, 'delete')}
+  @ApiResult({ type: 'boolean' })
+  ${idDoc('ids', '编号', true)}
+  ${route('DELETE', `/${strike}/delete-list`, 'delete', `批量删除${subComment}`)}
   async delete${name}List(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
     const ts = await ctx.tenantScope();
@@ -1244,7 +1317,9 @@ function subRoutes(si: SubInfo, erp: boolean, route: (method: string, path: stri
     return success(true);
   }
 
-  ${route('GET', `/${strike}/get`, 'query')}
+  @ApiResult(${resp}Schema)
+  ${idDoc('id', '编号')}
+  ${route('GET', `/${strike}/get`, 'query', `获得${subComment}`)}
   async get${name}(@Ctx() ctx: WebContext): Promise<CommonResult<${respVO} | null>> {
     const id = ctx.requiredLong('id');
     const ts = await ctx.tenantScope();
@@ -1278,34 +1353,29 @@ function excelColumn(c: NodeColumn, primary: boolean, n: Names): string {
   return `${method}(${head}, (row) => ${value})`;
 }
 
+/** 写出一条路由的 @Route，并登记它的操作名（Java 的 @Operation）。 */
+type RouteWriter = (method: string, path: string, op: string, summary: string) => string;
+
 function controllerFile(ctx: GenContext, n: Names, subs: readonly SubInfo[]): string {
   const s = n.struct;
   const tree = ctx.treeParentColumn !== null;
   const erp = ctx.table.templateType === CodegenTemplateType.MASTER_ERP;
   const resp = `${s.charAt(0).toLowerCase()}${s.slice(1)}Resp`;
   const app = ctx.table.scene === CodegenScene.APP;
-  const route = (method: string, path: string, op: string): string =>
-    app
+  const classComment = ctx.table.classComment;
+  const summaries: string[] = [];
+  const route: RouteWriter = (method, path, op, summary) => {
+    summaries.push(`  [${str(method)}, ${str(path)}, ${str(summary)}, ${op === 'export' ? 'OperateType.EXPORT' : '-1'}],\n`);
+    return app
       ? `@Route(${str(method)}, ${str(`/app-api${ctx.baseUrl}${path}`)}, AUTHENTICATED, { api: false })`
       : `@Route(${str(method)}, ${str(ctx.baseUrl + path)}, requirePermission(${str(`${ctx.permissionPrefix}:${op}`)}))`;
+  };
+  const queryDocs = `${tree ? '' : PAGE_DOCS}${n.page.map(queryDoc).join('')}`;
   const binds = n.page.map((c) => `      ${key(c.column.javaField)}: ${pageQuery(c).bind},\n`).join('');
   const columns = n.resp.map(([c, primary]) => `    ${excelColumn(c, primary, n)},\n`).join('');
-  const exportPath = str(`${app ? '/app-api' : '/admin-api'}${ctx.baseUrl}/export-excel`);
+  const basePath = str(`${app ? '/app-api' : '/admin-api'}${ctx.baseUrl}`);
   const moduleName = str(`${app ? '用户 App' : '管理后台'} - ${ctx.table.classComment}`);
-  const body = `const EXCEL: ExcelSheetDef<${s}RespVO> = {
-  fileName: ${str(ctx.table.classComment + '.xls')},
-  sheetName: '数据',
-  columns: [
-${columns}  ],
-};
-
-registerRouteMeta('GET', ${exportPath}, {
-  module: ${moduleName},
-  name: ${str('导出' + ctx.table.classComment + ' Excel')},
-  operateType: OperateType.EXPORT,
-});
-
-${app ? '/** 用户 App 的接口：只要求登录（Java app 控制器不带 @PreAuthorize）。 */\n' : ''}@Controller()
+  const controller = `${app ? '/** 用户 App 的接口：只要求登录（Java app 控制器不带 @PreAuthorize）。 */\n' : ''}@Controller()
 export class ${s}Controller {
   constructor(
     @Inject(${s}Service) private readonly service: ${s}Service,
@@ -1313,20 +1383,26 @@ export class ${s}Controller {
     @Inject(ZoneClock) private readonly clock: ZoneClock,
   ) {}
 
-  ${route('POST', '/create', 'create')}
+  @ApiResult(LONG_SCHEMA)
+  @ApiBody({ type: ${s}SaveReqVO })
+  ${route('POST', '/create', 'create', `创建${classComment}`)}
   async create${s}(@Ctx() ctx: WebContext, @JsonBody(${s}SaveReqVO) req: ${s}SaveReqVO): Promise<CommonResult<bigint>> {
     const ts = await ctx.tenantScope();
     return success(await this.service.create${s}(ts, ctx.client().operator, req));
   }
 
-  ${route('PUT', '/update', 'update')}
+  @ApiResult({ type: 'boolean' })
+  @ApiBody({ type: ${s}SaveReqVO })
+  ${route('PUT', '/update', 'update', `更新${classComment}`)}
   async update${s}(@Ctx() ctx: WebContext, @JsonBody(${s}SaveReqVO) req: ${s}SaveReqVO): Promise<CommonResult<boolean>> {
     const ts = await ctx.tenantScope();
     await this.service.update${s}(ts, ctx.client().operator, req);
     return success(true);
   }
 
-  ${route('DELETE', '/delete', 'delete')}
+  @ApiResult({ type: 'boolean' })
+  ${idDoc('id', '编号')}
+  ${route('DELETE', '/delete', 'delete', `删除${classComment}`)}
   async delete${s}(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const id = ctx.requiredLong('id');
     const ts = await ctx.tenantScope();
@@ -1337,7 +1413,9 @@ export class ${s}Controller {
 ${
   tree
     ? ''
-    : `  ${route('DELETE', '/delete-list', 'delete')}
+    : `  @ApiResult({ type: 'boolean' })
+  ${idDoc('ids', '编号', true)}
+  ${route('DELETE', '/delete-list', 'delete', `批量删除${classComment}`)}
   async delete${s}List(@Ctx() ctx: WebContext): Promise<CommonResult<boolean>> {
     const ids = ctx.requiredLongList('ids');
     const ts = await ctx.tenantScope();
@@ -1346,7 +1424,9 @@ ${
   }
 
 `
-}  ${route('GET', '/get', 'query')}
+}  @ApiResult(${resp}Schema)
+  ${idDoc('id', '编号')}
+  ${route('GET', '/get', 'query', `获得${classComment}`)}
   async get${s}(@Ctx() ctx: WebContext): Promise<CommonResult<${s}RespVO | null>> {
     const id = ctx.requiredLong('id');
     const ts = await ctx.tenantScope();
@@ -1364,13 +1444,15 @@ ${tree ? '' : `      ${n.fixed.page}: query.page(true),\n`}${binds}    };
 
 ${
   tree
-    ? `  ${route('GET', '/list', 'query')}
+    ? `  @ApiResult(listSchema(${resp}Schema))
+${queryDocs}  ${route('GET', '/list', 'query', `获得${classComment}列表`)}
   async get${s}List(@Ctx() ctx: WebContext): Promise<CommonResult<${s}RespVO[]>> {
     const req = this.bindQuery(ctx);
     const list = await this.service.get${s}List(await ctx.tenantScope(), req);
     return success(list.map(${resp}));
   }`
-    : `  ${route('GET', '/page', 'query')}
+    : `  @ApiResult(pageSchema(${resp}Schema))
+${queryDocs}  ${route('GET', '/page', 'query', `获得${classComment}分页`)}
   async get${s}Page(@Ctx() ctx: WebContext): Promise<CommonResult<PageResult<${s}RespVO>>> {
     const req = this.bindQuery(ctx);
     const result = await this.service.get${s}Page(await ctx.tenantScope(), req);
@@ -1378,7 +1460,7 @@ ${
   }`
 }
 
-  ${route('GET', '/export-excel', 'export')}
+${queryDocs}  ${route('GET', '/export-excel', 'export', `导出${classComment} Excel`)}
   async export${s}Excel(@Ctx() ctx: WebContext, @Res() response: Response): Promise<void> {
     const req = this.bindQuery(ctx);
     const ts = await ctx.tenantScope();
@@ -1388,9 +1470,25 @@ ${tree ? `    const rows = await this.service.get${s}List(ts, req);` : `    cons
   }
 ${subs.map((si) => subRoutes(si, erp, route)).join('')}}
 `;
+  const body = `const EXCEL: ExcelSheetDef<${s}RespVO> = {
+  fileName: ${str(ctx.table.classComment + '.xls')},
+  sheetName: '数据',
+  columns: [
+${columns}  ],
+};
+
+/** 各接口的操作名（@Operation）与操作类型（-1 按 HTTP 方法推断），用于访问日志和接口文档。 */
+const ROUTES: ReadonlyArray<readonly [string, string, string, number]> = [
+${summaries.join('')}];
+for (const [method, path, name, operateType] of ROUTES) {
+  registerRouteMeta(method, ${basePath} + path, { module: ${moduleName}, name, operateType });
+}
+
+${controller}`;
   return (
     imports(body, [
       ['@nestjs/common', ['Controller', 'Inject', 'Res']],
+      ['@nestjs/swagger', ['ApiBody', 'ApiQuery']],
       ['express', ['type Response']],
       [`${FRAMEWORK}/apilog/routes.js`, ['registerRouteMeta']],
       [`${FRAMEWORK}/apilog/enums/operate-type.js`, ['OperateType']],
@@ -1408,11 +1506,15 @@ ${subs.map((si) => subRoutes(si, erp, route)).join('')}}
       [`${FRAMEWORK}/common/pojo/page-result.js`, ['type PageResult']],
       [`${FRAMEWORK}/web/binding/request-body.js`, ['JsonBody']],
       [`${FRAMEWORK}/web/binding/request-params.js`, ['PAGE_REQ_VO_ANNOTATIONS', 'SCHEMA_THEN_DATE_TIME_FORMAT']],
+      [`${FRAMEWORK}/web/openapi-response.js`, ['ApiResult', 'listSchema', 'LONG_SCHEMA', 'pageSchema']],
       [`${FRAMEWORK}/web/route.js`, ['AUTHENTICATED', 'requirePermission', 'Route']],
       [`${FRAMEWORK}/web/web-context.js`, ['Ctx', 'type WebContext']],
       [
         `./${n.business}.dto.js`,
-        [resp, `type ${s}RespVO`, `${s}SaveReqVO`, ...subs.flatMap((si) => [si.resp, `type ${si.respVO}`, si.item])],
+        [
+          resp, `${resp}Schema`, `type ${s}RespVO`, `${s}SaveReqVO`,
+          ...subs.flatMap((si) => [si.resp, `${si.resp}Schema`, `type ${si.respVO}`, si.item]),
+        ],
       ],
       [`./${n.business}.repository.js`, [`type ${s}ListQuery`, `type ${s}PageQuery`]],
       [`./${n.business}.service.js`, [`${s}Service`]],

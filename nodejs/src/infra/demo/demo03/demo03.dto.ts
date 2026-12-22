@@ -1,3 +1,5 @@
+import { ApiProperty } from '@nestjs/swagger';
+
 import { Field, notEmpty, notNull, validateDto } from '../../../framework/web/binding/dto.js';
 import { bindNestedList, bindNestedObject } from '../../../framework/web/binding/request-body.js';
 import type { DateTimeInput, JsonValue } from '../../../framework/web/json/json-decode.js';
@@ -112,9 +114,11 @@ export class Demo03StudentSaveBody implements Demo03StudentFields {
   @Field('string')
   description!: string | null;
 
+  @ApiProperty({ type: Demo03CourseDO, isArray: true })
   @Field('any')
   demo03Courses!: JsonValue | null;
 
+  @ApiProperty({ type: Demo03GradeDO })
   @Field('any')
   demo03Grade!: JsonValue | null;
 }

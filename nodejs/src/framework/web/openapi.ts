@@ -3,6 +3,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Express } from 'express';
 
 import { WEBSOCKET_PATH } from '../websocket/websocket-hub.js';
+import { RESPONSE_SCHEMAS } from './openapi-responses.generated.js';
 
 /** 只挂 JSON 文档。与握手一样，经过全局中间件，免登录且不校验租户。 */
 export function registerOpenAPI(app: INestApplication, server: Express, websocket: boolean): void {
@@ -14,7 +15,9 @@ export function registerOpenAPI(app: INestApplication, server: Express, websocke
     .addApiKey({ type: 'apiKey', in: 'query', name: 'client_id' }, 'clientId')
     .addApiKey({ type: 'apiKey', in: 'query', name: 'client_secret' }, 'clientSecret')
     .build();
-  const document = SwaggerModule.createDocument(app, config);
+  // 标签取接口声明里的模块名（route.ts），不再按控制器类名另加一个
+  const document = SwaggerModule.createDocument(app, config, { autoTagControllers: false });
+  document.components = { ...document.components, schemas: { ...RESPONSE_SCHEMAS, ...document.components?.schemas } };
   // WebSocket 在 Express 层处理握手，不属于 Nest 控制器。
   if (websocket) {
     document.paths[WEBSOCKET_PATH] = {
