@@ -12,8 +12,14 @@ final class RocketBroadcast implements Broadcast
     private const int GET_MAX_OFFSET = 30;
     private const int GET_ROUTEINFO_BY_TOPIC = 105;
 
+    /** Broker 与 NameServer 默认关闭空闲 120 秒的连接，这里没有心跳，提前重建。 */
+    private const int IDLE_SECONDS = 60;
+
     /** @var array<string, resource> */
     private array $connections = [];
+
+    /** @var array<string, int> 地址 => 最近一次收到应答的时刻（hrtime 秒） */
+    private array $usedAt = [];
     private int $opaque = 0;
     private int $nextQueue = 0;
     private int $refreshAt = 0;
@@ -114,6 +120,12 @@ final class RocketBroadcast implements Broadcast
      */
     private function request(string $address, int $code, array $fields, string $body = ''): array
     {
+        // 请求还没有写出，换新连接不会重复发送；写出之后失败不重发。
+        if (isset($this->connections[$address])
+            && (hrtime()[0] - ($this->usedAt[$address] ?? hrtime()[0]) >= self::IDLE_SECONDS || feof($this->connections[$address]))) {
+            fclose($this->connections[$address]);
+            unset($this->connections[$address]);
+        }
         if (!isset($this->connections[$address])) {
             $stream = stream_socket_client('tcp://' . $address, timeout: 3);
             if (!$stream) {
@@ -145,6 +157,7 @@ final class RocketBroadcast implements Broadcast
         if ($head['opaque'] !== $this->opaque || !in_array($head['code'], $allowed, true)) {
             throw new \RuntimeException("RocketMQ 请求失败：$code / " . $head['code']);
         }
+        $this->usedAt[$address] = hrtime()[0];
 
         return [$head['extFields'] ?? [], $payload];
     }

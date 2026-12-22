@@ -45,6 +45,48 @@ final class RocketBroadcastTest extends TestCase
         self::assertStringContainsString('"queueId":"1","queueOffset":"23"', $requests);
     }
 
+    /** 空闲期间被服务端关闭、或空闲过久可能已失联的连接，在发送前换新，消息只写出一次。 */
+    public function testPublishReplacesStaleConnection(): void
+    {
+        foreach (['closed', 'idle'] as $case) {
+            $server = stream_socket_server('tcp://127.0.0.1:0');
+            self::assertIsResource($server);
+            $address = (string) stream_socket_get_name($server, false);
+            $stale = stream_socket_client('tcp://' . $address);
+            $staleServer = stream_socket_accept($server, 5);
+            self::assertIsResource($stale);
+            self::assertIsResource($staleServer);
+            $bus = new RocketBroadcast('unused', 'test-topic', 'test-group');
+            (new \ReflectionProperty($bus, 'connections'))->setValue($bus, [$address => $stale]);
+            (new \ReflectionProperty($bus, 'queues'))->setValue($bus, ['b:0' => [$address, 0]]);
+            (new \ReflectionProperty($bus, 'refreshAt'))->setValue($bus, time() + 30);
+            (new \ReflectionProperty($bus, 'usedAt'))->setValue($bus, [$address => hrtime()[0] - ($case === 'idle' ? 60 : 0)]);
+            if ($case === 'closed') {
+                fclose($staleServer);
+                usleep(50_000);
+            }
+
+            // publish 同步等应答，由子进程在新连接上应答一次并记下收到的请求。
+            $pid = pcntl_fork();
+            if ($pid === 0) {
+                $accepted = stream_socket_accept($server, 5);
+                $ok = $accepted !== false && str_contains((string) fread($accepted, 65536), '{"tenantId":1}');
+                if ($accepted !== false) {
+                    fwrite($accepted, self::response(1, []));
+                }
+                posix_kill(posix_getpid(), $ok ? SIGTERM : SIGKILL);
+            }
+            $bus->publish('{"tenantId":1}');
+            pcntl_waitpid($pid, $status);
+            self::assertSame(SIGTERM, pcntl_wtermsig($status), $case);
+            if ($case === 'idle') {
+                self::assertSame('', stream_get_contents($staleServer), '旧连接没有收到消息');
+                fclose($staleServer);
+            }
+            fclose($server);
+        }
+    }
+
     /** @param array<string, string> $fields */
     private static function response(int $opaque, array $fields, string $body = ''): string
     {

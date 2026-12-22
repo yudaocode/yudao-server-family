@@ -81,8 +81,9 @@ final class GatewayCommand extends Command
             ChannelClient::connect($channelHost, $config->channelPort);
             // workerman/channel 的注释把参数类型写成了不存在的 callback 类
             ChannelClient::on(PushMessage::CHANNEL, static function (mixed $json) use ($buses, $gateway): void { // @phpstan-ignore argument.type
-                $message = PushMessage::fromJson($json);
-                if ($message !== null && !isset($buses[$message->transport])) {
+                // 启用总线的协议由发布进程处理，其余（含格式不对、要记日志的）交给网关
+                $message = $buses === [] ? null : PushMessage::fromJson($json);
+                if ($message === null || !isset($buses[$message->transport])) {
                     $gateway->deliver($json);
                 }
             });
