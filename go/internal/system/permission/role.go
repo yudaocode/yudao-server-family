@@ -4,7 +4,6 @@ import (
 	"context"
 	"sort"
 	"strconv"
-	"strings"
 
 	"gorm.io/gorm"
 
@@ -211,7 +210,7 @@ func (s *Service) validateRoleDuplicate(ctx context.Context, tx *gorm.DB, ts ten
 	if found != nil && (id == nil || found.ID != *id) {
 		return exception.New(enums.RoleNameDuplicate, name)
 	}
-	if strings.TrimSpace(code) == "" {
+	if !db.HasText(code) {
 		return nil
 	}
 	if found, err = firstRole(roleQuery(ctx, s.orDB(tx), ts).Where("code = ?", code)); err != nil {

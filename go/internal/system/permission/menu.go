@@ -4,12 +4,12 @@ import (
 	"context"
 	"slices"
 	"sort"
-	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/tenant"
 	"yudao-server-family/go/internal/framework/web"
@@ -120,7 +120,7 @@ func (s *Service) validateMenu(ctx context.Context, req *MenuSaveVO, id *int64) 
 	if found != nil && (id == nil || found.ID != *id) {
 		return exception.New(enums.MenuNameDuplicate)
 	}
-	if req.ComponentName == nil || strings.TrimSpace(*req.ComponentName) == "" {
+	if req.ComponentName == nil || str.IsBlank(*req.ComponentName) {
 		return nil
 	}
 	if found, err = firstMenu(menuQuery(ctx, s.db).Where("component_name = ?", *req.ComponentName)); err != nil {

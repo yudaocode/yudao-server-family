@@ -13,6 +13,7 @@ import (
 
 	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/operatelog"
@@ -56,8 +57,8 @@ var errPasswordNull = errors.New("密码为 null")
 // errNicknameNull system_users.nickname 为 NOT NULL，Java 插入 null 时写库失败，按系统异常返回。
 var errNicknameNull = errors.New("system_users.nickname 不能为 null")
 
-// errUserIDNull 修改用户时 id 为 null 且带岗位，Java 插入 user_id 为 null 的用户岗位失败，按系统异常返回。
-var errUserIDNull = errors.New("system_user_post.user_id 不能为 null")
+// errUserIDNull 修改用户时 id 为 null，Java 插入用户岗位或比较昵称、头像时抛异常，按系统异常返回。
+var errUserIDNull = errors.New("修改用户的编号为 null")
 
 // errProfileUserMissing 个人中心取不到登录用户时 Java NPE，按系统异常返回。
 var errProfileUserMissing = errors.New("登录用户不存在")
@@ -228,7 +229,7 @@ func (s *Service) validateUserForCreateOrUpdate(ctx context.Context, tx *gorm.DB
 // validateUnique validateUsernameUnique、validateMobileUnique、validateEmailUnique：空白值跳过（StrUtil.isBlank），
 // 库里已有多行时按系统异常（selectOne）。
 func (s *Service) validateUnique(ctx context.Context, tx *gorm.DB, ts tenant.Scope, ds datapermission.Scope, id *int64, column string, value *string, code exception.ErrorCode) error {
-	if value == nil || strings.TrimSpace(*value) == "" {
+	if value == nil || str.IsBlank(*value) {
 		return nil
 	}
 	found, err := db.SelectOne[model.AdminUser](s.scoped(ctx, tx, ts, ds).Where(column+" = ?", *value))
@@ -274,9 +275,10 @@ func (s *Service) UpdateUser(ctx context.Context, op operatelog.Request, ts tena
 			return err
 		}
 		if req.ID == nil {
-			// MyBatis-Plus updateById 的 id 为 null 时不更新；之后按 user_id 为 null 插入用户岗位时违反 NOT NULL，
-			// 没有岗位时没有效果（取不到修改前的用户，mzt 不记录日志）
-			if len(req.PostIDs) > 0 {
+			// MyBatis-Plus updateById 的 id 为 null 时不更新；之后插入 user_id 为 null 的用户岗位违反 NOT NULL，
+			// publishUserProfileUpdatedIfChanged 比较非 null 的昵称、头像时旧用户为 null 而 NPE；三者都没有时没有效果
+			// （取不到修改前的用户，mzt 不记录日志）
+			if len(req.PostIDs) > 0 || req.Nickname != nil || req.Avatar != nil {
 				return errUserIDNull
 			}
 			return nil

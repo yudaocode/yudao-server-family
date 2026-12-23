@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -92,7 +93,7 @@ func (h *Handler) login(c *gin.Context) {
 // Java：AuthController#logout，@PermitAll。
 func (h *Handler) logout(c *gin.Context) {
 	accessToken := web.ObtainAuthorization(c)
-	if !isBlank(accessToken) {
+	if !str.IsBlank(accessToken) {
 		scope, err := web.TenantScope(c)
 		if err != nil {
 			web.Fail(c, err)

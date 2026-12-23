@@ -8,7 +8,6 @@ package tenant
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -78,9 +77,4 @@ func (s *Service) ValidTenant(ctx context.Context, id int64) error {
 		return exception.New(enums.TenantExpire, tenant.Name)
 	}
 	return nil
-}
-
-// isBlank Hutool StrUtil.isBlank。
-func isBlank(value string) bool {
-	return strings.TrimSpace(value) == ""
 }

@@ -12,6 +12,7 @@ import (
 
 	commonenums "yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/datapermission"
 	"yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/operatelog"
@@ -514,7 +515,7 @@ func (s *Service) DeleteTenantPackageList(ctx context.Context, ids []int64, oper
 
 // validatePackageNameUnique TenantPackageServiceImpl#validateTenantPackageNameUnique；更新时传事务连接。
 func (s *Service) validatePackageNameUnique(ctx context.Context, gdb *gorm.DB, id *int64, name string) error {
-	if isBlank(name) {
+	if str.IsBlank(name) {
 		return nil
 	}
 	found, err := firstPackage(packageQuery(ctx, gdb).Where("name = ?", name))

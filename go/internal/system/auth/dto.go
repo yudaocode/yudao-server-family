@@ -1,8 +1,6 @@
 package auth
 
 import (
-	"strings"
-
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/system/social"
 )
@@ -78,9 +76,4 @@ type MenuVO struct {
 	KeepAlive     bool     `json:"keepAlive"`
 	AlwaysShow    bool     `json:"alwaysShow"`
 	Children      []MenuVO `json:"children"`
-}
-
-// isBlank Hutool StrUtil.isBlank。
-func isBlank(value string) bool {
-	return strings.TrimSpace(value) == ""
 }
