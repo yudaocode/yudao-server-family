@@ -14,7 +14,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import { catchError, mergeMap, type Observable } from 'rxjs';
 
-import { exception, exception0, GlobalErrorCodes, ServiceException } from '../common/exception/service-exception.js';
+import { exception, exception0, GlobalErrorCodes, ServiceException, SystemError } from '../common/exception/service-exception.js';
 import { DataPermissionScope } from '../datapermission/data-permission.js';
 import { getLogger } from '../config/logger.js';
 import { isVisiting, VISIT_TENANT_ID_HEADER, VISIT_TENANT_PERMISSION } from '../security/login-user.js';
@@ -193,7 +193,8 @@ export async function dataScope(request: Request): Promise<DataPermissionScope> 
   } else if (isVisiting(user)) {
     scope = DataPermissionScope.ignore('跨租户访问 skipPermissionCheck');
   } else if (state.tenantId === null) {
-    scope = DataPermissionScope.ignore('没有租户上下文');
+    // DeptDataPermissionRule 按租户取数据权限时对空的租户编号拆箱失败；不能当成不过滤
+    throw new SystemError('已登录但没有租户上下文，无法取得部门数据权限');
   } else {
     scope = DataPermissionScope.of(user.id, await state.backend.getDeptDataPermission(state.tenantId, user.id));
   }

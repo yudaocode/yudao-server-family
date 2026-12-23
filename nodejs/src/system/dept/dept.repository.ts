@@ -10,6 +10,7 @@ import {
   insertRow,
   markDeleted,
   notDeleted,
+  onlyRow,
   sqlValue,
   toBigInt,
   toBigIntOrNull,
@@ -103,7 +104,7 @@ export class DeptRepository {
     return this.list(query, clock);
   }
 
-  /** DeptMapper#selectByParentIdAndName（selectOne 多于一行时 Java 报错，这里取第一行）。 */
+  /** DeptMapper#selectByParentIdAndName（selectOne）：多于一行时按系统异常。 */
   async selectByParentIdAndName(
     manager: EntityManager,
     ts: TenantScope,
@@ -115,8 +116,8 @@ export class DeptRepository {
     const query = this.select(manager, ts, ds)
       .andWhere('d.parent_id = :parentId', { parentId: sqlValue(parentId) })
       .andWhere('d.name = :name', { name })
-      .limit(1);
-    return (await this.list(query, clock))[0] ?? null;
+      .limit(2);
+    return onlyRow(await this.list(query, clock), 'DeptMapper#selectByParentIdAndName');
   }
 
   selectCountByParentId(manager: EntityManager, ts: TenantScope, ds: DataPermissionScope, parentId: bigint): Promise<bigint> {

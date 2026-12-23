@@ -74,11 +74,11 @@ export class PostService {
 
   private async validatePostForCreateOrUpdate(ts: TenantScope, id: bigint | null, name: string, code: string): Promise<void> {
     await this.validatePostExists(ts, id);
-    const byName = await this.repository.selectFirstBy(this.manager, ts, this.clock, 'name', name);
+    const byName = await this.repository.selectOneBy(this.manager, ts, this.clock, 'name', name);
     if (byName !== null && (id === null || byName.id !== id)) {
       throw exception(ErrorCodes.POST_NAME_DUPLICATE);
     }
-    const byCode = await this.repository.selectFirstBy(this.manager, ts, this.clock, 'code', code);
+    const byCode = await this.repository.selectOneBy(this.manager, ts, this.clock, 'code', code);
     if (byCode !== null && (id === null || byCode.id !== id)) {
       throw exception(ErrorCodes.POST_CODE_DUPLICATE);
     }

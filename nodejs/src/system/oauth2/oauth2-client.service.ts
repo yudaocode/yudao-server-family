@@ -6,7 +6,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { quoteJson } from '../../framework/apilog/json.js';
-import { insertAudit, insertedId, notDeleted, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
+import { insertAudit, insertedId, notDeleted, onlyRow, putRequestedId, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
@@ -44,7 +44,7 @@ export class OAuth2ClientService {
     return this.dataSource.manager;
   }
 
-  /** 客户端存在且启用（不校验密钥、授权类型、scope 与回调地址，登录与刷新都不传）。 */
+  /** 客户端存在且启用；同一编号有多行时按系统异常（selectOne）。不校验密钥、授权类型、scope 与回调地址，登录与刷新都不传。 */
   async validOAuthClient(clientId: string): Promise<OAuth2Client> {
     const query = this.dataSource
       .createQueryBuilder()
@@ -56,8 +56,9 @@ export class OAuth2ClientService {
       ])
       .from(Tables.OAUTH2_CLIENT, 'c')
       .where('c.client_id = :clientId', { clientId });
-    const row = await notDeleted(query, 'c').orderBy('c.id').limit(1).getRawOne<Record<string, unknown>>();
-    if (!row) {
+    const rows = await notDeleted(query, 'c').orderBy('c.id').limit(2).getRawMany<Record<string, unknown>>();
+    const row = onlyRow(rows, 'OAuth2ClientMapper#selectByClientId');
+    if (row === null) {
       throw exception(ErrorCodes.OAUTH2_CLIENT_NOT_EXISTS);
     }
     const client = toOAuth2Client(row);
@@ -152,7 +153,7 @@ export class OAuth2ClientService {
 
   /**
    * OAuth2ClientServiceImpl#validateClientIdExists：查到另一条（或新建时查到任何一条）即报编号已存在。库里同一 client_id
-   * 有多行时取主键最小的一行（Java selectOne 报系统异常，nodejs/AGENTS.md 第 13 节「管理侧唯一性校验」）。
+   * 有多行时按系统异常（selectOne）。
    */
   private async validateClientIdExists(id: bigint | null, clientId: string): Promise<void> {
     const found = await this.repository.selectByClientId(this.manager, this.clock, clientId);

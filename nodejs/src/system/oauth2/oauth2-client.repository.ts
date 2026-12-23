@@ -4,7 +4,7 @@
 import { Injectable } from '@nestjs/common';
 import type { EntityManager, ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 
-import { executeUpdate, insertRow, markDeleted, notDeleted, sqlValue, toBigInt, toInt, toStringOrNull } from '../../framework/db/columns.js';
+import { executeUpdate, insertRow, markDeleted, notDeleted, onlyRow, sqlValue, toBigInt, toInt, toStringOrNull } from '../../framework/db/columns.js';
 import { eqIfPresent, likeIfPresent, selectPage } from '../../framework/db/where.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
@@ -98,15 +98,16 @@ export class OAuth2ClientRepository {
     return row === undefined ? null : toClient(row, clock);
   }
 
-  /** OAuth2ClientMapper#selectByClientId：多行时取主键最小的一行（管理侧唯一性校验，nodejs/AGENTS.md 第 13 节）。 */
+  /** OAuth2ClientMapper#selectByClientId（selectOne）：多于一行时按系统异常。 */
   async selectByClientId(manager: EntityManager, clock: ZoneClock, clientId: string): Promise<OAuth2ClientRow | null> {
-    const row = await this.select(manager)
+    const rows = await this.select(manager)
       .select(selectColumns('c', OAUTH2_CLIENT_COLUMNS))
       .andWhere('c.client_id = :clientId', { clientId })
       .orderBy('c.id', 'ASC')
-      .limit(1)
-      .getRawOne<Row>();
-    return row === undefined ? null : toClient(row, clock);
+      .limit(2)
+      .getRawMany<Row>();
+    const row = onlyRow(rows, 'OAuth2ClientMapper#selectByClientId');
+    return row === null ? null : toClient(row, clock);
   }
 
   /** OAuth2ClientMapper#selectPage：name 模糊、status 相等，按 id 倒序。 */

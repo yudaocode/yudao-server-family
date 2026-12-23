@@ -10,6 +10,7 @@ import {
   insertRow,
   markDeleted,
   notDeleted,
+  onlyRow,
   sqlValue,
   toBigInt,
   toInt,
@@ -117,10 +118,10 @@ export class DictRepository {
 
   // ---------- 字典类型 ----------
 
-  /** 按列取主键最小的一行（selectOne 多于一行时 Java 报错，这里取第一行）。 */
-  async selectFirstType(manager: EntityManager, clock: ZoneClock, column: 'id' | 'name' | 'type', value: unknown): Promise<DictType | null> {
-    const query = this.types(manager).andWhere(`t.${column} = :value`, { value: sqlValue(value) }).limit(1);
-    return (await this.typeList(query, clock))[0] ?? null;
+  /** DictTypeMapper#selectById / selectByName / selectByType（selectOne）：多于一行时按系统异常。 */
+  async selectOneType(manager: EntityManager, clock: ZoneClock, column: 'id' | 'name' | 'type', value: unknown): Promise<DictType | null> {
+    const query = this.types(manager).andWhere(`t.${column} = :value`, { value: sqlValue(value) }).limit(2);
+    return onlyRow(await this.typeList(query, clock), `字典类型的 ${column}`);
   }
 
   selectTypesByIds(manager: EntityManager, clock: ZoneClock, ids: readonly bigint[]): Promise<DictType[]> {
@@ -176,12 +177,13 @@ export class DictRepository {
     return this.dataList(eqIfPresent(eqIfPresent(this.data(manager), 'dd.status', status), 'dd.dict_type', dictType), clock);
   }
 
-  async selectFirstData(manager: EntityManager, clock: ZoneClock, conditions: Readonly<Record<string, unknown>>): Promise<DictData | null> {
+  /** DictDataMapper#selectById / selectByDictTypeAndValue（selectOne）：多于一行时按系统异常。 */
+  async selectOneData(manager: EntityManager, clock: ZoneClock, conditions: Readonly<Record<string, unknown>>): Promise<DictData | null> {
     let query = this.data(manager);
     for (const [column, value] of Object.entries(conditions)) {
       query = query.andWhere(`dd.${column} = :${column}`, { [column]: sqlValue(value) });
     }
-    return (await this.dataList(query.limit(1), clock))[0] ?? null;
+    return onlyRow(await this.dataList(query.limit(2), clock), '字典数据');
   }
 
   /** DictDataMapper#selectPage：label 模糊，dict_type、status 相等，按 dict_type、sort 倒序。 */

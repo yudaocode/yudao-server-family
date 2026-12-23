@@ -48,7 +48,7 @@ export class RoleService {
 
   /** RoleServiceImpl#getRole（也作 getRoleFromCache，不缓存）。 */
   getRole(ts: TenantScope, id: bigint, manager?: EntityManager): Promise<RoleRow | null> {
-    return this.repository.selectFirst(manager ?? this.dataSource.manager, ts, this.clock, 'id', id);
+    return this.repository.selectOne(manager ?? this.dataSource.manager, ts, this.clock, 'id', id);
   }
 
   /** RoleController#createRole：独立事务创建自定义角色，提交后写「创建角色」操作日志。 */
@@ -162,14 +162,14 @@ export class RoleService {
     if (code === ROLE_CODE_SUPER_ADMIN) {
       throw exception(ErrorCodes.ROLE_ADMIN_CODE_ERROR, code);
     }
-    const byName = await this.repository.selectFirst(manager, ts, this.clock, 'name', name);
+    const byName = await this.repository.selectOne(manager, ts, this.clock, 'name', name);
     if (byName !== null && (id === null || byName.id !== id)) {
       throw exception(ErrorCodes.ROLE_NAME_DUPLICATE, name);
     }
     if (code.trim() === '') {
       return;
     }
-    const byCode = await this.repository.selectFirst(manager, ts, this.clock, 'code', code);
+    const byCode = await this.repository.selectOne(manager, ts, this.clock, 'code', code);
     if (byCode !== null && (id === null || byCode.id !== id)) {
       throw exception(ErrorCodes.ROLE_CODE_DUPLICATE, code);
     }

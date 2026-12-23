@@ -118,10 +118,10 @@ export class NotifyTemplateService {
     }
   }
 
-  /** 管理侧查重取主键最小的一行（nodejs/AGENTS.md 第 13 节「管理侧唯一性校验」，同 Go），不像 Java selectOne 在多行时报错。 */
+  /** NotifyTemplateServiceImpl#validateNotifyTemplateCodeDuplicate。 */
   private async validateNotifyTemplateCodeDuplicate(id: bigint | null, code: string): Promise<void> {
-    const [found] = await this.repository.selectByCode(this.manager, this.clock, code, 1);
-    if (found === undefined) {
+    const found = await this.getNotifyTemplateByCode(code);
+    if (found === null) {
       return;
     }
     if (id === null || found.id !== id) {

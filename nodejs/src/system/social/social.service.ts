@@ -213,11 +213,11 @@ export class SocialService {
   }
 
   /**
-   * SocialClientServiceImpl#validateSocialClientUnique：同租户、同用户类型、同平台已有另一条即报错。库里已有多条时取第一行
-   * （Java selectOne 报系统异常，nodejs/AGENTS.md 第 13 节「管理侧唯一性校验」）。
+   * SocialClientServiceImpl#validateSocialClientUnique：同租户、同用户类型、同平台已有另一条即报错。库里已有多条时按系统异常
+   * （selectOne）。
    */
   private async validateClientUnique(ts: TenantScope, id: bigint | null, userType: number, socialType: number): Promise<void> {
-    const found = await this.repository.selectFirstClient(this.manager, ts, this.clock, userType, socialType);
+    const found = await this.repository.selectOneClient(this.manager, ts, this.clock, userType, socialType);
     if (found !== null && (id === null || found.id !== id)) {
       throw exception(ErrorCodes.SOCIAL_CLIENT_UNIQUE);
     }

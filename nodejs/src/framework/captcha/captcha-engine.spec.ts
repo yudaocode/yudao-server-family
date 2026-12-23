@@ -76,6 +76,12 @@ describe('CaptchaEngine blockPuzzle', () => {
     expect(await engine.verification(generated.token)).toEqual({ passed: false, message: '验证码已失效，请重新获取' });
   });
 
+  it('二次校验只判空串：纯空白查不到票据，按验证码已失效（AbstractCaptchaService#verification）', async () => {
+    const { engine } = await setup('blockPuzzle');
+    expect(await engine.verification('')).toEqual({ passed: false, message: 'captchaVerification不能为空' });
+    expect(await engine.verification(' ')).toEqual({ passed: false, message: '验证码已失效，请重新获取' });
+  });
+
   it('密文不是 Base64 时按 AESUtil 的异常文案返回 0001', async () => {
     const { engine, generated } = await setup('blockPuzzle');
     expect(await engine.check(generated.token, '@@@')).toEqual({ code: '0001', msg: 'Illegal base64 character' });

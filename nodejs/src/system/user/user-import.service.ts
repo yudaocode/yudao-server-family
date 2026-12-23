@@ -179,9 +179,9 @@ export class UserImportService {
       return;
     }
     // 2.2.1 判断如果不存在，在进行插入（selectByUsername 受数据权限约束）
-    const exist = await this.repository.selectFirst(manager, ts, ds, this.clock, 'username', username);
+    const exist = await this.repository.selectOne(manager, ts, ds, this.clock, 'username', username);
     if (exist === null) {
-      if ((await this.repository.selectFirst(manager, ts, VALIDATE_IGNORE, this.clock, 'username', username)) !== null) {
+      if ((await this.repository.selectOne(manager, ts, VALIDATE_IGNORE, this.clock, 'username', username)) !== null) {
         resp.failures.set(username, ErrorCodes.USER_USERNAME_EXISTS.msg);
         return;
       }
@@ -249,7 +249,7 @@ export class UserImportService {
     if (value === null || isBlank(value)) {
       return;
     }
-    if ((await this.repository.selectFirst(manager, ts, VALIDATE_IGNORE, this.clock, column, value)) !== null) {
+    if ((await this.repository.selectOne(manager, ts, VALIDATE_IGNORE, this.clock, column, value)) !== null) {
       throw exception(code);
     }
   }

@@ -175,6 +175,14 @@ export function nonNullIds(ids: ReadonlyArray<bigint | null> | null): bigint[] {
   return (ids ?? []).filter((id): id is bigint => id !== null);
 }
 
+/** MyBatis-Plus selectOne：没有行为 null，多于一行按系统异常（Java TooManyResultsException）。查询要取 2 行。 */
+export function onlyRow<T>(rows: readonly T[], what: string): T | null {
+  if (rows.length > 1) {
+    throw new SystemError(`${what} 查到多行（TooManyResultsException）`);
+  }
+  return rows[0] ?? null;
+}
+
 /** 查询只看未删除的行（`{alias}.deleted = 0`），对应 MyBatis-Plus 逻辑删除。 */
 export function notDeleted<Q extends SelectQueryBuilder<ObjectLiteral> | UpdateQueryBuilder<ObjectLiteral>>(
   query: Q,

@@ -107,7 +107,7 @@ export class AdminUserService {
   }
 
   private selectById(manager: EntityManager, ts: TenantScope, ds: DataPermissionScope, id: bigint): Promise<AdminUserRow | null> {
-    return this.repository.selectFirst(manager, ts, ds, this.clock, 'id', id);
+    return this.repository.selectOne(manager, ts, ds, this.clock, 'id', id);
   }
 
   // ---------- 创建 ----------
@@ -256,7 +256,7 @@ export class AdminUserService {
     if (value === null || javaTrim(value) === '') {
       return;
     }
-    const found = await this.repository.selectFirst(manager, ts, ds, this.clock, column, value);
+    const found = await this.repository.selectOne(manager, ts, ds, this.clock, column, value);
     if (found !== null && (id === null || found.id !== id)) {
       throw exception(code);
     }

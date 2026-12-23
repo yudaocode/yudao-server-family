@@ -48,7 +48,7 @@ export class MenuService {
 
   /** MenuServiceImpl#getMenu。 */
   getMenu(id: bigint, manager?: EntityManager): Promise<MenuRow | null> {
-    return this.repository.selectFirst(manager ?? this.dataSource.manager, this.clock, { id });
+    return this.repository.selectOne(manager ?? this.dataSource.manager, this.clock, { id });
   }
 
   /** MenuServiceImpl#createMenu：可空的列为 null 时不写（取列默认值）。 */
@@ -106,14 +106,14 @@ export class MenuService {
   private async validateMenu(req: MenuSaveVO, id: bigint | null): Promise<void> {
     const parentId = req.parentId as bigint;
     await this.validateParentMenu(parentId, id);
-    const byName = await this.repository.selectFirst(this.dataSource.manager, this.clock, { parent_id: parentId, name: req.name });
+    const byName = await this.repository.selectOne(this.dataSource.manager, this.clock, { parent_id: parentId, name: req.name });
     if (byName !== null && (id === null || byName.id !== id)) {
       throw exception(ErrorCodes.MENU_NAME_DUPLICATE);
     }
     if (req.componentName === null || req.componentName.trim() === '') {
       return;
     }
-    const byComponent = await this.repository.selectFirst(this.dataSource.manager, this.clock, { component_name: req.componentName });
+    const byComponent = await this.repository.selectOne(this.dataSource.manager, this.clock, { component_name: req.componentName });
     if (byComponent !== null && (id === null || byComponent.id !== id)) {
       throw exception(ErrorCodes.MENU_COMPONENT_NAME_DUPLICATE);
     }

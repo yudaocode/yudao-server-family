@@ -146,22 +146,6 @@ export class SocialRepository {
     return row === undefined ? null : toClient(row, clock);
   }
 
-  /** 同一用户类型、平台的第一行（按编号升序，管理侧唯一性校验）。 */
-  async selectFirstClient(
-    manager: EntityManager,
-    ts: TenantScope,
-    clock: ZoneClock,
-    userType: number,
-    socialType: number,
-  ): Promise<SocialClientRow | null> {
-    const row = await this.clients(manager, ts)
-      .andWhere('c.social_type = :socialType AND c.user_type = :userType', { socialType, userType })
-      .orderBy('c.id', 'ASC')
-      .limit(1)
-      .getRawOne<Row>();
-    return row === undefined ? null : toClient(row, clock);
-  }
-
   /** SocialClientMapper#selectBySocialTypeAndUserType（selectOne）：多于一行时按系统异常（Java TooManyResultsException）。 */
   async selectOneClient(
     manager: EntityManager,

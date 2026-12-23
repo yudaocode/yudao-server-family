@@ -10,6 +10,7 @@ import {
   insertRow,
   markDeleted,
   notDeleted,
+  onlyRow,
   sqlValue,
   toBigInt,
   toInt,
@@ -73,10 +74,10 @@ export class PostRepository {
     return (await this.list(this.select(manager, ts).andWhere('p.id = :id', { id: sqlValue(id) }).limit(1), clock))[0] ?? null;
   }
 
-  /** selectByName / selectByCode（selectOne 多于一行时 Java 报错，这里取主键最小的一行）。 */
-  async selectFirstBy(manager: EntityManager, ts: TenantScope, clock: ZoneClock, column: 'name' | 'code', value: string): Promise<Post | null> {
-    const query = this.select(manager, ts).andWhere(`p.${column} = :value`, { value }).limit(1);
-    return (await this.list(query, clock))[0] ?? null;
+  /** PostMapper#selectByName / selectByCode（selectOne）：多于一行时按系统异常。 */
+  async selectOneBy(manager: EntityManager, ts: TenantScope, clock: ZoneClock, column: 'name' | 'code', value: string): Promise<Post | null> {
+    const query = this.select(manager, ts).andWhere(`p.${column} = :value`, { value }).limit(2);
+    return onlyRow(await this.list(query, clock), `岗位的 ${column}`);
   }
 
   selectByIds(manager: EntityManager, ts: TenantScope, clock: ZoneClock, ids: readonly bigint[]): Promise<Post[]> {

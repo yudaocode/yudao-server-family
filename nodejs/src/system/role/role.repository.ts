@@ -9,6 +9,7 @@ import {
   insertRow,
   markDeleted,
   notDeleted,
+  onlyRow,
   parseNullableLongSet,
   sqlValue,
   toBigInt,
@@ -82,10 +83,10 @@ export class RoleRepository {
     return rows.map((row) => toRoleRow(row, clock));
   }
 
-  /** 按列取主键最小的一行（管理侧查重取第一行）。 */
-  async selectFirst(manager: EntityManager, ts: TenantScope, clock: ZoneClock, column: 'id' | 'name' | 'code', value: unknown): Promise<RoleRow | null> {
-    const query = this.select(manager, ts).andWhere(`r.${column} = :value`, { value: sqlValue(value) }).limit(1);
-    return (await this.list(query, clock))[0] ?? null;
+  /** RoleMapper#selectById / selectByName / selectByCode（selectOne）：多于一行时按系统异常。 */
+  async selectOne(manager: EntityManager, ts: TenantScope, clock: ZoneClock, column: 'id' | 'name' | 'code', value: unknown): Promise<RoleRow | null> {
+    const query = this.select(manager, ts).andWhere(`r.${column} = :value`, { value: sqlValue(value) }).limit(2);
+    return onlyRow(await this.list(query, clock), `角色的 ${column}`);
   }
 
   selectByIds(manager: EntityManager, ts: TenantScope, clock: ZoneClock, ids: readonly bigint[]): Promise<RoleRow[]> {

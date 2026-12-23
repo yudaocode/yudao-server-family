@@ -384,7 +384,7 @@ export class CaptchaEngine {
    * 请求能通过（Java 是 EXISTS + DEL 两步）。
    */
   async verification(captchaVerification: string): Promise<VerificationResult> {
-    if (captchaVerification.trim() === '') {
+    if (captchaVerification === '') {
       return { passed: false, message: 'captchaVerification不能为空' };
     }
     if (!(await this.store.delete(SECOND_KEY_PREFIX + captchaVerification))) {

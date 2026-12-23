@@ -47,11 +47,11 @@ export class DictService {
   }
 
   getDictType(id: bigint): Promise<DictType | null> {
-    return this.repository.selectFirstType(this.manager, this.clock, 'id', id);
+    return this.repository.selectOneType(this.manager, this.clock, 'id', id);
   }
 
   getDictTypeByType(type: string): Promise<DictType | null> {
-    return this.repository.selectFirstType(this.manager, this.clock, 'type', type);
+    return this.repository.selectOneType(this.manager, this.clock, 'type', type);
   }
 
   /** DictTypeServiceImpl#getDictTypeList：全部字典类型（不看状态）。 */
@@ -128,7 +128,7 @@ export class DictService {
   }
 
   private async validateDictTypeNameUnique(id: bigint | null, name: string): Promise<void> {
-    const found = await this.repository.selectFirstType(this.manager, this.clock, 'name', name);
+    const found = await this.repository.selectOneType(this.manager, this.clock, 'name', name);
     if (found !== null && (id === null || found.id !== id)) {
       throw exception(ErrorCodes.DICT_TYPE_NAME_DUPLICATE);
     }
@@ -163,7 +163,7 @@ export class DictService {
   }
 
   getDictData(id: bigint): Promise<DictData | null> {
-    return this.repository.selectFirstData(this.manager, this.clock, { id });
+    return this.repository.selectOneData(this.manager, this.clock, { id });
   }
 
   /** DictDataServiceImpl#createDictData：插入时跳过 null 字段（color_type、css_class 取列默认值 ''）。 */
@@ -223,7 +223,7 @@ export class DictService {
   }
 
   private async validateDictDataValueUnique(id: bigint | null, dictType: string, value: string): Promise<void> {
-    const found = await this.repository.selectFirstData(this.manager, this.clock, { dict_type: dictType, value });
+    const found = await this.repository.selectOneData(this.manager, this.clock, { dict_type: dictType, value });
     if (found !== null && (id === null || found.id !== id)) {
       throw exception(ErrorCodes.DICT_DATA_VALUE_DUPLICATE);
     }

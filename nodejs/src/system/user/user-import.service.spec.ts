@@ -54,7 +54,7 @@ function harness(options: { initPassword?: string | null; users?: FakeUser[] } =
     },
   };
   const repository = {
-    selectFirst: (_m: unknown, _ts: unknown, ds: DataPermissionScope, _clock: unknown, column: keyof FakeUser, value: unknown) => {
+    selectOne: (_m: unknown, _ts: unknown, ds: DataPermissionScope, _clock: unknown, column: keyof FakeUser, value: unknown) => {
       h.events.push(`select:${column}:${String(value)}`);
       const found = h.users.find((u) => u[column] === value && (ds.ignored || u.outOfScope !== true));
       return Promise.resolve(found === undefined ? null : { id: found.id, username: found.username });

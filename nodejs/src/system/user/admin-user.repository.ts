@@ -11,6 +11,7 @@ import {
   insertRow,
   markDeleted,
   notDeleted,
+  onlyRow,
   parseLongSet,
   sqlValue,
   toBigInt,
@@ -110,8 +111,8 @@ export class AdminUserRepository {
     return rows.map((row) => toAdminUserRow(row, clock));
   }
 
-  /** 按列取主键最小的一行（管理侧查重取第一行）。 */
-  async selectFirst(
+  /** AdminUserMapper#selectById / selectByUsername / selectByMobile / selectByEmail（selectOne）：多于一行时按系统异常。 */
+  async selectOne(
     manager: EntityManager,
     ts: TenantScope,
     ds: DataPermissionScope,
@@ -119,8 +120,8 @@ export class AdminUserRepository {
     column: 'id' | 'username' | 'mobile' | 'email',
     value: unknown,
   ): Promise<AdminUserRow | null> {
-    const query = this.select(manager, ts, ds).andWhere(`u.${column} = :value`, { value: sqlValue(value) }).limit(1);
-    return (await this.list(query, clock))[0] ?? null;
+    const query = this.select(manager, ts, ds).andWhere(`u.${column} = :value`, { value: sqlValue(value) }).limit(2);
+    return onlyRow(await this.list(query, clock), `用户的 ${column}`);
   }
 
   /** 在事务里对范围内的用户行加排他锁，返回是否匹配到行（对应 Java updateById 的 matched rows）。 */

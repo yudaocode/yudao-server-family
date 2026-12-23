@@ -4,7 +4,7 @@
 import { Injectable } from '@nestjs/common';
 import type { EntityManager, ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 
-import { executeUpdate, insertRow, markDeleted, notDeleted, sqlValue } from '../../framework/db/columns.js';
+import { executeUpdate, insertRow, markDeleted, notDeleted, onlyRow, sqlValue } from '../../framework/db/columns.js';
 import { eqIfPresent, likeIfPresent, selectCount } from '../../framework/db/where.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
 import { type Menu, MENU_COLUMNS, selectColumns, Tables, toMenu } from '../entity/tables.js';
@@ -30,13 +30,13 @@ export class MenuRepository {
     return rows.map((row) => ({ ...toMenu(row), createTime: clock.parse(String(row.create_time)) }));
   }
 
-  /** 按条件取主键最小的一行（管理侧查重取第一行）。 */
-  async selectFirst(manager: EntityManager, clock: ZoneClock, conditions: Readonly<Record<string, unknown>>): Promise<MenuRow | null> {
+  /** MenuMapper#selectById / selectByParentIdAndName / selectByComponentName（selectOne）：多于一行时按系统异常。 */
+  async selectOne(manager: EntityManager, clock: ZoneClock, conditions: Readonly<Record<string, unknown>>): Promise<MenuRow | null> {
     let query = this.select(manager);
     for (const [column, value] of Object.entries(conditions)) {
       query = query.andWhere(`m.${column} = :${column}`, { [column]: sqlValue(value) });
     }
-    return (await this.list(query.limit(1), clock))[0] ?? null;
+    return onlyRow(await this.list(query.limit(2), clock), '菜单');
   }
 
   /** MenuMapper#selectList(MenuListReqVO)：name 模糊、status 相等，按主键取出。 */

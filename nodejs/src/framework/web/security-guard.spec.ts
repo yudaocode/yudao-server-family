@@ -4,10 +4,11 @@ import { defer, firstValueFrom, type Observable, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { exception0, GlobalErrorCodes, ServiceException, SystemError } from '../common/exception/service-exception.js';
+import { UserType } from '../common/enums/user-type.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';
 import { initRequestState, requestState } from './request-state.js';
-import { authorize, PendingPermissionInterceptor } from './security-guard.js';
+import { authorize, dataScope, PendingPermissionInterceptor } from './security-guard.js';
 
 interface Setup {
   request: Request;
@@ -56,6 +57,22 @@ describe('authorize', () => {
     expect(requestState(granted.request).pendingPermissions).toBeNull();
     await authorize(granted.request);
     expect(granted.check).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('dataScope', () => {
+  const admin = { id: 1n, userType: UserType.ADMIN, visitTenantId: null } as unknown as LoginUser;
+
+  it('管理员已登录但没有租户上下文：系统异常，不放开数据范围', async () => {
+    const { request } = setup(true, null);
+    Object.assign(requestState(request), { loginUser: admin, tenantId: null });
+    await expect(dataScope(request)).rejects.toBeInstanceOf(SystemError);
+  });
+
+  it('未登录时规则不生效', async () => {
+    const { request } = setup(true, null);
+    Object.assign(requestState(request), { loginUser: null, tenantId: null });
+    expect((await dataScope(request)).ignored).toBe(true);
   });
 });
 
