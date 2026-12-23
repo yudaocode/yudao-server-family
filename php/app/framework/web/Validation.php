@@ -46,11 +46,11 @@ final class Validation
         return static fn(mixed $value): bool|string => ($value !== null && $value !== '') ? true : $message;
     }
 
-    /** @NotBlank：null 与只有空白（Java Character#isWhitespace）违规。 */
+    /** @NotBlank：null 与 String#trim 后为空违规，即只含 U+0020 及以下的字符；全角空格、U+00A0 不算空白。 */
     public static function notBlank(string $message): \Closure
     {
         return static fn(mixed $value): bool|string => ($value !== null
-            && preg_match('/^[\s\x{1C}-\x{1F}]*$/u', (string) $value) !== 1) ? true : $message;
+            && trim((string) $value, "\x00..\x20") !== '') ? true : $message;
     }
 
     /** @Length / @Size（字符串）：按 Java String#length 的 UTF-16 码元计数，null 合法。 */

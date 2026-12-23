@@ -69,5 +69,10 @@ final class AuthLoginReqVOTest extends TestCase
         self::assertSame('不能为空', $rule(null));
         self::assertSame('不能为空', $rule(" \t\n"));
         self::assertTrue($rule(' a '));
+        // Hibernate Validator 用 String#trim：只去掉 U+0020 及以下的字符
+        self::assertSame('不能为空', $rule("\x00\x01\x1f "));
+        foreach (["\u{a0}", "\u{3000}", "\u{2003}", "\u{85}"] as $value) {
+            self::assertTrue($rule($value), bin2hex($value));
+        }
     }
 }
