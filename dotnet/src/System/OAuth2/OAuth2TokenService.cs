@@ -36,6 +36,9 @@ internal sealed partial class OAuth2TokenService(
     JsonSerializerOptions wireOptions,
     ILogger<OAuth2TokenService> logger)
 {
+    /// <summary>客户端模式（client_credentials）的令牌没有对应用户，用户编号为 0（OAuth2GrantServiceImpl#grantClientCredentials）。</summary>
+    internal const long ClientUserId = 0;
+
     private const string RedisKeyPrefix = "oauth2_access_token:";
 
     private static ServiceException InvalidRefreshToken => new(GlobalErrorCodes.BadRequest.Code, "无效的刷新令牌");
@@ -51,8 +54,10 @@ internal sealed partial class OAuth2TokenService(
     /// OAuth2TokenServiceImpl#createAccessToken：同一事务内先插入刷新令牌再插入访问令牌，提交后写 Redis。
     /// 事务内锁住用户行复核状态，与并发的禁用、删除串行；此时用户已被禁用则返回「登录失败，账号被禁用」。
     /// operatorId 为本次请求带的有效令牌对应的用户，写入两条令牌的 creator、updater；匿名请求为 null。
+    /// scopes 为授权范围的 JSON 数组文本，登录签发的令牌没有授权范围，传 null。
     /// </summary>
-    public async Task<OAuth2AccessTokenDO> CreateAccessTokenAsync(TenantScope scope, long userId, int userType, string clientId, long? operatorId)
+    public async Task<OAuth2AccessTokenDO> CreateAccessTokenAsync(TenantScope scope, long userId, int userType, string clientId, long? operatorId,
+        string? scopes = null)
     {
         var client = await clients.ValidOAuthClientAsync(clientId).ConfigureAwait(false);
         var tenantId = scope.InsertId;
@@ -69,6 +74,7 @@ internal sealed partial class OAuth2TokenService(
                 RefreshToken = GenerateToken(),
                 UserType = userType,
                 ClientId = client.ClientId,
+                Scopes = scopes,
                 ExpiresTime = now.AddSeconds(client.RefreshTokenValiditySeconds),
                 TenantId = tenantId,
             };
@@ -137,6 +143,13 @@ internal sealed partial class OAuth2TokenService(
     /// </summary>
     public async Task<LoginUser?> CheckAccessTokenAsync(string token)
     {
+        var found = await GetAccessTokenAsync(token).ConfigureAwait(false);
+        return found is null || clock.IsExpired(found.ExpiresTime) ? null : LoginUserOf(found);
+    }
+
+    /// <summary>OAuth2TokenServiceImpl#getAccessToken：全局识别，不判断访问令牌是否过期；未过期的刷新令牌按访问令牌的形式返回。</summary>
+    internal async Task<OAuth2AccessTokenDO?> GetAccessTokenAsync(string token)
+    {
         var db = dbFactory.Create();
         var found = await repository.SelectAccessTokenAsync(db, GlobalLookup, token).ConfigureAwait(false);
         if (found is null)
@@ -159,11 +172,7 @@ internal sealed partial class OAuth2TokenService(
                 };
             }
         }
-        if (found is null || clock.IsExpired(found.ExpiresTime))
-        {
-            return null;
-        }
-        return LoginUserOf(found);
+        return found;
     }
 
     /// <summary>
@@ -298,10 +307,10 @@ internal sealed partial class OAuth2TokenService(
     private static TenantScope? Owned(TenantScope request, long tokenTenantId) =>
         request.IdOrNull == tokenTenantId ? TenantScope.Of(tokenTenantId) : null;
 
-    /// <summary>签发前在事务里锁住用户行并复核状态（只对管理员）；用户已删除或停用时返回 false。</summary>
+    /// <summary>签发前在事务里锁住用户行并复核状态（只对有对应用户的管理员令牌）；用户已删除或停用时返回 false。</summary>
     private async Task<bool> LockActiveUserAsync(ISqlSugarClient tx, TenantScope scope, long userId, int userType)
     {
-        if (userType != UserType.Admin)
+        if (userType != UserType.Admin || userId == ClientUserId)
         {
             return true;
         }

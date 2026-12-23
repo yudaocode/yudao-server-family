@@ -325,6 +325,13 @@ OAuth2 管理的差异（`e2e/tests/test_system_oauth2.py` 实跑覆盖，与 Go
 - 列表字段（`scopes` 等）的 `null` 成员照 Java `JacksonTypeHandler` 存进 JSON 列、照常读出（第 13 节 null 成员一条）；`redirectUris` 逐个校验，`null` 与空串报「重定向的 URI 不能为空」。单测 `JavaSemanticsTests.OAuth2ListColumnsKeepNullMembers` 覆盖。
 - 请求体的多个字段同时校验失败时，`redirectUris` 的元素校验与 `additionalInformation` 的 JSON 校验排在各字段的注解校验之后（`IValidatableObject`），只在其余字段都通过时报出。
 
+OAuth2 开放接口（`System/OAuth2/OAuth2OpenController`、`OAuth2UserController`；单测 `OAuth2UtilsTests`，集成测试 `OAuth2OpenHttpTests`）：
+
+- `/system/oauth2/token` 支持授权码、密码、客户端、刷新四种授权类型，简化模式只走 `/system/oauth2/authorize`。授权码与批准记录按租户读写，其它租户的授权码按不存在处理。
+- 授权码先消费再核对客户端、回调地址与 `state`，核对不通过的授权码也不能再用（同 Java）。
+- `/system/oauth2/user/*` 用 `[PreAuthorizeScope]`（Java `@ss.hasScope`）要求令牌的授权范围，普通登录的令牌没有授权范围，返回 403。客户端模式的令牌用户编号为 0，没有对应用户，取用户信息时按系统异常（同 Java）。
+- 重定向地址的拼接照 Spring `UriComponentsBuilder` 移植层级地址；`mailto:x` 这类不透明地址按系统异常。
+
 代码生成的差异（单测 `Codegen/CodegenTests`、`scripts/codegen-check.sh` 与 `e2e/tests/test_infra_codegen.py` 实跑覆盖，与 Go 第 13 节「代码生成」一致）：
 
 - 表结构读取 MySQL 与 PostgreSQL，类型名按 MyBatis-Plus Generator 3.5.18.1 与 pgjdbc 42.7.14 的结果；MySQL 与 PostgreSQL 17 在 E2E 里逐项对照 Java 实测（`e2e/support/fixtures/codegen_mysql_meta.json`、`codegen_postgres_meta.json`，与 Go 同一份；PostgreSQL 探测表含枚举、域、数组、已删除的列、分区表与物化视图）。生成的菜单 SQL 的 PostgreSQL 分支按 `lastval()` 取上级菜单编号，要求 `system_menu.id` 默认取序列；根 SQL 的表没有这个默认值，E2E 在事务里临时加上后执行（同 Go）。其它数据库与 Java 一样连不上时为系统异常。

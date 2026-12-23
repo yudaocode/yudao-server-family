@@ -35,3 +35,12 @@ public sealed class PreAuthorizeAttribute(params string[] permissions) : Attribu
 {
     public IReadOnlyList<string> Permissions { get; } = permissions;
 }
+
+/// <summary>
+/// Java <c>@PreAuthorize("@ss.hasScope('...')")</c>：访问令牌的授权范围必须包含该 scope。判定时机与 <see cref="PreAuthorizeAttribute"/> 相同。
+/// </summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class PreAuthorizeScopeAttribute(string scope) : Attribute
+{
+    public string Scope { get; } = scope;
+}

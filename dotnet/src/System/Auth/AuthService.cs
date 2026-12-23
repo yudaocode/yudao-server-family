@@ -298,8 +298,8 @@ internal sealed partial class AuthService(
         throw ServiceException.Of(ErrorCodeConstants.AuthLoginCaptchaCodeError, message);
     }
 
-    /// <summary>AdminAuthServiceImpl#authenticate。</summary>
-    private async Task<AdminUserDO> AuthenticateAsync(TenantScope scope, AuthClient client, string username, string password)
+    /// <summary>AdminAuthServiceImpl#authenticate：失败时记登录日志。OAuth2 密码模式没有带 password 时按系统异常（同 Java BCrypt 对 null 的处理）。</summary>
+    internal async Task<AdminUserDO> AuthenticateAsync(TenantScope scope, AuthClient client, string username, string? password)
     {
         var user = await users.GetUserByUsernameAsync(scope, username).ConfigureAwait(false);
         if (user is null)
@@ -308,7 +308,7 @@ internal sealed partial class AuthService(
                 LoginLogType.LoginUsername, LoginResult.BadCredentials).ConfigureAwait(false);
             throw ServiceException.Of(ErrorCodeConstants.AuthLoginBadCredentials);
         }
-        if (!AdminUserService.IsPasswordMatch(password, user.Password))
+        if (!AdminUserService.IsPasswordMatch(password ?? throw new InvalidOperationException("密码模式缺少 password"), user.Password))
         {
             await CreateLoginLogAsync(scope, client, user.Id, UserType.Admin, username,
                 LoginLogType.LoginUsername, LoginResult.BadCredentials).ConfigureAwait(false);

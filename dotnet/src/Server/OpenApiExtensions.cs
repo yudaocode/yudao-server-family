@@ -12,6 +12,7 @@ using Yudao.Framework.Tenant;
 using Yudao.Framework.Web.Binding;
 using Yudao.Module.Infra.File;
 using Yudao.Module.System.Auth;
+using Yudao.Module.System.OAuth2;
 using Yudao.Module.System.Sms;
 using Yudao.Module.System.User;
 
@@ -33,7 +34,8 @@ internal static class OpenApiExtensions
                 document.Components ??= new();
                 document.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
                 {
-                    ["Authorization"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" }
+                    ["Authorization"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" },
+                    ["OAuth2Client"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "basic" }
                 };
                 return Task.CompletedTask;
             });
@@ -110,6 +112,18 @@ internal static class OpenApiExtensions
                 operation.Security.Add(new OpenApiSecurityRequirement());
                 AddQuery(operation, "token", new OpenApiSchema { Type = JsonSchemaType.String }, false);
             }
+        }
+        if (permitAll && action.ControllerTypeInfo.AsType() == typeof(OAuth2OpenController))
+        {
+            // 客户端凭据放 Basic 请求头，或这两个参数
+            operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("OAuth2Client", context.Document)] = [] },
+                new OpenApiSecurityRequirement()];
+            AddQuery(operation, "client_id", new OpenApiSchema { Type = JsonSchemaType.String }, false);
+            AddQuery(operation, "client_secret", new OpenApiSchema { Type = JsonSchemaType.String }, false);
+        }
+        if (metadata.OfType<PreAuthorizeScopeAttribute>().FirstOrDefault() is { } scope)
+        {
+            operation.AddExtension("x-scopes", new JsonNodeExtension(JsonSerializer.SerializeToNode(new[] { scope.Scope })!));
         }
         if (metadata.OfType<PreAuthorizeAttribute>().FirstOrDefault() is { } permission)
         {

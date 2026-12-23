@@ -75,6 +75,9 @@ public interface IUserService
     /// <summary>UserProfileController#getUserProfile（@DataPermission(enable = false)）。</summary>
     Task<UserProfileRespVO> GetUserProfileAsync(TenantScope tenant, long userId);
 
+    /// <summary>OAuth2UserController#getUserInfo：用户、部门受数据权限约束。</summary>
+    Task<OAuth2UserInfoRespVO> GetOAuth2UserInfoAsync(TenantScope tenant, DataPermissionScope dataScope, long userId);
+
     Task UpdateUserProfileAsync(TenantScope tenant, DataPermissionScope dataScope, long userId, UserProfileUpdateReqVO request);
 
     Task UpdateUserProfilePasswordAsync(TenantScope tenant, DataPermissionScope dataScope, long userId, UserProfileUpdatePasswordReqVO request);
@@ -635,6 +638,38 @@ internal sealed class UserService(
             LoginDate = user.LoginDate,
             CreateTime = user.CreateTime,
             Roles = roleIds.Where(roles.ContainsKey).Select(id => RoleSimpleRespVO.Of(roles[id])).ToList(),
+            Dept = dept,
+            Posts = posts,
+        };
+    }
+
+    /// <summary>客户端模式的令牌没有对应用户，Java NPE，按系统异常。</summary>
+    public async Task<OAuth2UserInfoRespVO> GetOAuth2UserInfoAsync(TenantScope tenant, DataPermissionScope dataScope, long userId)
+    {
+        var db = dbFactory.Create();
+        var user = await SelectFirstAsync(db, tenant, dataScope, it => it.Id == userId).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("OAuth2 令牌没有对应的用户（Java NPE）");
+        OAuth2UserRefRespVO? dept = null;
+        if (user.DeptId is { } deptId)
+        {
+            var found = await deptService.GetDeptListAsync(db, tenant, dataScope, [deptId]).ConfigureAwait(false);
+            dept = found.Count == 0 ? null : new OAuth2UserRefRespVO(found[0].Id, found[0].Name);
+        }
+        IReadOnlyList<OAuth2UserRefRespVO>? posts = null;
+        if (JsonLongSet.Parse(user.PostIds) is { Count: > 0 } postIds)
+        {
+            posts = (await postRepository.SelectListAsync(db, tenant, postIds.Distinct().ToList(), null).ConfigureAwait(false))
+                .Select(post => new OAuth2UserRefRespVO(post.Id, post.Name)).ToList();
+        }
+        return new OAuth2UserInfoRespVO
+        {
+            Id = user.Id,
+            Username = user.Username,
+            Nickname = user.Nickname,
+            Email = user.Email,
+            Mobile = user.Mobile,
+            Sex = user.Sex,
+            Avatar = user.Avatar,
             Dept = dept,
             Posts = posts,
         };

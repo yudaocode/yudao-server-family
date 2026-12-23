@@ -116,7 +116,9 @@ public static class SystemModule
         services.AddSingleton<ISocialClientService>(provider => provider.GetRequiredService<SocialService>());
         services.AddSingleton<ISocialUserService>(provider => provider.GetRequiredService<SocialService>());
         services.AddSingleton<AuthQrcodeService>();
-        services.AddSingleton<IAuthService, AuthService>();
+        services.AddSingleton<AuthService>();
+        services.AddSingleton<IAuthService>(provider => provider.GetRequiredService<AuthService>());
+        services.AddSingleton<IOAuth2OpenService, OAuth2OpenService>();
         services.AddSingleton<ISecurityBackend, SystemSecurityBackend>();
         services.AddSingleton<NoticeRepository>();
         services.AddSingleton<INoticeService, NoticeService>();

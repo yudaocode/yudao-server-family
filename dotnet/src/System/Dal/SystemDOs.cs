@@ -197,7 +197,7 @@ internal sealed class OAuth2RefreshTokenDO : TenantBaseDO
 }
 
 /// <summary>
-/// 授权码 system_oauth2_code（带租户）。本阶段只在吊销管理员令牌时按用户删除，只映射用到的列。
+/// 授权码 system_oauth2_code（带租户）。
 /// </summary>
 [SugarTable("system_oauth2_code")]
 internal sealed class OAuth2CodeDO : TenantBaseDO
@@ -210,6 +210,42 @@ internal sealed class OAuth2CodeDO : TenantBaseDO
     public int UserType { get; set; }
 
     public string Code { get; set; } = "";
+
+    public string ClientId { get; set; } = "";
+
+    [SugarColumn(IsNullable = true)]
+    public string? Scopes { get; set; }
+
+    public DateTime ExpiresTime { get; set; }
+
+    [SugarColumn(IsNullable = true)]
+    public string? RedirectUri { get; set; }
+
+    /// <summary>库里非空；属性可空只为插入时跳过 null，取列默认值空串。</summary>
+    [SugarColumn(IsNullable = true)]
+    public string? State { get; set; }
+}
+
+/// <summary>
+/// 用户对客户端 scope 的批准记录 system_oauth2_approve（带租户）。
+/// </summary>
+[SugarTable("system_oauth2_approve")]
+internal sealed class OAuth2ApproveDO : TenantBaseDO
+{
+    [SugarColumn(IsPrimaryKey = true, IsIdentity = true)]
+    public long Id { get; set; }
+
+    public long UserId { get; set; }
+
+    public int UserType { get; set; }
+
+    public string ClientId { get; set; } = "";
+
+    public string Scope { get; set; } = "";
+
+    public bool Approved { get; set; }
+
+    public DateTime ExpiresTime { get; set; }
 }
 
 /// <summary>

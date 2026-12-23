@@ -132,6 +132,19 @@ public static class ErrorCodeConstants
     public static readonly ErrorCode OAuth2ClientNotExists = new(1_002_020_000, "OAuth2 客户端不存在");
     public static readonly ErrorCode OAuth2ClientExists = new(1_002_020_001, "OAuth2 客户端编号已存在");
     public static readonly ErrorCode OAuth2ClientDisable = new(1_002_020_002, "OAuth2 客户端已禁用");
+    public static readonly ErrorCode OAuth2ClientAuthorizedGrantTypeNotExists = new(1_002_020_003, "不支持该授权类型");
+    public static readonly ErrorCode OAuth2ClientScopeOver = new(1_002_020_004, "授权范围过大");
+    public static readonly ErrorCode OAuth2ClientRedirectUriNotMatch = new(1_002_020_005, "无效 redirect_uri: {}");
+    public static readonly ErrorCode OAuth2ClientClientSecretError = new(1_002_020_006, "无效 client_secret: {}");
+
+    // ========== OAuth2 授权 1-002-021-000 ==========
+    public static readonly ErrorCode OAuth2GrantClientIdMismatch = new(1_002_021_000, "client_id 不匹配");
+    public static readonly ErrorCode OAuth2GrantRedirectUriMismatch = new(1_002_021_001, "redirect_uri 不匹配");
+    public static readonly ErrorCode OAuth2GrantStateMismatch = new(1_002_021_002, "state 不匹配");
+
+    // ========== OAuth2 授权码 1-002-022-000 ==========
+    public static readonly ErrorCode OAuth2CodeNotExists = new(1_002_022_000, "code 不存在");
+    public static readonly ErrorCode OAuth2CodeExpire = new(1_002_022_001, "code 已过期");
 
     // ========== 邮箱账号 1-002-023-000 ==========
     public static readonly ErrorCode MailAccountNotExists = new(1_002_023_000, "邮箱账号不存在");

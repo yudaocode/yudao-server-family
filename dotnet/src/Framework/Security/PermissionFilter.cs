@@ -40,6 +40,15 @@ internal sealed partial class PermissionFilter(ISecurityBackend backend, ILogger
                 }
             }
         }
+        if (context.ActionDescriptor.EndpointMetadata.OfType<PreAuthorizeScopeAttribute>().FirstOrDefault() is { } required)
+        {
+            var user = RequestSecurityState.Of(context.HttpContext).User;
+            if (user is null || (!user.IsVisiting && !user.Scopes.Contains(required.Scope)))
+            {
+                context.Result = Forbidden();
+                return;
+            }
+        }
         await next().ConfigureAwait(false);
     }
 

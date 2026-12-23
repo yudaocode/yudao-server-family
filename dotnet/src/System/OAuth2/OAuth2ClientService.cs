@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using SqlSugar;
 using Yudao.Framework.Common.Enums;
 using Yudao.Framework.Common.Exceptions;
@@ -38,13 +40,37 @@ public interface IOAuth2ClientService
 internal sealed class OAuth2ClientService(DbFactory dbFactory, AppClock clock) : IOAuth2ClientService
 {
     /// <summary>
-    /// OAuth2ClientServiceImpl#validOAuthClientFromCache：客户端存在且启用（不校验密钥、授权类型、scope 与回调地址，登录与刷新都不传）。
+    /// OAuth2ClientServiceImpl#validOAuthClientFromCache：客户端存在且启用。密钥、授权类型、scope、回调地址为空时不校验（登录与刷新都不传）。
+    /// 回调地址必须与登记的某一项完全一致，不做前缀匹配。
     /// </summary>
-    public async Task<OAuth2ClientDO> ValidOAuthClientAsync(string clientId)
+    public async Task<OAuth2ClientDO> ValidOAuthClientAsync(string clientId, string? clientSecret = null, string? grantType = null,
+        IReadOnlyList<string>? scopes = null, string? redirectUri = null)
     {
         var client = await SelectByClientIdAsync(dbFactory.Create(), clientId).ConfigureAwait(false)
             ?? throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientNotExists);
-        return client.Status == CommonStatus.Disable ? throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientDisable) : client;
+        if (client.Status == CommonStatus.Disable)
+        {
+            throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientDisable);
+        }
+        if (!string.IsNullOrEmpty(clientSecret) && !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(clientSecret), Encoding.UTF8.GetBytes(client.Secret)))
+        {
+            throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientClientSecretError);
+        }
+        if (!string.IsNullOrEmpty(grantType)
+            && JacksonStringList.Decode(client.AuthorizedGrantTypes, "OAuth2 客户端的 authorized_grant_types")?.Contains(grantType) != true)
+        {
+            throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientAuthorizedGrantTypeNotExists);
+        }
+        if (scopes is { Count: > 0 } && !OAuth2Utils.ContainsAll(JacksonStringList.Decode(client.Scopes, "OAuth2 客户端的 scopes"), scopes))
+        {
+            throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientScopeOver);
+        }
+        if (!string.IsNullOrEmpty(redirectUri)
+            && JacksonStringList.Decode(client.RedirectUris, "OAuth2 客户端的 redirect_uris")?.Contains(redirectUri) != true)
+        {
+            throw ServiceException.Of(ErrorCodeConstants.OAuth2ClientRedirectUriNotMatch, redirectUri);
+        }
+        return client;
     }
 
     /// <summary>OAuth2ClientServiceImpl#createOAuth2Client：先查 client_id 是否已被占用，再按请求的字段照写（BeanUtils 同名复制，含 id）。</summary>
