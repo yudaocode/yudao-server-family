@@ -112,13 +112,41 @@ final class CaptchaEngineTest extends TestCase
             return sprintf('{"x":%d,"y":%d}', $p['x'] - 25, $p['y'] - 25);
         }, $points)) . ']';
         $engine->check($got['token'], CaptchaCodec::encrypt($answer, $got['secretKey']));
+    }
 
-        // 少点一个字：点数不一致
-        $got = $engine->get();
-        $points = CaptchaCodec::parsePoints($this->redis->data[CaptchaStore::PREFIX . $got['token']][0]);
-        self::assertNotNull($points[0]);
-        $short = sprintf('[{"x":%d,"y":%d}]', $points[0]['x'], $points[0]['y']);
-        $this->assertFailure('6111', fn() => $engine->check($got['token'], CaptchaCodec::encrypt($short, $got['secretKey'])));
+    /** ClickWordCaptchaServiceImpl#check 按答案的点数遍历：多出的点忽略；少点时前面都对才按系统异常，先遇到不对的点是 6111。 */
+    public function testClickWordPointCount(): void
+    {
+        $engine = $this->engine(CaptchaEngine::CLICK_WORD);
+        $key = CaptchaCodec::generateKey();
+        $challenge = '[' . implode(',', [CaptchaCodec::pointJson($key, 20, 30), CaptchaCodec::pointJson($key, 80, 40), CaptchaCodec::pointJson($key, 150, 60)]) . ']';
+        $right = '{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60}';
+        foreach ([
+            '多出的点在后面' => ["[$right,{\"x\":1,\"y\":1}]", 'pass'],
+            '多出很多点' => ['[' . $right . str_repeat(',{"x":1,"y":1}', 100) . ']', 'pass'],
+            '多出的点在前面' => ["[{\"x\":1,\"y\":100},$right]", '6111'],
+            '少一个点' => ['[{"x":20,"y":30},{"x":80,"y":40}]', 'error'],
+            '少两个点' => ['[{"x":20,"y":30}]', 'error'],
+            '空数组' => ['[]', 'error'],
+            '少点但先遇到不对的点' => ['[{"x":120,"y":30},{"x":80,"y":40}]', '6111'],
+        ] as $name => [$plain, $expected]) {
+            $token = CaptchaCodec::newToken();
+            $this->redis->data[CaptchaStore::PREFIX . $token] = [$challenge, CaptchaStore::CHALLENGE_TTL];
+            $cipher = CaptchaCodec::encrypt($plain, $key);
+            $result = 'pass';
+            try {
+                $engine->check($token, $cipher);
+            } catch (CaptchaFailure $e) {
+                $result = $e->repCode;
+            } catch (\RuntimeException) {
+                $result = 'error';
+            }
+            self::assertSame($expected, $result, $name);
+            $ticket = CaptchaStore::SECOND_PREFIX . CaptchaCodec::encrypt($token . '---' . $plain, $key);
+            self::assertSame($expected === 'pass', isset($this->redis->data[$ticket]), $name . '：只有通过才签发票据');
+            // 不论结果，挑战都已消费
+            $this->assertFailure('6110', fn() => $engine->check($token, CaptchaCodec::encrypt("[$right]", $key)));
+        }
     }
 
     /** AJ 只比较与答案的差值：答案靠近边缘时，图片外、偏差 25 以内的点也通过。 */
