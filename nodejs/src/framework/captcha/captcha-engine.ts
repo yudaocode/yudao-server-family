@@ -5,8 +5,7 @@
  * 键格式与 Java 一致：一级 `RUNNING:CAPTCHA:{token}`（120 秒），二级 `RUNNING:CAPTCHA:second-{AES(token---明文)}`
  * （180 秒，值为 token）。与 AJ 不同的防御性处理（响应格式不变，记在 nodejs/AGENTS.md「与 Java 的差异」）：
  *   - 一级挑战用 GETDEL 原子取出、二级票据用 DEL 的结果判断，并发请求只有一个能通过；
- *   - token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替；
- *   - 文字点选的点数必须与挑战一致。
+ *   - token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替。
  * 未实现 AJ 的请求频率限制（Java 基线 req-frequency-limit-enable: false）。
  *
  * 引擎只依赖 CaptchaStore，Redis 适配在 framework/redis；HTTP 接口、配置和登录时的二次校验在 system。

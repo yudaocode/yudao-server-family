@@ -71,8 +71,9 @@ export function formatComment(comment: string | null): string {
 }
 
 /**
- * StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；不是合法正则时抛错。开头的内联标志
- * （如 `(?i)`）换成 JavaScript 的 `(?i:…)`；占有量词、原子组等 JavaScript 没有的写法不转换，同样抛错。
+ * StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当正则全匹配；不是合法正则时抛错。开头的内联标志（如 `(?i)`）
+ * 换成 JavaScript 的 `(?i:…)`，其余 Java 专有的写法不转换：占有量词、原子组抛错；`\Q…\E`、`\p{Alpha}`、`\A` 等按 JavaScript 的
+ * 含义匹配，一般匹配不到。反过来，落单的 `{` Java 抛错，JavaScript 当普通字符。
  */
 export function tableNameMatches(pattern: string, table: string): boolean {
   if (pattern.toLowerCase() === table.toLowerCase()) {
