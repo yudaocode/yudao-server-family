@@ -83,8 +83,8 @@ class OperateLogService:
     async def create_operate_logs(
         self, tenant_id: int, request: OperateRequest, records: Sequence[OperateRecord]
     ) -> None:
-        """OperateLogServiceImpl#createOperateLog。trace_id 取列默认值空串（未接入链路追踪）；审计字段
-        creator、updater 不写（Java 异步线程里取不到登录用户，取列默认值）。超长的文本按列宽截断。"""
+        """OperateLogServiceImpl#createOperateLog。trace_id 取列默认值空串（未接入链路追踪）；creator、
+        updater 写操作人（Java 的线程池经 TtlRunnable 装饰，异步线程里仍有登录用户）。超长的文本按列宽截断。"""
         if request.user_id is None:
             return
         now = self._db.now()
@@ -102,7 +102,7 @@ class OperateLogService:
                 "user_ip": request.user_ip[:50],
                 "user_agent": request.user_agent[:512],
                 "tenant_id": tenant_id,
-                **audit_values(now, None, insert=True),
+                **audit_values(now, request.user_id, insert=True),
             }
             for record in records
         ]

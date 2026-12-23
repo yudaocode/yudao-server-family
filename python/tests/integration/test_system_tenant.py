@@ -173,11 +173,14 @@ async def test_create_tenant_rolls_back_and_provisions_admin(env: Env) -> None:
     admin_role = int(roles[0][0])
     assert await role_menus(env, admin_role) == sorted([menu_1, menu_2])
     logs = await env.sql(
-        "SELECT type, sub_type, biz_id, tenant_id FROM system_operate_log WHERE id > :id ORDER BY id", id=last_log
+        "SELECT type, sub_type, biz_id, tenant_id, creator, updater FROM system_operate_log WHERE id > :id ORDER BY id",
+        id=last_log,
     )
+    # 操作人是发起创建的管理员，不是新租户的管理员
+    operator = str(admin.user_id)
     assert [tuple(row) for row in logs] == [
-        ("SYSTEM 角色", "创建角色", admin_role, tenant_id),
-        ("SYSTEM 用户", "创建用户", user_id, tenant_id),
+        ("SYSTEM 角色", "创建角色", admin_role, tenant_id, operator, operator),
+        ("SYSTEM 用户", "创建用户", user_id, tenant_id, operator, operator),
     ]
     # 新租户管理员可以登录，权限为套餐菜单
     login_body = await login(env, tenant_id, body["username"], "pass1234")
