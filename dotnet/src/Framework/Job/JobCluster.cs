@@ -17,7 +17,7 @@ public sealed partial class JobScheduler
     private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(3);
 
     private JobCluster? _cluster;
-    private Func<JobDefinition, bool, Task<bool>>? _current;
+    private Func<long, bool, Task<JobDefinition?>>? _latest;
 
     public bool ClusterEnabled => _cluster is not null;
 
@@ -32,10 +32,13 @@ public sealed partial class JobScheduler
         }
     }
 
-    public void EnableCluster(JobCluster cluster, Func<JobDefinition, bool, Task<bool>> current, Func<CancellationToken, Task> refresh)
+    /// <param name="cluster">认领用的 Redis。</param>
+    /// <param name="latest">按任务编号（第二个参数为是否手动触发）重读当前定义，不应再执行时返回 null。</param>
+    /// <param name="refresh">每秒一次的对账。</param>
+    public void EnableCluster(JobCluster cluster, Func<long, bool, Task<JobDefinition?>> latest, Func<CancellationToken, Task> refresh)
     {
         _cluster = cluster;
-        _current = current;
+        _latest = latest;
         _timers.Increment();
         _ = PollAsync(refresh, _stoppedCts.Token);
     }
@@ -85,9 +88,10 @@ public sealed partial class JobScheduler
                     var result = await lease.ClaimInWindowAsync(planned, _stoppedCts.Token).ConfigureAwait(false);
                     if (result == "ok")
                     {
-                        if (await _current!(definition, manual).ConfigureAwait(false))
+                        var latest = await _latest!(definition.Id, manual).ConfigureAwait(false);
+                        if (Resolve(definition, latest, planned) is { } current)
                         {
-                            await ExecuteAsync(definition, manual ? 0 : definition.RetryCount, definition.RetryInterval, lease).ConfigureAwait(false);
+                            await ExecuteAsync(current, manual ? 0 : current.RetryCount, current.RetryInterval, lease).ConfigureAwait(false);
                         }
                         return;
                     }
@@ -116,6 +120,30 @@ public sealed partial class JobScheduler
                 _running.Decrement();
             }
         });
+    }
+
+    /// <summary>
+    /// 认领后实际执行的定义，null 为不执行。本实例可能还没有同步到刚提交的修改，而计划时刻已经记下、其它实例不会再认领这一次：处理器未变且新表达式
+    /// 同样在这一时刻触发时，按库里的最新定义执行。处理器已改时不执行，新处理器用另一组键，由已同步的实例触发。手动触发按点击时的定义执行，
+    /// 任务仍存在即可（Java 的参数随触发器保存）。
+    /// </summary>
+    internal JobDefinition? Resolve(JobDefinition claimed, JobDefinition? latest, DateTimeOffset? planned)
+    {
+        if (latest is null)
+        {
+            return null;
+        }
+        if (planned is not { } fire)
+        {
+            return claimed;
+        }
+        if (latest.HandlerName != claimed.HandlerName)
+        {
+            return null;
+        }
+        return latest.CronExpression == claimed.CronExpression || TryParse(latest.CronExpression)?.GetNextValidTimeAfter(fire.AddSeconds(-1)) == fire
+            ? latest
+            : null;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "任务 {JobId} 的计划 {Planned} 超出 Redis 认领时间窗口")]

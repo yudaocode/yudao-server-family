@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -209,6 +210,99 @@ public sealed class JobClusterTests(ServerFixture fixture)
         }
     }
 
+    /// <summary>修改提交后还没有同步的实例先认领到触发：按新参数执行一次，其它实例不再执行同一时刻。</summary>
+    [Fact]
+    public async Task StaleInstanceRunsTheUpdatedDefinitionOnce()
+    {
+        string[] handlers = ["it" + Guid.NewGuid().ToString("N")];
+        Node[] nodes = [new(fixture, handlers), new(fixture, handlers)];
+        try
+        {
+            var request = Request(handlers[0]);
+            request.HandlerParam = "old";
+            var id = await nodes[0].Service.CreateJobAsync(null, request, Http.Ct);
+            var stale = new JobDefinition(id, handlers[0], "old", request.CronExpression!, 0, 0);
+            request.Id = id;
+            request.HandlerParam = "new";
+            await nodes[0].Service.UpdateJobAsync(null, request, Http.Ct);
+
+            var planned = DateTimeOffset.FromUnixTimeSeconds((await RedisNowAsync()).ToUnixTimeSeconds());
+            Assert.True(nodes[1].Scheduler.FireIf(stale, null, planned));
+            var started = Stopwatch.GetTimestamp();
+            while (nodes[1].Params.IsEmpty && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30))
+            {
+                await Task.Delay(50, Http.Ct);
+            }
+            Assert.Equal("new", Assert.Single(nodes[1].Params));
+
+            Assert.True(nodes[0].Scheduler.FireIf(stale with { HandlerParam = "new" }, null, planned));
+            await Task.Delay(1000, Http.Ct);
+            Assert.Empty(nodes[0].Params);
+        }
+        finally
+        {
+            await DisposeAsync(nodes, handlers);
+        }
+    }
+
+    /// <summary>
+    /// 修改时不传 handlerParam：库里保留原参数、手动触发照用，Cron 执行读到 null；其它实例重建调度、暂停后恢复都不变，「同步」后改用库里的参数。
+    /// </summary>
+    [Fact]
+    public async Task UpdateWithoutParamFiresWithNullUntilSync()
+    {
+        string[] handlers = ["it" + Guid.NewGuid().ToString("N")];
+        Node[] nodes = [new(fixture, handlers), new(fixture, handlers)];
+        try
+        {
+            var request = Request(handlers[0]);
+            request.HandlerParam = "old";
+            var id = await nodes[0].Service.CreateJobAsync(null, request, Http.Ct);
+            request.Id = id;
+            request.HandlerParam = null;
+            await nodes[0].Service.UpdateJobAsync(null, request, Http.Ct);
+            Assert.Equal("old", (await nodes[0].Service.GetJobAsync(id))!.HandlerParam);
+
+            var fired = new JobDefinition(id, handlers[0], null, request.CronExpression!, 0, 0);
+            Assert.True(nodes[0].Scheduler.Matches(fired));
+            await nodes[1].Service.RefreshAsync(Http.Ct);
+            Assert.True(nodes[1].Scheduler.Matches(fired));
+            await nodes[1].Service.UpdateJobStatusAsync(null, id, JobStatus.Stop, Http.Ct);
+            await nodes[1].Service.UpdateJobStatusAsync(null, id, JobStatus.Normal, Http.Ct);
+            Assert.True(nodes[1].Scheduler.Matches(fired));
+
+            var planned = DateTimeOffset.FromUnixTimeSeconds((await RedisNowAsync()).ToUnixTimeSeconds());
+            Assert.True(nodes[1].Scheduler.FireIf(fired, null, planned));
+            Assert.Null(await FirstParamAsync(nodes[1]));
+            await nodes[0].Service.TriggerJobAsync(id, Http.Ct);
+            Assert.Equal("old", await FirstParamAsync(nodes[0]));
+
+            await nodes[0].Service.SyncJobAsync(Http.Ct);
+            await nodes[1].Service.RefreshAsync(Http.Ct);
+            Assert.All(nodes, node => Assert.True(node.Scheduler.Matches(fired with { HandlerParam = "old" })));
+
+            // 再次清空后传入新参数，Cron 执行改用新参数
+            await nodes[0].Service.UpdateJobAsync(null, request, Http.Ct);
+            request.HandlerParam = "new";
+            await nodes[0].Service.UpdateJobAsync(null, request, Http.Ct);
+            Assert.Equal("new", (await nodes[1].Service.LatestAsync(id, false))!.HandlerParam);
+        }
+        finally
+        {
+            await DisposeAsync(nodes, handlers);
+        }
+    }
+
+    private static async Task<string?> FirstParamAsync(Node node)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (node.Params.IsEmpty && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30))
+        {
+            await Task.Delay(50, Http.Ct);
+        }
+        return Assert.Single(node.Params);
+    }
+
     /// <summary>任务表被锁住时，对账随令牌取消并放开任务管理的锁，解锁后恢复。</summary>
     [Fact]
     public async Task RefreshStopsReadingWhenCanceled()
@@ -277,13 +371,18 @@ public sealed class JobClusterTests(ServerFixture fixture)
 
         public Node(ServerFixture fixture, string[] handlers)
         {
-            _scheduler = new JobScheduler(handlers.Select(name => new NoopHandler(name)), new NoopLogs(), fixture.Clock.TimeZone,
+            _scheduler = new JobScheduler(handlers.Select(name => new ParamHandler(name, Params)), new NoopLogs(), fixture.Clock.TimeZone,
                 NullLogger<JobScheduler>.Instance);
-            Service = new JobService(fixture.Db, fixture.Clock, _scheduler, NullLogger<JobService>.Instance);
-            _scheduler.EnableCluster(new JobCluster(fixture.Redis), Service.IsCurrentAsync, _ => Task.CompletedTask);
+            Service = new JobService(fixture.Db, fixture.Clock, _scheduler, fixture.Redis, NullLogger<JobService>.Instance);
+            _scheduler.EnableCluster(new JobCluster(fixture.Redis), Service.LatestAsync, _ => Task.CompletedTask);
         }
 
         public JobService Service { get; }
+
+        public JobScheduler Scheduler => _scheduler;
+
+        /// <summary>本实例执行处理器时收到的参数。</summary>
+        public ConcurrentQueue<string?> Params { get; } = new();
 
         public async ValueTask DisposeAsync()
         {
@@ -294,11 +393,15 @@ public sealed class JobClusterTests(ServerFixture fixture)
         }
     }
 
-    private sealed class NoopHandler(string name) : IJobHandler
+    private sealed class ParamHandler(string name, ConcurrentQueue<string?> received) : IJobHandler
     {
         public string Name => name;
 
-        public Task<string?> ExecuteAsync(string? param, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+        public Task<string?> ExecuteAsync(string? param, CancellationToken cancellationToken)
+        {
+            received.Enqueue(param);
+            return Task.FromResult<string?>(null);
+        }
     }
 
     private sealed class NoopLogs : IJobLogSink

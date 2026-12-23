@@ -27,7 +27,7 @@ internal sealed partial class JobSchedulerHostedService(JobService jobService, J
         });
         if (cluster is not null)
         {
-            scheduler.EnableCluster(cluster, jobService.IsCurrentAsync, jobService.RefreshAsync);
+            scheduler.EnableCluster(cluster, jobService.LatestAsync, jobService.RefreshAsync);
         }
         await jobService.StartAsync(cancellationToken).ConfigureAwait(false);
     }

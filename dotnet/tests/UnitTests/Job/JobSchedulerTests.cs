@@ -375,13 +375,33 @@ public class JobSchedulerTests
         using var scheduler = NewScheduler(new FakeLogs());
         var rounds = 0;
         // 只对账，不触发任务，用不到 Redis
-        scheduler.EnableCluster(new JobCluster(null!), (_, _) => Task.FromResult(true), token =>
+        scheduler.EnableCluster(new JobCluster(null!), (_, _) => Task.FromResult<JobDefinition?>(null), token =>
         {
             Interlocked.Increment(ref rounds);
             return Task.Delay(Timeout.Infinite, token);
         });
         await WaitForAsync(() => Volatile.Read(ref rounds) >= 2);
         await StopNowAsync(scheduler);
+    }
+
+    /// <summary>认领到的触发按库里的最新定义执行；任务已删除或暂停、处理器已改、新表达式不在这一时刻触发时不执行。手动触发保持点击时的定义。</summary>
+    [Fact]
+    public void ClusterResolvesTheClaimedFireToTheLatestDefinition()
+    {
+        using var scheduler = NewScheduler(new FakeLogs());
+        var fire = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var claimed = new JobDefinition(1, "h", "old", "0 * * * * ?", 0, 0);
+        var changed = claimed with { HandlerParam = "new", RetryCount = 2 };
+        var hourly = changed with { CronExpression = "0 0 * * * ?" };
+        Assert.Equal(claimed, scheduler.Resolve(claimed, claimed, fire));
+        Assert.Equal(changed, scheduler.Resolve(claimed, changed, fire));
+        Assert.Equal(hourly, scheduler.Resolve(claimed, hourly, fire));
+        Assert.Null(scheduler.Resolve(claimed, hourly, fire.AddMinutes(1)));
+        Assert.Null(scheduler.Resolve(claimed, changed with { HandlerName = "other" }, fire));
+        Assert.Null(scheduler.Resolve(claimed, null, fire));
+
+        Assert.Equal(claimed, scheduler.Resolve(claimed, changed, null));
+        Assert.Null(scheduler.Resolve(claimed, null, null));
     }
 
     /// <summary>删除取消排队中、尚未开始的手动触发；暂停不取消；正在执行的不受影响。</summary>

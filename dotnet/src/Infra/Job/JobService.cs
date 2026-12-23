@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using MySqlConnector;
 using Npgsql;
 using SqlSugar;
+using StackExchange.Redis;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Common.Util;
@@ -64,8 +65,8 @@ public interface IJobService
 /// 各列一致的行。重读也失败时只记日志，由「同步」对齐。
 /// </para>
 /// </summary>
-internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, JobScheduler scheduler, ILogger<JobService> logger)
-    : IJobService, IDisposable
+internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, JobScheduler scheduler, IConnectionMultiplexer redis,
+    ILogger<JobService> logger) : IJobService, IDisposable
 {
     /// <summary>get_next_times 的 count 上限。Java 按 count 预分配列表并逐个计算，没有上限；超过时按系统异常。</summary>
     internal const int MaxNextTimes = 10_000;
@@ -75,6 +76,12 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
 
     /// <summary>集群模式下等待其它实例释放同名处理器锁的时限。</summary>
     private static readonly TimeSpan HandlerLockTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// 最近一次修改没有传 handlerParam 的任务编号。库里保留原参数，而 Java 的 Cron 触发器（存在 qrtz_*）改为 null，两者不同，另存在 Redis，
+    /// 重启后与其它实例都能读到；「同步」按库里的参数重建触发器，清空整个集合。
+    /// </summary>
+    private const string CronNullParamKey = "job:cron_null_param";
 
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
@@ -136,6 +143,14 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             {
                 LogReadFailed(logger);
                 throw;
+            }
+            if (scheduleUnknown)
+            {
+                await redis.GetDatabase().KeyDeleteAsync(CronNullParamKey).ConfigureAwait(false);
+            }
+            else
+            {
+                await UseCronParamAsync(rows).ConfigureAwait(false);
             }
             var present = rows.Select(row => row.Id).ToHashSet();
             // 含只有排队中手动触发的任务：库里已删除（含直接写库）时取消这些排队
@@ -199,10 +214,29 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
 
     internal Task RefreshAsync(CancellationToken token) => ReconcileAllAsync(false, token, polling: true);
 
-    internal async Task<bool> IsCurrentAsync(JobDefinition definition, bool manual)
+    /// <summary>任务在库里的当前定义；已删除，或自动触发而任务已暂停时返回 null。</summary>
+    internal async Task<JobDefinition?> LatestAsync(long id, bool manual)
     {
-        var row = await FirstAsync(dbFactory.Create(), it => it.Id == definition.Id).ConfigureAwait(false);
-        return row is not null && (manual || row.Status == JobStatus.Normal) && DefinitionOf(row) == definition;
+        var row = await FirstAsync(dbFactory.Create(), it => it.Id == id).ConfigureAwait(false);
+        if (row is null || (!manual && row.Status != JobStatus.Normal))
+        {
+            return null;
+        }
+        if (!manual)
+        {
+            await UseCronParamAsync([row]).ConfigureAwait(false);
+        }
+        return DefinitionOf(row);
+    }
+
+    /// <summary>把读出的行换成 Cron 触发器的参数（见 <see cref="CronNullParamKey"/>），只用于调度，不写回库。</summary>
+    private async Task UseCronParamAsync(List<JobDO> rows)
+    {
+        var ids = (await redis.GetDatabase().SetMembersAsync(CronNullParamKey).ConfigureAwait(false)).Select(value => (long)value).ToHashSet();
+        foreach (var row in rows.Where(row => ids.Contains(row.Id)))
+        {
+            row.HandlerParam = null;
+        }
     }
 
     private static JobDefinition DefinitionOf(JobDO row) =>
@@ -295,7 +329,8 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
     }
 
     /// <summary>
-    /// JobServiceImpl#updateJob：只有开启状态可以修改；handlerParam 为 null 时不改（updateById 跳过 null），monitorTimeout 为 null 时写 0。
+    /// JobServiceImpl#updateJob：只有开启状态可以修改；handlerParam 为 null 时库里不改（updateById 跳过 null）、
+    /// Cron 触发器的参数变为 null，monitorTimeout 为 null 时写 0。
     /// 处理器名改成其它未删除任务在用的名字时报 1_001_001_001（Java 不校验，Quartz 仍按旧名执行；这里按任务编号调度、执行新处理器，与 Go、Rust 相同）。
     /// </summary>
     public Task UpdateJobAsync(long? operatorId, JobSaveReqVO request, CancellationToken cancellationToken)
@@ -343,6 +378,10 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
                     await update.UpdateFill(clock.Now(), operatorId).Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
                     write.Written = true;
                     write.Plan = ValidateWillFire(cron);
+                    var cache = redis.GetDatabase();
+                    await (request.HandlerParam is null
+                        ? cache.SetAddAsync(CronNullParamKey, id)
+                        : cache.SetRemoveAsync(CronNullParamKey, id)).ConfigureAwait(false);
                     return current;
                 }).ConfigureAwait(false);
             }
@@ -358,10 +397,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             job.RetryCount = retryCount;
             job.RetryInterval = retryInterval;
             job.MonitorTimeout = monitorTimeout;
-            if (request.HandlerParam is not null)
-            {
-                job.HandlerParam = request.HandlerParam;
-            }
+            job.HandlerParam = request.HandlerParam;
             ApplyPlanned(id, job, plan);
         });
     }
@@ -381,6 +417,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             {
                 throw ServiceException.Of(ErrorCodeConstants.JobChangeStatusEquals);
             }
+            await UseCronParamAsync([job]).ConfigureAwait(false);
             try
             {
                 await db.UpdateableNoTenant<JobDO>().SetColumns(it => it.Status == status).UpdateFill(clock.Now(), operatorId)
@@ -521,6 +558,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
         {
             var rows = await where(dbFactory.Create().QueryableNoTenant<JobDO>()).OrderBy(it => it.Id).ToListAsync()
                 .WaitAsync(RefreshTimeout).ConfigureAwait(false);
+            await UseCronParamAsync(rows).ConfigureAwait(false);
             var present = new HashSet<long>();
             foreach (var row in rows)
             {

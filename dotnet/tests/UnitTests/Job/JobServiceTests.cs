@@ -33,7 +33,7 @@ public class JobServiceTests
         var scheduler = new JobScheduler([], new NoopLogs(), zone, NullLogger<JobScheduler>.Instance, provider);
         // 连接串不会被用到：这里的用例都在读写库之前结束
         return new JobService(new DbFactory("Server=127.0.0.1;Database=none"), new AppClock(zone, provider), scheduler,
-            NullLogger<JobService>.Instance);
+            null!, NullLogger<JobService>.Instance);
     }
 
     private static JobSaveReqVO Request(string cron) => new()
