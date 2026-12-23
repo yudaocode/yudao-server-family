@@ -88,30 +88,19 @@ export class LocalFileClient implements FileClient {
       throw new SystemError('创建本地存储目录失败', { cause: error });
     }
     await this.ensureChainInside(baseReal, target);
-    let temp: string | null = null;
+    const temp = join(directory, `.upload.${randomBytes(8).toString('hex')}.tmp`);
+    let created = false;
     try {
-      for (let attempt = 0; attempt < 10 && temp === null; attempt++) {
-        const name = join(directory, `.upload.${randomBytes(8).toString('hex')}.tmp`);
-        try {
-          const handle = await open(name, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o644);
-          temp = name;
-          try {
-            await handle.writeFile(content);
-          } finally {
-            await handle.close();
-          }
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-            throw error;
-          }
-        }
-      }
-      if (temp === null) {
-        throw new Error('无法创建临时文件');
+      const handle = await open(temp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o644);
+      created = true;
+      try {
+        await handle.writeFile(content);
+      } finally {
+        await handle.close();
       }
       await rename(temp, target);
     } catch (error) {
-      if (temp !== null) {
+      if (created) {
         await rm(temp, { force: true });
       }
       throw new SystemError('写入本地存储失败', { cause: error });

@@ -17,6 +17,7 @@ import {
   toInt,
   toStringOrNull,
 } from '../../framework/db/columns.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { betweenIfPresent, eqIfPresent, likeIfPresent, param, selectPage } from '../../framework/db/where.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
@@ -249,8 +250,10 @@ export class FileContentRepository {
     if (row === undefined) {
       return null;
     }
-    const content = row.content;
-    return Buffer.isBuffer(content) ? content : Buffer.from(String(content ?? ''), 'utf8');
+    if (!Buffer.isBuffer(row.content)) {
+      throw new SystemError('infra_file_content.content 读出的不是二进制');
+    }
+    return row.content;
   }
 
   insert(manager: EntityManager, values: Record<string, unknown>): Promise<bigint> {
