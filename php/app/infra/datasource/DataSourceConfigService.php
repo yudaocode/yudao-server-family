@@ -143,6 +143,7 @@ final class DataSourceConfigService
         if ($row === null) {
             throw ServiceException::of(ErrorCode::dataSourceConfigNotExists());
         }
+        // Java selectById 读出整行时就解密密码，密文不合法按系统异常
         $this->decrypt($row);
     }
 

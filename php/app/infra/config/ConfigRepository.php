@@ -32,13 +32,13 @@ final class ConfigRepository
     }
 
     /**
-     * 按 key 取出的行（最多 limit 行，按主键升序）：管理侧查重取第一行，读取接口按 selectOne 判断多行。
+     * ConfigMapper#selectByKey 的前两行（按编号）：调用方据此区分没有、恰好一行与多行。
      *
      * @return list<ConfigDO>
      */
-    public function selectListByKey(ConnectionInterface $conn, string $key, int $limit): array
+    public function selectListByKey(ConnectionInterface $conn, string $key): array
     {
-        return $this->rows($this->query($conn)->where('config_key', '=', $key)->order('id')->limit($limit));
+        return $this->rows($this->query($conn)->where('config_key', '=', $key)->order('id')->limit(2));
     }
 
     /**

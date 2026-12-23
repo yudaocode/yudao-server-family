@@ -46,7 +46,9 @@ final class ConfigService
      */
     public function updateConfig(?int $operator, ConfigSaveReqVO $req): void
     {
-        $this->validateConfigExists($req->id);
+        if ($req->id !== null) {
+            $this->validateConfigExists($req->id);
+        }
         $this->validateConfigKeyUnique($req->id, $req->key);
         if ($req->id === null) {
             return;
@@ -67,7 +69,7 @@ final class ConfigService
     public function deleteConfig(?int $operator, int $id): void
     {
         $config = $this->validateConfigExists($id);
-        if ($config?->type === ConfigType::SYSTEM) {
+        if ($config->type === ConfigType::SYSTEM) {
             throw ServiceException::of(ErrorCode::configCanNotDeleteSystemType());
         }
         $this->repository->deleteByIds($this->conn, [$id], $operator);
@@ -104,7 +106,7 @@ final class ConfigService
      */
     public function getConfigByKey(string $key): ?ConfigDO
     {
-        $rows = $this->repository->selectListByKey($this->conn, $key, 2);
+        $rows = $this->repository->selectListByKey($this->conn, $key);
         if (count($rows) > 1) {
             throw new \RuntimeException('有多个未删除的同 key 参数配置');
         }
@@ -121,11 +123,8 @@ final class ConfigService
         return $this->repository->selectPage($this->conn, $page, $name, $key, $type, $createTime);
     }
 
-    private function validateConfigExists(?int $id): ?ConfigDO
+    private function validateConfigExists(int $id): ConfigDO
     {
-        if ($id === null) {
-            return null;
-        }
         $config = $this->getConfig($id);
         if ($config === null) {
             throw ServiceException::of(ErrorCode::configNotExists());
@@ -134,9 +133,6 @@ final class ConfigService
         return $config;
     }
 
-    /**
-     * 管理侧查重取第一行（同 Go）。
-     */
     private function validateConfigKeyUnique(?int $id, string $key): void
     {
         // 同样走 selectByKey（selectOne）：库里已有多条同 key 时按系统异常，不写库（Java 9be291b8，共用 E2E test_duplicate_key_rows）

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace app\infra\redis;
 
 /**
- * JDK 17 java.util.Properties 的 load(Reader) 与遍历顺序（同 Go `framework/javaprops`）。
+ * JDK 17 java.util.Properties 的 load(Reader) 与遍历顺序（同 Go `framework/common/util/properties`）。
  *
  * Spring Data Redis 把 INFO 的文本按 Properties#load 解析（Converters#toProperties），Jackson 序列化 Properties 与
  * RedisConvert 的 forEach 都按底层 ConcurrentHashMap(8) 的遍历顺序。这里移植 Properties.LineReader、loadConvert 与
