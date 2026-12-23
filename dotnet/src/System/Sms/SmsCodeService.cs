@@ -131,12 +131,13 @@ internal sealed partial class SmsCodeService(
         var database = redis.GetDatabase();
         var lockKey = SendLockKey(mobile);
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-        if (!await database.StringSetAsync(lockKey, token, SendLockTtl, When.NotExists).ConfigureAwait(false))
-        {
-            throw ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast);
-        }
         try
         {
+            // 命令超时或断开时锁可能已经写入，所以取锁也在 try 里；没有取到时按令牌释放不影响持有者
+            if (!await database.StringSetAsync(lockKey, token, SendLockTtl, When.NotExists).ConfigureAwait(false))
+            {
+                throw ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast);
+            }
             return await DbNamedLock.InLockedTransactionAsync(dbFactory, lockKey,
                 db => CreateSmsCodeLockedAsync(db, database, operatorId, tenantId, mobile, scene, ip),
                 () => ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast)).ConfigureAwait(false);
