@@ -52,8 +52,11 @@ internal sealed class RocketMqBroadcast(SenderOptions options) : IBroadcast
         foreach (var (key, value) in headers) message.PutUserProperty(key, value);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         var result = await _producer.PublishAsync(message, null!, timeout.Token).ConfigureAwait(false);
-        if (result.Status != SendStatus.SendOK) throw new InvalidOperationException("RocketMQ 发送失败");
+        if (!IsStored(result.Status)) throw new InvalidOperationException("RocketMQ 发送失败");
     }
+
+    /// <summary>刷盘超时、同步从机超时、没有可用从机时消息已写入 broker，不算失败；Java 不看 syncSend 返回的状态。</summary>
+    internal static bool IsStored(SendStatus status) => status != SendStatus.SendError;
 
     public ValueTask DisposeAsync()
     {

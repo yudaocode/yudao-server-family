@@ -17,6 +17,7 @@ public static class WebSocketExtensions
         {
             services.Configure<MvcOptions>(options => options.Conventions.Add(new DisableWebSocket()));
         }
+        services.AddSingleton(new WebSocketProperties(enable));
         services.AddSingleton<WebSocketSessionManager>();
         services.AddSingleton<WebSocketMessageSender>();
         services.AddSingleton<WebSocketHandler>();
@@ -36,6 +37,9 @@ public static class WebSocketExtensions
         }
     }
 }
+
+/// <summary>yudao.websocket.enable；Java 关闭时没有 WebSocketProperties 这个 Bean。</summary>
+public sealed record WebSocketProperties(bool Enable);
 
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class WebSocketEnabledOnlyAttribute : Attribute;
