@@ -28,7 +28,7 @@ e2e/run.sh <lang> --native <模块名> --db mysql             # 只跑该语言�
 
 - `<lang>` 取 `rust`、`go`、`nodejs`、`python`、`dotnet`、`php`。
 - `--only` 只接受公共测试的模块、类或方法 ID，逗号分隔。`--native` 只接受 `e2e/<lang>/` 下的一个模块名（不带 `.py`）。两者不能同用，且必须紧跟在 `<lang>` 之后、其它选项之前。
-- 其余选项由各语言入口解析，以 `e2e/<lang>/run.sh --help` 为准。选项不是六端都有，例如 Rust 的 `--instances 2`。
+- 其余选项由各语言入口解析，以 `e2e/<lang>/run.sh --help` 为准。选项不是六端都有，例如 Rust 的 `--instances`、PHP 的 `--integration`。
 - 六端共有的 `--db` 取值是 `mysql`、`mariadb`、`tidb`、`oceanbase`、`postgresql`、`kingbase`、`highgo`、`opengauss`。其它取值以该语言入口的 `--help` 为准。入口能接受某个取值，不代表这个组合已通过验收。
 - 服务是否由入口构建因语言而异，先看 `--help`。Rust 要先构建好可执行文件，再用默认路径或 `--server-bin` 指定。启动时限能否调整也看 `--help`，例如 Python 的 `--server-timeout` 同时约束服务实例和社交平台替身。
 
@@ -59,7 +59,7 @@ e2e/run.sh <lang> --native <模块名> --db mysql             # 只跑该语言�
 - 并行运行时，各轮的库、容器、端口和日志目录都不共享。会改共享配置的用例（主文件配置、短信渠道等）在结束时恢复，或改用本轮新建的对象，不污染后面的用例。
 - 退出时只清理本轮创建的进程、容器和数据，按本轮的名称或标签查找，不按前缀批量删除。
 - 不访问真实的短信、邮件、社交和云存储平台。请求发到本轮的替身或自建服务，例如 `e2e/support/social_fake.py`。替身只证明请求构造和响应处理，不能写成真实平台已验证。
-- 凭据不写进命令行、用例输出和日志。
+- 凭据不写进命令行、用例输出和日志。例外是本轮自建、只绑环回地址、用完即删的中间件：随机生成的密码可以放在 `--server-env` 的地址里，长期使用的账号不行。
 
 ## 5. 配置组
 
@@ -67,8 +67,12 @@ e2e/run.sh <lang> --native <模块名> --db mysql             # 只跑该语言�
 
 - **SSE**：默认关闭。关闭时跑 `SseDisabledTest` 等用例，再加 `--server-env YUDAO_SSE_ENABLE=true` 跑一轮。一轮只能覆盖一种状态。
 - **外置存储**：加 `--file-storage`，启动本轮的 FTP、SFTP、S3 服务。FTP 主动模式需要服务端回连客户端：宿主机上的服务由 `uv run --script e2e/support/active_ftp.py` 启动独立的环回 FTP 夹具，容器内的服务沿用同一网络内的 FTP。
-- **集群调度**：`--only test_job_cluster --server-env YUDAO_JOB_CLUSTER_ENABLE=true`，至少两个实例共用同一数据库和 Redis。Rust 默认只起一个实例，要加 `--instances 2`；其它语言的入口默认起三个。不带开关时用例会跳过，不算执行。
-- **跨实例推送**：`--only test_push_cluster`，按发送器类型分别跑，中间件是本轮专用的。Rust 同样要加 `--instances 2`，并用带对应消息队列 feature 的构建。
+- **集群调度**：`--only test_job_cluster --server-env YUDAO_JOB_CLUSTER_ENABLE=true`，至少两个实例共用同一数据库和 Redis。六端入口默认都会另起点选、图片文字两种验证码的实例，点选实例同时作为第二个实例。Rust 用 `--pattern` 只跑其它模块时不起这两个实例，要加 `--instances 2`。不带开关时用例会跳过，不算执行。
+- **跨实例推送**：`--only test_push_cluster`，按发送器类型分别跑。第二个实例同上，PHP 换成另起的推送网关。
+  - 用 `--server-env` 传 `YUDAO_WEBSOCKET_SENDER_TYPE`、`YUDAO_SSE_SENDER_TYPE`，SSE 还要 `YUDAO_SSE_ENABLE=true`。不传时按 `local` 只验证不跨实例，不算覆盖了消息总线。
+  - `redis` 用本轮的 Redis。RabbitMQ、Kafka、RocketMQ 六端入口都不启动，要自己为本轮另起，再用 `--server-env` 传 `YUDAO_RABBITMQ_URL`、`YUDAO_KAFKA_BOOTSTRAP_SERVERS` 或 `YUDAO_ROCKETMQ_NAME_SERVER`。地址要让服务连得上，PHP 的服务在容器里，不能写宿主机的 `127.0.0.1`。
+  - RocketMQ 的主题先建好，PHP 的 Kafka 主题也要先建，名称见各语言 `AGENTS.md` 的推送部分。
+  - Rust 的服务要带对应 feature 构建（`ws-redis`、`mq-rabbitmq`、`mq-kafka`、`mq-rocketmq`）。PHP 的镜像构建时加 `--build-arg WITH_RABBITMQ=1` 或 `--build-arg WITH_KAFKA=1`，再用 `--php-image` 指定。
 - **接口文档**：`YUDAO_OPENAPI_ENABLE` 分别取 `true` 和 `false` 跑 `test_openapi`。
 
 每种数据库分开执行和统计，一种数据库的结果不能推断另一种。环境不具备某组条件时单列为未执行。
@@ -108,4 +112,6 @@ e2e/run.sh <lang> --native <模块名> --db mysql             # 只跑该语言�
 3. 适用、执行、通过、失败的数量，失败用例的 ID 与归类。
 4. 没有覆盖的范围。
 
-进度文件只写有运行记录支撑的结论，不写个人电脑路径、账号、日志原文和工作分工。数字过期时更新或删除，不追加流水账。
+以前的记录缺了哪一项就写明缺失，不事后推测补齐。读源码得出、还没有运行的判断单独列为待核实，不和运行结果混在一起。
+
+进度文件的结果只写有运行记录支撑的，不写个人电脑路径、账号、日志原文和工作分工。数字过期时更新或删除，不追加流水账。
