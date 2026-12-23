@@ -45,7 +45,7 @@ def register(routes: RouteGroup, config: SseConfig, sender: SseSender | None, we
     """sender 为 None 表示 SSE 关闭（yudao.sse.enable=false，基线默认值）；websocket_enabled 是 yudao.websocket.enable，
     基线默认开启。"""
 
-    @routes.route("GET", "/infra/sse/get-config", AUTHENTICATED, summary="获得 SSE 配置")
+    @routes.route("GET", "/infra/sse/get-config", AUTHENTICATED, summary="获得 SSE 配置", result=SseConfigRespVO)
     async def get_config(request: Request) -> Response:
         enabled = sender is not None
         return success(
@@ -64,6 +64,7 @@ def register(routes: RouteGroup, config: SseConfig, sender: SseSender | None, we
         require_permission("infra:sse:send"),
         summary="发送 SSE 演示消息",
         body=SseDemoSendReqVO,
+        result=str,
     )
     async def send_demo(request: Request) -> Response:
         """SseController#sendDemoMessage：先校验请求体，再判权限码，SSE 关闭时 501；没有 toUserId 时发给当前租户

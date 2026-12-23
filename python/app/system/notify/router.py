@@ -9,6 +9,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.enums import STATUS_ENABLE, USER_TYPE_ADMIN
+from app.framework.common.pojo import PageResult
 from app.framework.security import AUTHENTICATED, require_permission
 from app.framework.web.params import QueryBinder, default_int, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
@@ -41,6 +42,7 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         "/system/notify-template/create",
         require_permission("system:notify-template:create"),
         body=NotifyTemplateSaveReqVO,
+        result=int,
     )
     async def create_notify_template(request: Request) -> Response:
         req = await bind_json(request, NotifyTemplateSaveReqVO)
@@ -52,6 +54,7 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         "/system/notify-template/update",
         require_permission("system:notify-template:update"),
         body=NotifyTemplateSaveReqVO,
+        result=bool,
     )
     async def update_notify_template(request: Request) -> Response:
         req = await bind_json(request, NotifyTemplateSaveReqVO)
@@ -64,6 +67,7 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         "/system/notify-template/delete",
         require_permission("system:notify-template:delete"),
         query={"id": int},
+        result=bool,
     )
     async def delete_notify_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
@@ -76,6 +80,7 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         "/system/notify-template/delete-list",
         require_permission("system:notify-template:delete"),
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_notify_template_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -84,7 +89,11 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         return success(True)
 
     @routes.route(
-        "GET", "/system/notify-template/get", require_permission("system:notify-template:query"), query={"id": int}
+        "GET",
+        "/system/notify-template/get",
+        require_permission("system:notify-template:query"),
+        query={"id": int},
+        result=NotifyTemplateRespVO,
     )
     async def get_notify_template(request: Request) -> Response:
         template_id = required_long(await Params.of(request), "id")
@@ -104,6 +113,7 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
             "name": str | None,
             "status": int | None,
         },
+        result=PageResult[NotifyTemplateRespVO],
     )
     async def get_notify_template_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -119,11 +129,13 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         rows = await service.get_notify_template_list_by_status(STATUS_ENABLE)
         return success([NotifyTemplateSimpleRespVO.of(row) for row in rows])
 
-    @routes.route("GET", "/system/notify-template/list-all-simple", AUTHENTICATED)
+    @routes.route(
+        "GET", "/system/notify-template/list-all-simple", AUTHENTICATED, result=list[NotifyTemplateSimpleRespVO]
+    )
     async def get_simple_notify_template_list_all(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/notify-template/simple-list", AUTHENTICATED)
+    @routes.route("GET", "/system/notify-template/simple-list", AUTHENTICATED, result=list[NotifyTemplateSimpleRespVO])
     async def get_simple_notify_template_list(request: Request) -> Response:
         return await simple_list(request)
 
@@ -132,6 +144,7 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
         "/system/notify-template/send-notify",
         require_permission("system:notify-template:send-notify"),
         body=NotifyTemplateSendReqVO,
+        result=int,
     )
     async def send_notify(request: Request) -> Response:
         """NotifyTemplateController#sendNotify：模板关闭时返回 null。"""
@@ -151,7 +164,11 @@ def _register_template(routes: RouteGroup, service: NotifyService) -> None:
 
 def _register_message(routes: RouteGroup, service: NotifyService) -> None:
     @routes.route(
-        "GET", "/system/notify-message/get", require_permission("system:notify-message:query"), query={"id": int}
+        "GET",
+        "/system/notify-message/get",
+        require_permission("system:notify-message:query"),
+        query={"id": int},
+        result=NotifyMessageRespVO,
     )
     async def get_notify_message(request: Request) -> Response:
         message_id = required_long(await Params.of(request), "id")
@@ -172,6 +189,7 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
             "templateCode": str | None,
             "templateType": int | None,
         },
+        result=PageResult[NotifyMessageRespVO],
     )
     async def get_notify_message_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -197,6 +215,7 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
         "/system/notify-message/my-page",
         AUTHENTICATED,
         query={"pageNo": int | None, "pageSize": int | None, "readStatus": bool | None, "createTime": list[str] | None},
+        result=PageResult[NotifyMessageRespVO],
     )
     async def get_my_notify_message_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -214,7 +233,7 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
         )
         return success(result.map(NotifyMessageRespVO.of).to_wire())
 
-    @routes.route("PUT", "/system/notify-message/update-read", AUTHENTICATED, query={"ids": list[int]})
+    @routes.route("PUT", "/system/notify-message/update-read", AUTHENTICATED, query={"ids": list[int]}, result=bool)
     async def update_notify_message_read(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
         scope = await tenant_scope(request)
@@ -223,13 +242,19 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
         )
         return success(True)
 
-    @routes.route("PUT", "/system/notify-message/update-all-read", AUTHENTICATED)
+    @routes.route("PUT", "/system/notify-message/update-all-read", AUTHENTICATED, result=bool)
     async def update_all_notify_message_read(request: Request) -> Response:
         scope = await tenant_scope(request)
         await service.update_all_notify_message_read(scope, operator(request), _current_user(request), USER_TYPE_ADMIN)
         return success(True)
 
-    @routes.route("GET", "/system/notify-message/get-unread-list", AUTHENTICATED, query={"size": int | None})
+    @routes.route(
+        "GET",
+        "/system/notify-message/get-unread-list",
+        AUTHENTICATED,
+        query={"size": int | None},
+        result=list[NotifyMessageRespVO],
+    )
     async def get_unread_notify_message_list(request: Request) -> Response:
         """`@RequestParam(name = "size", defaultValue = "10") Integer size`。"""
         size = default_int(await Params.of(request), "size", 10)
@@ -237,7 +262,7 @@ def _register_message(routes: RouteGroup, service: NotifyService) -> None:
         rows = await service.get_unread_notify_message_list(scope, _current_user(request), USER_TYPE_ADMIN, size)
         return success([NotifyMessageRespVO.of(row) for row in rows])
 
-    @routes.route("GET", "/system/notify-message/get-unread-count", AUTHENTICATED)
+    @routes.route("GET", "/system/notify-message/get-unread-count", AUTHENTICATED, result=int)
     async def get_unread_notify_message_count(request: Request) -> Response:
         scope = await tenant_scope(request)
         return success(await service.get_unread_notify_message_count(scope, _current_user(request), USER_TYPE_ADMIN))

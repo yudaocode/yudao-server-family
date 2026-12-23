@@ -230,6 +230,7 @@ def register(routes: RouteGroup, service: JobLogService, dicts: DictApi) -> None
         require_permission("infra:job:query"),
         summary="获得定时任务日志",
         query={"id": int},
+        result=JobLogRespVO,
     )
     async def get_job_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
@@ -251,6 +252,7 @@ def register(routes: RouteGroup, service: JobLogService, dicts: DictApi) -> None
             "endTime": str | None,
             "status": int | None,
         },
+        result=PageResult[JobLogRespVO],
     )
     async def get_job_log_page(request: Request) -> Response:
         return success((await job_log_page(request, False)).to_wire())

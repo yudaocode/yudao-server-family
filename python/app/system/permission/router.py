@@ -49,7 +49,12 @@ def register(
 
 def _register_roles(routes: RouteGroup, service: RoleService, dicts: DictApi) -> None:
     @routes.route(
-        "POST", "/system/role/create", require_permission("system:role:create"), summary="创建角色", body=RoleSaveReqVO
+        "POST",
+        "/system/role/create",
+        require_permission("system:role:create"),
+        summary="创建角色",
+        body=RoleSaveReqVO,
+        result=int,
     )
     async def create_role(request: Request) -> Response:
         req = await bind_json(request, RoleSaveReqVO)
@@ -57,7 +62,12 @@ def _register_roles(routes: RouteGroup, service: RoleService, dicts: DictApi) ->
         return success(await service.create_admin_role(scope, operate_request(request), req))
 
     @routes.route(
-        "PUT", "/system/role/update", require_permission("system:role:update"), summary="修改角色", body=RoleSaveReqVO
+        "PUT",
+        "/system/role/update",
+        require_permission("system:role:update"),
+        summary="修改角色",
+        body=RoleSaveReqVO,
+        result=bool,
     )
     async def update_role(request: Request) -> Response:
         req = await bind_json(request, RoleSaveReqVO)
@@ -66,7 +76,12 @@ def _register_roles(routes: RouteGroup, service: RoleService, dicts: DictApi) ->
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/role/delete", require_permission("system:role:delete"), summary="删除角色", query={"id": int}
+        "DELETE",
+        "/system/role/delete",
+        require_permission("system:role:delete"),
+        summary="删除角色",
+        query={"id": int},
+        result=bool,
     )
     async def delete_role(request: Request) -> Response:
         role_id = required_long(await Params.of(request), "id")
@@ -80,6 +95,7 @@ def _register_roles(routes: RouteGroup, service: RoleService, dicts: DictApi) ->
         require_permission("system:role:delete"),
         summary="批量删除角色",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_role_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -88,7 +104,12 @@ def _register_roles(routes: RouteGroup, service: RoleService, dicts: DictApi) ->
         return success(True)
 
     @routes.route(
-        "GET", "/system/role/get", require_permission("system:role:query"), summary="获得角色信息", query={"id": int}
+        "GET",
+        "/system/role/get",
+        require_permission("system:role:query"),
+        summary="获得角色信息",
+        query={"id": int},
+        result=RoleRespVO,
     )
     async def get_role(request: Request) -> Response:
         role_id = required_long(await Params.of(request), "id")
@@ -121,6 +142,7 @@ def _register_roles(routes: RouteGroup, service: RoleService, dicts: DictApi) ->
             "code": str | None,
             "status": int | None,
         },
+        result=PageResult[RoleRespVO],
     )
     async def get_role_page(request: Request) -> Response:
         result = await role_page(request, False)
@@ -160,18 +182,27 @@ def _register_roles(routes: RouteGroup, service: RoleService, dicts: DictApi) ->
         scope = await tenant_scope(request)
         return success([RoleRespVO.of(row) for row in await service.get_simple_role_list(scope)])
 
-    @routes.route("GET", "/system/role/list-all-simple", AUTHENTICATED, summary="获取角色精简信息列表")
+    @routes.route(
+        "GET", "/system/role/list-all-simple", AUTHENTICATED, summary="获取角色精简信息列表", result=list[RoleRespVO]
+    )
     async def get_simple_role_list_all(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/role/simple-list", AUTHENTICATED, summary="获取角色精简信息列表")
+    @routes.route(
+        "GET", "/system/role/simple-list", AUTHENTICATED, summary="获取角色精简信息列表", result=list[RoleRespVO]
+    )
     async def get_simple_role_list(request: Request) -> Response:
         return await simple_list(request)
 
 
 def _register_menus(routes: RouteGroup, service: MenuService) -> None:
     @routes.route(
-        "POST", "/system/menu/create", require_permission("system:menu:create"), summary="创建菜单", body=MenuSaveVO
+        "POST",
+        "/system/menu/create",
+        require_permission("system:menu:create"),
+        summary="创建菜单",
+        body=MenuSaveVO,
+        result=int,
     )
     async def create_menu(request: Request) -> Response:
         req = await bind_json(request, MenuSaveVO)
@@ -179,7 +210,12 @@ def _register_menus(routes: RouteGroup, service: MenuService) -> None:
         return success(await service.create_menu(operator(request), req))
 
     @routes.route(
-        "PUT", "/system/menu/update", require_permission("system:menu:update"), summary="修改菜单", body=MenuSaveVO
+        "PUT",
+        "/system/menu/update",
+        require_permission("system:menu:update"),
+        summary="修改菜单",
+        body=MenuSaveVO,
+        result=bool,
     )
     async def update_menu(request: Request) -> Response:
         req = await bind_json(request, MenuSaveVO)
@@ -188,7 +224,12 @@ def _register_menus(routes: RouteGroup, service: MenuService) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/menu/delete", require_permission("system:menu:delete"), summary="删除菜单", query={"id": int}
+        "DELETE",
+        "/system/menu/delete",
+        require_permission("system:menu:delete"),
+        summary="删除菜单",
+        query={"id": int},
+        result=bool,
     )
     async def delete_menu(request: Request) -> Response:
         menu_id = required_long(await Params.of(request), "id")
@@ -202,6 +243,7 @@ def _register_menus(routes: RouteGroup, service: MenuService) -> None:
         require_permission("system:menu:delete"),
         summary="批量删除菜单",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_menu_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -222,6 +264,7 @@ def _register_menus(routes: RouteGroup, service: MenuService) -> None:
         require_permission("system:menu:query"),
         summary="获取菜单列表",
         query={"name": str | None, "status": int | None},
+        result=list[MenuRespVO],
     )
     async def get_menu_list(request: Request) -> Response:
         """MenuListReqVO 没有 @Valid，只做类型转换。"""
@@ -235,16 +278,29 @@ def _register_menus(routes: RouteGroup, service: MenuService) -> None:
         rows = filter_disable_menus(await menus_by_tenant(request, None, STATUS_ENABLE))
         return success([MenuSimpleRespVO.of(row) for row in rows])
 
-    @routes.route("GET", "/system/menu/list-all-simple", AUTHENTICATED, summary="获取菜单精简信息列表")
+    @routes.route(
+        "GET",
+        "/system/menu/list-all-simple",
+        AUTHENTICATED,
+        summary="获取菜单精简信息列表",
+        result=list[MenuSimpleRespVO],
+    )
     async def get_simple_menu_list_all(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/menu/simple-list", AUTHENTICATED, summary="获取菜单精简信息列表")
+    @routes.route(
+        "GET", "/system/menu/simple-list", AUTHENTICATED, summary="获取菜单精简信息列表", result=list[MenuSimpleRespVO]
+    )
     async def get_simple_menu_list(request: Request) -> Response:
         return await simple_list(request)
 
     @routes.route(
-        "GET", "/system/menu/get", require_permission("system:menu:query"), summary="获取菜单信息", query={"id": int}
+        "GET",
+        "/system/menu/get",
+        require_permission("system:menu:query"),
+        summary="获取菜单信息",
+        query={"id": int},
+        result=MenuRespVO,
     )
     async def get_menu(request: Request) -> Response:
         menu_id = required_long(await Params.of(request), "id")
@@ -265,6 +321,7 @@ def _register_permissions(
         assign_role_menu_permission,
         summary="获得角色拥有的菜单编号",
         query={"roleId": int},
+        result=list[int],
     )
     async def get_role_menu_list(request: Request) -> Response:
         role_id = required_long(await Params.of(request), "roleId")
@@ -277,6 +334,7 @@ def _register_permissions(
         assign_role_menu_permission,
         summary="赋予角色菜单",
         body=PermissionAssignRoleMenuReqVO,
+        result=bool,
     )
     async def assign_role_menu(request: Request) -> Response:
         req = await bind_json(request, PermissionAssignRoleMenuReqVO)
@@ -291,6 +349,7 @@ def _register_permissions(
         require_permission("system:permission:assign-role-data-scope"),
         summary="赋予角色数据权限",
         body=PermissionAssignRoleDataScopeReqVO,
+        result=bool,
     )
     async def assign_role_data_scope(request: Request) -> Response:
         req = await decode_json(request, PermissionAssignRoleDataScopeReqVO)
@@ -309,6 +368,7 @@ def _register_permissions(
         assign_user_role_permission,
         summary="获得管理员拥有的角色编号",
         query={"userId": int},
+        result=list[int],
     )
     async def list_user_roles(request: Request) -> Response:
         user_id = required_long(await Params.of(request), "userId")
@@ -321,6 +381,7 @@ def _register_permissions(
         assign_user_role_permission,
         summary="赋予用户角色",
         body=PermissionAssignUserRoleReqVO,
+        result=bool,
     )
     async def assign_user_role(request: Request) -> Response:
         req = await bind_json(request, PermissionAssignUserRoleReqVO)

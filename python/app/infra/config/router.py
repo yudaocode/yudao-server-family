@@ -28,6 +28,7 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         require_permission("infra:config:create"),
         summary="创建参数配置",
         body=ConfigSaveReqVO,
+        result=int,
     )
     async def create_config(request: Request) -> Response:
         req = await bind_json(request, ConfigSaveReqVO)
@@ -40,6 +41,7 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         require_permission("infra:config:update"),
         summary="修改参数配置",
         body=ConfigSaveReqVO,
+        result=bool,
     )
     async def update_config(request: Request) -> Response:
         req = await bind_json(request, ConfigSaveReqVO)
@@ -53,6 +55,7 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         require_permission("infra:config:delete"),
         summary="删除参数配置",
         query={"id": int},
+        result=bool,
     )
     async def delete_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
@@ -66,6 +69,7 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         require_permission("infra:config:delete"),
         summary="批量删除参数配置",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_config_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -74,7 +78,12 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         return success(True)
 
     @routes.route(
-        "GET", "/infra/config/get", require_permission("infra:config:query"), summary="获得参数配置", query={"id": int}
+        "GET",
+        "/infra/config/get",
+        require_permission("infra:config:query"),
+        summary="获得参数配置",
+        query={"id": int},
+        result=ConfigRespVO,
     )
     async def get_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
@@ -83,7 +92,12 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
         return success(ConfigRespVO.of(row) if row is not None else None)
 
     @routes.route(
-        "GET", "/infra/config/get-value-by-key", AUTHENTICATED, summary="根据参数键名查询参数值", query={"key": str}
+        "GET",
+        "/infra/config/get-value-by-key",
+        AUTHENTICATED,
+        summary="根据参数键名查询参数值",
+        query={"key": str},
+        result=str,
     )
     async def get_config_value_by_key(request: Request) -> Response:
         """不存在时 data 为 null；不可见的配置报 1001000004。"""
@@ -119,6 +133,7 @@ def register(routes: RouteGroup, service: ConfigService, dicts: DictApi) -> None
             "key": str | None,
             "type": int | None,
         },
+        result=PageResult[ConfigRespVO],
     )
     async def get_config_page(request: Request) -> Response:
         return success((await config_page(request, False)).to_wire())

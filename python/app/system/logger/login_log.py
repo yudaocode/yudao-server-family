@@ -200,6 +200,7 @@ def register(routes: RouteGroup, service: LoginLogService, dicts: DictApi) -> No
         require_permission("system:login-log:query"),
         summary="获得登录日志",
         query={"id": int},
+        result=LoginLogRespVO,
     )
     async def get_login_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
@@ -220,6 +221,7 @@ def register(routes: RouteGroup, service: LoginLogService, dicts: DictApi) -> No
             "userIp": str | None,
             "username": str | None,
         },
+        result=PageResult[LoginLogRespVO],
     )
     async def page_login_log(request: Request) -> Response:
         result = await login_log_page(request, False)

@@ -8,6 +8,7 @@ from typing import Any, get_args, get_origin
 from fastapi import FastAPI
 from pydantic import BaseModel, TypeAdapter
 
+from app.framework.apilog.routes import lookup_route
 from app.framework.common.pojo import PageResult
 from app.framework.web.request import ReqModel
 from app.framework.web.validation import Length, NotBlank, NotEmpty, NotNull, Pattern, Size
@@ -124,4 +125,9 @@ class YudaoFastAPI(FastAPI):
         schemas = components.setdefault("schemas", {})
         for model in self.state.route_group.models.values():
             model_schema(model, schemas)
+        # 分组与说明取 Java 的 @Tag、@Operation，与 API 访问日志共用一张表；生成的代码经 register_routes 登记
+        for path, operations in document["paths"].items():
+            for method, operation in operations.items():
+                if metadata := lookup_route(method.upper(), path):
+                    operation.update(tags=[metadata.module], summary=metadata.name)
         return document

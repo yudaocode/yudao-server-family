@@ -30,6 +30,7 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         require_permission("infra:data-source-config:create"),
         summary="创建数据源配置",
         body=DataSourceConfigSaveReqVO,
+        result=int,
     )
     async def create_data_source_config(request: Request) -> Response:
         req = await bind_json(request, DataSourceConfigSaveReqVO)
@@ -42,6 +43,7 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         require_permission("infra:data-source-config:update"),
         summary="更新数据源配置",
         body=DataSourceConfigSaveReqVO,
+        result=bool,
     )
     async def update_data_source_config(request: Request) -> Response:
         req = await bind_json(request, DataSourceConfigSaveReqVO)
@@ -55,6 +57,7 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         require_permission("infra:data-source-config:delete"),
         summary="删除数据源配置",
         query={"id": int},
+        result=bool,
     )
     async def delete_data_source_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
@@ -68,6 +71,7 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         require_permission("infra:data-source-config:delete"),
         summary="批量删除数据源配置",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_data_source_config_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -81,6 +85,7 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         require_permission("infra:data-source-config:query"),
         summary="获得数据源配置",
         query={"id": int},
+        result=DataSourceConfigRespVO,
     )
     async def get_data_source_config(request: Request) -> Response:
         config_id = required_long(await Params.of(request), "id")
@@ -89,7 +94,11 @@ def register(routes: RouteGroup, service: DataSourceConfigService) -> None:
         return success(None if config is None else _resp(config))
 
     @routes.route(
-        "GET", _PREFIX + "/list", require_permission("infra:data-source-config:query"), summary="获得数据源配置列表"
+        "GET",
+        _PREFIX + "/list",
+        require_permission("infra:data-source-config:query"),
+        summary="获得数据源配置列表",
+        result=list[DataSourceConfigRespVO],
     )
     async def get_data_source_config_list(request: Request) -> Response:
         await authorize(request)

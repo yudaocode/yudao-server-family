@@ -601,6 +601,10 @@ _CHECK = textwrap.dedent(
             if not route.include_in_schema:
                 continue
             extra = route.openapi_extra
+            if route.path.endswith("/export-excel"):
+                assert "responses" not in extra, route.path
+            else:
+                assert "application/json" in extra["responses"]["200"]["content"], route.path
             if route.methods & {"POST", "PUT"}:
                 ref = extra["requestBody"]["content"]["application/json"]["schema"]["$ref"]
                 assert ref.split("/")[-1] in routes.models, route.path

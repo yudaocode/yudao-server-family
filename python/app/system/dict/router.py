@@ -46,7 +46,12 @@ def register(routes: RouteGroup, service: DictService) -> None:
 
 def register_app(routes: RouteGroup, service: DictService) -> None:
     @routes.route(
-        "GET", "/system/dict-data/type", PERMIT_ALL, summary="根据字典类型查询字典数据信息", query={"type": str}
+        "GET",
+        "/system/dict-data/type",
+        PERMIT_ALL,
+        summary="根据字典类型查询字典数据信息",
+        query={"type": str},
+        result=list[AppDictDataRespVO],
     )
     async def get_dict_data_list_by_type(request: Request) -> Response:
         type_ = await request_param(request, "type")
@@ -55,20 +60,24 @@ def register_app(routes: RouteGroup, service: DictService) -> None:
 
 
 def _register_type(routes: RouteGroup, service: DictService) -> None:
-    @routes.route("POST", "/system/dict-type/create", CREATE, summary="创建字典类型", body=DictTypeSaveReqVO)
+    @routes.route(
+        "POST", "/system/dict-type/create", CREATE, summary="创建字典类型", body=DictTypeSaveReqVO, result=int
+    )
     async def create_dict_type(request: Request) -> Response:
         req = await bind_json(request, DictTypeSaveReqVO)
         await authorize(request)
         return success(await service.create_dict_type(operator(request), req))
 
-    @routes.route("PUT", "/system/dict-type/update", UPDATE, summary="修改字典类型", body=DictTypeSaveReqVO)
+    @routes.route(
+        "PUT", "/system/dict-type/update", UPDATE, summary="修改字典类型", body=DictTypeSaveReqVO, result=bool
+    )
     async def update_dict_type(request: Request) -> Response:
         req = await bind_json(request, DictTypeSaveReqVO)
         await authorize(request)
         await service.update_dict_type(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/dict-type/delete", DELETE, summary="删除字典类型", query={"id": int})
+    @routes.route("DELETE", "/system/dict-type/delete", DELETE, summary="删除字典类型", query={"id": int}, result=bool)
     async def delete_dict_type(request: Request) -> Response:
         type_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -76,7 +85,12 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/dict-type/delete-list", DELETE, summary="批量删除字典类型", query={"ids": list[int]}
+        "DELETE",
+        "/system/dict-type/delete-list",
+        DELETE,
+        summary="批量删除字典类型",
+        query={"ids": list[int]},
+        result=bool,
     )
     async def delete_dict_type_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -109,6 +123,7 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
             "type": str | None,
             "status": int | None,
         },
+        result=PageResult[DictTypeRespVO],
     )
     async def get_dict_type_page(request: Request) -> Response:
         result = await type_page(request, False)
@@ -142,7 +157,9 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
             )
         return await write("字典类型.xls", sheet)
 
-    @routes.route("GET", "/system/dict-type/get", QUERY, summary="查询字典类型详细", query={"id": int})
+    @routes.route(
+        "GET", "/system/dict-type/get", QUERY, summary="查询字典类型详细", query={"id": int}, result=DictTypeRespVO
+    )
     async def get_dict_type(request: Request) -> Response:
         type_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -152,30 +169,46 @@ def _register_type(routes: RouteGroup, service: DictService) -> None:
     async def simple_list(request: Request) -> Response:
         return success([DictTypeSimpleRespVO.of(row) for row in await service.get_dict_type_list()])
 
-    @routes.route("GET", "/system/dict-type/list-all-simple", AUTHENTICATED, summary="获得全部字典类型列表")
+    @routes.route(
+        "GET",
+        "/system/dict-type/list-all-simple",
+        AUTHENTICATED,
+        summary="获得全部字典类型列表",
+        result=list[DictTypeSimpleRespVO],
+    )
     async def get_simple_dict_type_list_all(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/dict-type/simple-list", AUTHENTICATED, summary="获得全部字典类型列表")
+    @routes.route(
+        "GET",
+        "/system/dict-type/simple-list",
+        AUTHENTICATED,
+        summary="获得全部字典类型列表",
+        result=list[DictTypeSimpleRespVO],
+    )
     async def get_simple_dict_type_list(request: Request) -> Response:
         return await simple_list(request)
 
 
 def _register_data(routes: RouteGroup, service: DictService) -> None:
-    @routes.route("POST", "/system/dict-data/create", CREATE, summary="新增字典数据", body=DictDataSaveReqVO)
+    @routes.route(
+        "POST", "/system/dict-data/create", CREATE, summary="新增字典数据", body=DictDataSaveReqVO, result=int
+    )
     async def create_dict_data(request: Request) -> Response:
         req = await bind_json(request, DictDataSaveReqVO)
         await authorize(request)
         return success(await service.create_dict_data(operator(request), req))
 
-    @routes.route("PUT", "/system/dict-data/update", UPDATE, summary="修改字典数据", body=DictDataSaveReqVO)
+    @routes.route(
+        "PUT", "/system/dict-data/update", UPDATE, summary="修改字典数据", body=DictDataSaveReqVO, result=bool
+    )
     async def update_dict_data(request: Request) -> Response:
         req = await bind_json(request, DictDataSaveReqVO)
         await authorize(request)
         await service.update_dict_data(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/dict-data/delete", DELETE, summary="删除字典数据", query={"id": int})
+    @routes.route("DELETE", "/system/dict-data/delete", DELETE, summary="删除字典数据", query={"id": int}, result=bool)
     async def delete_dict_data(request: Request) -> Response:
         data_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -183,7 +216,12 @@ def _register_data(routes: RouteGroup, service: DictService) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/dict-data/delete-list", DELETE, summary="批量删除字典数据", query={"ids": list[int]}
+        "DELETE",
+        "/system/dict-data/delete-list",
+        DELETE,
+        summary="批量删除字典数据",
+        query={"ids": list[int]},
+        result=bool,
     )
     async def delete_dict_data_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -194,11 +232,23 @@ def _register_data(routes: RouteGroup, service: DictService) -> None:
     async def simple_list(request: Request) -> Response:
         return success([DictDataSimpleRespVO.of(row) for row in await service.get_enabled_dict_data_list()])
 
-    @routes.route("GET", "/system/dict-data/list-all-simple", AUTHENTICATED, summary="获得全部字典数据列表")
+    @routes.route(
+        "GET",
+        "/system/dict-data/list-all-simple",
+        AUTHENTICATED,
+        summary="获得全部字典数据列表",
+        result=list[DictDataSimpleRespVO],
+    )
     async def get_simple_dict_data_list_all(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/dict-data/simple-list", AUTHENTICATED, summary="获得全部字典数据列表")
+    @routes.route(
+        "GET",
+        "/system/dict-data/simple-list",
+        AUTHENTICATED,
+        summary="获得全部字典数据列表",
+        result=list[DictDataSimpleRespVO],
+    )
     async def get_simple_dict_data_list(request: Request) -> Response:
         return await simple_list(request)
 
@@ -231,6 +281,7 @@ def _register_data(routes: RouteGroup, service: DictService) -> None:
             "dictType": str | None,
             "status": int | None,
         },
+        result=PageResult[DictDataRespVO],
     )
     async def get_dict_data_page(request: Request) -> Response:
         result = await data_page(request, False)
@@ -265,7 +316,9 @@ def _register_data(routes: RouteGroup, service: DictService) -> None:
             )
         return await write("字典数据.xls", sheet)
 
-    @routes.route("GET", "/system/dict-data/get", QUERY, summary="查询字典数据详细", query={"id": int})
+    @routes.route(
+        "GET", "/system/dict-data/get", QUERY, summary="查询字典数据详细", query={"id": int}, result=DictDataRespVO
+    )
     async def get_dict_data(request: Request) -> Response:
         data_id = required_long(await Params.of(request), "id")
         await authorize(request)

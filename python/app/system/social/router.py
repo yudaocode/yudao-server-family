@@ -8,6 +8,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.enums import USER_TYPE_ADMIN
+from app.framework.common.pojo import PageResult
 from app.framework.security import AUTHENTICATED, LoginUser, require_permission
 from app.framework.tenant import TenantScope
 from app.framework.web.params import QueryBinder, required_long, required_long_list
@@ -55,6 +56,7 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
         AUTHENTICATED,
         summary="社交绑定，使用 code 授权码",
         body=SocialUserBindReqVO,
+        result=bool,
     )
     async def social_bind(request: Request) -> Response:
         req = await bind_json(request, SocialUserBindReqVO)
@@ -66,7 +68,12 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/social-user/unbind", AUTHENTICATED, summary="取消社交绑定", body=SocialUserUnbindReqVO
+        "DELETE",
+        "/system/social-user/unbind",
+        AUTHENTICATED,
+        summary="取消社交绑定",
+        body=SocialUserUnbindReqVO,
+        result=bool,
     )
     async def social_unbind(request: Request) -> Response:
         req = await bind_json(request, SocialUserUnbindReqVO)
@@ -74,13 +81,21 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
         await service.unbind_social_user(scope, user.id, USER_TYPE_ADMIN, req.type, req.openid)
         return success(True)
 
-    @routes.route("GET", "/system/social-user/get-bind-list", AUTHENTICATED, summary="获得绑定社交用户列表")
+    @routes.route(
+        "GET",
+        "/system/social-user/get-bind-list",
+        AUTHENTICATED,
+        summary="获得绑定社交用户列表",
+        result=list[SocialUserRespVO],
+    )
     async def get_bind_list(request: Request) -> Response:
         scope, user = await _own_tenant(request)
         rows = await service.get_social_user_list(scope, user.id, USER_TYPE_ADMIN)
         return success([SocialUserRespVO.brief(row) for row in rows])
 
-    @routes.route("GET", "/system/social-user/get", USER_QUERY, summary="获得社交用户", query={"id": int})
+    @routes.route(
+        "GET", "/system/social-user/get", USER_QUERY, summary="获得社交用户", query={"id": int}, result=SocialUserRespVO
+    )
     async def get_social_user(request: Request) -> Response:
         social_user_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
@@ -100,6 +115,7 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
             "nickname": str | None,
             "openid": str | None,
         },
+        result=PageResult[SocialUserRespVO],
     )
     async def get_social_user_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -114,7 +130,12 @@ def _register_user(routes: RouteGroup, service: SocialService) -> None:
 
 def _register_client(routes: RouteGroup, service: SocialService) -> None:
     @routes.route(
-        "POST", "/system/social-client/create", CLIENT_CREATE, summary="创建社交客户端", body=SocialClientSaveReqVO
+        "POST",
+        "/system/social-client/create",
+        CLIENT_CREATE,
+        summary="创建社交客户端",
+        body=SocialClientSaveReqVO,
+        result=int,
     )
     async def create_social_client(request: Request) -> Response:
         req = await bind_json(request, SocialClientSaveReqVO)
@@ -122,7 +143,12 @@ def _register_client(routes: RouteGroup, service: SocialService) -> None:
         return success(await service.create_social_client(scope, operator(request), req))
 
     @routes.route(
-        "PUT", "/system/social-client/update", CLIENT_UPDATE, summary="更新社交客户端", body=SocialClientSaveReqVO
+        "PUT",
+        "/system/social-client/update",
+        CLIENT_UPDATE,
+        summary="更新社交客户端",
+        body=SocialClientSaveReqVO,
+        result=bool,
     )
     async def update_social_client(request: Request) -> Response:
         req = await bind_json(request, SocialClientSaveReqVO)
@@ -130,7 +156,14 @@ def _register_client(routes: RouteGroup, service: SocialService) -> None:
         await service.update_social_client(scope, operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", "/system/social-client/delete", CLIENT_DELETE, summary="删除社交客户端", query={"id": int})
+    @routes.route(
+        "DELETE",
+        "/system/social-client/delete",
+        CLIENT_DELETE,
+        summary="删除社交客户端",
+        query={"id": int},
+        result=bool,
+    )
     async def delete_social_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
@@ -143,6 +176,7 @@ def _register_client(routes: RouteGroup, service: SocialService) -> None:
         CLIENT_DELETE,
         summary="批量删除社交客户端",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_social_client_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -150,7 +184,14 @@ def _register_client(routes: RouteGroup, service: SocialService) -> None:
         await service.delete_social_client_list(scope, operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", "/system/social-client/get", CLIENT_QUERY, summary="获得社交客户端", query={"id": int})
+    @routes.route(
+        "GET",
+        "/system/social-client/get",
+        CLIENT_QUERY,
+        summary="获得社交客户端",
+        query={"id": int},
+        result=SocialClientRespVO,
+    )
     async def get_social_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         scope = await tenant_scope(request)
@@ -171,6 +212,7 @@ def _register_client(routes: RouteGroup, service: SocialService) -> None:
             "clientId": str | None,
             "status": int | None,
         },
+        result=PageResult[SocialClientRespVO],
     )
     async def get_social_client_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)

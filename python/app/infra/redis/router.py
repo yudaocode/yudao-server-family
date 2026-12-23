@@ -9,7 +9,7 @@ from app.framework.security import require_permission
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
 from app.framework.web.security import authorize
-from app.infra.redis.monitor import RedisMonitorService
+from app.infra.redis.monitor import RedisMonitorRespVO, RedisMonitorService
 
 
 def register(routes: RouteGroup, service: RedisMonitorService) -> None:
@@ -18,6 +18,7 @@ def register(routes: RouteGroup, service: RedisMonitorService) -> None:
         "/infra/redis/get-monitor-info",
         require_permission("infra:redis:get-monitor-info"),
         summary="获得 Redis 监控信息",
+        result=RedisMonitorRespVO,
     )
     async def get_redis_monitor_info(request: Request) -> Response:
         await authorize(request)

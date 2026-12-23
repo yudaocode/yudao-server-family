@@ -49,13 +49,20 @@ def _register_login(routes: RouteGroup, service: TenantService) -> None:
         PERMIT_ALL_TENANT_IGNORE,
         summary="使用租户名，获得租户编号",
         query={"name": str},
+        result=int,
     )
     async def get_tenant_id_by_name(request: Request) -> Response:
         name = await request_param(request, "name")
         tenant = await service.get_tenant_by_name(name)
         return success(tenant["id"] if tenant is not None else None)
 
-    @routes.route("GET", "/system/tenant/simple-list", PERMIT_ALL_TENANT_IGNORE, summary="获取租户精简信息列表")
+    @routes.route(
+        "GET",
+        "/system/tenant/simple-list",
+        PERMIT_ALL_TENANT_IGNORE,
+        summary="获取租户精简信息列表",
+        result=list[TenantRespVO],
+    )
     async def get_tenant_simple_list(request: Request) -> Response:
         tenants = await service.get_tenant_list_by_status(STATUS_ENABLE)
         return success([TenantRespVO(id=row["id"], name=row["name"]) for row in tenants])
@@ -66,6 +73,7 @@ def _register_login(routes: RouteGroup, service: TenantService) -> None:
         PERMIT_ALL_TENANT_IGNORE,
         summary="使用域名，获得租户信息",
         query={"website": str},
+        result=TenantRespVO,
     )
     async def get_tenant_by_website(request: Request) -> Response:
         tenant = await _tenant_by_website(request, service)
@@ -81,6 +89,7 @@ def register_app(routes: RouteGroup, service: TenantService) -> None:
         PERMIT_ALL_TENANT_IGNORE,
         summary="使用域名，获得租户信息",
         query={"website": str},
+        result=AppTenantRespVO,
     )
     async def get_app_tenant_by_website(request: Request) -> Response:
         tenant = await _tenant_by_website(request, service)
@@ -106,6 +115,7 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: Dict
         require_permission("system:tenant:create"),
         summary="创建租户",
         body=TenantSaveReqVO,
+        result=int,
     )
     async def create_tenant(request: Request) -> Response:
         req = await bind_json(request, TenantSaveReqVO)
@@ -118,6 +128,7 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: Dict
         require_permission("system:tenant:update"),
         summary="更新租户",
         body=TenantSaveReqVO,
+        result=bool,
     )
     async def update_tenant(request: Request) -> Response:
         req = await bind_json(request, TenantSaveReqVO)
@@ -131,6 +142,7 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: Dict
         require_permission("system:tenant:delete"),
         summary="删除租户",
         query={"id": int},
+        result=bool,
     )
     async def delete_tenant(request: Request) -> Response:
         tenant_id = required_long(await Params.of(request), "id")
@@ -144,6 +156,7 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: Dict
         require_permission("system:tenant:delete"),
         summary="批量删除租户",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_tenant_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -152,7 +165,12 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: Dict
         return success(True)
 
     @routes.route(
-        "GET", "/system/tenant/get", require_permission("system:tenant:query"), summary="获得租户", query={"id": int}
+        "GET",
+        "/system/tenant/get",
+        require_permission("system:tenant:query"),
+        summary="获得租户",
+        query={"id": int},
+        result=TenantRespVO,
     )
     async def get_tenant(request: Request) -> Response:
         tenant_id = required_long(await Params.of(request), "id")
@@ -192,6 +210,7 @@ def _register_tenants(routes: RouteGroup, admin: TenantAdminService, dicts: Dict
             "contactMobile": str | None,
             "status": int | None,
         },
+        result=PageResult[TenantRespVO],
     )
     async def get_tenant_page(request: Request) -> Response:
         result = await tenant_page(request, False)
@@ -241,6 +260,7 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
         require_permission("system:tenant-package:create"),
         summary="创建租户套餐",
         body=TenantPackageSaveReqVO,
+        result=int,
     )
     async def create_tenant_package(request: Request) -> Response:
         req = await bind_package(request)
@@ -252,6 +272,7 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
         require_permission("system:tenant-package:update"),
         summary="更新租户套餐",
         body=TenantPackageSaveReqVO,
+        result=bool,
     )
     async def update_tenant_package(request: Request) -> Response:
         req = await bind_package(request)
@@ -264,6 +285,7 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
         require_permission("system:tenant-package:delete"),
         summary="删除租户套餐",
         query={"id": int},
+        result=bool,
     )
     async def delete_tenant_package(request: Request) -> Response:
         package_id = required_long(await Params.of(request), "id")
@@ -277,6 +299,7 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
         require_permission("system:tenant-package:delete"),
         summary="批量删除租户套餐",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_tenant_package_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -291,6 +314,7 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
         require_permission("system:tenant-package:query"),
         summary="获得租户套餐",
         query={"id": int},
+        result=TenantPackageRespVO,
     )
     async def get_tenant_package(request: Request) -> Response:
         package_id = required_long(await Params.of(request), "id")
@@ -311,6 +335,7 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
             "status": int | None,
             "remark": str | None,
         },
+        result=PageResult[TenantPackageRespVO],
     )
     async def get_tenant_package_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -328,10 +353,22 @@ def _register_packages(routes: RouteGroup, admin: TenantAdminService) -> None:
         rows = await admin.get_tenant_package_list_by_status(STATUS_ENABLE)
         return success([TenantPackageSimpleRespVO.of(row) for row in rows])
 
-    @routes.route("GET", "/system/tenant-package/get-simple-list", AUTHENTICATED, summary="获取租户套餐精简信息列表")
+    @routes.route(
+        "GET",
+        "/system/tenant-package/get-simple-list",
+        AUTHENTICATED,
+        summary="获取租户套餐精简信息列表",
+        result=list[TenantPackageSimpleRespVO],
+    )
     async def get_tenant_package_simple_list(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/tenant-package/simple-list", AUTHENTICATED, summary="获取租户套餐精简信息列表")
+    @routes.route(
+        "GET",
+        "/system/tenant-package/simple-list",
+        AUTHENTICATED,
+        summary="获取租户套餐精简信息列表",
+        result=list[TenantPackageSimpleRespVO],
+    )
     async def get_simple_tenant_package_list(request: Request) -> Response:
         return await simple_list(request)

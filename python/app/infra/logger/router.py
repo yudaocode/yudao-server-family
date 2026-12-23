@@ -79,6 +79,7 @@ def _register_access_log(routes: RouteGroup, service: ApiLogService, dicts: Dict
         require_permission("infra:api-access-log:query"),
         summary="获得 API 访问日志",
         query={"id": int},
+        result=ApiAccessLogRespVO,
     )
     async def get_api_access_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
@@ -125,6 +126,7 @@ def _register_access_log(routes: RouteGroup, service: ApiLogService, dicts: Dict
             "duration": int | None,
             "resultCode": int | None,
         },
+        result=PageResult[ApiAccessLogRespVO],
     )
     async def get_api_access_log_page(request: Request) -> Response:
         return success((await access_log_page(request, False)).to_wire())
@@ -183,6 +185,7 @@ def _register_error_log(routes: RouteGroup, service: ApiLogService, dicts: DictA
         require_permission("infra:api-error-log:update-status"),
         summary="更新 API 错误日志的状态",
         query={"id": int, "processStatus": int},
+        result=bool,
     )
     async def update_api_error_log_process(request: Request) -> Response:
         params = await Params.of(request)
@@ -198,6 +201,7 @@ def _register_error_log(routes: RouteGroup, service: ApiLogService, dicts: DictA
         require_permission("infra:api-error-log:query"),
         summary="获得 API 错误日志",
         query={"id": int},
+        result=ApiErrorLogRespVO,
     )
     async def get_api_error_log(request: Request) -> Response:
         log_id = required_long(await Params.of(request), "id")
@@ -242,6 +246,7 @@ def _register_error_log(routes: RouteGroup, service: ApiLogService, dicts: DictA
             "applicationName": str | None,
             "requestUrl": str | None,
         },
+        result=PageResult[ApiErrorLogRespVO],
     )
     async def get_api_error_log_page(request: Request) -> Response:
         return success((await error_log_page(request, False)).to_wire())

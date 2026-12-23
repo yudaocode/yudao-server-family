@@ -15,7 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from app.framework.security import Access, ant_match
 from app.framework.web.openapi import (
@@ -139,6 +139,8 @@ class RouteGroup:
             dependencies=[Depends(Guard(access))],
             summary=summary,
             include_in_schema=include_in_schema,
+            # 处理器自己返回 Response，这里只影响接口文档：没有标 result 的（导出、下载、SSE、验证码）不写成 JSON
+            response_class=JSONResponse if "responses" in extra else Response,
             openapi_extra=extra or None,
             name=f"{endpoint.__module__}.{endpoint.__name__}:{method}",
         )

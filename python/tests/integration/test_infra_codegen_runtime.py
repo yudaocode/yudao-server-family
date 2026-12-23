@@ -155,6 +155,7 @@ async def _mount(env: Env, root: Path, table_id: int, business: str) -> tuple[An
     router.register(routes, getattr(service, klass + "Service")(env.db), DictService(env.db))
     register_routes(router.API_ROUTES)
     env.app.include_router(routes.router)
+    env.app.state.route_group.models.update(routes.models)  # 另建的路由组，接口文档要用到它的模型
     return router, files
 
 

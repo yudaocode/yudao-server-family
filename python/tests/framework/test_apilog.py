@@ -203,14 +203,15 @@ def test_every_registered_route_has_java_metadata() -> None:
         Database.connect_mysql(config.database_url, config.time_zone, 1), redis_support.connect(config.redis_url)
     )
     app = create_app(config, resources)
-    missing = [
-        f"{method} {route.path}"
-        for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith("/admin-api")
+    # app.routes 里是整个挂载的路由组，不展开成单条路由
+    routes = [
+        (method, route.path)
+        for route in app.state.route_group.router.routes
+        if isinstance(route, APIRoute)
         for method in route.methods
-        if lookup_route(method, route.path) is None
     ]
-    assert missing == []
+    assert ("GET", "/admin-api/infra/config/page") in routes
+    assert [route for route in routes if lookup_route(*route) is None] == []
 
 
 def raise_nested() -> None:

@@ -202,6 +202,7 @@ def register(routes: RouteGroup, service: OperateLogService) -> None:
         require_permission("system:operate-log:query"),
         summary="查看操作日志",
         query={"id": int},
+        result=OperateLogRespVO,
     )
     async def get_operate_log(request: Request) -> Response:
         """OperateLogController#getOperateLog：没有 @TransMethodResult，userName 为 null。"""
@@ -225,6 +226,7 @@ def register(routes: RouteGroup, service: OperateLogService) -> None:
             "subType": str | None,
             "action": str | None,
         },
+        result=PageResult[OperateLogRespVO],
     )
     async def page_operate_log(request: Request) -> Response:
         return success((await operate_log_page(request, False)).to_wire())

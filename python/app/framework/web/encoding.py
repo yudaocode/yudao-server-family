@@ -35,9 +35,13 @@ MAX_SAFE_INTEGER = 9007199254740991
 
 @dataclass(frozen=True, slots=True)
 class RawJson:
-    """原样写进响应的 JSON 片段（调用方保证是合法 JSON）。"""
+    """原样写进响应的 JSON 片段（调用方保证是合法 JSON）。响应里都用于 `Map<String, Object>`，文档按可空对象描述。"""
 
     text: str
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> dict[str, Any]:
+        return {"anyOf": [{"type": "object", "additionalProperties": True}, {"type": "null"}]}
 
 
 @dataclass(slots=True)

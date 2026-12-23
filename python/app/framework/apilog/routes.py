@@ -62,8 +62,12 @@ _SORTED_FAMILY_RULES = sorted(
 )
 
 
-# Spring 路径末尾的 `**` 也匹配前缀本身（`/get/**` 匹配 `/get`），Starlette 为此另登记不带结尾段的路由
-_TAIL_ROUTES = {"/admin-api/infra/file/{configId}/get": "/admin-api/infra/file/{configId}/get/**"}
+# Spring 路径末尾的 `**` 也匹配前缀本身（`/get/**` 匹配 `/get`），Starlette 为此另登记不带结尾段的路由；
+# 接口文档里的路径不带 `:path`
+_TAIL_ROUTES = {
+    "/admin-api/infra/file/{configId}/get": "/admin-api/infra/file/{configId}/get/**",
+    "/admin-api/infra/file/{configId}/get/{path}": "/admin-api/infra/file/{configId}/get/**",
+}
 _PATH_PARAM = re.compile(r"\{[^}:]+:path\}$")
 
 

@@ -677,6 +677,7 @@ class PyContext:
         }
         stdlib: dict[str, set[str]] = {}
         if not self.tree_errors:
+            first["app.framework.common.pojo"] = {"PageResult"}
             first["app.framework.web.params"].add("required_long_list")
             first["app.framework.excel"].add("export_page")
         if any("encode_list(" in self.excel_cell(c)[1] for c in self.resp_columns):

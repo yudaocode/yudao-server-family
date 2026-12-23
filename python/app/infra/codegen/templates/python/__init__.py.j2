@@ -5,8 +5,8 @@
 2. 在 app/assembly.py 的 build_services 构造 <%= py.klass %>Service(database)，在 Services 中登记为 <%= py.method %>_service；
    在 app/routes.py 向<% if py.admin_scene %>管理后台（/admin-api）<% else %>用户 App（/app-api）<% endif %>登记
    `router.register(<%= "routes" if py.admin_scene else "app_routes" %>, s.<%= py.method %>_service, s.dicts)`；
-3. 同时登记 API 访问日志的路由元数据 `app.framework.apilog.routes.register_routes(router.API_ROUTES)`，否则访问日志
-   没有模块与操作名，tests/framework/test_apilog.py 的 test_every_registered_route_has_java_metadata 也不通过；
+3. 同时登记路由元数据 `app.framework.apilog.routes.register_routes(router.API_ROUTES)`，否则访问日志没有模块与操作名、
+   接口文档没有分组，tests/framework/test_apilog.py 的 test_every_registered_route_has_java_metadata 也不通过；
 4. 在启动检查的表与列里加上该表。
 <% if py.subs %>
 主子表：子表<% for sub in py.subs %><% if not loop.first %>、<% endif %><%= py_comment(sub.table_name) %><% endfor %>的表映射、VO、读写、Service 方法与接口生成在本包的同名文件里（启动检查同样要加上子表）。

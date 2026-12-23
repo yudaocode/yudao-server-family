@@ -10,6 +10,7 @@ from starlette.responses import Response
 
 from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.common.exception import BAD_REQUEST, ServiceException
+from app.framework.common.pojo import PageResult
 from app.framework.security import require_permission
 from app.framework.sse.sender import SseSender
 from app.framework.web.params import QueryBinder, required_long, required_long_list
@@ -58,6 +59,7 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         require_permission("system:notice:update"),
         summary="推送通知公告",
         query={"id": int, "transport": str | None},
+        result=bool,
     )
     async def push(request: Request) -> Response:
         """NoticeController#push：按 transport 经 WebSocket 或 SSE 发给当前租户全部在线的管理员。先查公告（不存在按
@@ -86,6 +88,7 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         require_permission("system:notice:create"),
         summary="创建通知公告",
         body=NoticeSaveReqVO,
+        result=int,
     )
     async def create_notice(request: Request) -> Response:
         req = await bind_json(request, NoticeSaveReqVO)
@@ -98,6 +101,7 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         require_permission("system:notice:update"),
         summary="修改通知公告",
         body=NoticeSaveReqVO,
+        result=bool,
     )
     async def update_notice(request: Request) -> Response:
         req = await bind_json(request, NoticeSaveReqVO)
@@ -111,6 +115,7 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         require_permission("system:notice:delete"),
         summary="删除通知公告",
         query={"id": int},
+        result=bool,
     )
     async def delete_notice(request: Request) -> Response:
         notice_id = required_long(await Params.of(request), "id")
@@ -124,6 +129,7 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         require_permission("system:notice:delete"),
         summary="批量删除通知公告",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_notice_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -137,6 +143,7 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         require_permission("system:notice:query"),
         summary="获取通知公告列表",
         query={"pageNo": int | None, "pageSize": int | None, "title": str | None, "status": int | None},
+        result=PageResult[NoticeRespVO],
     )
     async def get_notice_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -153,6 +160,7 @@ def register(routes: RouteGroup, service: NoticeService, websocket: WebSocketSen
         require_permission("system:notice:query"),
         summary="获得通知公告",
         query={"id": int},
+        result=NoticeRespVO,
     )
     async def get_notice(request: Request) -> Response:
         notice_id = required_long(await Params.of(request), "id")

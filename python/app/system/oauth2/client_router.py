@@ -8,6 +8,7 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.framework.common.pojo import PageResult
 from app.framework.security import require_permission
 from app.framework.web.params import QueryBinder, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
@@ -25,20 +26,24 @@ QUERY = require_permission("system:oauth2-client:query")
 
 
 def register(routes: RouteGroup, service: OAuth2ClientService) -> None:
-    @routes.route("POST", _PREFIX + "/create", CREATE, summary="创建 OAuth2 客户端", body=OAuth2ClientSaveReqVO)
+    @routes.route(
+        "POST", _PREFIX + "/create", CREATE, summary="创建 OAuth2 客户端", body=OAuth2ClientSaveReqVO, result=int
+    )
     async def create_oauth2_client(request: Request) -> Response:
         req = await bind_json(request, OAuth2ClientSaveReqVO)
         await authorize(request)
         return success(await service.create_oauth2_client(operator(request), req))
 
-    @routes.route("PUT", _PREFIX + "/update", UPDATE, summary="更新 OAuth2 客户端", body=OAuth2ClientSaveReqVO)
+    @routes.route(
+        "PUT", _PREFIX + "/update", UPDATE, summary="更新 OAuth2 客户端", body=OAuth2ClientSaveReqVO, result=bool
+    )
     async def update_oauth2_client(request: Request) -> Response:
         req = await bind_json(request, OAuth2ClientSaveReqVO)
         await authorize(request)
         await service.update_oauth2_client(operator(request), req)
         return success(True)
 
-    @routes.route("DELETE", _PREFIX + "/delete", DELETE, summary="删除 OAuth2 客户端", query={"id": int})
+    @routes.route("DELETE", _PREFIX + "/delete", DELETE, summary="删除 OAuth2 客户端", query={"id": int}, result=bool)
     async def delete_oauth2_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -46,7 +51,12 @@ def register(routes: RouteGroup, service: OAuth2ClientService) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", _PREFIX + "/delete-list", DELETE, summary="批量删除 OAuth2 客户端", query={"ids": list[int]}
+        "DELETE",
+        _PREFIX + "/delete-list",
+        DELETE,
+        summary="批量删除 OAuth2 客户端",
+        query={"ids": list[int]},
+        result=bool,
     )
     async def delete_oauth2_client_list(request: Request) -> Response:
         """null 成员匹配不到行。"""
@@ -55,7 +65,9 @@ def register(routes: RouteGroup, service: OAuth2ClientService) -> None:
         await service.delete_oauth2_client_list(operator(request), ids.values)
         return success(True)
 
-    @routes.route("GET", _PREFIX + "/get", QUERY, summary="获得 OAuth2 客户端", query={"id": int})
+    @routes.route(
+        "GET", _PREFIX + "/get", QUERY, summary="获得 OAuth2 客户端", query={"id": int}, result=OAuth2ClientRespVO
+    )
     async def get_oauth2_client(request: Request) -> Response:
         client_id = required_long(await Params.of(request), "id")
         await authorize(request)
@@ -68,6 +80,7 @@ def register(routes: RouteGroup, service: OAuth2ClientService) -> None:
         QUERY,
         summary="获得 OAuth2 客户端分页",
         query={"pageNo": int | None, "pageSize": int | None, "name": str | None, "status": int | None},
+        result=PageResult[OAuth2ClientRespVO],
     )
     async def get_oauth2_client_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)

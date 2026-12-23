@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.exception import invalid_param
+from app.framework.common.pojo import PageResult
 from app.framework.security import require_permission
 from app.framework.web.body import FieldType, RawMember, array_elements, decode_nested_object, iter_object
 from app.framework.web.params import QueryBinder, required_long, required_long_list
@@ -92,6 +93,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:query"),
         summary="获得数据库自带的表定义列表",
         query={"dataSourceConfigId": int, "name": str | None, "comment": str | None},
+        result=list[DatabaseTableRespVO],
     )
     async def get_database_table_list(request: Request) -> Response:
         params = await Params.of(request)
@@ -108,6 +110,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:query"),
         summary="获得表定义列表",
         query={"dataSourceConfigId": int},
+        result=list[CodegenTableRespVO],
     )
     async def get_codegen_table_list(request: Request) -> Response:
         data_source_config_id = required_long(await Params.of(request), "dataSourceConfigId")
@@ -128,6 +131,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
             "className": str | None,
             "createTime": list[str] | None,
         },
+        result=PageResult[CodegenTableRespVO],
     )
     async def get_codegen_table_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -145,6 +149,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:query"),
         summary="获得表和字段的明细",
         query={"tableId": int},
+        result=CodegenDetailRespVO,
     )
     async def get_codegen_detail(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")
@@ -163,6 +168,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:create"),
         summary="基于数据库的表结构，创建代码生成器的表和字段定义",
         body=CodegenCreateListReqVO,
+        result=list[int],
     )
     async def create_codegen_list(request: Request) -> Response:
         req = await bind_json(request, CodegenCreateListReqVO)
@@ -180,6 +186,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:update"),
         summary="更新数据库的表和字段定义",
         body=CodegenUpdateReqVO,
+        result=bool,
     )
     async def update_codegen(request: Request) -> Response:
         table, columns = await bind_update(request)
@@ -193,6 +200,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:update"),
         summary="基于数据库的表结构，同步数据库的表和字段定义",
         query={"tableId": int},
+        result=bool,
     )
     async def sync_codegen_from_db(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")
@@ -206,6 +214,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:delete"),
         summary="删除数据库的表和字段定义",
         query={"tableId": int},
+        result=bool,
     )
     async def delete_codegen(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")
@@ -219,6 +228,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:delete"),
         summary="批量删除数据库的表和字段定义",
         query={"tableIds": list[int]},
+        result=bool,
     )
     async def delete_codegen_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "tableIds")
@@ -232,6 +242,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         require_permission("infra:codegen:preview"),
         summary="预览生成代码",
         query={"tableId": int},
+        result=list[CodegenPreviewRespVO],
     )
     async def preview_codegen(request: Request) -> Response:
         table_id = required_long(await Params.of(request), "tableId")

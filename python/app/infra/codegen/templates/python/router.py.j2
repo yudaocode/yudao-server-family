@@ -128,6 +128,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "create") %>,
         summary=<%= py_str("创建" + table.class_comment) %>,
         body=<%= py.klass %>SaveReqVO,
+        result=int,
     )
     async def create(request: Request) -> Response:
 <% if py.merges %>
@@ -144,6 +145,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "update") %>,
         summary=<%= py_str("更新" + table.class_comment) %>,
         body=<%= py.klass %>SaveReqVO,
+        result=bool,
     )
     async def update(request: Request) -> Response:
 <% if py.merges %>
@@ -161,6 +163,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "delete") %>,
         summary=<%= py_str("删除" + table.class_comment) %>,
         query={"id": int},
+        result=bool,
     )
     async def delete(request: Request) -> Response:
         row_id = required_long(await Params.of(request), "id")
@@ -175,6 +178,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "delete") %>,
         summary=<%= py_str("批量删除" + table.class_comment) %>,
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -189,6 +193,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + table.class_comment) %>,
         query={"id": int},
+        result=<%= py.klass %>RespVO,
     )
     async def get(request: Request) -> Response:
         row_id = required_long(await Params.of(request), "id")
@@ -203,6 +208,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + table.class_comment + "列表") %>,
         query=_QUERY,
+        result=list[<%= py.klass %>RespVO],
     )
     async def get_list(request: Request) -> Response:
 <% else %>
@@ -210,6 +216,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + table.class_comment + "分页") %>,
         query=_QUERY,
+        result=PageResult[<%= py.klass %>RespVO],
     )
     async def page(request: Request) -> Response:
 <% endif %>
@@ -274,6 +281,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + sub.comment + "分页") %>,
         query={"pageNo": int | None, "pageSize": int | None, <%= py_str(sub.join_param) %>: int},
+        result=PageResult[<%= resp %>],
     )
     async def get_<%= m %>_page(request: Request) -> Response:
         binder = await QueryBinder.of(request)
@@ -290,6 +298,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "create") %>,
         summary=<%= py_str("创建" + sub.comment) %>,
         body=<%= sub.klass %>SaveReqVO,
+        result=int,
     )
     async def create_<%= m %>(request: Request) -> Response:
         req = await bind_json(request, <%= sub.klass %>SaveReqVO)
@@ -302,6 +311,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "update") %>,
         summary=<%= py_str("更新" + sub.comment) %>,
         body=<%= sub.klass %>SaveReqVO,
+        result=bool,
     )
     async def update_<%= m %>(request: Request) -> Response:
         req = await bind_json(request, <%= sub.klass %>SaveReqVO)
@@ -315,6 +325,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "delete") %>,
         summary=<%= py_str("删除" + sub.comment) %>,
         query={"id": int},
+        result=bool,
     )
     async def delete_<%= m %>(request: Request) -> Response:
         row_id = required_long(await Params.of(request), "id")
@@ -328,6 +339,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "delete") %>,
         summary=<%= py_str("批量删除" + sub.comment) %>,
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_<%= m %>_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -341,6 +353,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + sub.comment) %>,
         query={"id": int},
+        result=<%= resp %>,
     )
     async def get_<%= m %>(request: Request) -> Response:
         row_id = required_long(await Params.of(request), "id")
@@ -355,6 +368,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + sub.comment + "列表") %>,
         query={<%= py_str(sub.join_param) %>: int},
+        result=list[<%= resp %>],
     )
     async def get_<%= m %>_list_by_join(request: Request) -> Response:
         join_id = required_long(await Params.of(request), <%= py_str(sub.join_param) %>)
@@ -369,6 +383,7 @@ def register(routes: RouteGroup, service: <%= py.klass %>Service, dicts: DictApi
         <%= py.access(permission_prefix, "query") %>,
         summary=<%= py_str("获得" + sub.comment) %>,
         query={<%= py_str(sub.join_param) %>: int},
+        result=<%= resp %>,
     )
     async def get_<%= m %>_by_join(request: Request) -> Response:
         join_id = required_long(await Params.of(request), <%= py_str(sub.join_param) %>)

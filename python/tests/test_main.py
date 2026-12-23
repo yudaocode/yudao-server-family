@@ -82,6 +82,32 @@ async def test_openapi_documents_custom_bindings_and_access() -> None:
         for route in app.state.route_group.router.routes:
             if route.include_in_schema:
                 assert all(method.lower() in paths[route.path_format] for method in route.methods)
+        # 分组与说明取 Java 的 @Tag、@Operation，下载这类结尾是 {path} 的路径也要有
+        for path, operations in paths.items():
+            if path.startswith(("/admin-api/", "/app-api/")):
+                assert all(len(item["tags"]) == 1 and item["tags"][0] for item in operations.values()), path
+        download = paths["/admin-api/infra/file/{configId}/get/{path}"]["get"]
+        assert (download["tags"], download["summary"]) == (["管理后台 - 文件存储"], "下载文件")
+        # 通用返回都写明 data 的结构；其余接口（文件、SSE、不包 CommonResult 的验证码）不写成 JSON
+        others = set()
+        for path, operations in paths.items():
+            for operation in operations.values():
+                content = operation["responses"]["200"].get("content")
+                if content is None:
+                    others.add(path)
+                else:
+                    assert "data" in content["application/json"]["schema"]["properties"], path
+        assert {path for path in others if not path.endswith("/export-excel")} == {
+            "/admin-api/system/captcha/get",
+            "/admin-api/system/captcha/check",
+            "/admin-api/system/user/get-import-template",
+            "/admin-api/infra/codegen/download",
+            "/admin-api/infra/file/{configId}/get",
+            "/admin-api/infra/file/{configId}/get/{path}",
+            "/infra/sse/connect",
+        }
+        roles = paths["/admin-api/system/role/simple-list"]["get"]["responses"]["200"]["content"]["application/json"]
+        assert roles["schema"]["properties"]["data"]["anyOf"][0]["items"]["$ref"].endswith("/RoleRespVO")
         for operations in paths.values():
             for operation in operations.values():
                 params = [(p["name"], p["in"]) for p in operation.get("parameters", [])]

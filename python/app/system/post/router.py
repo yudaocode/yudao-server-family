@@ -22,7 +22,12 @@ from app.system.post.service import PostService
 
 def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
     @routes.route(
-        "POST", "/system/post/create", require_permission("system:post:create"), summary="创建岗位", body=PostSaveReqVO
+        "POST",
+        "/system/post/create",
+        require_permission("system:post:create"),
+        summary="创建岗位",
+        body=PostSaveReqVO,
+        result=int,
     )
     async def create_post(request: Request) -> Response:
         req = await bind_json(request, PostSaveReqVO)
@@ -30,7 +35,12 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         return success(await service.create_post(scope, operator(request), req))
 
     @routes.route(
-        "PUT", "/system/post/update", require_permission("system:post:update"), summary="修改岗位", body=PostSaveReqVO
+        "PUT",
+        "/system/post/update",
+        require_permission("system:post:update"),
+        summary="修改岗位",
+        body=PostSaveReqVO,
+        result=bool,
     )
     async def update_post(request: Request) -> Response:
         req = await bind_json(request, PostSaveReqVO)
@@ -39,7 +49,12 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         return success(True)
 
     @routes.route(
-        "DELETE", "/system/post/delete", require_permission("system:post:delete"), summary="删除岗位", query={"id": int}
+        "DELETE",
+        "/system/post/delete",
+        require_permission("system:post:delete"),
+        summary="删除岗位",
+        query={"id": int},
+        result=bool,
     )
     async def delete_post(request: Request) -> Response:
         post_id = required_long(await Params.of(request), "id")
@@ -53,6 +68,7 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         require_permission("system:post:delete"),
         summary="批量删除岗位",
         query={"ids": list[int]},
+        result=bool,
     )
     async def delete_post_list(request: Request) -> Response:
         ids = required_long_list(await Params.of(request), "ids")
@@ -61,7 +77,12 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         return success(True)
 
     @routes.route(
-        "GET", "/system/post/get", require_permission("system:post:query"), summary="获得岗位信息", query={"id": int}
+        "GET",
+        "/system/post/get",
+        require_permission("system:post:query"),
+        summary="获得岗位信息",
+        query={"id": int},
+        result=PostRespVO,
     )
     async def get_post(request: Request) -> Response:
         post_id = required_long(await Params.of(request), "id")
@@ -73,11 +94,15 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
         scope = await tenant_scope(request)
         return success([PostSimpleRespVO.of(row) for row in await service.get_simple_post_list(scope)])
 
-    @routes.route("GET", "/system/post/list-all-simple", AUTHENTICATED, summary="获取岗位全列表")
+    @routes.route(
+        "GET", "/system/post/list-all-simple", AUTHENTICATED, summary="获取岗位全列表", result=list[PostSimpleRespVO]
+    )
     async def get_simple_post_list_all(request: Request) -> Response:
         return await simple_list(request)
 
-    @routes.route("GET", "/system/post/simple-list", AUTHENTICATED, summary="获取岗位全列表")
+    @routes.route(
+        "GET", "/system/post/simple-list", AUTHENTICATED, summary="获取岗位全列表", result=list[PostSimpleRespVO]
+    )
     async def get_simple_post_list(request: Request) -> Response:
         return await simple_list(request)
 
@@ -102,6 +127,7 @@ def register(routes: RouteGroup, service: PostService, dicts: DictApi) -> None:
             "name": str | None,
             "status": int | None,
         },
+        result=PageResult[PostRespVO],
     )
     async def get_post_page(request: Request) -> Response:
         result = await post_page(request, False)

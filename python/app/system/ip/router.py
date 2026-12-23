@@ -43,17 +43,19 @@ def register_app(routes: RouteGroup) -> None:
     """用户 App - 地区（AppAreaController）：地区树 @PermitAll，不忽略租户（未传租户编号时 400）；AppAreaNodeRespVO
     与管理端的字段相同。"""
 
-    @routes.route("GET", "/system/area/tree", PERMIT_ALL, summary="获得地区树")
+    @routes.route("GET", "/system/area/tree", PERMIT_ALL, summary="获得地区树", result=list[AreaNodeRespVO])
     async def get_app_area_tree(request: Request) -> Response:
         return _china_tree()
 
 
 def register(routes: RouteGroup) -> None:
-    @routes.route("GET", "/system/area/tree", AUTHENTICATED, summary="获得地区树")
+    @routes.route("GET", "/system/area/tree", AUTHENTICATED, summary="获得地区树", result=list[AreaNodeRespVO])
     async def get_area_tree(request: Request) -> Response:
         return _china_tree()
 
-    @routes.route("GET", "/system/area/get-by-ip", AUTHENTICATED, summary="获得 IP 对应的地区名", query={"ip": str})
+    @routes.route(
+        "GET", "/system/area/get-by-ip", AUTHENTICATED, summary="获得 IP 对应的地区名", query={"ip": str}, result=str
+    )
     async def get_area_by_ip(request: Request) -> Response:
         """IP 不合法时 Java 由 ip2region 抛异常，落入系统异常。"""
         params = await Params.of(request)
