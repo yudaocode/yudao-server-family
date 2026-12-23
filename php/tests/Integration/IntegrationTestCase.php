@@ -4,24 +4,12 @@ declare(strict_types=1);
 
 namespace tests\Integration;
 
-use app\framework\apilog\ApiLogWriter;
 use app\framework\config\YudaoConfig;
 use app\framework\db\ConnectionFactory;
 use app\framework\db\Db;
 use app\framework\db\NamedLock;
-use app\framework\job\JobHandlerRegistry;
-use app\framework\operatelog\OperateLogWriter;
 use app\framework\redis\RedisConnection;
 use app\framework\redis\RedisFactory;
-use app\framework\security\SecurityBackend;
-use app\infra\job\AccessLogCleanJob;
-use app\infra\job\ErrorLogCleanJob;
-use app\infra\job\JobLogCleanJob;
-use app\infra\logger\ApiLogService;
-use app\system\job\DemoJob;
-use app\system\job\TokenCleanJob;
-use app\system\logger\OperateLogService;
-use app\system\security\SystemSecurityBackend;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -59,19 +47,10 @@ abstract class IntegrationTestCase extends TestCase
         $container->instance(\Redis::class, RedisFactory::connect($config));
         $container->instance(RedisConnection::class, new RedisConnection($config));
         $container->instance(LoggerInterface::class, new NullLogger());
-        // framework 接口的实现，同 app/provider.php
-        $container->bind([
-            SecurityBackend::class => SystemSecurityBackend::class,
-            OperateLogWriter::class => OperateLogService::class,
-            ApiLogWriter::class => ApiLogService::class,
-            JobHandlerRegistry::class => static fn(JobLogCleanJob $jobLog, AccessLogCleanJob $accessLog, ErrorLogCleanJob $errorLog, TokenCleanJob $tokenClean, DemoJob $demo): JobHandlerRegistry => new JobHandlerRegistry([
-                $jobLog,
-                $accessLog,
-                $errorLog,
-                $tokenClean,
-                $demo,
-            ]),
-        ]);
+        // 其余绑定与 FPM 相同；上面登记的实例优先于 provider.php 里的同名工厂
+        /** @var array<class-string, class-string|\Closure> $bindings */
+        $bindings = require dirname(__DIR__, 2) . '/app/provider.php';
+        $container->bind($bindings);
 
         return self::$container = $container;
     }
