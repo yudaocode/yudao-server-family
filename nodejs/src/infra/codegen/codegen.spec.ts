@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 
-import { describe, expect, it } from 'vitest';
+import { Script } from 'node:vm';
+
+import { describe, expect, it, vi } from 'vitest';
 
 import { readZip } from '../../../test/support/zip.js';
 import { SystemError, type ServiceException } from '../../framework/common/exception/service-exception.js';
@@ -209,6 +211,46 @@ describe('表结构读取（对照 MyBatis Plus Generator、Connector/J）', () 
       ['^zzz.*$', null],
     ])('%s → %s：空名字排除系统表，逗号分成多个，分完没有名字时不过滤，都取排序后的第一张', async (name, want) => {
       expect((await reader(...tables).getTable(name))?.name ?? null).toBe(want);
+    });
+
+    // 结果取自 Generator 3.5.18.1 的 StrategyConfig#matchIncludeTable（JDK 17）
+    it.each([
+      ['(?i)A0_PRO.*', 'a0_probe', true],
+      ['(?i)x|A0_PROBE', 'a0_probe', true],
+      ['(?i:A0)_probe', 'a0_probe', true],
+      ['A0_PRO.*', 'a0_probe', false],
+      ['a0.probe', 'a0\nprobe', false],
+      ['(?is)A0.PROBE', 'a0\nprobe', true],
+    ])('开头的内联标志对整个正则生效：%j ~ %j → %s', async (pattern, table, want) => {
+      expect(tableNameMatches(pattern, table)).toBe(want);
+      expect((await reader(table).getTable(pattern))?.name ?? null).toBe(want ? table : null);
+    });
+
+    it('JavaScript 没有的写法（占有量词、原子组）按系统异常，不当成表不存在', async () => {
+      for (const pattern of ['a0_prob++e', 'a0_(?>probe)']) {
+        await expect(reader('a0_probe').getTable(pattern)).rejects.toBeInstanceOf(SystemError);
+      }
+    });
+
+    it('一次导入的多个正则共用 1 秒；普通表名不占用', async () => {
+      let now = 0;
+      const timeouts: unknown[] = [];
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const run = vi.spyOn(Script.prototype, 'runInNewContext').mockImplementation((_context, options) => {
+        timeouts.push((options as { timeout: number }).timeout);
+        now += 400;
+        return [];
+      });
+      try {
+        const shared = reader(...tables);
+        for (const name of ['a.*', 'a_first', 'b.*', 'c.*', 'd.*']) {
+          await shared.getTable(name);
+        }
+      } finally {
+        run.mockRestore();
+        clock.mockRestore();
+      }
+      expect(timeouts).toEqual([1000, 600, 200, 1]);
     });
 
     it('不是合法正则时 Java 抛 PatternSyntaxException，按系统异常', async () => {

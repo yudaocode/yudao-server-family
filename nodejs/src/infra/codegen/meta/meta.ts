@@ -70,23 +70,21 @@ export function formatComment(comment: string | null): string {
   return comment.replaceAll('\r\n', '\t');
 }
 
-/** StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；不是合法正则时抛错。 */
+/**
+ * StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；不是合法正则时抛错。开头的内联标志
+ * （如 `(?i)`）换成 JavaScript 的 `(?i:…)`；占有量词、原子组等 JavaScript 没有的写法不转换，同样抛错。
+ */
 export function tableNameMatches(pattern: string, table: string): boolean {
-  return pattern.toLowerCase() === table.toLowerCase() || new RegExp(`^(?:${pattern})$`).test(table);
+  if (pattern.toLowerCase() === table.toLowerCase()) {
+    return true;
+  }
+  const source = pattern.replace(/^\(\?([ims]+)\)([\s\S]*)$/, '(?$1:$2)');
+  return new RegExp(`^(?:${source})$`).test(table);
 }
 
-/** 按请求里的表名匹配的总时限。Java 不限时，但只占住该请求的线程；这里回溯过多会占住整个进程。 */
+/** 一次请求按正则匹配表名的总时限。Java 不限时，但只占住该请求的线程；这里回溯过多会占住整个进程。 */
 const MATCH_TIMEOUT_MS = 1_000;
 const MATCH = new Script('tables.filter((table) => patterns.some((pattern) => matches(pattern, table.name)))');
-
-/** StrategyConfig#matchIncludeTable：匹配任一名字的表。名字不是合法正则（PatternSyntaxException）或匹配超时按系统异常。 */
-function includeTables(tables: DbTable[], patterns: readonly string[]): DbTable[] {
-  try {
-    return MATCH.runInNewContext({ tables, patterns, matches: tableNameMatches }, { timeout: MATCH_TIMEOUT_MS }) as DbTable[];
-  } catch (error) {
-    throw new SystemError('导入的表名无法按正则匹配', { cause: error });
-  }
-}
 
 /** MySQL 列的 JDBC 类型名（Connector/J MysqlType 对应的 java.sql.Types）。 */
 export function mysqlJdbcType(dataType: string, columnType: string): string {
@@ -372,6 +370,9 @@ const TABLES_SQL: Readonly<Record<MetaDialect, string>> = {
 
 /** 一个数据源连接上的表结构读取。 */
 export class MetaReader {
+  /** 剩余的正则匹配时间，一次导入的多个表名共用。 */
+  private matchMs = MATCH_TIMEOUT_MS;
+
   constructor(
     private readonly query: MetaQuery,
     private readonly dialect: MetaDialect = 'mysql',
@@ -397,7 +398,7 @@ export class MetaReader {
   async getTable(name: string | null): Promise<DbTableInfo | null> {
     const patterns = (name ?? '').split(',').filter((pattern) => pattern !== '');
     const all = name === null || name === '' ? await this.listTables() : await this.allTables();
-    const table = sortByName(patterns.length === 0 ? all : includeTables(all, patterns))[0];
+    const table = sortByName(patterns.length === 0 ? all : this.includeTables(all, patterns))[0];
     if (table === undefined) {
       return null;
     }
@@ -413,6 +414,25 @@ export class MetaReader {
       }
     }
     return { name: table.name, comment: table.comment, havePrimaryKey: fields.some((field) => field.keyFlag), fields };
+  }
+
+  /**
+   * StrategyConfig#matchIncludeTable：匹配任一名字的表。名字不是合法正则（PatternSyntaxException）或匹配超时按系统异常。只含字母、
+   * 数字、下划线的名字没有正则写法，直接比较，不占匹配时间。
+   */
+  private includeTables(tables: DbTable[], patterns: readonly string[]): DbTable[] {
+    if (patterns.every((pattern) => /^\w+$/.test(pattern))) {
+      return tables.filter((table) => patterns.some((pattern) => tableNameMatches(pattern, table.name)));
+    }
+    const start = performance.now();
+    try {
+      const timeout = Math.max(1, Math.ceil(this.matchMs));
+      return MATCH.runInNewContext({ tables, patterns, matches: tableNameMatches }, { timeout }) as DbTable[];
+    } catch (error) {
+      throw new SystemError('导入的表名无法按正则匹配', { cause: error });
+    } finally {
+      this.matchMs -= performance.now() - start;
+    }
   }
 
   private fieldsOf(table: string): Promise<DbField[]> {
