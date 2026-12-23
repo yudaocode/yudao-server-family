@@ -36,7 +36,7 @@ from app.infra.codegen.meta import (
 )
 from app.infra.codegen.schemas import CodegenColumnSaveReqVO, CodegenTableSaveReqVO
 from app.infra.datasource.jdbc import open_connection
-from app.infra.datasource.service import ID_MASTER, DataSourceConfig, DataSourceConfigService
+from app.infra.datasource.service import ID_MASTER, DataSourceConfigService
 from app.infra.enums import (
     CODEGEN_COLUMN_NOT_EXISTS,
     CODEGEN_IMPORT_COLUMNS_NULL,
@@ -90,11 +90,6 @@ def _java_nullable(value: int | None) -> object:
     return "null" if value is None else value
 
 
-def _connection_key(config: DataSourceConfig | None) -> tuple[str, str, str | None] | None:
-    """同步复核用的连接内容：主库与不存在的配置为 None。"""
-    return None if config is None else (config.url, config.username, config.password)
-
-
 def validate_table_info(info: DbTableInfo | None) -> DbTableInfo:
     """CodegenServiceImpl#validateTableInfo：表不存在、表注释为空、没有字段、第一个注释为空的字段。"""
     if info is None:
@@ -115,12 +110,9 @@ class CodegenService:
         self._data_sources = data_sources
 
     @contextlib.asynccontextmanager
-    async def _reader(
-        self, data_source_config_id: int, config: DataSourceConfig | None = None
-    ) -> AsyncIterator[MetaReader]:
+    async def _reader(self, data_source_config_id: int) -> AsyncIterator[MetaReader]:
         """打开数据源读取表结构。主库用本服务的连接池（只读，不开写事务）；其它数据源按配置新建连接，不存在、不是
-        MySQL 或 PostgreSQL、连不上都按系统异常。config 是调用方已读出的该编号配置（同步复核要知道这次用的连接
-        内容）。"""
+        MySQL 或 PostgreSQL、连不上都按系统异常。"""
         if data_source_config_id == ID_MASTER:
             async with self._db.session() as session:
                 conn = await session.connection()
@@ -131,8 +123,7 @@ class CodegenService:
 
                 yield MetaReader(self._db.kind, fetch)
             return
-        if config is None:
-            config = await self._data_sources.get_data_source_config(data_source_config_id)
+        config = await self._data_sources.get_data_source_config(data_source_config_id)
         if config is None:
             raise DataSourceNotFoundError(f"数据源配置({data_source_config_id})不存在")
         async with open_connection(config.url, config.username, config.password) as jdbc:
@@ -245,41 +236,28 @@ class CodegenService:
         旧数据源读取失败（连不上、表不存在、注释为空等）时同样先锁住复核：表定义已删除报不存在，已改名或换数据源按新定义
         重读，未变才报这次读取的错误。同一表定义的并发同步、删除在锁上串行，字段按最新提交的版本比较。
 
-        外部数据源按编号复核之外还核对连接内容：读取期间同一编号的配置被原地修改（地址、用户名、密码）或删除时，同样
-        按最新配置重读。持锁后的这次核对之后才提交的配置修改不影响本次同步（锁不覆盖数据源配置行）。"""
+        数据源配置只在读取表结构时取一次：读取期间同一编号的配置被修改或删除时，仍按已读到的结构写入（同 Java）。"""
         for _ in range(_SYNC_ATTEMPTS):
             async with self._db.session() as session:
                 table = await repository.select_table(session, table_id)
             if table is None:
                 raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
             config_id = table["data_source_config_id"]
-            config: DataSourceConfig | None = None
             info: DbTableInfo | None = None
             failure: Exception | None = None
             try:
-                if config_id != ID_MASTER:
-                    config = await self._data_sources.get_data_source_config(config_id)
-                    if config is None:
-                        raise DataSourceNotFoundError(f"数据源配置({config_id})不存在")
-                async with self._reader(config_id, config) as reader:
+                async with self._reader(config_id) as reader:
                     read = await reader.get_table(table["table_name"])
                 info = validate_table_info(read)
             except Exception as error:
                 failure = error
-            source = (table["table_name"], config_id, _connection_key(config))
             async with self._db.session() as session, session.begin():
                 await session.connection(execution_options=_READ_COMMITTED)
                 locked = await repository.lock_table(session, table_id)
                 if locked is None:
                     raise ServiceException.of(CODEGEN_TABLE_NOT_EXISTS)
-                locked_id = locked["data_source_config_id"]
-                current = (
-                    None
-                    if locked_id == ID_MASTER
-                    else await self._data_sources.get_data_source_config_in(session, locked_id)
-                )
-                if (locked["table_name"], locked_id, _connection_key(current)) != source:
-                    continue  # 读取期间改了表名、数据源或该数据源的连接内容：本事务未写入，按新定义重读
+                if (locked["table_name"], locked["data_source_config_id"]) != (table["table_name"], config_id):
+                    continue  # 读取期间改了表名或数据源：本事务未写入，按新定义重读
                 if failure is not None:
                     raise failure
                 assert info is not None

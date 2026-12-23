@@ -1,8 +1,8 @@
 """代码生成表定义与字段的一致性在真库上（MySQL 与 PostgreSQL）：同步在写事务里重新锁定并核对父表定义，删除、批量
 删除、修改按同一顺序先锁父表定义行。用普通的同步、删除操作，在读取表结构之后或持锁期间暂停，核对已删除的表不留下
 活动字段、并发同步不产生重复字段、读取期间改了表名时按新定义重读（读取失败时同样先复核）、同一编号的外部数据源被
-原地修改或删除时按最新配置重读、同步后旧编辑页保存（同 Java）。另含导入表名契约（字面比较、逗号拆分、空串、Java
-equalsIgnoreCase 的逐字符大小写）、PostgreSQL 主键 INCLUDE 附带列不算主键，以及更新接口 columns 的 null 成员与
+原地修改或删除时仍按已读到的结构写入、同步后旧编辑页保存（同 Java）。另含导入表名契约（字面比较、逗号拆分、空串、
+Java equalsIgnoreCase 的逐字符大小写）、PostgreSQL 主键 INCLUDE 附带列不算主键，以及更新接口 columns 的 null 成员与
 顶层重复字段的响应顺序。"""
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from app.framework.db import MYSQL, POSTGRESQL
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.meta import DbTableInfo, MetaReader
-from app.infra.codegen.service import DataSourceNotFoundError
 from app.infra.datasource.schemas import DataSourceConfigSaveReqVO
 from app.infra.datasource.service import master_config
 from app.infra.enums import (
@@ -279,12 +278,11 @@ async def test_sync_rechecks_definition_when_old_read_fails(
 
 
 @pytest.mark.parametrize("change", ["update", "delete"])
-async def test_sync_rereads_when_same_id_data_source_changed(
+async def test_sync_uses_read_result_when_data_source_changed(
     env: Env, tables: Callable[..., Awaitable[str]], monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """外部数据源（指向本轮测试库）读完表结构后，同一编号的配置被原地修改连接内容或被删除：锁住复核时发现连接内容与
-    读取时不同，本次不写入，按最新配置重读。修改后重读到读取期间新增的列；删除后按数据源配置不存在报错、字段不变。
-    修订前只比表名与数据源编号，两种情况都按旧读取结果写入（不含新增列）。"""
+    """外部数据源（指向本轮测试库）读完表结构后，同一编号的配置被原地修改连接内容或被删除：Java 的同步只取一次数据源
+    配置，两种情况都按已读到的结构写入，不含读取期间新增的列。"""
     codegen = _codegen(env)
     raw = os.environ["YUDAO_TEST_DATABASE_URL"]
     master = master_config(raw)
@@ -315,12 +313,7 @@ async def test_sync_rereads_when_same_id_data_source_changed(
         await codegen._data_sources.delete_data_source_config(1, config_id)
     gate.release.set()
     try:
-        if change == "update":
-            await asyncio.wait_for(sync, WAIT)
-            assert sorted(await active_columns(env, table_id)) == ["id", "name", "remark"]
-            return
-        with pytest.raises(DataSourceNotFoundError):
-            await asyncio.wait_for(sync, WAIT)
+        await asyncio.wait_for(sync, WAIT)
         assert await active_columns(env, table_id) == ["id", "name"]
     finally:
         await env.sql("DELETE FROM infra_data_source_config WHERE id = :i", i=config_id)
