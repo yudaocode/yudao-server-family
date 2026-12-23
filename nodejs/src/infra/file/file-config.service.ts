@@ -134,10 +134,11 @@ export class FileConfigService {
   /** FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，再把该配置置为主配置。 */
   async updateFileConfigMaster(operator: bigint | null, id: bigint): Promise<void> {
     await readCommittedTransaction(this.dataSource, async (manager) => {
-      const locked = await this.lockConfigs(manager);
-      if (!locked.has(id)) {
+      const found = (await this.lockConfigs(manager)).get(id);
+      if (found === undefined) {
         throw exception(ErrorCodes.FILE_CONFIG_NOT_EXISTS);
       }
+      parsedOf(found); // Java selectById 读出该行时解析 config
       await this.repository.update(manager, null, { master: 0, ...this.audit(operator) });
       await this.repository.update(manager, [id], { master: 1, ...this.audit(operator) });
     });
@@ -150,6 +151,7 @@ export class FileConfigService {
       if (found === undefined) {
         throw exception(ErrorCodes.FILE_CONFIG_NOT_EXISTS);
       }
+      parsedOf(found); // 同上，先于主配置的判断
       if (found.master) {
         throw exception(ErrorCodes.FILE_CONFIG_DELETE_FAIL_MASTER);
       }

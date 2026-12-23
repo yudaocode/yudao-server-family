@@ -46,6 +46,44 @@ const db = (domain: string): string => JSON.stringify({ '@class': `${CLIENT}.db.
 const upload = async (service: FileConfigService, name: string): Promise<string> =>
   (await service.getFileClient(ID)).upload(Buffer.from('content'), name, 'text/plain', null);
 
+describe('切换与删除配置', () => {
+  /** 锁内读出的行就是 rows，记下写库的动作。 */
+  function locked(row: Partial<FileConfigRow>) {
+    const rows = [
+      { id: 1n, name: '主', storage: FileStorage.DB, remark: null, master: true, config: db('http://a'), createTime: new Date(0) },
+      { id: ID, name: '本地', storage: FileStorage.LOCAL, remark: null, master: false, config: local('http://a'), createTime: new Date(0), ...row },
+    ];
+    const writes: string[] = [];
+    const write = (name: string) => () => Promise.resolve(void writes.push(name));
+    const service = new FileConfigService(
+      { manager: {}, transaction: (_level: string, work: (manager: unknown) => Promise<unknown>) => work({}) } as unknown as DataSource,
+      { lockAll: () => Promise.resolve(rows), update: write('update'), deleteByIds: write('delete') } as unknown as FileConfigRepository,
+      {} as FileContentRepository,
+      new ZoneClock('Asia/Shanghai'),
+    );
+    return { service, writes };
+  }
+  const actions = {
+    切换主配置: (service: FileConfigService) => service.updateFileConfigMaster(1n, ID),
+    单个删除: (service: FileConfigService) => service.deleteFileConfig(1n, ID),
+    批量删除: (service: FileConfigService) => service.deleteFileConfigList(1n, [ID], false),
+  };
+
+  it.each(Object.entries(actions))('%s：目标的 config 无法解析时按系统异常，不写库，先于主配置的判断', async (_name, act) => {
+    for (const row of [{ config: '{' }, { config: '{"domain":"http://a"}' }, { config: '{', master: true }]) {
+      const { service, writes } = locked(row);
+      await expect(act(service)).rejects.toBeInstanceOf(SystemError);
+      expect(writes).toEqual([]);
+    }
+  });
+
+  it.each(Object.entries(actions))('%s：config 为空白时不解析，照常执行', async (_name, act) => {
+    const { service, writes } = locked({ config: ' ' });
+    await act(service);
+    expect(writes.length).toBeGreaterThan(0);
+  });
+});
+
 describe('文件客户端', () => {
   it('删除用过的配置后，它的文件仍能读取、删除；作为主配置用过的也一样', async () => {
     for (const master of [false, true]) {
