@@ -109,6 +109,35 @@ describe('CaptchaEngine clickWord', () => {
   });
 });
 
+describe('坐标容差（Java 为闭区间，不限制坐标范围）', () => {
+  const token = '0'.repeat(32);
+  const secretKey = 'abcdefghijklmnop';
+
+  async function codes(type: CaptchaType, expected: string, answers: string[]): Promise<Array<string | undefined>> {
+    const { store, engine } = await setup(type);
+    const result: Array<string | undefined> = [];
+    for (const answer of answers) {
+      await store.set(`RUNNING:CAPTCHA:${token}`, expected, 120);
+      result.push((await engine.check(token, encrypt(answer, secretKey)))?.code);
+    }
+    return result;
+  }
+
+  it('滑块：x 差 5 以内，小数截断，y 必须相同', async () => {
+    const answers = [[225, 5], [235, 5], [235.9, 5], [224, 5], [236, 5], [230, 4], [230, 6]];
+    expect(
+      await codes('blockPuzzle', pointJson({ secretKey, x: 230, y: 5 }), answers.map(([x, y]) => JSON.stringify({ x, y }))),
+    ).toEqual([undefined, undefined, undefined, '6111', '6111', '6111', '6111']);
+  });
+
+  it('点选：两轴都差 25 以内，图片以外的坐标同样只比较容差', async () => {
+    const answers = [[35, 115], [-15, 165], [36, 140], [10, 114], [-16, 140], [10, 166]];
+    expect(
+      await codes('clickWord', `[${pointJson({ secretKey, x: 10, y: 140 })}]`, answers.map(([x, y]) => JSON.stringify([{ x, y }]))),
+    ).toEqual([undefined, undefined, '6111', '6111', '6111', '6111']);
+  });
+});
+
 describe('CaptchaEngine pictureWord', () => {
   it('不区分大小写比对验证码文字', async () => {
     const { engine, generated, stored } = await setup('pictureWord');

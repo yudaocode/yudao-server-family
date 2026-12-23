@@ -6,7 +6,7 @@
  * （180 秒，值为 token）。与 AJ 不同的防御性处理（响应格式不变，记在 nodejs/AGENTS.md「与 Java 的差异」）：
  *   - 一级挑战用 GETDEL 原子取出、二级票据用 DEL 的结果判断，并发请求只有一个能通过；
  *   - token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替；
- *   - 坐标限制在 310×155 的图片内；文字点选的点数必须与挑战一致。
+ *   - 文字点选的点数必须与挑战一致。
  * 未实现 AJ 的请求频率限制（Java 基线 req-frequency-limit-enable: false）。
  *
  * 引擎只依赖 CaptchaStore，Redis 适配在 framework/redis；HTTP 接口、配置和登录时的二次校验在 system。
@@ -64,8 +64,6 @@ const SLIP_OFFSET = 5;
 /** font-size 默认 25，水印字号为其一半。 */
 const HAN_ZI_SIZE = 25;
 const HAN_ZI_SIZE_HALF = Math.trunc(HAN_ZI_SIZE / 2);
-const IMAGE_WIDTH = 310;
-const IMAGE_HEIGHT = 155;
 const WORD_COUNT = 4;
 const PICTURE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 /** RepCodeEnum.API_CAPTCHA_INVALID 的文案。 */
@@ -113,11 +111,8 @@ export function isGeneratedToken(token: string): boolean {
   return /^[0-9a-f]{32}$/.test(token);
 }
 
-/** 坐标在图片范围内，且与挑战的差值不超过容差。滑块只比较 x，y 必须相同。 */
+/** 坐标与挑战的差值不超过容差。滑块只比较 x，y 必须相同。 */
 export function pointMatches(type: CaptchaType, actual: Point, expected: Point, tolerance: number): boolean {
-  if (actual.x < 0 || actual.x > IMAGE_WIDTH || actual.y < 0 || actual.y > IMAGE_HEIGHT) {
-    return false;
-  }
   if (type === 'blockPuzzle') {
     return Math.abs(actual.x - expected.x) <= tolerance && actual.y === expected.y;
   }
