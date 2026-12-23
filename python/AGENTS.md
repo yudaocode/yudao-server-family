@@ -345,7 +345,7 @@ e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 修改用户不带 `id`：`nickname` 或 `avatar` 非 null（含空串）时按系统异常，这两项和岗位都没有时返回成功，都同 Java。只带岗位时不同：这里按系统异常，Java 返回成功，并且每次请求都插入 `user_id` 为 0 的岗位关联（实跑）。Python 几种情况都不写库、不记日志（`test_system_user.py`）。
 - 删除用户提交后，清令牌缓存与写「删除用户」操作日志作为同一个提交后任务依次执行：请求在清缓存时提前结束（客户端断开），日志照样写入一次（`test_post_commit_logs.py::test_user_delete_log_written_when_cancelled_during_cache_cleanup`）。调用方取消之后提交后任务里抛出的异常由 `PostCommitTasks` 取回，按安全投影记应用日志，不留 asyncio 带异常原文的「Task exception was never retrieved」（`tests/framework/test_tasks.py`）。
 - 头像 `@URL` 按 `java.net.URL` 的解析规则校验（`validation.is_java_url`，移植 Go `javaURLValid`），端口按 `Integer.parseInt`。
-- 用户导入（第 9 节「Excel」）逐行处理、单行失败记入 `failureUsernames` 不影响其它行（同 Java）；与 Go 相同，导入时账号与数据权限范围外的已有用户重名记失败。个人中心在 Java 基线只有 `get`、`update`、`update-password`，没有头像上传接口。
+- 用户导入（第 9 节「Excel」）逐行处理、单行失败记入 `failureUsernames` 不影响其它行（同 Java）；与 Go 相同，导入时账号与数据权限范围外的已有用户重名记失败。缺少 `file` 部件时返回 400「请求参数缺失:file」；Java 没有处理 `MissingServletRequestPartException`，按系统异常返回（实跑）。个人中心在 Java 基线只有 `get`、`update`、`update-password`，没有头像上传接口。
 
 ### 租户与租户套餐
 
@@ -378,7 +378,7 @@ e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。`config` 里的字段值是 JSON 对象或数组、目标字段是字符串时输出紧凑 JSON（键按请求里的顺序）；hutool `toString` 的键顺序与数字格式边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑 39 条对照）。
 - 下载 `/admin-api/infra/file/{configId}/get`（`get` 之后没有 `/`）与 Java 一样匹配 `/get/**`，路径为空按系统异常；路径放行不限方法，匿名的 POST 等到达下载路径时与 Java 一样返回 405（`RouteGroup.is_permit_all_path`，`errors._unmatched`）。
 - HEAD 由下载处理器处理，只读取头部（识别类型所需的字节）后返回与 GET 相同的 `Content-Type`、`Content-Disposition` 等响应头，不读其余内容、不带 `Content-Length`；Tomcat HEAD 是否给出 `Content-Length` 没有实跑。GET 流式输出，不设 `Content-Length`、不支持 Range。下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
-- 请求地址先过 `framework/web/firewall.py`，对应 Spring Security 的 `StrictHttpFirewall`：原始 URI 不是规范路径（`//`、`.`、`..` 段）或含编码的 `/`、`\`、`%`、`;` 等写法时返回 HTTP 400、空响应体。通过之后下载路径再按解码后的内容校验。下面几种 Java 返回 400，这里没有检查：
+- 请求地址先过 `framework/web/firewall.py`，对应 Spring Security 的 `StrictHttpFirewall`：原始 URI 不是规范路径（`//`、`.`、`..` 段）或含编码的 `/`、`\`、`%`、`;` 等写法时返回 HTTP 400、空响应体。Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。通过之后下载路径再按解码后的内容校验。下面几种 Java 返回 400，这里没有检查：
   - 路径里编码的 U+2028、U+2029，以及不能按 UTF-8 解码的百分号编码（如 `%zz`、`%80`）。
   - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
   - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
