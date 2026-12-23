@@ -365,16 +365,21 @@ final class DatabaseTableReader
     }
 
     /**
-     * StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；PCRE 不认的写法按不匹配处理。
+     * StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当正则全匹配。编译不了的正则同 Java
+     * Pattern#matches 抛异常；超过 pcre.backtrack_limit 的按不匹配处理，不会一直回溯。
      */
     public static function tableNameMatches(string $pattern, string $table): bool
     {
         if (CodegenNaming::equalsIgnoreCase($pattern, $table)) {
             return true;
         }
-        $result = @preg_match("\x01^(?:" . $pattern . ")\\z\x01u", $table);
+        // 定界符换成转义；先单独编译，`a)|(b` 这类括号不配对的写法套进分组后反而合法
+        $pattern = str_replace("\x01", '\x01', $pattern);
+        if (@preg_match("\x01" . $pattern . "\x01u", '') === false) {
+            throw new \RuntimeException('表名不是合法的正则：' . $pattern);
+        }
 
-        return $result === 1;
+        return @preg_match("\x01^(?:" . $pattern . ")\\z\x01u", $table) === 1;
     }
 
     /**

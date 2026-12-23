@@ -95,8 +95,18 @@ final class CodegenNamingTest extends TestCase
         [$workflow, $hs, $dollar] = DatabaseTableReader::EXCLUDE_TABLES;
         foreach ([[$workflow, 'act_x', true], [$workflow, 'QRTZ_X', true], [$workflow, 'act_', false], [$hs, 'hs_x', true],
             [$dollar, 'a$b', true], [$dollar, 'a$', true], [$dollar, '$a', false], ['probe_types', 'PROBE_TYPES', true],
-            ['probe.types', 'probe_types', true], ['probe', 'probe_types', false], ['(', 'probe_types', false]] as [$pattern, $table, $want]) {
+            ['probe.types', 'probe_types', true], ['probe', 'probe_types', false], ["\x01", 'probe_types', false],
+            ['(', '(', true], ['(\w+)+[!?]', str_repeat('a', 64), false]] as [$pattern, $table, $want]) {
             self::assertSame($want, DatabaseTableReader::tableNameMatches($pattern, $table), $pattern . ' ' . $table);
+        }
+        // 与 mybatis-plus-generator 3.5.18.1 实跑一致：Pattern#matches 抛 PatternSyntaxException
+        foreach (['[', '*', '(', '\\', '(?<n', 'a)|(.*'] as $pattern) {
+            try {
+                DatabaseTableReader::tableNameMatches($pattern, 'probe_types');
+                self::fail($pattern);
+            } catch (\RuntimeException $e) {
+                self::assertSame('表名不是合法的正则：' . $pattern, $e->getMessage());
+            }
         }
         $sorted = DatabaseTableReader::sortByName([new DbTableInfo('b', ''), new DbTableInfo('B', ''), new DbTableInfo('a_b', ''), new DbTableInfo('a', '')]);
         self::assertSame(['B', 'a', 'a_b', 'b'], array_map(static fn(DbTableInfo $table): string => $table->name, $sorted));
