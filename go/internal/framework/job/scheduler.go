@@ -131,8 +131,8 @@ func (s *Scheduler) Schedule(definition Definition) bool {
 	return s.schedule(definition, cron, first, ok, err)
 }
 
-// ScheduleFirst 同 Schedule，但第一次触发用调用方先算好的 first（任务创建、修改在写库之前按同一表达式算出，
-// 对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发一次，之后的触发从 first 起算；没有之后的
+// ScheduleFirst 同 Schedule，但第一次触发用调用方先算好的 first（创建、修改、同步见 Cron.FirstFire，恢复为暂停后的第一个时刻，
+// 对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发，之后的触发从 first 起算、错过的见 latestDue；没有之后的
 // 触发时计时随之结束。
 // 不会因为写库期间这一时刻已过而跳过一次性任务的最后一次触发。
 func (s *Scheduler) ScheduleFirst(definition Definition, first time.Time) bool {
@@ -223,7 +223,7 @@ func (s *Scheduler) KnownIDs() []int64 {
 func (s *Scheduler) loop(e *entry) {
 	defer s.timers.Done()
 	planned := e.first // 第一次用 Schedule 算好的触发时间
-	queued := false    // 上一次触发等过执行锁，这一次在等待期间已到点（集群模式）
+	queued := true     // 不是迟到（集群模式）：第一次触发加入时已过，或上一次触发等过执行锁、这一次在等待期间已到点
 	for {
 		if wait := time.Until(planned); wait > 0 {
 			queued = false
@@ -265,6 +265,17 @@ func (s *Scheduler) loop(e *entry) {
 func latestDue(cron *Cron, planned, now time.Time, loc *time.Location) time.Time {
 	if now.Sub(planned) <= misfireThreshold {
 		return planned
+	}
+	// 落后可能很久（长期暂停后恢复），由近到远找到有触发的区间再逐个推算
+	for _, back := range []time.Duration{time.Minute, time.Hour, 24 * time.Hour, 31 * 24 * time.Hour, 366 * 24 * time.Hour} {
+		from := now.Add(-back)
+		if !from.After(planned) {
+			break
+		}
+		if next, ok, err := cron.NextAfter(from, loc); err == nil && ok && !next.After(now) {
+			planned = next
+			break
+		}
 	}
 	for {
 		next, ok, err := cron.NextAfter(planned, loc)

@@ -128,8 +128,8 @@ func claimDue(ctx context.Context, stopped <-chan struct{}, claim func(context.C
 
 // fireCluster 到点后认领计划时刻并执行，返回实际认领的时刻、是否等过执行锁、是否继续计时（见 fireLocal）。
 //
-// 执行锁被占用时隔 claimRetry 再认领，锁释放后只有一个实例成功。queued 为等过锁，含排在它后面、等待期间已到点的触发：
-// 这些不是迟到，不受迟到宽限限制，积压过久按 latestDue 合并。
+// 执行锁被占用时隔 claimRetry 再认领，锁释放后只有一个实例成功。queued 为等过锁，含排在它后面、等待期间已到点的触发，
+// 和加入调度时已过的第一次触发：这些不是迟到，不受迟到宽限限制，积压过久按 latestDue 合并。
 func (s *Scheduler) fireCluster(e *entry, planned time.Time, queued bool) (time.Time, bool, bool) {
 	d := e.definition
 	l := newLease(s.cluster.client, d)

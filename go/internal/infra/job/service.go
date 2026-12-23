@@ -102,7 +102,7 @@ func notWritten(err error) bool {
 
 // refreshLocked 写库出错后对齐调度。writeErr 是 MySQL 自己的错误时没有写入，保持当前调度；其它错误（写入可能已
 // 提交）按库重读 where 选中的任务：未删除的按状态替换调度，ids 中已不在库中的停止调度并取消排队中的手动触发。
-// 重读失败时保留当前调度、记日志。plan 不为 nil 时（创建、修改）重读到的行按写库前算好的第一次触发调度，
+// 重读失败时保留当前调度、记日志。plan 不为 nil 时（创建、修改、恢复）重读到的行按写库前算好的第一次触发调度，
 // 同写库成功的路径（applyPlanned）。调用方持有 s.mu。
 func (s *Service) refreshLocked(ctx context.Context, writeErr error, where func(*gorm.DB) *gorm.DB, ids []int64,
 	plan *firePlan) {
@@ -240,7 +240,13 @@ func (s *Service) reconcileAll(ctx context.Context, scheduleUnknown, refresh boo
 				continue
 			}
 		}
-		if s.apply(id, &rows[i], scheduleUnknown) {
+		scheduled := false
+		if scheduleUnknown {
+			scheduled = s.applyNew(&rows[i])
+		} else {
+			scheduled = s.apply(id, &rows[i], false)
+		}
+		if scheduled {
 			count++
 		} else if normal {
 			expired[id] = d
@@ -267,12 +273,24 @@ func (s *Service) apply(id int64, row *model.Job, scheduleUnknown bool) bool {
 	return s.scheduler.Schedule(definitionOf(row))
 }
 
-// applyPlanned 创建、修改提交之后按事务里算好的第一次触发调度（见 writePlanned）：已过时立即触发一次。
-// 行不是开启状态、表达式与计算时不同或处理器未登记时同 apply。调用方持有 s.mu。
+// applyNew 「同步」对每个任务先删后加（Java deleteJob、addJob），第一次触发同创建。算不出时同 apply。
+func (s *Service) applyNew(row *model.Job) bool {
+	if cron, err := fwjob.ParseCron(row.CronExpression); err == nil {
+		if plan, err := s.validateWillFire(cron); err == nil {
+			return s.applyPlanned(row.ID, row, plan)
+		}
+	}
+	return s.apply(row.ID, row, true)
+}
+
+// applyPlanned 按算好的第一次触发调度（见 writePlanned、resumePlan），已过时立即触发。行不是开启状态或表达式与
+// 计算时不同时同 apply。调用方持有 s.mu。
 func (s *Service) applyPlanned(id int64, row *model.Job, plan firePlan) bool {
-	if row == nil || row.Status != enums.JobStatusNormal || row.CronExpression != plan.cron.String() ||
-		!s.scheduler.HasHandler(row.HandlerName) {
+	if row == nil || row.Status != enums.JobStatusNormal || row.CronExpression != plan.cron.String() {
 		return s.apply(id, row, true)
+	}
+	if !s.scheduler.HasHandler(row.HandlerName) {
+		slog.Warn("定时任务的处理器未登记，到点将写失败日志", "jobId", id, "handler", row.HandlerName)
 	}
 	return s.scheduler.ScheduleFirst(definitionOf(row), plan.first)
 }
@@ -443,6 +461,20 @@ func (s *Service) UpdateJob(ctx context.Context, operator *int64, req *JobSaveRe
 	return nil
 }
 
+// resumePlan 恢复时的第一次触发。Quartz 暂停时保留下次触发时间，resumeTrigger 之后补上已过的；这里取暂停时刻之后的
+// 第一个时刻。暂停的任务不能修改，更新时间就是暂停时刻。算不出时返回 nil。
+func (s *Service) resumePlan(row *model.Job) *firePlan {
+	cron, err := fwjob.ParseCron(row.CronExpression)
+	if err != nil {
+		return nil
+	}
+	first, ok, err := cron.NextAfter(row.UpdateTime, s.scheduler.Location())
+	if err != nil || !ok {
+		return nil
+	}
+	return &firePlan{cron: cron, first: first}
+}
+
 // UpdateJobStatus JobServiceImpl#updateJobStatus：只能改为开启或暂停，且与当前状态不同。
 func (s *Service) UpdateJobStatus(ctx context.Context, operator *int64, id int64, status int32) error {
 	if status != enums.JobStatusNormal && status != enums.JobStatusStop {
@@ -459,6 +491,10 @@ func (s *Service) UpdateJobStatus(ctx context.Context, operator *int64, id int64
 	if job.Status == int(status) {
 		return exception.New(enums.JobChangeStatusEquals)
 	}
+	var plan *firePlan
+	if status == enums.JobStatusNormal {
+		plan = s.resumePlan(job)
+	}
 	writeCtx, cancel, err := writeContext(ctx)
 	if err != nil {
 		return err
@@ -466,11 +502,15 @@ func (s *Service) UpdateJobStatus(ctx context.Context, operator *int64, id int64
 	defer cancel()
 	if _, err := db.Updates(query(writeCtx, s.db).Where("id = ?", id), map[string]any{"status": status},
 		operator); err != nil {
-		s.refreshLocked(ctx, err, byIDs(id), []int64{id}, nil)
+		s.refreshLocked(ctx, err, byIDs(id), []int64{id}, plan)
 		return err
 	}
 	job.Status = int(status)
-	s.apply(id, job, true)
+	if plan != nil {
+		s.applyPlanned(id, job, *plan)
+	} else {
+		s.apply(id, job, true)
+	}
 	return nil
 }
 
@@ -627,7 +667,7 @@ type firePlan struct {
 // 触发器，提交后到点（已过时按 Cron 触发器默认的 misfire 策略立即触发一次）；这里写库前先算一次作校验，写库后在
 // 同一事务里重算（writePlanned），计算时刻与 Java 相同：写库期间到点的最后一次触发同样回滚。
 func (s *Service) validateWillFire(cron *fwjob.Cron) (firePlan, error) {
-	first, ok, err := cron.NextAfter(time.Now(), s.scheduler.Location())
+	first, ok, err := cron.FirstFire(time.Now(), s.scheduler.Location())
 	if err != nil {
 		return firePlan{}, err
 	}

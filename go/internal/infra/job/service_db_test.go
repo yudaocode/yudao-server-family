@@ -65,7 +65,7 @@ func TestWritePlannedRecomputesAfterWrite(t *testing.T) {
 				if err := tx.Exec("INSERT INTO " + table + " (id) VALUES (1)").Error; err != nil {
 					return err
 				}
-				time.Sleep(time.Until(at) + 100*time.Millisecond)
+				time.Sleep(time.Until(at) + 1100*time.Millisecond) // 触发时刻所在的这一秒仍可触发
 				return nil
 			})
 			if planErr == nil || err != nil {

@@ -203,6 +203,14 @@ func TestLatestDue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	second, err := ParseCron("* * * * * ?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := ParseCron("* * 3 * * ?")
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 1, 1, 12, 0, 5, 0, time.UTC)
 	for _, c := range []struct {
 		cron          *Cron
@@ -211,6 +219,9 @@ func TestLatestDue(t *testing.T) {
 		{every, now.Add(-55 * time.Second), now.Add(-55 * time.Second)},
 		{every, now.Add(-65 * time.Second), now.Add(-5 * time.Second)},
 		{once, now.Add(-12 * time.Hour), now.Add(-12 * time.Hour)},
+		{every, now.AddDate(-3, 0, 0), now.Add(-5 * time.Second)},
+		{second, now.AddDate(-20, 0, 0), now}, // 逐秒推算要六亿多次
+		{third, now.AddDate(0, 0, -40), time.Date(2026, 1, 1, 3, 59, 59, 0, time.UTC)},
 	} {
 		if got := latestDue(c.cron, c.planned, now, time.UTC); !got.Equal(c.want) {
 			t.Errorf("%s 落后到 %s，得到 %s，应为 %s", c.cron, c.planned, got, c.want)

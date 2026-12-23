@@ -39,6 +39,12 @@ func (c *Cron) NextAfter(after time.Time, loc *time.Location) (next time.Time, o
 	return time.UnixMilli(millis).In(loc), true, nil
 }
 
+// FirstFire 加入或修改调度时的第一次触发：CronTriggerImpl#setStartTime 去掉毫秒，computeFirstFireTime 从前一秒起算，
+// 所以含 now 所在的这一秒，此时已过，加入后立即触发。
+func (c *Cron) FirstFire(now time.Time, loc *time.Location) (time.Time, bool, error) {
+	return c.NextAfter(now.Truncate(time.Second).Add(-time.Second), loc)
+}
+
 // NextTimes CronUtils#getNextTimes：从 now 起连续 n 个触发时刻，没有更多时提前结束。
 func (c *Cron) NextTimes(now time.Time, n int, loc *time.Location) ([]time.Time, error) {
 	times := make([]time.Time, 0, min(max(n, 0), 64))

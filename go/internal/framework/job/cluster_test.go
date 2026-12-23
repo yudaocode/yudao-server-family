@@ -269,6 +269,23 @@ func TestClusterBusyPaused(t *testing.T) {
 	}
 }
 
+// 加入调度时已过的第一次触发（恢复时补上的、提交前到点的）不算迟到，超过宽限也执行。
+func TestClusterPassedFirstFire(t *testing.T) {
+	client, d := clusterRedis(t)
+	d.CronExpression = farCron
+	var calls atomic.Int32
+	s := NewScheduler([]Handler{funcHandler{name: d.HandlerName, fn: func(context.Context, *string) (*string, error) {
+		calls.Add(1)
+		return nil, nil
+	}}}, &fakeLogs{}, time.UTC)
+	defer stopNow(t, s)
+	s.EnableCluster(client, unchanged, nil)
+	if !s.ScheduleFirst(d, time.Now().Truncate(time.Second).Add(-4*lateSeconds*time.Second)) {
+		t.Fatal("应在调度中")
+	}
+	waitFor(t, 5*time.Second, func() bool { return calls.Load() == 1 })
+}
+
 func TestClaimDue(t *testing.T) {
 	type reply struct {
 		status string
