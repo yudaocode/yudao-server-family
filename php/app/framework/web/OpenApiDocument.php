@@ -116,14 +116,11 @@ final class OpenApiDocument
             ));
         }
 
-        // 组件名取短类名，不同模块可能重名；重名时后一个会覆盖前一个，字段就对不上接口了
+        // 组件名取短类名，重名时同 springdoc 保留先登记的
         $components = [];
-        foreach ($schemas as $source => $list) {
+        foreach ($schemas as $list) {
             foreach ($list as $schema) {
-                if (isset($components[$schema->schema])) {
-                    throw new \LogicException('OpenAPI 组件重名：' . $schema->schema . '（' . $source . '）');
-                }
-                $components[$schema->schema] = $schema;
+                $components[$schema->schema] ??= $schema;
             }
         }
 

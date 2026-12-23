@@ -7,6 +7,7 @@ namespace tests\Unit\framework\web;
 use app\framework\config\YudaoConfig;
 use app\framework\web\Access;
 use app\framework\web\OpenApiDocument;
+use app\framework\web\RequestVO;
 use app\framework\web\ResponseVO;
 use app\framework\web\RouteTable;
 use app\system\post\PostDO;
@@ -22,7 +23,7 @@ final class OpenApiDocumentTest extends TestCase
         self::assertTrue(YudaoConfig::fromEnv($env + ['YUDAO_OPENAPI_ENABLE' => 'true'])->openapiEnable);
     }
 
-    public function testRejectsDuplicateComponentNames(): void
+    public function testDuplicateComponentKeepsFirst(): void
     {
         $controller = new #[OA\Schema(schema: 'PostRespVO', type: 'object')] class {
             #[ResponseVO(PostDO::class)]
@@ -30,8 +31,8 @@ final class OpenApiDocumentTest extends TestCase
         };
         $routes = new RouteTable('/admin-api');
         $routes->get('/it/get', [$controller::class, 'get'], Access::authenticated());
-        $this->expectExceptionMessage('OpenAPI 组件重名：PostRespVO');
-        OpenApiDocument::create($routes, false);
+        $doc = json_decode(OpenApiDocument::create($routes, false)->toJson(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(['PostRespVO' => ['type' => 'object']], $doc['components']['schemas']);
     }
 
     public function testRegisteredMethodsAndAuthentication(): void
@@ -43,6 +44,26 @@ final class OpenApiDocumentTest extends TestCase
             $register($admin, $app);
         }
         $admin->addAll($app);
+        // 组件重名时后登记的字段会丢，新增的 VO 要避开已有名字
+        $sources = [];
+        foreach ($admin->routes() as $route) {
+            $handler = new \ReflectionMethod(...$route['handler']);
+            foreach ($handler->getDeclaringClass()->getAttributes(OA\Schema::class) as $i => $attribute) {
+                $sources[$attribute->newInstance()->schema][$handler->class . '#' . $i] = true;
+            }
+            foreach ($handler->getAttributes(RequestVO::class) as $attribute) {
+                $vo = $attribute->newInstance();
+                $sources[$vo->schemaName()][$vo->class] = true;
+            }
+            foreach ($handler->getAttributes(ResponseVO::class) as $attribute) {
+                $vo = $attribute->newInstance();
+                if ($vo->schemaName() !== null) {
+                    $sources[$vo->schemaName()][$vo->type . '::' . $vo->method] = true;
+                }
+            }
+        }
+        self::assertNotEmpty($sources);
+        self::assertSame([], array_filter($sources, static fn(array $list): bool => count($list) > 1), '接口文档组件重名');
         $doc = json_decode(OpenApiDocument::create($admin, true)->toJson(), true, flags: JSON_THROW_ON_ERROR);
         $paths = $doc['paths'];
         foreach ($admin->routes() as $route) {

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace app\framework\job;
 
 use app\framework\config\YudaoConfig;
+use app\framework\job\quartz\CronComputeException;
+use app\framework\job\quartz\CronExpression;
+use app\framework\job\quartz\InvalidCronException;
 use app\framework\redis\RedisConnection;
 use Channel\Client as ChannelClient;
 use Psr\Log\LoggerInterface;
@@ -106,7 +109,7 @@ final class JobSchedulerRuntime
     }
 
     /**
-     * 认领后再读库复核，返回要执行的定义。计划时刻认领后不会再有实例执行，所以 Cron 没变时直接用刚读到的参数与重试配置；
+     * 认领后再读库复核，返回要执行的定义。计划时刻认领后不会再有实例执行，所以这一刻仍要触发时直接用刚读到的定义；
      * 手动触发与本地模式相同，用提交时的参数。
      */
     private function claim(JobLeaseKeeper $leases, JobDefinition $definition, ?int $planned): string|JobDefinition
@@ -132,13 +135,27 @@ final class JobSchedulerRuntime
             return $planned === null ? 'error' : 'skip';
         }
         if ($current === null || $current->handlerName !== $handler
-            || ($planned !== null && (!$current->enabled || $current->cronExpression !== $definition->cronExpression))) {
+            || ($planned !== null && !$this->firesAt($current, $definition->cronExpression, $planned))) {
             $leases->release($handler);
 
             return 'skip';
         }
 
         return $planned === null ? $definition : $current;
+    }
+
+    /** 刚读到的定义在计划时刻是否触发。表达式改过时同 Quartz 换触发器：新表达式包含这一刻就照常触发。 */
+    private function firesAt(JobDefinition $current, string $claimedCron, int $planned): bool
+    {
+        if (!$current->enabled || $current->cronExpression === $claimedCron) {
+            return $current->enabled;
+        }
+        try {
+            return CronExpression::parse($current->cronExpression)->nextAfterMillis(($planned - 1) * 1000, $this->config->zone()) === $planned * 1000;
+        } catch (InvalidCronException|CronComputeException) {
+            // 下一次对账会记日志并停止调度
+            return false;
+        }
     }
 
     private function finish(string $handler): void

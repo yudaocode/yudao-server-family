@@ -108,7 +108,7 @@ final class JobScheduler
      * 到点判断：返回现在应该开始的执行。调用方对每个返回值拉起执行进程，起不来时调用 finished 归还处理器。
      *
      * 集群认领成功时返回要执行的定义，否则返回状态（JobLease::claim 的状态、error 为 Redis 故障，手动触发还包括读库故障；
-     * skip 为任务已变更，或 Cron 认领后读库失败）：
+     * skip 为任务改动后这一刻不再触发，或 Cron 认领后读库失败）：
      * - 手动触发：busy、error 保留队首，每秒再试；error 持续 30 秒后放弃并记日志，其它状态丢弃。
      * - Cron：early、error 在计划时刻后 FIRE_WINDOW_SECONDS 内保留原计划时刻再试，其它状态跳过本次。
      *
