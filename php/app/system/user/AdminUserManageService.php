@@ -161,9 +161,10 @@ final class AdminUserManageService
         $record = Transactions::run($this->conn, function (ConnectionInterface $conn) use ($op, $scope, $data, $req): ?OperateLogRecord {
             $old = $this->validateUserForCreateOrUpdate($conn, $scope, $req->id, $req);
             if ($old === null || $req->id === null) {
-                // updateById 的 id 为 null 时不更新；之后按 user_id 为 null 插入用户岗位违反 NOT NULL，没有岗位时没有效果
-                if ($req->postIdValues() !== []) {
-                    throw new \RuntimeException('system_user_post.user_id 不能为 null');
+                // updateById 的 id 为 null 时不更新；之后插入 user_id 为 null 的岗位违反 NOT NULL，昵称、头像不为 null 时
+                // 要与旧用户比较，旧用户为 null，都按系统异常；三者都没有时没有效果
+                if ($req->postIdValues() !== [] || $req->nickname !== null || $req->avatar !== null) {
+                    throw new \RuntimeException('修改用户没有编号');
                 }
 
                 return null;
