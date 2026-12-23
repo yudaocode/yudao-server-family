@@ -167,7 +167,8 @@ impl From<api_error_log::Model> for ApiErrorLogRespVo {
         ("beginTime" = Option<Vec<String>>, Query),
         ("duration" = Option<i32>, Query),
         ("resultCode" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<ApiAccessLogRespVo>>))
 )]
 async fn get_access_log_page(
     auth: Authorize,
@@ -276,7 +277,7 @@ async fn export_access_log(
     ExcelFile::write("API 访问日志.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/api-access-log/get", tag = "管理后台 - API 访问日志", summary = "获得API 访问日志", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/api-access-log/get", tag = "管理后台 - API 访问日志", summary = "获得API 访问日志", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<ApiAccessLogRespVo>)))]
 async fn get_access_log(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -303,7 +304,8 @@ async fn get_access_log(
         ("requestUrl" = Option<String>, Query),
         ("exceptionTime" = Option<Vec<String>>, Query),
         ("processStatus" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<ApiErrorLogRespVo>>))
 )]
 async fn get_error_log_page(
     auth: Authorize,
@@ -424,7 +426,7 @@ async fn export_error_log(
     ExcelFile::write("API 错误日志.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/api-error-log/get", tag = "管理后台 - API 错误日志", summary = "获得 API 错误日志", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/api-error-log/get", tag = "管理后台 - API 错误日志", summary = "获得 API 错误日志", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<ApiErrorLogRespVo>)))]
 async fn get_error_log(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -437,7 +439,7 @@ async fn get_error_log(
     Ok(CommonResult::success(log.map(Into::into)))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/api-error-log/update-status", tag = "管理后台 - API 错误日志", summary = "更新 API 错误日志的状态", params(("id" = i64, Query), ("processStatus" = i32, Query)))]
+#[utoipa::path(put, path = "/admin-api/infra/api-error-log/update-status", tag = "管理后台 - API 错误日志", summary = "更新 API 错误日志的状态", params(("id" = i64, Query), ("processStatus" = i32, Query)), responses((status = 200, body = CommonResult<bool>)))]
 /// Spring Boot 默认的 `FormContentFilter` 把 PUT 的表单体合入请求参数（查询串的值在前）。
 async fn update_error_log_status(
     auth: Authorize,
@@ -446,16 +448,10 @@ async fn update_error_log_status(
     ServletParams(params): ServletParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
-    let status = params.required_long("processStatus")?;
+    let status = params.required_int("processStatus")?;
     auth.has_permission("infra:api-error-log:update-status")
         .await?;
-    writer::update_api_error_log_process(
-        &ctx.db,
-        &caller.tenant,
-        id,
-        status as i16,
-        caller.user.id,
-    )
-    .await?;
+    writer::update_api_error_log_process(&ctx.db, &caller.tenant, id, status, caller.user.id)
+        .await?;
     Ok(CommonResult::success(Some(true)))
 }

@@ -226,7 +226,7 @@ pub(crate) async fn update_api_error_log_process<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
     id: i64,
-    process_status: i16,
+    process_status: i32,
     process_user_id: i64,
 ) -> Result<()> {
     use error::Column;
@@ -236,6 +236,8 @@ pub(crate) async fn update_api_error_log_process<C: ConnectionTrait>(
     if log.process_status != api_error_log_process_status::INIT {
         return Err(Error::service(API_ERROR_LOG_PROCESSED));
     }
+    // 超出列宽的值 Java 交给数据库拒绝
+    let process_status = i16::try_from(process_status).map_err(Error::internal)?;
     let now = yudao_framework::common::util::time::now();
     error::Entity::update_many()
         .col_expr(Column::ProcessStatus, Expr::value(process_status))

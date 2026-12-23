@@ -10,6 +10,7 @@ mod cluster_tests;
 mod cron;
 mod dto;
 pub(crate) mod handler;
+mod quartz;
 pub(crate) mod scheduler;
 mod service;
 

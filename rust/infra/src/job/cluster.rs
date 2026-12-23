@@ -6,10 +6,11 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use yudao_framework::redis::RedisConnection;
 
+use super::cron::MISFIRE_SECONDS;
 use crate::entity::job;
 
 const LEASE: Duration = Duration::from_secs(30);
-/// 计划时刻与 Redis 时间的容忍窗口：过期超过它不再认领，尚早超过它不再等待。
+/// 本机时钟比 Redis 快时，最多等这么久再认领。
 pub(super) const GRACE: Duration = Duration::from_secs(5);
 const RENEW_INTERVAL: Duration = Duration::from_secs(10);
 /// 续租请求出错后的重试间隔。
@@ -17,38 +18,43 @@ const RENEW_RETRY: Duration = Duration::from_secs(1);
 /// 续租一直没有得到确认时，比租约到期提前这么久取消执行，留给处理器退出。
 const CANCEL_MARGIN: Duration = Duration::from_secs(5);
 
-/// `claim.lua` 的认领结果。
+/// 持锁时记下计划水位，其它实例据此推进到下一次。
+const RECORD: &str = "if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end \
+    redis.call('SET', KEYS[1], ARGV[2]) return 1";
+
+/// `claim.lua` 的认领结果，时刻都是 UTC 秒。
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Claim {
-    Held,
+    /// 已取得执行锁；自动触发带触发时刻，错过的为当前时间。
+    Held(Option<i64>),
     /// 处理器正由其它执行占用。
     Busy,
-    /// 该计划时刻已被认领。
-    Duplicate,
+    /// 已经执行到这个时刻，包含本次计划。
+    Duplicate(i64),
     /// Redis 时间尚未到计划时刻，还差这么久。
     Early(Duration),
-    /// 已晚于计划时刻 [`GRACE`] 以上。
-    Expired,
 }
 
 impl Claim {
     fn parse(status: &str) -> redis::RedisResult<Self> {
-        if let Some(millis) = status.strip_prefix("early:")
-            && let Ok(millis) = millis.parse()
-        {
-            return Ok(Self::Early(Duration::from_millis(millis)));
-        }
-        match status {
-            "ok" => Ok(Self::Held),
-            "busy" => Ok(Self::Busy),
-            "duplicate" => Ok(Self::Duplicate),
-            "expired" => Ok(Self::Expired),
-            _ => Err(redis::RedisError::from((
+        let claim = match status.split_once(':') {
+            None if status == "ok" => Some(Self::Held(None)),
+            None if status == "busy" => Some(Self::Busy),
+            Some(("ok", fired)) => fired.parse().ok().map(|fired| Self::Held(Some(fired))),
+            Some(("duplicate", last)) => last.parse().ok().map(Self::Duplicate),
+            Some(("early", millis)) => {
+                let millis = millis.parse().ok();
+                millis.map(|millis| Self::Early(Duration::from_millis(millis)))
+            }
+            _ => None,
+        };
+        claim.ok_or_else(|| {
+            redis::RedisError::from((
                 redis::ErrorKind::UnexpectedReturnType,
                 "认领脚本返回未知结果",
                 status.to_owned(),
-            ))),
-        }
+            ))
+        })
     }
 }
 
@@ -87,10 +93,29 @@ impl Lease {
             .arg(planned.map_or_else(|| "manual".into(), |v| v.to_string()))
             .arg(&self.token)
             .arg(LEASE.as_millis() as u64)
-            .arg(GRACE.as_secs())
+            .arg(MISFIRE_SECONDS)
             .query_async(&mut self.redis.clone())
             .await?;
         Claim::parse(&status)
+    }
+
+    /// 把计划水位记到 `fired`，返回是否仍持锁；不持锁时不写。
+    pub(super) async fn record(&self, fired: i64) -> redis::RedisResult<bool> {
+        redis::cmd("EVAL")
+            .arg(RECORD)
+            .arg(2)
+            .arg(&self.last)
+            .arg(&self.lock)
+            .arg(&self.token)
+            .arg(fired)
+            .query_async::<i64>(&mut self.redis.clone())
+            .await
+            .map(|recorded| recorded == 1)
+    }
+
+    /// 释放执行锁，返回是否由自己释放；不影响其它持有者。
+    pub(super) async fn release(&self) -> bool {
+        matches!(self.owner("release").await, Ok(true))
     }
 
     /// 按持有令牌续租或释放，返回执行时是否仍持锁。出错时持锁与否未知。
@@ -157,7 +182,7 @@ impl Lease {
             () = work => {},
             () = heartbeat => {},
         }
-        if !matches!(self.owner("release").await, Ok(true)) {
+        if !self.release().await {
             tracing::warn!(key = %self.lock, "集群任务释放租约失败");
         }
     }
@@ -168,17 +193,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claim_statuses_distinguish_early_from_expired() {
+    fn claim_statuses_are_parsed() {
         for (status, claim) in [
-            ("ok", Claim::Held),
+            ("ok", Claim::Held(None)),
+            ("ok:1700000000", Claim::Held(Some(1_700_000_000))),
             ("busy", Claim::Busy),
-            ("duplicate", Claim::Duplicate),
+            ("duplicate:1700000000", Claim::Duplicate(1_700_000_000)),
             ("early:1250", Claim::Early(Duration::from_millis(1250))),
-            ("expired", Claim::Expired),
         ] {
             assert_eq!(Claim::parse(status).unwrap(), claim);
         }
-        for status in ["outside", "early:", "early:-1"] {
+        for status in [
+            "outside",
+            "early:",
+            "early:-1",
+            "ok:",
+            "duplicate",
+            "busy:1",
+        ] {
             assert!(Claim::parse(status).is_err(), "{status}");
         }
     }

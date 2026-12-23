@@ -53,7 +53,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/infra/job/create", tag = "管理后台 - 定时任务", summary = "创建定时任务", request_body = JobSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/infra/job/create", tag = "管理后台 - 定时任务", summary = "创建定时任务", request_body = JobSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_job(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -64,7 +64,7 @@ async fn create_job(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/job/update", tag = "管理后台 - 定时任务", summary = "更新定时任务", request_body = JobSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/infra/job/update", tag = "管理后台 - 定时任务", summary = "更新定时任务", request_body = JobSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_job(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -75,7 +75,7 @@ async fn update_job(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/job/update-status", tag = "管理后台 - 定时任务", summary = "更新定时任务的状态", params(("id" = i64, Query), ("status" = i32, Query)))]
+#[utoipa::path(put, path = "/admin-api/infra/job/update-status", tag = "管理后台 - 定时任务", summary = "更新定时任务的状态", params(("id" = i64, Query), ("status" = i32, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn update_job_status(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -83,14 +83,14 @@ async fn update_job_status(
     params: RequestParams,
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
-    let status = i32::try_from(params.required_long("status")?).unwrap_or(i32::MIN);
+    let status = params.required_int("status")?;
     auth.has_permission("infra:job:update").await?;
     let operator = caller.operator();
     service::update_job_status(&ctx.db, &ctx.scheduler, operator, id, status).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/job/delete", tag = "管理后台 - 定时任务", summary = "删除定时任务", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/job/delete", tag = "管理后台 - 定时任务", summary = "删除定时任务", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_job(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -103,7 +103,7 @@ async fn delete_job(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/job/delete-list", tag = "管理后台 - 定时任务", summary = "批量删除定时任务", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/job/delete-list", tag = "管理后台 - 定时任务", summary = "批量删除定时任务", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_job_list(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -116,7 +116,7 @@ async fn delete_job_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/job/trigger", tag = "管理后台 - 定时任务", summary = "触发定时任务", params(("id" = i64, Query)))]
+#[utoipa::path(put, path = "/admin-api/infra/job/trigger", tag = "管理后台 - 定时任务", summary = "触发定时任务", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn trigger_job(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -132,14 +132,15 @@ async fn trigger_job(
     post,
     path = "/admin-api/infra/job/sync",
     tag = "管理后台 - 定时任务",
-    summary = "同步定时任务"
+    summary = "同步定时任务",
+    responses((status = 200, body = CommonResult<bool>))
 )]
 async fn sync_job(State(ctx): State<InfraCtx>) -> Result<CommonResult<bool>> {
     service::sync_job(&ctx.scheduler).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/job/get", tag = "管理后台 - 定时任务", summary = "获得定时任务", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/job/get", tag = "管理后台 - 定时任务", summary = "获得定时任务", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<JobRespVo>)))]
 async fn get_job(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -162,7 +163,8 @@ async fn get_job(
         ("name" = Option<String>, Query),
         ("status" = Option<i32>, Query),
         ("handlerName" = Option<String>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<JobRespVo>>))
 )]
 async fn get_job_page(
     auth: Authorize,
@@ -240,17 +242,14 @@ async fn export_job(
     ExcelFile::write("定时任务.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/job/get_next_times", tag = "管理后台 - 定时任务", summary = "获得定时任务的下 n 次执行时间", params(("id" = i64, Query), ("count" = Option<i32>, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/job/get_next_times", tag = "管理后台 - 定时任务", summary = "获得定时任务的下 n 次执行时间", params(("id" = i64, Query), ("count" = Option<i32>, Query)), responses((status = 200, body = CommonResult<Vec<i64>>)))]
 async fn get_job_next_times(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
     params: RequestParams,
 ) -> Result<CommonResult<Vec<JsonDateTime>>> {
     let id = params.required_long("id")?;
-    let count = params
-        .optional_long("count")?
-        .unwrap_or(5)
-        .clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    let count = params.integer_or("count", 5)?;
     auth.has_permission("infra:job:query").await?;
     let times = service::get_job_next_times(&ctx.db, id, count).await?;
     Ok(CommonResult::success(Some(
@@ -258,7 +257,7 @@ async fn get_job_next_times(
     )))
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/job-log/get", tag = "管理后台 - 定时任务日志", summary = "获得定时任务日志", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/job-log/get", tag = "管理后台 - 定时任务日志", summary = "获得定时任务日志", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<JobLogRespVo>)))]
 async fn get_job_log(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -283,7 +282,8 @@ async fn get_job_log(
         ("beginTime" = Option<String>, Query),
         ("endTime" = Option<String>, Query),
         ("status" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<JobLogRespVo>>))
 )]
 async fn get_job_log_page(
     auth: Authorize,

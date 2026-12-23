@@ -1,7 +1,6 @@
 //! Java `JobServiceImpl`、`JobLogServiceImpl` 与对应 Mapper。
 
-use chrono::NaiveDateTime;
-use croner::Cron;
+use chrono::{NaiveDateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
@@ -12,7 +11,7 @@ use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
 
-use super::cron;
+use super::cron::{self, Cron};
 use super::dto::JobSaveReqVo;
 use super::scheduler::JobScheduler;
 use crate::entity::{config, job, job_log};
@@ -68,7 +67,7 @@ fn validate_cron_expression(expression: &str) -> Result<Cron> {
 /// Quartz 加入或更新触发器时，表达式之后再也不会触发（如过去的年份）则抛
 /// `SchedulerException`，Java 按系统异常返回并回滚事务。
 fn validate_cron_fires(cron: &Cron) -> Result<()> {
-    cron::next_after(cron, yudao_framework::common::util::time::now())
+    cron::first_utc(cron, Utc::now())
         .map(|_| ())
         .ok_or_else(|| {
             Error::internal("Based on configured schedule, the given trigger will never fire.")
@@ -96,9 +95,9 @@ pub(super) async fn create_job(
     let _write = scheduler.write_guard().await;
     let txn = begin_write(db, scheduler).await?;
     let handler_name = req.handler_name.unwrap_or_default();
-    if jobs()
-        .filter(job::Column::HandlerName.eq(handler_name.as_str()))
-        .one(&txn)
+    // Java `selectByHandlerName` 为 selectOne：历史数据已有多条同名时是系统异常
+    let same_name = jobs().filter(job::Column::HandlerName.eq(handler_name.as_str()));
+    if yudao_framework::db::select_one(same_name, &txn)
         .await?
         .is_some()
     {
@@ -223,7 +222,7 @@ pub(super) async fn update_job_status(
         .filter(job::Column::Id.eq(id))
         .exec(db)
         .await?;
-    scheduler.reschedule(id).await
+    scheduler.change_status(id).await
 }
 
 /// 任务不存在时报 `JOB_NOT_EXISTS`；校验与排队在调度器的协调锁内完成，删除随后取消尚未开始的排队。

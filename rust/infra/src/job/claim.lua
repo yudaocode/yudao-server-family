@@ -1,15 +1,19 @@
--- 自动触发即使遇到忙锁，也要记下计划时刻，避免迟到的实例补跑。
-if ARGV[1] ~= 'manual' then
-    local time = redis.call('TIME')
-    local now = tonumber(time[1])
-    local fire = tonumber(ARGV[1])
-    -- 尚早时返回还差的毫秒数，不记水位、不抢锁，由调用方等到点再认领。
-    if fire > now then
-        return string.format('early:%d', (fire - now) * 1000 - math.floor(tonumber(time[2]) / 1000))
-    end
-    if fire < now - tonumber(ARGV[4]) then return 'expired' end
-    if tonumber(redis.call('GET', KEYS[1]) or '-1') >= fire then return 'duplicate' end
-    redis.call('SET', KEYS[1], ARGV[1])
+-- 抢处理器的执行锁；自动触发先判断是否到点、是否已经执行过。
+-- 这里不写水位：忙时到点的留到上次执行结束后再认领，水位由持锁者复核任务后记下。
+if ARGV[1] == 'manual' then
+    if redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 'ok' end
+    return 'busy'
 end
-if redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 'ok' end
-return 'busy'
+local time = redis.call('TIME')
+local now = tonumber(time[1])
+local fire = tonumber(ARGV[1])
+-- 尚早时返回还差的毫秒数，不抢锁，由调用方等到点再认领。
+if fire > now then
+    return string.format('early:%d', (fire - now) * 1000 - math.floor(tonumber(time[2]) / 1000))
+end
+local last = tonumber(redis.call('GET', KEYS[1]) or '-1')
+if last >= fire then return string.format('duplicate:%d', last) end
+if not redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 'busy' end
+-- 错过的视为现在触发，其间的各次随之合并。
+if now - fire >= tonumber(ARGV[4]) then fire = now end
+return string.format('ok:%d', fire)

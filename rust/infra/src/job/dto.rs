@@ -12,11 +12,16 @@ use crate::entity::{job, job_log};
 #[serde(rename_all = "camelCase")]
 pub(super) struct JobSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub handler_name: Option<String>,
     pub handler_param: Option<String>,
+    #[schema(required = true)]
     pub cron_expression: Option<String>,
+    #[schema(required = true)]
     pub retry_count: Option<i32>,
+    #[schema(required = true)]
     pub retry_interval: Option<i32>,
     pub monitor_timeout: Option<i32>,
 }

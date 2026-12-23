@@ -10,11 +10,10 @@ publish.workspace = true
 yudao-framework.workspace = true
 axum.workspace = true
 chrono.workspace = true
-croner.workspace = true
+chrono-tz.workspace = true
 hex.workspace = true
-infer.workspace = true
-mime_guess.workspace = true
 percent-encoding.workspace = true
+quick-xml.workspace = true
 rand.workspace = true
 redis.workspace = true
 regex.workspace = true
@@ -34,6 +33,9 @@ utoipa.workspace = true
 uuid.workspace = true
 validator.workspace = true
 zip.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
 
 [lints]
 workspace = true
