@@ -16,6 +16,15 @@ use think\Validate;
  */
 final class Validation
 {
+    /** DomainNameUtil.IP_V6_DOMAIN。 */
+    private const string IPV6 = '(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:|(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}'
+        . '|(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}|(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}'
+        . '|(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}|(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}'
+        . '|[0-9a-f]{1,4}:(?::[0-9a-f]{1,4}){1,6}|:(?:(?::[0-9a-f]{1,4}){1,7}|:)|fe80:(?::[0-9a-f]{0,4}){0,4}%[0-9a-z]+'
+        . '|::(?:ffff(?::0{1,4})?:)?' . self::IPV4_OCTETS . '|(?:[0-9a-f]{1,4}:){1,4}:' . self::IPV4_OCTETS . ')';
+
+    private const string IPV4_OCTETS = '(?:(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])\.){3}(?:25[0-5]|(?:2[0-4]|1?[0-9])?[0-9])';
+
     /**
      * @param array<string, mixed> $data
      * @param array<string, list<\Closure>> $rules 字段名 → 约束
@@ -95,7 +104,8 @@ final class Validation
 
     /**
      * Hibernate Validator 8 @Email：null 与空串合法；按最后一个 @ 拆成本地部分（不超过 64）与域名（不超过 255，单段不超过
-     * 63），正则取自 EmailValidator / AbstractEmailValidator（不区分大小写，同 Go `validateEmail`）。
+     * 63），正则取自 AbstractEmailValidator / DomainNameUtil（不区分大小写）。域名也可以是 `[IPv4]`、`[IPv6:…]`。
+     * Java 还用 IDN.toASCII 拒绝含未分配字符、从右到左文字与其它字符混排、转码后超长的国际化域名，这里没有实现。
      */
     public static function email(string $message): \Closure
     {
@@ -145,7 +155,8 @@ final class Validation
             }
         }
         $char = "a-z\\x{0080}-\\x{FFFF}0-9!#$%&'*+\\/=?^_`{|}~";
-        $domainPattern = '/^(?:[' . $char . ']-*)*[' . $char . ']+(?:\.(?:[' . $char . ']-*)*[' . $char . ']+)*\z|^\[[0-9.:a-f]+\]\z/iu';
+        $domainPattern = '/^(?:[' . $char . ']-*)*[' . $char . ']+(?:\.(?:[' . $char . ']-*)*[' . $char . ']+)*\z'
+            . '|^\[(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|IPv6:' . self::IPV6 . ')\]\z/iu';
 
         return preg_match($domainPattern, $domain) === 1;
     }

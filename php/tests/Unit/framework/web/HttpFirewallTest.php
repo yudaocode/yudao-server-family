@@ -37,6 +37,15 @@ final class HttpFirewallTest extends TestCase
         yield 'encoded percent' => ['/admin-api/infra/file/1/get/a%25b', true];
         yield 'encoded null' => ['/admin-api/infra/file/1/get/a%00', true];
         yield 'encoded newline' => ['/admin-api/infra/file/1/get/a%0Ab', true];
+        // 以下几项与内嵌 Tomcat 10.1.55 加 Spring Security 6.5.11 的实跑一致
+        yield 'encoded line separator' => ['/admin-api/system/user/page%e2%80%a8', true];
+        yield 'encoded paragraph separator upper' => ['/admin-api/infra/file/1/get/a%E2%80%A9b.png', true];
+        yield 'encoded U+202A' => ['/admin-api/infra/file/1/get/a%e2%80%aab.png', false];
+        yield 'encoded chinese' => ['/admin-api/infra/file/1/get/%E4%B8%AD.png', false];
+        yield 'encoded invalid utf-8' => ['/admin-api/infra/file/1/get/a%ff.png', true];
+        yield 'encoded truncated utf-8' => ['/admin-api/infra/file/1/get/a%e2%80', true];
+        yield 'encoded overlong period' => ['/admin-api/infra/file/1/get/%c0%ae%c0%ae/x', true];
+        yield 'encoded surrogate' => ['/admin-api/infra/file/1/get/a%ed%a0%80', true];
         yield 'raw non-ascii' => ["/admin-api/infra/file/1/get/\u{4E2D}.png", true];
         yield 'raw tab' => ["/admin-api/infra/file/1/get/a\tb", true];
     }

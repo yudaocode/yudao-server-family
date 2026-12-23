@@ -154,10 +154,10 @@ final class SpringBindingTest extends TestCase
 
     public function testEmail(): void
     {
-        foreach (['a@b', 'user.name+tag@example.com', '"a b"@c.cn', '中文@例子.中国', 'a@[127.0.0.1]', str_repeat('a', 64) . '@b.c'] as $valid) {
+        foreach (['a@b', 'user.name+tag@example.com', '"a b"@c.cn', '中文@例子.中国', 'a@[127.0.0.1]', 'a@[999.0.0.1]', 'a@[IPv6:::1]', 'a@[ipv6:FE80::1]', 'a@[IPv6:::ffff:1.2.3.4]', str_repeat('a', 64) . '@b.c'] as $valid) {
             self::assertTrue(Validation::isEmail($valid), $valid);
         }
-        foreach (['x', 'a@', '@b', 'a b@c.com', 'a..b@c', 'a@b.', 'a@-b', str_repeat('a', 65) . '@b.c', 'a@' . str_repeat('b', 64) . '.c'] as $invalid) {
+        foreach (['x', 'a@', '@b', 'a b@c.com', 'a..b@c', 'a@b.', 'a@-b', 'a@[::1]', 'a@[1.2.3]', 'a@[abc]', 'a@[IPv6:1.2.3.4]', 'a@[IPv6:1::2::3]', str_repeat('a', 65) . '@b.c', 'a@' . str_repeat('b', 64) . '.c'] as $invalid) {
             self::assertFalse(Validation::isEmail($invalid), $invalid);
         }
     }
