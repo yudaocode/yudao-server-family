@@ -59,14 +59,23 @@ function text(value: JsonValue | undefined): string | null {
   throw new Error('非法推送文本');
 }
 
-/** WebSocket 消息体没有租户时取租户头，SSE 只读消息体。 */
-export function decode(protocol: Protocol, redis: boolean, body: Buffer, tenant?: string): Push {
+/**
+ * WebSocket 消息体没有租户时取租户头，SSE 只用消息体的租户。Java 在消费前先转换租户头（TenantRedisMessageInterceptor、
+ * biz-tenant 的 InvocableHandlerMethod#parseTenantId），不合法时两种协议都不投递，消息体自带租户也一样。例外是 Redis 的空串
+ * （当作没有头）和 RocketMQ（客户端吞掉钩子的异常）：只在 WebSocket 要取租户头时才转换，仍不合法就不投递，不变成系统级广播。
+ */
+export function decode(protocol: Protocol, type: SenderConfig['type'], body: Buffer, tenant?: string): Push {
   const outer = requireObject(decodeJsonBytes(body));
   const ws = protocol === 'websocket';
+  const redis = type === 'redis';
   const m = redis && !ws ? requireObject(outer.message ?? null) : outer;
+  const header = redis ? (outer.headers === undefined ? null : requireObject(outer.headers)['tenant-id']) : tenant;
+  if (type !== 'rocketmq' && !(redis && header === '')) {
+    long(header);
+  }
   let tenantId = long(m.tenantId);
   if (ws && tenantId === null) {
-    tenantId = long(outer.headers == null ? tenant : requireObject(outer.headers)['tenant-id']);
+    tenantId = long(header);
   }
   const target = text(ws ? m.sessionId : m.connectionId);
   return {
@@ -103,7 +112,7 @@ export async function subscribe(protocol: Protocol, config: SenderConfig, redis:
   const receive: Receive = (body, tenant) => {
     let message: Push;
     try {
-      message = decode(protocol, config.type === 'redis', body, tenant);
+      message = decode(protocol, config.type, body, tenant);
     } catch {
       logger.warn({ protocol }, '忽略无效推送消息');
       return;
