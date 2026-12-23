@@ -126,6 +126,10 @@ class SftpClient:
             raise
         return _Session(transport, sftp)
 
+    def check(self) -> None:
+        """SftpFileClient#doInit：Java 构造客户端时就连接并认证，连不上时构造失败。"""
+        self._connect().close()
+
     def upload(self, source: BinaryIO, path: str) -> str:
         """SftpFileClient#upload：先创建父目录，再写入，同名文件截断后覆盖。返回访问 URL。"""
         file_path, directory, _ = remote_path(self.base_path, path)

@@ -125,6 +125,10 @@ class FtpClient:
             raise
         return ftp
 
+    def check(self) -> None:
+        """FtpFileClient#doInit：Java 构造客户端时就连接并登录，连不上时构造失败。"""
+        _quit(self._connect())
+
     def upload(self, source: BinaryIO, path: str) -> str:
         """FtpFileClient#upload：逐级进入目录（不存在则创建），再按文件名写入，同名文件覆盖。返回访问 URL。"""
         _, directory, name = remote_path(self.base_path, path)

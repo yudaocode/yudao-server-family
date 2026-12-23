@@ -6,12 +6,20 @@ import contextlib
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 
 from app.framework.db import Database
 from app.infra.file import repository
-from app.infra.file.client import DbClient, LocalClient, StorageMismatchError, parse_client_config
+from app.infra.file.client import (
+    DbClient,
+    FtpClient,
+    LocalClient,
+    SftpClient,
+    StorageMismatchError,
+    parse_client_config,
+)
 from app.infra.file.config_service import FileClientMissingError, FileConfigService
 
 DB, LOCAL = 1, 10
@@ -98,6 +106,37 @@ async def test_used_db_client_keeps_storage(monkeypatch: pytest.MonkeyPatch) -> 
     assert database.events == ["content", "commit"]
     rows.clear()
     assert await service.get_file_client(1) == DbClient(1, None)
+
+
+@pytest.mark.parametrize("client", [FtpClient, SftpClient])
+async def test_remote_client_is_used_after_connected(monkeypatch: pytest.MonkeyPatch, client: type) -> None:
+    """FTP、SFTP 首次连不上不固定存储器类型（FileClientFactoryImpl 初始化成功后才放进 clients）；连上过的才固定，
+    之后不再另外连接。"""
+    storage = {FtpClient: 11, SftpClient: 12}[client]
+    config = {"host": "h", "port": 21, "username": "u", "password": "p", "mode": "Passive", **LOCAL_CONFIG}
+    remote = {"id": 1, "storage": storage, "config": parse_client_config(storage, config).to_json()}
+    local = {"id": 1, "storage": LOCAL, "config": parse_client_config(LOCAL, LOCAL_CONFIG).to_json()}
+    rows = {1: remote}
+    service = _service(monkeypatch, rows)
+    check = Mock(side_effect=ConnectionRefusedError)
+    monkeypatch.setattr(client, "check", check)
+    with pytest.raises(ConnectionRefusedError):
+        await service.get_file_client(1)
+    rows.clear()
+    with pytest.raises(FileClientMissingError):
+        await service.get_file_client(1)
+    rows[1] = local
+    assert isinstance(await service.get_file_client(1), LocalClient)
+
+    service = _service(monkeypatch, rows)
+    check.reset_mock(side_effect=True)
+    rows[1] = remote
+    for _ in range(2):
+        assert isinstance(await service.get_file_client(1), client)
+    check.assert_called_once_with()
+    rows[1] = local
+    with pytest.raises(StorageMismatchError):
+        await service.get_file_client(1)
 
 
 async def test_used_local_client_needs_own_config(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -26,7 +26,9 @@ from app.infra.file import repository
 from app.infra.file.client import (
     DbClient,
     FileClientType,
+    FtpClient,
     S3Client,
+    SftpClient,
     StorageMismatchError,
     StoredConfigError,
     new_file_client,
@@ -178,7 +180,7 @@ class FileConfigService:
         得到 null，按系统异常。"""
         row = await self.get_file_config(config_id)
         if row is not None:
-            return self._create_or_update_client(row)
+            return await self._create_or_update_client(row)
         _, client = self._clients.get(config_id, (None, None))
         if client is None:
             raise FileClientMissingError(f"文件配置 {config_id} 不存在，无法取得客户端")
@@ -194,12 +196,13 @@ class FileConfigService:
             raise MasterConfigError("没有主文件配置")
         if len(rows) > 1:
             raise TooManyResultsError("有多个主文件配置")
-        return self._create_or_update_client(rows[0])
+        return await self._create_or_update_client(rows[0])
 
-    def _create_or_update_client(self, row: RowMapping) -> FileClientType:
+    async def _create_or_update_client(self, row: RowMapping) -> FileClientType:
         """FileClientFactoryImpl#createOrUpdateFileClient：没用过的按库里的 storage 新建，与配置的类型不一致时失败；
         用过的只换配置，存储器类型不变（修改接口可以改 storage，配置仍按原来的类型解析）。再次修改后配置也成了别的类型
-        时，DB 存储器只有拼 URL 用到配置，读取、删除照常；其它存储器都要读配置，不能再用。"""
+        时，DB 存储器只有拼 URL 用到配置，读取、删除照常；其它存储器都要读配置，不能再用。FTP、SFTP 第一次使用时先
+        连接，连不上按系统异常、不算用过，之后改成别的存储器照新配置构造。"""
         config_id = row["id"]
         config = parse_stored_config(row["config"])
         if config is None:
@@ -210,6 +213,8 @@ class FileConfigService:
         client: FileClientType | None = None
         if config.storage == storage:
             client = new_file_client(config_id, config)
+            if used is None and isinstance(client, FtpClient | SftpClient):
+                await asyncio.to_thread(client.check)
         elif used is not None and storage == FILE_STORAGE_DB:
             client = DbClient(config_id, None)
         if client is not None or used is not None:
