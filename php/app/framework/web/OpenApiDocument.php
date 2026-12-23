@@ -81,18 +81,6 @@ final class OpenApiDocument
                 'PUT' => $item->put = new OA\Put(...$arguments),
                 'DELETE' => $item->delete = new OA\Delete(...$arguments),
             };
-            // RouteTable 还允许空的文件路径。OpenAPI 的路径参数必须必填，因此单列这两种请求。
-            if (str_ends_with($route['path'], '/**')) {
-                $base = substr($route['path'], 0, -3);
-                foreach ([$base, $base . '/'] as $emptyPath) {
-                    $paths[$emptyPath] = new OA\PathItem(path: $emptyPath, get: new OA\Get(
-                        summary: '下载文件（未指定文件路径）',
-                        security: $access->permitAll ? [] : $security,
-                        parameters: array_values(array_filter($parameters, static fn(OA\Parameter $param): bool => $param->name !== 'path')),
-                        responses: [new OA\Response(response: 200, description: '未指定路径，返回系统异常')],
-                    ));
-                }
-            }
         }
 
         // Workerman 在独立网关登记握手和 SSE，不经过 ThinkPHP 的 RouteTable。

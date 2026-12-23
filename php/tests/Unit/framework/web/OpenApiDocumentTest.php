@@ -72,7 +72,7 @@ final class OpenApiDocumentTest extends TestCase
             self::assertNotEmpty($operation['responses'], $key);
             self::assertSame($route['access']->permitAll ? [] : [['bearerAuth' => []], ['queryToken' => []]], $operation['security'], $key);
         }
-        self::assertCount(277, $paths);
+        self::assertCount(275, $paths);
         $schemas = $doc['components']['schemas'];
         foreach ($paths as $path => $item) {
             foreach ($item as $operation) {
@@ -81,10 +81,12 @@ final class OpenApiDocumentTest extends TestCase
                     $schema = isset($schema['$ref']) ? $schemas[substr($schema['$ref'], strlen('#/components/schemas/'))] : $schema;
                     self::assertNotEmpty($schema['properties'] ?? [], $path);
                 }
-                // 握手与 SSE 不返回 CommonResult；文件路径为空的两种请求固定报错
-                if (str_starts_with($path, '/infra/') || str_ends_with(rtrim($path, '/'), '/get') && str_contains($path, '{configId}')) {
+                // 握手与 SSE 不返回 CommonResult
+                if (str_starts_with($path, '/infra/')) {
                     continue;
                 }
+                self::assertNotEmpty($operation['tags'] ?? [], $path);
+                self::assertNotEmpty($operation['summary'] ?? '', $path);
                 $content = $operation['responses']['200']['content'] ?? [];
                 self::assertCount(1, $content, $path);
                 $schema = $content['application/json']['schema'] ?? null;
