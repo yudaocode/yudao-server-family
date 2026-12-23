@@ -283,7 +283,7 @@ Cron 解析：
 
 ### 文件
 
-- `FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java，支持 DB、LOCAL、FTP、SFTP、S3。每次操作新建连接，构造只解析配置、不访问网络，不缓存客户端。
+- `FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java，支持 DB、LOCAL、FTP、SFTP、S3。每次操作按库里的配置新建客户端和连接，构造只解析配置、不访问网络。构造过的配置记在 Redis（`LoadedFileClients`），配置删除后据此判断能否继续使用，见第 13 节。
 - 只有 S3 支持预签名（`/infra/file/presigned-url`，PUT 与 GET 各 24 小时），其它存储器按系统异常。
 - 上传先写对象再登记。DB 存储的内容与记录同一事务；其它存储登记失败时保留对象（同 Java），不做补偿删除：路径 `[目录/]yyyyMMdd/文件名` 同日同名复用，另一个请求可能已覆盖它并即将登记成功，无法确认归属时保留可恢复的孤儿对象。
 - S3 下载读出整个对象：`S3FileClient::bodyResource` 对普通 Guzzle 流直接取出底层资源，装饰流才逐块复制到 `php://temp`；读中断、部分写或回卷失败都关闭临时流并抛「读取 S3 对象失败：…」。
@@ -492,7 +492,8 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 文件配置按 hutool `JSONUtil.toBean` 的规则转成 storage 对应的配置类，库里的 `config` 按 `@class` 解析，不认识时取最后一个 `.` 之后的类名。库里 `config` 为空白时读成 null，该行照常可查、可改、可删；非空白而解析不了时按系统异常。
 - 切换主配置、删除、批量删除在 READ COMMITTED 事务里先按编号锁住全部未删除的配置行，三者串行、始终恰好一条主配置；Java 在事务外判断，并发时可能没有主配置。
-- 不缓存文件客户端，Java 用 Guava 缓存 10 秒刷新。
+- 文件客户端每次按库里的配置新建，修改立即生效；Java 的客户端留在进程内，10 秒刷新配置，改 `storage` 后仍用原来的存储器。
+- 配置删除后，本实例用过的仍能下载、删除文件，重启后按系统异常，同 Java。一次 PHP-FPM 启动算一个实例，命令行常驻进程各算一个。Redis 的 `file_client:{编号}` 只记实例与配置指纹，不含配置和口令。与 Java 不同的是：配置修改后没再用过就删除的、超过 30 天没用过的，都按系统异常。
 - 删除文件同 Java：逐个校验路径、取存储器并删除内容，任一失败即停止，全部成功后才逻辑删除记录，没有事务。批量删除按编号升序，Java 不指定顺序。
 - LOCAL 写入先写同目录临时文件再改名。读写删前按 realpath 确认落点在 basePath 之内，经符号链接走出时按系统异常拒绝。PHP 没有 openat，检查与打开之间的竞态不在防护范围内。
 - DB 存储器的内容行与记录在同一事务里写入，Java 分两次提交。
