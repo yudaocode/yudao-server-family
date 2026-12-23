@@ -115,13 +115,13 @@ func TestDingTalkLogin(t *testing.T) {
 	wantToken := `{"accessToken":null,"expireIn":7200,"refreshToken":null,"refreshTokenExpireIn":0,"uid":null,"openId":"oid","accessCode":null,` +
 		`"unionId":"uid","scope":null,"tokenType":null,"idToken":null,"macAlgorithm":null,"macKey":null,"code":null,"snapshotUser":false,` +
 		`"oauthToken":null,"oauthTokenSecret":null,"userId":null,"screenName":null,"oauthCallbackConfirmed":null,"username":null,"corpId":"corp"}`
-	if got := user.Token.RawTokenJSON(); got != wantToken {
+	if got := must(t)(user.Token.RawTokenJSON()); got != wantToken {
 		t.Errorf("RawTokenJSON\n got  %s\n want %s", got, wantToken)
 	}
 	if deref(user.Token.AccessToken) != "AT" {
 		t.Error("RawTokenJSON 不应修改原令牌")
 	}
-	if got := RawUserInfoJSON(user.RawUserInfo); got != `{"avatarUrl":"http://a/b.png","mobile":"1","nick":"昵称","openId":"oid","unionId":"uid"}` {
+	if got := must(t)(RawUserInfoJSON(user.RawUserInfo)); got != `{"avatarUrl":"http://a/b.png","mobile":"1","nick":"昵称","openId":"oid","unionId":"uid"}` {
 		t.Errorf("RawUserInfoJSON = %s", got)
 	}
 }
@@ -294,7 +294,7 @@ func TestWeChatMpSnsapiBaseSkipsUserInfo(t *testing.T) {
 		t.Errorf("raw = %v", raw)
 	}
 	// 保存前脱敏：令牌本身不入库，键按字典序
-	if got := RawUserInfoJSON(user.RawUserInfo); got != `{"expireIn":7200,"openId":"OID","refreshTokenExpireIn":0,"scope":"snsapi_base","snapshotUser":false}` {
+	if got := must(t)(RawUserInfoJSON(user.RawUserInfo)); got != `{"expireIn":7200,"openId":"OID","refreshTokenExpireIn":0,"scope":"snsapi_base","snapshotUser":false}` {
 		t.Errorf("RawUserInfoJSON = %s", got)
 	}
 }
@@ -335,10 +335,10 @@ func TestWeChatMiniProgramLoginIgnoresState(t *testing.T) {
 	if deref(user.Token.AccessToken) != "SK" || deref(user.Token.UnionID) != "UN" {
 		t.Errorf("token = %+v", user.Token)
 	}
-	if got := user.Token.RawTokenJSON(); strings.Contains(got, "SK") || !strings.Contains(got, `"accessToken":null`) || !strings.Contains(got, `"openId":"OID"`) {
+	if got := must(t)(user.Token.RawTokenJSON()); strings.Contains(got, "SK") || !strings.Contains(got, `"accessToken":null`) || !strings.Contains(got, `"openId":"OID"`) {
 		t.Errorf("RawTokenJSON = %s", got)
 	}
-	if got := RawUserInfoJSON(user.RawUserInfo); got != "null" {
+	if got := must(t)(RawUserInfoJSON(user.RawUserInfo)); got != "null" {
 		t.Errorf("RawUserInfoJSON = %s", got)
 	}
 

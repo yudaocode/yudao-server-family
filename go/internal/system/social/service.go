@@ -84,21 +84,6 @@ func clip(value string, maxChars int) string {
 	return value
 }
 
-// selectOne MyBatis-Plus selectOne：多于一行时报错（Java TooManyResultsException，按系统异常处理）。
-func selectOne[T any](query *gorm.DB, what string) (*T, error) {
-	var rows []T
-	if err := query.Limit(2).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	switch len(rows) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &rows[0], nil
-	}
-	return nil, fmt.Errorf("%s 有多行", what)
-}
-
 // ========== 社交客户端 ==========
 
 func (s *Service) clientQuery(ctx context.Context, tx *gorm.DB, ts tenant.Scope) *gorm.DB {
@@ -247,8 +232,8 @@ func (s *Service) buildAuthRequest(ctx context.Context, ts tenant.Scope, socialT
 	if _, ok := provider.SourceOf(socialType); !ok {
 		return nil, authFailure("社交平台未开启")
 	}
-	found, err := selectOne[model.SocialClient](s.clientQuery(ctx, s.db, ts).
-		Where("social_type = ? AND user_type = ?", socialType, userType), "社交客户端")
+	found, err := db.SelectOne[model.SocialClient](s.clientQuery(ctx, s.db, ts).
+		Where("social_type = ? AND user_type = ?", socialType, userType))
 	if err != nil {
 		return nil, err
 	}
@@ -338,8 +323,14 @@ func (s *Service) GetSocialUser(ctx context.Context, ts tenant.Scope, id int64) 
 // 不保存可复用的授权材料：token 为 NULL、code 为空串、state 为 NULL，原始数据去掉凭据字段；昵称、头像超过列宽时
 // 截断，昵称为空时插入空串（Java 写库失败）。
 func (s *Service) saveSocialUser(ctx context.Context, tx *gorm.DB, ts tenant.Scope, socialType int32, user *provider.AuthUser, operator *int64) (*model.SocialUser, error) {
-	rawToken := provider.FitColumn(user.Token.RawTokenJSON())
-	rawUser := provider.RawUserInfoJSON(user.RawUserInfo)
+	rawToken, err := user.Token.RawTokenJSON()
+	if err != nil {
+		return nil, err
+	}
+	rawUser, err := provider.RawUserInfoJSON(user.RawUserInfo)
+	if err != nil {
+		return nil, err
+	}
 	var nickname, avatar *string
 	if user.Nickname != nil {
 		value := clip(*user.Nickname, nicknameMaxChars)
@@ -421,8 +412,8 @@ func (s *Service) GetSocialUserByCode(ctx context.Context, ts tenant.Scope, user
 	if err != nil {
 		return nil, err
 	}
-	bind, err := selectOne[model.SocialUserBind](bindQuery(ctx, s.db, ts).
-		Where("user_type = ? AND social_user_id = ?", userType, saved.ID), "社交绑定")
+	bind, err := db.SelectOne[model.SocialUserBind](bindQuery(ctx, s.db, ts).
+		Where("user_type = ? AND social_user_id = ?", userType, saved.ID))
 	if err != nil {
 		return nil, err
 	}

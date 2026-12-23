@@ -85,7 +85,7 @@ func FitColumn(text string) string {
 
 // RawTokenJSON 保存用的令牌 JSON（raw_token_info）：访问令牌、刷新令牌、idToken、accessCode、code、
 // oauthToken(Secret)、macKey 置为 null，字段按 Jackson 顺序且输出 null，超过列宽存 {"truncated":true}。
-func (t AuthToken) RawTokenJSON() string {
+func (t AuthToken) RawTokenJSON() (string, error) {
 	t.AccessToken = nil
 	t.RefreshToken = nil
 	t.IDToken = nil
@@ -96,28 +96,27 @@ func (t AuthToken) RawTokenJSON() string {
 	t.MacKey = nil
 	text, err := marshal(t)
 	if err != nil {
-		return truncatedJSON
+		return "", err
 	}
-	return FitColumn(text)
+	return FitColumn(text), nil
 }
 
 // RawUserInfoJSON 保存用的用户数据 JSON（raw_user_info）：递归删除凭据字段，键按字典序（fastjson JSONObject 为 HashMap
 // 顺序，Rust 取排序），nil 为 null，超过列宽存 {"truncated":true}。不修改入参。
-func RawUserInfoJSON(value any) string {
+func RawUserInfoJSON(value any) (string, error) {
 	text, err := marshal(value)
 	if err != nil {
-		return truncatedJSON
+		return "", err
 	}
 	copied, err := unmarshal([]byte(text))
 	if err != nil {
-		return truncatedJSON
+		return "", err
 	}
 	scrubValue(copied)
-	text, err = marshal(copied)
-	if err != nil {
-		return truncatedJSON
+	if text, err = marshal(copied); err != nil {
+		return "", err
 	}
-	return FitColumn(text)
+	return FitColumn(text), nil
 }
 
 // ScrubJSON 返回给管理端的原始数据：是合法 JSON 时去掉凭据字段，否则 ok 为 false（库里可能有 Java 写入的完整令牌）。
