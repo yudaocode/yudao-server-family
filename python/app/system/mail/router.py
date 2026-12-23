@@ -264,9 +264,7 @@ def _register_template(routes: RouteGroup, service: MailService, users: AdminUse
 
 
 def _admin_mail_lookup(users: AdminUserService, scope: TenantScope) -> UserMailLookup:
-    async def lookup(user_id: int, user_type: int) -> str | None:
-        if user_type != USER_TYPE_ADMIN:  # 会员不在首版范围内
-            return None
+    async def lookup(user_id: int) -> str | None:
         found = await users.get_user(scope, user_id)
         return None if found is None else found["email"]
 

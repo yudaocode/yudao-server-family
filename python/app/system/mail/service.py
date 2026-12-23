@@ -50,8 +50,8 @@ logger = logging.getLogger(__name__)
 # 停止服务时取消后台发送后，再等它们收尾的时间
 STOP_GRACE_SECONDS = 1.0
 
-# 按用户编号与类型取邮箱（MailSendServiceImpl#getUserMail）
-UserMailLookup = Callable[[int, int], Awaitable[str | None]]
+# 按管理员编号取邮箱（MailSendServiceImpl#getUserMail，会员不在首版范围内）
+UserMailLookup = Callable[[int], Awaitable[str | None]]
 
 
 class MailTemplateParamsNullError(RuntimeError):
@@ -316,8 +316,8 @@ class MailService:
             raise ServiceException.of(MAIL_ACCOUNT_NOT_EXISTS)
         validate_template_params(template, params)
         user_mail = None
-        if user_id is not None and user_type is not None and lookup is not None:
-            user_mail = await lookup(user_id, user_type)
+        if user_id is not None and lookup is not None:
+            user_mail = await lookup(user_id)
         to, cc, bcc = MailSet(), MailSet(), MailSet()
         to.add(user_mail)
         to.add_all(to_mails)

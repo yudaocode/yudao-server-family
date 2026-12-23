@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from app.framework.common.util.json import JsonValue
-from app.framework.common.util.text import trim_blank
+from app.framework.common.util.text import split_trim
 from app.system.notify.params import format_notify_template_content, parse_template_content_params
 
 # Hutool 5.8.48 RegexPool.EMAIL（PatternPool.EMAIL 带 CASE_INSENSITIVE、没有 UNICODE_CASE，只按 ASCII 忽略大小写）：
@@ -38,10 +38,8 @@ def is_email(value: str) -> bool:
 
 
 def split_mails(text: str | None) -> list[str] | None:
-    """StringListTypeHandler#getResult：NULL 为 null；否则按逗号拆分、去掉首尾空白（Hutool StrUtil.trim）并丢弃空项。"""
-    if text is None:
-        return None
-    return [item for item in (trim_blank(part) for part in text.split(",")) if item]
+    """StringListTypeHandler#getResult：NULL 为 null，否则按 `,` splitTrim。"""
+    return None if text is None else split_trim(text, ",")
 
 
 def join_mails(mails: list[str]) -> str:
