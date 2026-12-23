@@ -92,22 +92,19 @@ impl<'a> UserService<'a> {
         let scope = &self.actor.scope;
         let txn = self.ctx.db.begin().await?;
         let Some(id) = req.id else {
-            // Java：编号为 null 时不查用户，唯一性、部门、岗位照常校验；随后 `WHERE id = NULL` 更新 0 行，
-            // 有岗位时插入空的 user_id 失败，有昵称或头像时取旧用户的字段报空指针，否则直接成功
+            // Java：编号为 null 时不查用户，唯一性、部门、岗位照常校验；随后 `WHERE id = NULL` 更新 0 行。
+            // 岗位关联按 null 查不到已有的行，每次都全部插入；插入语句省略为 null 的 user_id，落到列的默认值 0
             validate_user_for_create_or_update(&txn, tenant, None, &req).await?;
-            if !req
-                .post_ids
-                .clone()
-                .unwrap_or_default()
-                .members()
-                .is_empty()
-                || req.nickname.is_some()
-                || req.avatar.is_some()
-            {
-                return Err(Error::internal(
-                    "修改用户未带编号（Java 空指针或违反非空约束）",
-                ));
+            if let Some(post_ids) = &req.post_ids {
+                let operator = self.caller().operator();
+                repo::insert_user_posts(&txn, tenant, 0, &post_ids.ids(), operator).await?;
             }
+            // 昵称或头像不为 null 时取旧用户的字段报空指针，已插入的岗位关联随事务回滚
+            if req.nickname.is_some() || req.avatar.is_some() {
+                return Err(Error::internal("修改用户未带编号（Java 空指针）"));
+            }
+            txn.commit().await?;
+            // 操作日志的模板取不到旧用户，Java 不记录
             return Ok(());
         };
         let old = validate_user_for_create_or_update(&txn, tenant, Some(id), &req)

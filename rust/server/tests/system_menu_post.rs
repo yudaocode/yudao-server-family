@@ -1,5 +1,5 @@
 //! 菜单与岗位维护接口，对照 Java 9be291b8 的 `MenuController`/`MenuServiceImpl`、`PostController`/`PostServiceImpl`；
-//! 另含部门修改不带编号时的 `DeptServiceImpl` 行为。
+//! 另含部门、用户修改不带编号时的 `DeptServiceImpl`、`AdminUserServiceImpl` 行为。
 //!
 //! 菜单表不带租户（全局），测试菜单名以 `rust-it-mp` 开头，开始与结束时物理删除；岗位、角色菜单带租户，按两租户验证隔离。
 
@@ -830,4 +830,124 @@ async fn dept_update_without_id_matches_java() {
     assert_eq!(names, ["rust-it-dn-a"]);
 
     fixture.cleanup(&app.db).await;
+}
+
+/// 租户内 `user_id` 为 0 的岗位关联、用户数、「更新用户」操作日志数。
+async fn user_update_effects(db: &DatabaseConnection, tenant: i64) -> (Vec<i64>, i64, i64) {
+    let posts = query(
+        db,
+        "SELECT post_id FROM system_user_post WHERE tenant_id = ? AND user_id = 0 AND deleted = 0 ORDER BY post_id",
+        vec![tenant.into()],
+    )
+    .await
+    .iter()
+    .map(|row| row.try_get::<i64>("", "post_id").unwrap())
+    .collect();
+    let users = count(
+        db,
+        "SELECT COUNT(*) FROM system_users WHERE tenant_id = ?",
+        vec![tenant.into()],
+    )
+    .await;
+    let logs = count(
+        db,
+        "SELECT COUNT(*) FROM system_operate_log WHERE tenant_id = ? AND sub_type = '更新用户'",
+        vec![tenant.into()],
+    )
+    .await;
+    (posts, users, logs)
+}
+
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用库与 Redis"]
+async fn user_update_without_id_matches_java() {
+    let app = TestApp::new().await;
+    let fixture = Fixture::new("user-noid");
+    fixture.cleanup(&app.db).await;
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let (admin, _) =
+        user_with_role(&app, &fixture, tenant, "rustunadmin", "super_admin", &[]).await;
+    let mut posts = Vec::new();
+    for (name, code) in [
+        ("rust-it-un-a", "rust_it_un_a"),
+        ("rust-it-un-b", "rust_it_un_b"),
+    ] {
+        let body = json!({"name": name, "code": code, "sort": 1, "status": 0});
+        let uri = "/admin-api/system/post/create";
+        posts.push(id_of(&admin.send(&app, Method::POST, uri, body).await));
+    }
+    posts.sort_unstable();
+    let (first, second) = (posts[0], posts[1]);
+    // 不带编号时 `UserSaveReqVO` 要求有密码
+    let update = |username: &'static str, extra: Json| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let mut body = json!({"username": username, "password": "pass1234"});
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            admin
+                .send(app, Method::PUT, "/admin-api/system/user/update", body)
+                .await
+        }
+    };
+
+    // 账号已占用：先于其它分支报错
+    let body = update(
+        "rustunadmin",
+        json!({"nickname": "昵称", "postIds": [first]}),
+    )
+    .await;
+    assert_error(&body, 1_002_003_000, "用户账号已经存在");
+    // 昵称（含空串）或头像不为 null：系统异常
+    for extra in [
+        json!({"nickname": "昵称"}),
+        json!({"nickname": ""}),
+        json!({"avatar": "https://example.com/a.png"}),
+    ] {
+        let body = update("rustunnew", extra).await;
+        assert_error(&body, 500, "系统异常");
+    }
+    // 昵称、头像、岗位都没有：成功，不写入
+    for extra in [json!({}), json!({"postIds": []}), json!({"remark": "备注"})] {
+        let body = update("rustunnew", extra).await;
+        assert_eq!(ok(&body), &json!(true));
+    }
+    assert_eq!(
+        user_update_effects(&app.db, tenant).await,
+        (vec![], 1, 0),
+        "以上请求都不写库"
+    );
+
+    // 只带岗位：成功，写入 user_id 为 0 的关联；同样的请求再来一次，又插入一遍
+    for expected in [vec![first, second], vec![first, first, second, second]] {
+        let body = update("rustunnew", json!({"postIds": [second, first]})).await;
+        assert_eq!(ok(&body), &json!(true));
+        assert_eq!(user_update_effects(&app.db, tenant).await, (expected, 1, 0));
+    }
+
+    // 岗位加昵称或头像：系统异常，岗位关联一起回滚
+    for extra in [
+        json!({"postIds": [first, second], "nickname": "昵称"}),
+        json!({"postIds": [first, second], "avatar": "https://example.com/a.png"}),
+    ] {
+        let body = update("rustunnew", extra).await;
+        assert_error(&body, 500, "系统异常");
+        assert_eq!(
+            user_update_effects(&app.db, tenant).await,
+            (vec![first, first, second, second], 1, 0)
+        );
+    }
+
+    // 岗位不存在：校验先报错，不写入
+    let body = update("rustunnew", json!({"postIds": [first, MISSING]})).await;
+    assert_error(&body, 1_002_005_000, "当前岗位不存在");
+    assert_eq!(
+        user_update_effects(&app.db, tenant).await,
+        (vec![first, first, second, second], 1, 0)
+    );
+
+    // 按租户清理，包括 user_id 为 0 的关联
+    fixture.cleanup(&app.db).await;
+    assert_eq!(user_update_effects(&app.db, tenant).await, (vec![], 0, 0));
 }
