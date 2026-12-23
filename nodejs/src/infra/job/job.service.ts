@@ -202,7 +202,7 @@ export class JobService {
   }
 
   /**
-   * JobServiceImpl#createJob：校验 CRON、处理器名唯一（查重取第一行）、处理器已登记；Java 加入 Quartz 时表达式不再触发
+   * JobServiceImpl#createJob：校验 CRON、处理器名唯一、处理器已登记；Java 加入 Quartz 时表达式不再触发
    * （如过去的年份）或计算出错会抛异常并回滚，这里先算下一次触发，失败时按系统异常、不写库；写库在事务里，写完（等过锁）
    * 再按此刻重算一次，唯一的触发时刻已过时同样按系统异常并回滚（Quartz 在 INSERT 之后才建触发器）。请求里的 id 照写；Java 先以
    * INIT 插入、加入调度后改为 NORMAL，结果与直接写 NORMAL 相同。负数编号：Java 插入后回填生成键越界，createJob 有事务、
@@ -445,7 +445,10 @@ export class JobService {
     return job;
   }
 
-  /** 处理器名没有被其它未删除的任务占用；exceptId 为修改中的任务。 */
+  /**
+   * 处理器名没有被其它未删除的任务占用；exceptId 为修改中的任务。创建时（exceptId 为 null）对应 JobMapper#selectByHandlerName
+   * （selectOne），库里已有多行时按系统异常。
+   */
   private async validateHandlerUnused(manager: EntityManager, handlerName: string, exceptId: bigint | null): Promise<void> {
     const found = await this.repository.selectList(
       manager,
@@ -458,8 +461,11 @@ export class JobService {
         const name = param();
         return filtered.andWhere(`j.id <> :${name}`, { [name]: sqlValue(exceptId) });
       },
-      1,
+      2,
     );
+    if (exceptId === null && found.length > 1) {
+      throw new SystemError('JobMapper#selectByHandlerName 查到多行（TooManyResultsException）');
+    }
     if (found.length > 0) {
       throw exception(ErrorCodes.JOB_HANDLER_EXISTS);
     }
