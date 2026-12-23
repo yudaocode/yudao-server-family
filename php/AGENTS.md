@@ -497,7 +497,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 类型识别移植 Go 的 `filetype` 包（内嵌 tika-core 3.3.1 的类型表），已知局限见 `FileTypes` 类注释。
 - 前端直传登记的 URL 去用户信息、查询串与片段，不合法的地址按系统异常，固定文案不带原 URL；hutool 能处理的部分写法不同。
 - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户，内容整体读入后输出，不设 `Content-Length`、不支持 Range。结尾 `/**` 匹配零个或多个路径段，`/get` 进入控制器后按系统异常（同 Java）。
-- `HttpFirewall` 中间件最先执行，照 StrictHttpFirewall 与 Tomcat 对含 `//`、`.`/`..` 段、分号、反斜杠、`%2e`、`%2f`、`%25`、`%5c`、`%00`、`%0a`、`%0d` 或非可打印 ASCII 的原始路径返回 HTTP 400 空响应。
+- `HttpFirewall` 中间件最先执行，照 StrictHttpFirewall 与 Tomcat 对含 `//`、`.`/`..` 段、分号、反斜杠、`%2e`、`%2f`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029 或非可打印 ASCII，以及解码后不是合法 UTF-8 的原始路径返回 HTTP 400 空响应。请求方法只认 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT，其它同样 400；`TRACE` 在 nginx 就返回 405。
 
 ### 外置文件存储
 
