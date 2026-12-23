@@ -247,7 +247,7 @@ final class JobServiceTest extends IntegrationTestCase
         self::assertCount(1, $logger->records);
         self::assertSame('warning', $logger->records[0][0]);
         self::assertNotSame(\RuntimeException::class, $logger->records[0][2], '连接断开时是查询异常，不是 RELEASE_LOCK 的返回值');
-        self::assertFalse($this->lockHeld('accessLogCleanJob'));
+        self::assertTrue($this->lockReleased('accessLogCleanJob'));
 
         [$service, $conn, $logger] = $this->isolatedService();
         try {
@@ -264,7 +264,7 @@ final class JobServiceTest extends IntegrationTestCase
             self::assertSame('保存失败', $e->getMessage());
         }
         self::assertSame([], $logger->records);
-        self::assertFalse($this->lockHeld('jobLogCleanJob'));
+        self::assertTrue($this->lockReleased('jobLogCleanJob'));
     }
 
     /** 任务表没有任何物理记录时，多个进程同时创建同名任务只有一个成功，也不留下加锁用的行。 */
@@ -425,6 +425,19 @@ final class JobServiceTest extends IntegrationTestCase
     private function lockHeld(string $handlerName): bool
     {
         return self::namedLockHeld(JobRepository::HANDLER_LOCK_PREFIX, $handlerName);
+    }
+
+    /** 断开连接的语句不等会话结束就返回，锁在服务端清理会话时才释放：最多等 10 秒。 */
+    private function lockReleased(string $handlerName): bool
+    {
+        for ($i = 0; $i < 100; $i++) {
+            if (!$this->lockHeld($handlerName)) {
+                return true;
+            }
+            usleep(100_000);
+        }
+
+        return false;
     }
 
     private static function pdo(): PDOConnection
