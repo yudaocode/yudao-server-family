@@ -43,7 +43,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/role/create", tag = "管理后台 - 角色", summary = "创建角色", request_body = RoleSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/role/create", tag = "管理后台 - 角色", summary = "创建角色", request_body = RoleSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_role(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -53,7 +53,7 @@ async fn create_role(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/role/update", tag = "管理后台 - 角色", summary = "修改角色", request_body = RoleSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/role/update", tag = "管理后台 - 角色", summary = "修改角色", request_body = RoleSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_role(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -63,7 +63,7 @@ async fn update_role(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/role/delete", tag = "管理后台 - 角色", summary = "删除角色", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/role/delete", tag = "管理后台 - 角色", summary = "删除角色", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_role(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -76,7 +76,7 @@ async fn delete_role(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/role/delete-list", tag = "管理后台 - 角色", summary = "批量删除角色", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/role/delete-list", tag = "管理后台 - 角色", summary = "批量删除角色", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_role_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -91,7 +91,7 @@ async fn delete_role_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/role/get", tag = "管理后台 - 角色", summary = "获得角色信息", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/role/get", tag = "管理后台 - 角色", summary = "获得角色信息", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<RoleRespVo>)))]
 async fn get_role(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -116,7 +116,8 @@ async fn get_role(
         ("code" = Option<String>, Query),
         ("status" = Option<i32>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<RoleRespVo>>))
 )]
 async fn get_role_page(
     auth: Authorize,
@@ -230,7 +231,8 @@ async fn export_role(
     get,
     path = "/admin-api/system/role/simple-list",
     tag = "管理后台 - 角色",
-    summary = "获取角色精简信息列表"
+    summary = "获取角色精简信息列表",
+    responses((status = 200, body = CommonResult<Vec<RoleRespVo>>))
 )]
 async fn get_simple_role_list(
     State(ctx): State<Ctx>,

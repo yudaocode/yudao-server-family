@@ -74,7 +74,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
 
 // ========== 邮箱账号 ==========
 
-#[utoipa::path(post, path = "/admin-api/system/mail-account/create", tag = "管理后台 - 邮箱账号", summary = "创建邮箱账号", request_body = MailAccountSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/mail-account/create", tag = "管理后台 - 邮箱账号", summary = "创建邮箱账号", request_body = MailAccountSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_account(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -84,7 +84,7 @@ async fn create_account(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/mail-account/update", tag = "管理后台 - 邮箱账号", summary = "修改邮箱账号", request_body = MailAccountSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/mail-account/update", tag = "管理后台 - 邮箱账号", summary = "修改邮箱账号", request_body = MailAccountSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_account(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -94,7 +94,7 @@ async fn update_account(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/mail-account/delete", tag = "管理后台 - 邮箱账号", summary = "删除邮箱账号", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/mail-account/delete", tag = "管理后台 - 邮箱账号", summary = "删除邮箱账号", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_account(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -106,7 +106,7 @@ async fn delete_account(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/mail-account/delete-list", tag = "管理后台 - 邮箱账号", summary = "批量删除邮箱账号", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/mail-account/delete-list", tag = "管理后台 - 邮箱账号", summary = "批量删除邮箱账号", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_account_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -118,7 +118,7 @@ async fn delete_account_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/mail-account/get", tag = "管理后台 - 邮箱账号", summary = "获得邮箱账号", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/mail-account/get", tag = "管理后台 - 邮箱账号", summary = "获得邮箱账号", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<MailAccountRespVo>)))]
 async fn get_account(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -140,7 +140,8 @@ async fn get_account(
         ("pageSize" = Option<i32>, Query),
         ("mail" = Option<String>, Query),
         ("username" = Option<String>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<MailAccountRespVo>>))
 )]
 async fn get_account_page(
     auth: Authorize,
@@ -161,7 +162,8 @@ async fn get_account_page(
     get,
     path = "/admin-api/system/mail-account/simple-list",
     tag = "管理后台 - 邮箱账号",
-    summary = "获得邮箱账号精简列表"
+    summary = "获得邮箱账号精简列表",
+    responses((status = 200, body = CommonResult<Vec<MailAccountSimpleRespVo>>))
 )]
 async fn get_simple_accounts(
     State(ctx): State<Ctx>,
@@ -179,7 +181,7 @@ async fn get_simple_accounts(
 
 // ========== 邮件模板 ==========
 
-#[utoipa::path(post, path = "/admin-api/system/mail-template/create", tag = "管理后台 - 邮件模版", summary = "创建邮件模版", request_body = MailTemplateSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/mail-template/create", tag = "管理后台 - 邮件模版", summary = "创建邮件模版", request_body = MailTemplateSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_template(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -189,7 +191,7 @@ async fn create_template(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/mail-template/update", tag = "管理后台 - 邮件模版", summary = "修改邮件模版", request_body = MailTemplateSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/mail-template/update", tag = "管理后台 - 邮件模版", summary = "修改邮件模版", request_body = MailTemplateSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_template(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -199,7 +201,7 @@ async fn update_template(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/mail-template/delete", tag = "管理后台 - 邮件模版", summary = "删除邮件模版", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/mail-template/delete", tag = "管理后台 - 邮件模版", summary = "删除邮件模版", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_template(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -211,7 +213,7 @@ async fn delete_template(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/mail-template/delete-list", tag = "管理后台 - 邮件模版", summary = "批量删除邮件模版", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/mail-template/delete-list", tag = "管理后台 - 邮件模版", summary = "批量删除邮件模版", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_template_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -223,7 +225,7 @@ async fn delete_template_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/mail-template/get", tag = "管理后台 - 邮件模版", summary = "获得邮件模版", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/mail-template/get", tag = "管理后台 - 邮件模版", summary = "获得邮件模版", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<MailTemplateRespVo>)))]
 async fn get_template(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -248,7 +250,8 @@ async fn get_template(
         ("name" = Option<String>, Query),
         ("accountId" = Option<i64>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<MailTemplateRespVo>>))
 )]
 async fn get_template_page(
     auth: Authorize,
@@ -272,7 +275,8 @@ async fn get_template_page(
     get,
     path = "/admin-api/system/mail-template/simple-list",
     tag = "管理后台 - 邮件模版",
-    summary = "获得邮件模版精简列表（只包含开启的）"
+    summary = "获得邮件模版精简列表（只包含开启的）",
+    responses((status = 200, body = CommonResult<Vec<MailTemplateSimpleRespVo>>))
 )]
 async fn get_simple_templates(
     State(ctx): State<Ctx>,
@@ -289,7 +293,7 @@ async fn get_simple_templates(
     Ok(CommonResult::success(Some(list)))
 }
 
-#[utoipa::path(post, path = "/admin-api/system/mail-template/send-mail", tag = "管理后台 - 邮件模版", summary = "发送邮件", request_body = MailTemplateSendReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/mail-template/send-mail", tag = "管理后台 - 邮件模版", summary = "发送邮件", request_body = MailTemplateSendReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn send_mail(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -324,7 +328,8 @@ async fn send_mail(
         ("templateId" = Option<i64>, Query),
         ("sendStatus" = Option<i32>, Query),
         ("sendTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<MailLogRespVo>>))
 )]
 async fn get_log_page(
     auth: Authorize,
@@ -346,7 +351,7 @@ async fn get_log_page(
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/mail-log/get", tag = "管理后台 - 邮件日志", summary = "获得邮箱日志", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/mail-log/get", tag = "管理后台 - 邮件日志", summary = "获得邮箱日志", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<MailLogRespVo>)))]
 async fn get_log(
     auth: Authorize,
     State(ctx): State<Ctx>,

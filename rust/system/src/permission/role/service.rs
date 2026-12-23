@@ -6,6 +6,7 @@ use sea_orm::{ActiveValue::Set, ConnectionTrait, TransactionTrait};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::PageResult;
 use yudao_framework::common::util::long_set::LongSet;
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
@@ -73,7 +74,7 @@ async fn validate_role_duplicate<C: ConnectionTrait>(
     {
         return Err(Error::service_args(ROLE_NAME_DUPLICATE, &[&name]));
     }
-    if code.trim().is_empty() {
+    if !has_text(code) {
         return Ok(());
     }
     if let Some(role) = repo::select_one_by(db, tenant, Column::Code, code).await?

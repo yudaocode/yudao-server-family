@@ -34,7 +34,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/menu/create", tag = "管理后台 - 菜单", summary = "创建菜单", request_body = MenuSaveVo)]
+#[utoipa::path(post, path = "/admin-api/system/menu/create", tag = "管理后台 - 菜单", summary = "创建菜单", request_body = MenuSaveVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_menu(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -44,7 +44,7 @@ async fn create_menu(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/menu/update", tag = "管理后台 - 菜单", summary = "修改菜单", request_body = MenuSaveVo)]
+#[utoipa::path(put, path = "/admin-api/system/menu/update", tag = "管理后台 - 菜单", summary = "修改菜单", request_body = MenuSaveVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_menu(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -54,7 +54,7 @@ async fn update_menu(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/menu/delete", tag = "管理后台 - 菜单", summary = "删除菜单", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/menu/delete", tag = "管理后台 - 菜单", summary = "删除菜单", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_menu(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -67,7 +67,7 @@ async fn delete_menu(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/menu/delete-list", tag = "管理后台 - 菜单", summary = "批量删除菜单", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/menu/delete-list", tag = "管理后台 - 菜单", summary = "批量删除菜单", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_menu_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -90,7 +90,8 @@ async fn delete_menu_list(
     params(
         ("name" = Option<String>, Query),
         ("status" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<Vec<MenuRespVo>>))
 )]
 async fn get_menu_list(
     auth: Authorize,
@@ -115,7 +116,8 @@ async fn get_menu_list(
     get,
     path = "/admin-api/system/menu/simple-list",
     tag = "管理后台 - 菜单",
-    summary = "获取菜单精简信息列表"
+    summary = "获取菜单精简信息列表",
+    responses((status = 200, body = CommonResult<Vec<MenuSimpleRespVo>>))
 )]
 async fn get_simple_menu_list(
     State(ctx): State<Ctx>,
@@ -138,7 +140,7 @@ async fn get_simple_menu_list(
     )))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/menu/get", tag = "管理后台 - 菜单", summary = "获取菜单信息", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/menu/get", tag = "管理后台 - 菜单", summary = "获取菜单信息", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<MenuRespVo>)))]
 async fn get_menu(
     auth: Authorize,
     State(ctx): State<Ctx>,

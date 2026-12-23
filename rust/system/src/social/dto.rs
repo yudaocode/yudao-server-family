@@ -25,13 +25,18 @@ fn check_social_type(violations: &mut Violations, field: &'static str, value: Op
 #[serde(rename_all = "camelCase")]
 pub(super) struct SocialClientSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
     pub social_type: Option<i32>,
+    #[schema(required = true)]
     pub user_type: Option<i32>,
+    #[schema(required = true)]
     pub client_id: Option<String>,
+    #[schema(required = true)]
     pub client_secret: Option<String>,
     pub agent_id: Option<String>,
     pub public_key: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
 }
 
@@ -118,7 +123,9 @@ pub(crate) fn within_auth_param_len(value: Option<&str>) -> bool {
 #[serde(rename_all = "camelCase")]
 pub(super) struct SocialUserBindReqVo {
     pub r#type: Option<i32>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub state: Option<String>,
 }
 

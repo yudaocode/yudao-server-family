@@ -12,7 +12,9 @@ use crate::entity::notice;
 #[serde(rename_all = "camelCase")]
 pub(super) struct NoticeSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub title: Option<String>,
+    #[schema(required = true)]
     pub r#type: Option<i32>,
     pub content: Option<String>,
     pub status: Option<i32>,

@@ -17,10 +17,14 @@ use crate::entity::{sms_channel, sms_log, sms_template};
 #[serde(rename_all = "camelCase")]
 pub(super) struct SmsChannelSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub signature: Option<String>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub remark: Option<String>,
+    #[schema(required = true)]
     pub api_key: Option<String>,
     pub api_secret: Option<String>,
     pub callback_url: Option<String>,
@@ -94,13 +98,20 @@ pub(super) struct ChannelPageQuery {
 #[serde(rename_all = "camelCase")]
 pub(super) struct SmsTemplateSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub r#type: Option<i32>,
+    #[schema(required = true)]
     pub status: Option<i32>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub content: Option<String>,
     pub remark: Option<String>,
+    #[schema(required = true)]
     pub api_template_id: Option<String>,
+    #[schema(required = true)]
     pub channel_id: Option<i64>,
 }
 
@@ -175,7 +186,9 @@ pub(super) struct SmsTemplateSimpleRespVo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SmsTemplateSendReqVo {
+    #[schema(required = true)]
     pub mobile: Option<String>,
+    #[schema(required = true)]
     pub template_code: Option<String>,
     #[schema(value_type = Object)]
     pub template_params: Option<BTreeMap<String, serde_json::Value>>,

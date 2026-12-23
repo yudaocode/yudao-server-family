@@ -105,7 +105,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
 
 // ========== 短信渠道 ==========
 
-#[utoipa::path(post, path = "/admin-api/system/sms-channel/create", tag = "管理后台 - 短信渠道", summary = "创建短信渠道", request_body = SmsChannelSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/sms-channel/create", tag = "管理后台 - 短信渠道", summary = "创建短信渠道", request_body = SmsChannelSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_channel(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -115,7 +115,7 @@ async fn create_channel(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/sms-channel/update", tag = "管理后台 - 短信渠道", summary = "更新短信渠道", request_body = SmsChannelSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/sms-channel/update", tag = "管理后台 - 短信渠道", summary = "更新短信渠道", request_body = SmsChannelSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_channel(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -125,7 +125,7 @@ async fn update_channel(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/sms-channel/delete", tag = "管理后台 - 短信渠道", summary = "删除短信渠道", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/sms-channel/delete", tag = "管理后台 - 短信渠道", summary = "删除短信渠道", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_channel(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -137,7 +137,7 @@ async fn delete_channel(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/sms-channel/delete-list", tag = "管理后台 - 短信渠道", summary = "批量删除短信渠道", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/sms-channel/delete-list", tag = "管理后台 - 短信渠道", summary = "批量删除短信渠道", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_channel_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -149,7 +149,7 @@ async fn delete_channel_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/sms-channel/get", tag = "管理后台 - 短信渠道", summary = "获得短信渠道", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/sms-channel/get", tag = "管理后台 - 短信渠道", summary = "获得短信渠道", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<SmsChannelRespVo>)))]
 async fn get_channel(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -172,7 +172,8 @@ async fn get_channel(
         ("status" = Option<i32>, Query),
         ("signature" = Option<String>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<SmsChannelRespVo>>))
 )]
 async fn get_channel_page(
     auth: Authorize,
@@ -194,7 +195,8 @@ async fn get_channel_page(
     get,
     path = "/admin-api/system/sms-channel/simple-list",
     tag = "管理后台 - 短信渠道",
-    summary = "获得短信渠道精简列表（包含被禁用的）"
+    summary = "获得短信渠道精简列表（包含被禁用的）",
+    responses((status = 200, body = CommonResult<Vec<SmsChannelSimpleRespVo>>))
 )]
 async fn get_simple_channels(
     State(ctx): State<Ctx>,
@@ -213,7 +215,7 @@ async fn get_simple_channels(
 
 // ========== 短信模板 ==========
 
-#[utoipa::path(post, path = "/admin-api/system/sms-template/create", tag = "管理后台 - 短信模板", summary = "创建短信模板", request_body = SmsTemplateSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/sms-template/create", tag = "管理后台 - 短信模板", summary = "创建短信模板", request_body = SmsTemplateSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_template(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -223,7 +225,7 @@ async fn create_template(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/sms-template/update", tag = "管理后台 - 短信模板", summary = "更新短信模板", request_body = SmsTemplateSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/sms-template/update", tag = "管理后台 - 短信模板", summary = "更新短信模板", request_body = SmsTemplateSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_template(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -233,7 +235,7 @@ async fn update_template(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/sms-template/delete", tag = "管理后台 - 短信模板", summary = "删除短信模板", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/sms-template/delete", tag = "管理后台 - 短信模板", summary = "删除短信模板", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_template(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -245,7 +247,7 @@ async fn delete_template(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/sms-template/delete-list", tag = "管理后台 - 短信模板", summary = "批量删除短信模板", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/sms-template/delete-list", tag = "管理后台 - 短信模板", summary = "批量删除短信模板", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_template_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -257,7 +259,7 @@ async fn delete_template_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/sms-template/get", tag = "管理后台 - 短信模板", summary = "获得短信模板", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/sms-template/get", tag = "管理后台 - 短信模板", summary = "获得短信模板", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<SmsTemplateRespVo>)))]
 async fn get_template(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -296,7 +298,8 @@ fn template_page_query(params: &RequestParams) -> Result<TemplatePageQuery> {
         ("apiTemplateId" = Option<String>, Query),
         ("channelId" = Option<i64>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<SmsTemplateRespVo>>))
 )]
 async fn get_template_page(
     auth: Authorize,
@@ -314,7 +317,8 @@ async fn get_template_page(
     get,
     path = "/admin-api/system/sms-template/simple-list",
     tag = "管理后台 - 短信模板",
-    summary = "获得短信模板精简列表（只包含开启的）"
+    summary = "获得短信模板精简列表（只包含开启的）",
+    responses((status = 200, body = CommonResult<Vec<SmsTemplateSimpleRespVo>>))
 )]
 async fn get_simple_templates(
     State(ctx): State<Ctx>,
@@ -404,7 +408,7 @@ async fn export_templates(
 
 /// Java `SmsTemplateController#sendSms` → `sendSingleSmsToAdmin(mobile, userId = null, ..)`：
 /// 用户类型记为管理员，用户编号为空。
-#[utoipa::path(post, path = "/admin-api/system/sms-template/send-sms", tag = "管理后台 - 短信模板", summary = "发送短信", request_body = SmsTemplateSendReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/sms-template/send-sms", tag = "管理后台 - 短信模板", summary = "发送短信", request_body = SmsTemplateSendReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn send_sms(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -453,7 +457,8 @@ fn log_page_query(params: &RequestParams) -> Result<LogPageQuery> {
         ("sendTime" = Option<Vec<String>>, Query),
         ("receiveStatus" = Option<i32>, Query),
         ("receiveTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<SmsLogRespVo>>))
 )]
 async fn get_log_page(
     auth: Authorize,
@@ -466,7 +471,7 @@ async fn get_log_page(
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/sms-log/get", tag = "管理后台 - 短信日志", summary = "获得短信日志", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/sms-log/get", tag = "管理后台 - 短信日志", summary = "获得短信日志", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<SmsLogRespVo>)))]
 async fn get_log(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -585,23 +590,23 @@ async fn receive(ctx: &Ctx, channel: &str, body: &str) -> Result<CommonResult<bo
 }
 
 /// Java `ServletUtils.getBody(request)`：空请求体交给解析（报文不合法，系统异常）。
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/aliyun", tag = "管理后台 - 短信回调", summary = "阿里云短信的回调", request_body = String, security(()))]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/aliyun", tag = "管理后台 - 短信回调", summary = "阿里云短信的回调", request_body = String, security(()), responses((status = 200, body = CommonResult<bool>)))]
 async fn receive_aliyun(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::ALIYUN, body.servlet_body()).await
 }
 
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/tencent", tag = "管理后台 - 短信回调", summary = "腾讯云短信的回调", request_body = String, security(()))]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/tencent", tag = "管理后台 - 短信回调", summary = "腾讯云短信的回调", request_body = String, security(()), responses((status = 200, body = CommonResult<bool>)))]
 async fn receive_tencent(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::TENCENT, body.servlet_body()).await
 }
 
 /// Java `@RequestBody String`：空请求体报 400。
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/huawei", tag = "管理后台 - 短信回调", summary = "华为云短信的回调", request_body = String, security(()))]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/huawei", tag = "管理后台 - 短信回调", summary = "华为云短信的回调", request_body = String, security(()), responses((status = 200, body = CommonResult<bool>)))]
 async fn receive_huawei(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::HUAWEI, &body.required()?).await
 }
 
-#[utoipa::path(post, path = "/admin-api/system/sms/callback/qiniu", tag = "管理后台 - 短信回调", summary = "七牛云短信的回调", request_body = String, security(()))]
+#[utoipa::path(post, path = "/admin-api/system/sms/callback/qiniu", tag = "管理后台 - 短信回调", summary = "七牛云短信的回调", request_body = String, security(()), responses((status = 200, body = CommonResult<bool>)))]
 async fn receive_qiniu(State(ctx): State<Ctx>, body: TextBody) -> Result<CommonResult<bool>> {
     receive(&ctx, sms_channel::QINIU, &body.required()?).await
 }

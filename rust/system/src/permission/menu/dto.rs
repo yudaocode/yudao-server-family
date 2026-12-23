@@ -12,15 +12,20 @@ use crate::entity::menu;
 #[serde(rename_all = "camelCase")]
 pub(super) struct MenuSaveVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
     pub permission: Option<String>,
+    #[schema(required = true)]
     pub r#type: Option<i32>,
+    #[schema(required = true)]
     pub sort: Option<i32>,
+    #[schema(required = true)]
     pub parent_id: Option<i64>,
     pub path: Option<String>,
     pub icon: Option<String>,
     pub component: Option<String>,
     pub component_name: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub visible: Option<bool>,
     pub keep_alive: Option<bool>,

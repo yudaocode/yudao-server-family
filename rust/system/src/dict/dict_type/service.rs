@@ -13,6 +13,7 @@ use crate::enums::error_code::{
     DICT_TYPE_HAS_CHILDREN, DICT_TYPE_NAME_DUPLICATE, DICT_TYPE_NOT_EXISTS,
     DICT_TYPE_TYPE_DUPLICATE,
 };
+use crate::support::small_int;
 
 /// Java `LocalDateTimeUtils.EMPTY`：1970-01-01 00:00:00。
 fn empty_time() -> NaiveDateTime {
@@ -32,7 +33,7 @@ pub(super) async fn create_dict_type<C: ConnectionTrait>(
         id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(name),
         r#type: Set(kind),
-        status: Set(req.status.unwrap_or_default() as i16),
+        status: Set(small_int(req.status.unwrap_or_default())?),
         remark: Set(req.remark),
         deleted_time: Set(Some(empty_time())),
         ..Default::default()
@@ -54,7 +55,7 @@ pub(super) async fn update_dict_type<C: ConnectionTrait>(
     validate_dict_type_unique(db, id, &kind).await?;
     let mut columns = vec![(Column::Name, name.into()), (Column::Type, kind.into())];
     if let Some(status) = req.status {
-        columns.push((Column::Status, (status as i16).into()));
+        columns.push((Column::Status, small_int(status)?.into()));
     }
     if let Some(remark) = req.remark {
         columns.push((Column::Remark, remark.into()));

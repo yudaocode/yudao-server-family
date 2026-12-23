@@ -12,10 +12,15 @@ use crate::entity::dict_data;
 #[serde(rename_all = "camelCase")]
 pub(super) struct DictDataSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub sort: Option<i32>,
+    #[schema(required = true)]
     pub label: Option<String>,
+    #[schema(required = true)]
     pub value: Option<String>,
+    #[schema(required = true)]
     pub dict_type: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub color_type: Option<String>,
     pub css_class: Option<String>,

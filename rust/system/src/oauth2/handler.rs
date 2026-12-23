@@ -43,7 +43,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/oauth2-client/create", tag = "管理后台 - OAuth2.0 客户端", summary = "创建 OAuth2 客户端", request_body = OAuth2ClientSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/oauth2-client/create", tag = "管理后台 - OAuth2.0 客户端", summary = "创建 OAuth2 客户端", request_body = OAuth2ClientSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_oauth2_client(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -55,7 +55,7 @@ async fn create_oauth2_client(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/oauth2-client/update", tag = "管理后台 - OAuth2.0 客户端", summary = "更新 OAuth2 客户端", request_body = OAuth2ClientSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/oauth2-client/update", tag = "管理后台 - OAuth2.0 客户端", summary = "更新 OAuth2 客户端", request_body = OAuth2ClientSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_oauth2_client(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -67,7 +67,7 @@ async fn update_oauth2_client(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/oauth2-client/delete", tag = "管理后台 - OAuth2.0 客户端", summary = "删除 OAuth2 客户端", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/oauth2-client/delete", tag = "管理后台 - OAuth2.0 客户端", summary = "删除 OAuth2 客户端", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_oauth2_client(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -80,7 +80,7 @@ async fn delete_oauth2_client(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/oauth2-client/delete-list", tag = "管理后台 - OAuth2.0 客户端", summary = "批量删除 OAuth2 客户端", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/oauth2-client/delete-list", tag = "管理后台 - OAuth2.0 客户端", summary = "批量删除 OAuth2 客户端", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_oauth2_client_list(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -93,7 +93,7 @@ async fn delete_oauth2_client_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/oauth2-client/get", tag = "管理后台 - OAuth2.0 客户端", summary = "获得 OAuth2 客户端", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/oauth2-client/get", tag = "管理后台 - OAuth2.0 客户端", summary = "获得 OAuth2 客户端", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<OAuth2ClientRespVo>)))]
 async fn get_oauth2_client(
     State(ctx): State<Ctx>,
     auth: Authorize,
@@ -115,7 +115,8 @@ async fn get_oauth2_client(
         ("pageSize" = Option<i32>, Query),
         ("name" = Option<String>, Query),
         ("status" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<OAuth2ClientRespVo>>))
 )]
 async fn get_oauth2_client_page(
     State(ctx): State<Ctx>,
@@ -142,7 +143,8 @@ async fn get_oauth2_client_page(
         ("userId" = Option<i64>, Query),
         ("userType" = Option<i32>, Query),
         ("clientId" = Option<String>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<OAuth2AccessTokenRespVo>>))
 )]
 async fn get_access_token_page(
     State(ctx): State<Ctx>,
@@ -169,7 +171,7 @@ async fn get_access_token_page(
 
 /// 强制退出：Java `AdminAuthService#logout(token, LOGOUT_DELETE)`，令牌不存在或属于别的租户时照常返回 `true`。
 /// 登出日志的主体是被撤销令牌的用户与用户类型，创建人、更新人与令牌行的删除人是当前管理员。
-#[utoipa::path(delete, path = "/admin-api/system/oauth2-token/delete", tag = "管理后台 - OAuth2.0 令牌", summary = "删除访问令牌", params(("accessToken" = String, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/oauth2-token/delete", tag = "管理后台 - OAuth2.0 令牌", summary = "删除访问令牌", params(("accessToken" = String, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_access_token(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -187,7 +189,7 @@ async fn delete_access_token(
 }
 
 /// 批量强制退出：逐个退出，前面的成功不因后面的失败回滚（同 Java）。
-#[utoipa::path(delete, path = "/admin-api/system/oauth2-token/delete-list", tag = "管理后台 - OAuth2.0 令牌", summary = "批量删除访问令牌", params(("accessTokens" = Vec<String>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/oauth2-token/delete-list", tag = "管理后台 - OAuth2.0 令牌", summary = "批量删除访问令牌", params(("accessTokens" = Vec<String>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_access_token_list(
     State(ctx): State<Ctx>,
     caller: Caller,

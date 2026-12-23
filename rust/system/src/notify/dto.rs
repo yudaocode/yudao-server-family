@@ -15,11 +15,17 @@ use crate::entity::{notify_message, notify_template};
 #[serde(rename_all = "camelCase")]
 pub(super) struct NotifyTemplateSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub r#type: Option<i32>,
+    #[schema(required = true)]
     pub nickname: Option<String>,
+    #[schema(required = true)]
     pub content: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub remark: Option<String>,
 }
@@ -95,8 +101,11 @@ pub(super) struct NotifyTemplateSimpleRespVo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct NotifyTemplateSendReqVo {
+    #[schema(required = true)]
     pub user_id: Option<i64>,
+    #[schema(required = true)]
     pub user_type: Option<i32>,
+    #[schema(required = true)]
     pub template_code: Option<String>,
     #[serde(default)]
     #[schema(value_type = Object)]

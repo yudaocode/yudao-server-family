@@ -20,7 +20,7 @@ use crate::Ctx;
 use crate::dict::load_dict_table;
 use crate::entity::user::{self, Column};
 use crate::enums::dict_types;
-use crate::support::{Actor, to_json_ids};
+use crate::support::{Actor, small_int, to_json_ids};
 
 /// `UserImportExcelVO` 的 `@ExcelProperty`，按字段声明顺序；导入模板用同一表头。
 pub(super) const HEADERS: [&str; 7] = [
@@ -140,11 +140,6 @@ impl UserImportRow {
     }
 }
 
-/// 字典值写入 `tinyint` 列；超出范围时与 Java 写库失败一样报系统异常。
-fn small_int(value: i32) -> Result<i16> {
-    i16::try_from(value).map_err(Error::internal)
-}
-
 /// Java `UserImportRespVO`。`failureUsernames` 是 `LinkedHashMap`：按首次出现的顺序输出，
 /// 同名再次失败时覆盖原因、位置不变。
 #[derive(Debug, Default, Serialize, ToSchema)]
@@ -255,7 +250,7 @@ struct UserImportForm {
     summary = "导入用户",
     params(("updateSupport" = Option<bool>, Query)),
     request_body(content_type = "multipart/form-data", content = UserImportForm),
-    responses((status = 200, body = UserImportResult))
+    responses((status = 200, body = CommonResult<UserImportResult>))
 )]
 pub(super) async fn import_users(
     auth: Authorize,

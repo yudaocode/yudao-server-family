@@ -12,8 +12,11 @@ use crate::entity::dict_type;
 #[serde(rename_all = "camelCase")]
 pub(super) struct DictTypeSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub r#type: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub remark: Option<String>,
 }

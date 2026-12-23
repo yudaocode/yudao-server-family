@@ -71,7 +71,8 @@ async fn with_user_names(
         ("subType" = Option<String>, Query),
         ("action" = Option<String>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<OperateLogRespVo>>))
 )]
 async fn get_operate_log_page(
     auth: Authorize,
@@ -178,7 +179,7 @@ async fn export_operate_log(
     ExcelFile::write("操作日志.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/system/operate-log/get", tag = "管理后台 - 操作日志", summary = "查看操作日志", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/operate-log/get", tag = "管理后台 - 操作日志", summary = "查看操作日志", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<OperateLogRespVo>)))]
 async fn get_operate_log(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -206,7 +207,8 @@ async fn get_operate_log(
         ("username" = Option<String>, Query),
         ("status" = Option<bool>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<LoginLogRespVo>>))
 )]
 async fn get_login_log_page(
     auth: Authorize,
@@ -307,7 +309,7 @@ async fn export_login_log(
     ExcelFile::write("登录日志.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/system/login-log/get", tag = "管理后台 - 登录日志", summary = "获得登录日志", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/login-log/get", tag = "管理后台 - 登录日志", summary = "获得登录日志", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<LoginLogRespVo>)))]
 async fn get_login_log(
     auth: Authorize,
     State(ctx): State<Ctx>,

@@ -9,6 +9,7 @@ use yudao_framework::common::validation::{Violations, in_enum_message};
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PermissionAssignRoleMenuReqVo {
+    #[schema(required = true)]
     pub role_id: Option<i64>,
     #[serde(default = "empty_some")]
     pub menu_ids: Option<LongSet>,
@@ -32,7 +33,9 @@ impl Validate for PermissionAssignRoleMenuReqVo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PermissionAssignRoleDataScopeReqVo {
+    #[schema(required = true)]
     pub role_id: Option<i64>,
+    #[schema(required = true)]
     pub data_scope: Option<i32>,
     #[serde(default = "empty_some")]
     pub data_scope_dept_ids: Option<LongSet>,
@@ -56,6 +59,7 @@ impl Validate for PermissionAssignRoleDataScopeReqVo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PermissionAssignUserRoleReqVo {
+    #[schema(required = true)]
     pub user_id: Option<i64>,
     #[serde(default)]
     pub role_ids: Option<LongSet>,

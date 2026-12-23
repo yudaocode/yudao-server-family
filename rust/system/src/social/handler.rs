@@ -73,7 +73,7 @@ fn own_tenant(caller: &Caller) -> TenantCtx {
     }
 }
 
-#[utoipa::path(post, path = "/admin-api/system/social-user/bind", tag = "管理后台 - 社交用户", summary = "社交绑定，使用 code 授权码", request_body = SocialUserBindReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/social-user/bind", tag = "管理后台 - 社交用户", summary = "社交绑定，使用 code 授权码", request_body = SocialUserBindReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn social_bind(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -94,7 +94,7 @@ async fn social_bind(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/social-user/unbind", tag = "管理后台 - 社交用户", summary = "取消社交绑定", request_body = SocialUserUnbindReqVo)]
+#[utoipa::path(delete, path = "/admin-api/system/social-user/unbind", tag = "管理后台 - 社交用户", summary = "取消社交绑定", request_body = SocialUserUnbindReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn social_unbind(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -116,7 +116,8 @@ async fn social_unbind(
     get,
     path = "/admin-api/system/social-user/get-bind-list",
     tag = "管理后台 - 社交用户",
-    summary = "获得绑定社交用户列表"
+    summary = "获得绑定社交用户列表",
+    responses((status = 200, body = CommonResult<Vec<SocialUserRespVo>>))
 )]
 async fn get_bind_social_user_list(
     State(ctx): State<Ctx>,
@@ -134,7 +135,7 @@ async fn get_bind_social_user_list(
     )))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/social-user/get", tag = "管理后台 - 社交用户", summary = "获得社交用户", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/social-user/get", tag = "管理后台 - 社交用户", summary = "获得社交用户", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<SocialUserRespVo>)))]
 async fn get_social_user(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -159,7 +160,8 @@ async fn get_social_user(
         ("nickname" = Option<String>, Query),
         ("openid" = Option<String>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<SocialUserRespVo>>))
 )]
 async fn get_social_user_page(
     auth: Authorize,
@@ -181,7 +183,7 @@ async fn get_social_user_page(
 
 // ========== 社交客户端 ==========
 
-#[utoipa::path(post, path = "/admin-api/system/social-client/create", tag = "管理后台 - 社交客户端", summary = "创建社交客户端", request_body = SocialClientSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/social-client/create", tag = "管理后台 - 社交客户端", summary = "创建社交客户端", request_body = SocialClientSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_social_client(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -191,7 +193,7 @@ async fn create_social_client(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/social-client/update", tag = "管理后台 - 社交客户端", summary = "更新社交客户端", request_body = SocialClientSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/social-client/update", tag = "管理后台 - 社交客户端", summary = "更新社交客户端", request_body = SocialClientSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_social_client(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -201,7 +203,7 @@ async fn update_social_client(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/social-client/delete", tag = "管理后台 - 社交客户端", summary = "删除社交客户端", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/social-client/delete", tag = "管理后台 - 社交客户端", summary = "删除社交客户端", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_social_client(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -214,7 +216,7 @@ async fn delete_social_client(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/social-client/delete-list", tag = "管理后台 - 社交客户端", summary = "批量删除社交客户端", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/social-client/delete-list", tag = "管理后台 - 社交客户端", summary = "批量删除社交客户端", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_social_client_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -227,7 +229,7 @@ async fn delete_social_client_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/social-client/get", tag = "管理后台 - 社交客户端", summary = "获得社交客户端", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/social-client/get", tag = "管理后台 - 社交客户端", summary = "获得社交客户端", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<SocialClientRespVo>)))]
 async fn get_social_client(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -253,7 +255,8 @@ async fn get_social_client(
         ("userType" = Option<i32>, Query),
         ("clientId" = Option<String>, Query),
         ("status" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<SocialClientRespVo>>))
 )]
 async fn get_social_client_page(
     auth: Authorize,

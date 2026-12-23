@@ -96,18 +96,24 @@ static USERNAME: LazyLock<Regex> =
 #[serde(rename_all = "camelCase")]
 pub(super) struct TenantSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub contact_name: Option<String>,
     pub contact_mobile: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     /// `List<String>`：成员可为 `null`（`CollUtil.join` 写成文本 `null`，查重时跳过）。
     pub websites: Option<Vec<Option<String>>>,
+    #[schema(required = true)]
     pub package_id: Option<i64>,
     #[serde(
         default,
         deserialize_with = "yudao_framework::web::jackson::local_date_time"
     )]
+    #[schema(required = true)]
     pub expire_time: Option<JsonDateTime>,
+    #[schema(required = true)]
     pub account_count: Option<i32>,
     pub username: Option<String>,
     pub password: Option<String>,

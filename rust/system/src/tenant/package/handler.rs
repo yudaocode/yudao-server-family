@@ -32,7 +32,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/tenant-package/create", tag = "管理后台 - 租户套餐", summary = "创建租户套餐", request_body = TenantPackageSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/tenant-package/create", tag = "管理后台 - 租户套餐", summary = "创建租户套餐", request_body = TenantPackageSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -44,7 +44,7 @@ async fn create(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/tenant-package/update", tag = "管理后台 - 租户套餐", summary = "更新租户套餐", request_body = TenantPackageSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/tenant-package/update", tag = "管理后台 - 租户套餐", summary = "更新租户套餐", request_body = TenantPackageSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -56,7 +56,7 @@ async fn update(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete", tag = "管理后台 - 租户套餐", summary = "删除租户套餐", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete", tag = "管理后台 - 租户套餐", summary = "删除租户套餐", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_one(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -71,7 +71,7 @@ async fn delete_one(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete-list", tag = "管理后台 - 租户套餐", summary = "批量删除租户套餐", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/tenant-package/delete-list", tag = "管理后台 - 租户套餐", summary = "批量删除租户套餐", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -86,7 +86,7 @@ async fn delete_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/tenant-package/get", tag = "管理后台 - 租户套餐", summary = "获得租户套餐", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/tenant-package/get", tag = "管理后台 - 租户套餐", summary = "获得租户套餐", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<TenantPackageRespVo>)))]
 async fn get_one(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -113,7 +113,8 @@ async fn get_one(
         ("status" = Option<i32>, Query),
         ("remark" = Option<String>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<TenantPackageRespVo>>))
 )]
 async fn page(
     auth: Authorize,
@@ -144,7 +145,8 @@ async fn page(
     get,
     path = "/admin-api/system/tenant-package/simple-list",
     tag = "管理后台 - 租户套餐",
-    summary = "获取租户套餐精简信息列表"
+    summary = "获取租户套餐精简信息列表",
+    responses((status = 200, body = CommonResult<Vec<TenantPackageSimpleRespVo>>))
 )]
 async fn simple_list(
     State(ctx): State<Ctx>,

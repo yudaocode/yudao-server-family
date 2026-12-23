@@ -57,7 +57,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/dict-data/create", tag = "管理后台 - 字典数据", summary = "新增字典数据", request_body = DictDataSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/dict-data/create", tag = "管理后台 - 字典数据", summary = "新增字典数据", request_body = DictDataSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_dict_data(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -67,7 +67,7 @@ async fn create_dict_data(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/dict-data/update", tag = "管理后台 - 字典数据", summary = "修改字典数据", request_body = DictDataSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/dict-data/update", tag = "管理后台 - 字典数据", summary = "修改字典数据", request_body = DictDataSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_dict_data(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -77,7 +77,7 @@ async fn update_dict_data(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/dict-data/delete", tag = "管理后台 - 字典数据", summary = "删除字典数据", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/dict-data/delete", tag = "管理后台 - 字典数据", summary = "删除字典数据", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_dict_data(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -89,7 +89,7 @@ async fn delete_dict_data(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/dict-data/delete-list", tag = "管理后台 - 字典数据", summary = "批量删除字典数据", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/dict-data/delete-list", tag = "管理后台 - 字典数据", summary = "批量删除字典数据", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_dict_data_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -108,7 +108,8 @@ async fn delete_dict_data_list(
     tag = "用户 App - 字典数据",
     summary = "根据字典类型查询字典数据信息",
     params(("tenant-id" = i64, Header, description = "租户编号"), ("type" = String, Query, description = "字典类型")),
-    security(())
+    security(()),
+    responses((status = 200, body = CommonResult<Vec<AppDictDataRespVo>>))
 )]
 async fn get_dict_data_list_by_type(
     State(ctx): State<Ctx>,
@@ -132,7 +133,8 @@ async fn get_dict_data_list_by_type(
     get,
     path = "/admin-api/system/dict-data/simple-list",
     tag = "管理后台 - 字典数据",
-    summary = "获得全部字典数据列表"
+    summary = "获得全部字典数据列表",
+    responses((status = 200, body = CommonResult<Vec<DictDataSimpleRespVo>>))
 )]
 async fn get_simple_dict_data_list(
     State(ctx): State<Ctx>,
@@ -162,7 +164,8 @@ async fn get_simple_dict_data_list(
         ("label" = Option<String>, Query),
         ("dictType" = Option<String>, Query),
         ("status" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<DictDataRespVo>>))
 )]
 async fn get_dict_data_page(
     auth: Authorize,
@@ -259,7 +262,7 @@ async fn export_dict_data(
     ExcelFile::write("字典数据.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/system/dict-data/get", tag = "管理后台 - 字典数据", summary = "查询字典数据详细", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/dict-data/get", tag = "管理后台 - 字典数据", summary = "查询字典数据详细", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<DictDataRespVo>)))]
 async fn get_dict_data(
     auth: Authorize,
     State(ctx): State<Ctx>,

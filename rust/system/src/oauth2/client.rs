@@ -27,11 +27,9 @@ fn alive() -> sea_orm::Select<Entity> {
     Entity::find().filter(not_deleted(Entity))
 }
 
-/// Java `validOAuthClientFromCache`（单参数版本）。
+/// Java `validOAuthClientFromCache`（单参数版本）；编号重复时同 `selectOne` 报系统异常。
 pub(crate) async fn valid_client<C: ConnectionTrait>(db: &C, client_id: &str) -> Result<Model> {
-    let client = alive()
-        .filter(Column::ClientId.eq(client_id))
-        .one(db)
+    let client = select_one(alive().filter(Column::ClientId.eq(client_id)), db)
         .await?
         .ok_or_else(|| Error::service(OAUTH2_CLIENT_NOT_EXISTS))?;
     if client.status == common_status::DISABLE {

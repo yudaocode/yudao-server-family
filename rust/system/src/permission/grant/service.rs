@@ -5,16 +5,93 @@
 //! `CollUtil.subtract` 的遍历顺序计算，新增的关联按该顺序批量插入（决定自增编号的先后）。请求里的 `null` 成员
 //! 走到新增时，Java 插入 `NULL` 违反非空约束、整个事务回滚，这里在插入前按系统异常返回，同样不改库。
 
+use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    TransactionTrait,
 };
 use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::db::{mark_deleted, not_deleted};
+use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
 
-use crate::entity::{role_menu, user_role};
-use crate::permission::service::user_role_ids;
+use crate::Ctx;
+use crate::entity::{menu, role_menu, user_role};
+use crate::enums::role_code;
+use crate::permission::role;
+use crate::permission::service::{menus_by_ids, user_role_ids};
+use crate::tenant::service as tenant_service;
+
+/// 管理接口的授权操作，写方法各开一个事务。
+pub(crate) struct GrantService<'a> {
+    ctx: &'a Ctx,
+    caller: &'a Caller,
+}
+
+impl<'a> GrantService<'a> {
+    pub(crate) fn new(ctx: &'a Ctx, caller: &'a Caller) -> Self {
+        Self { ctx, caller }
+    }
+
+    /// 超级管理员角色返回全部菜单（含禁用）；角色不存在时为空集合。
+    pub(crate) async fn get_role_menu_list(&self, role_id: i64) -> Result<LongSet> {
+        let db = &self.ctx.db;
+        let tenant = &self.caller.tenant;
+        match role::repo::select_by_id(db, tenant, role_id).await? {
+            Some(role) if role.code == role_code::SUPER_ADMIN => Ok(LongSet::from_ids(
+                menus_by_ids(db, &all_menu_ids(db).await?)
+                    .await?
+                    .into_iter()
+                    .map(|menu| menu.id),
+            )),
+            _ => get_role_menu_ids(db, tenant, role_id).await,
+        }
+    }
+
+    /// 先按当前租户的套餐静默剔除不可用的菜单（Java `handleTenantMenu` 的 `removeIf(!contains)`：请求里的
+    /// `null` 只在套餐菜单也含 `null` 时保留，随后插入失败），再按差集分配。
+    pub(crate) async fn assign_role_menu(
+        &self,
+        role_id: i64,
+        menu_ids: Option<LongSet>,
+    ) -> Result<()> {
+        let mut menu_ids = menu_ids.ok_or_else(|| {
+            Error::internal("menuIds 为 null（Java 在 removeIf 处 NullPointerException）")
+        })?;
+        let tenant = &self.caller.tenant;
+        let tenant_id = tenant.insert_id()?;
+        // 租户和套餐的共享锁保持到分配提交，避免套餐缩减后按旧清单再次授予菜单。
+        let txn = self.ctx.db.begin().await?;
+        let share = Some(LockType::Share);
+        let allowed = match tenant_service::get_tenant_menu_ids(&txn, tenant_id, share).await? {
+            Some(allowed) => allowed,
+            None => LongSet::from_ids(all_menu_ids(&txn).await?),
+        };
+        menu_ids.retain(|id| allowed.members().contains(id));
+        assign_role_menu(&txn, tenant, self.caller.operator(), role_id, &menu_ids).await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn assign_user_role(&self, user_id: i64, role_ids: &LongSet) -> Result<()> {
+        let txn = self.ctx.db.begin().await?;
+        let operator = self.caller.operator();
+        assign_user_role(&txn, &self.caller.tenant, operator, user_id, role_ids).await?;
+        txn.commit().await?;
+        Ok(())
+    }
+}
+
+async fn all_menu_ids<C: ConnectionTrait>(db: &C) -> Result<Vec<i64>> {
+    Ok(menu::Entity::find()
+        .filter(not_deleted(menu::Entity))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|menu| menu.id)
+        .collect())
+}
 
 /// 角色在租户内授予的菜单编号，对应 `RoleMenuMapper#selectListByRoleId` 后 `convertSet`。
 pub(crate) async fn get_role_menu_ids<C: ConnectionTrait>(

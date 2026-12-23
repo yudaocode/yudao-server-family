@@ -2,12 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use yudao_framework::Result;
 use yudao_framework::common::enums::user_type;
 use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::long_set::LongSet;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::security::Caller;
+use yudao_framework::{Error, Result};
 
 use crate::Ctx;
 use crate::permission::service::get_dept_data_permission;
@@ -78,6 +78,11 @@ pub(crate) fn java_long_set(text: Option<&str>) -> LongSet {
 pub(crate) fn to_json_ids<'a>(ids: impl IntoIterator<Item = &'a i64>) -> String {
     let ids: Vec<i64> = ids.into_iter().copied().collect();
     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// 写入 `tinyint`、`int2` 列的值；超出范围时与 Java 写库失败一样报系统异常。
+pub(crate) fn small_int(value: i32) -> Result<i16> {
+    i16::try_from(value).map_err(Error::internal)
 }
 
 #[cfg(test)]

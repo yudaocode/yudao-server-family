@@ -12,9 +12,13 @@ use crate::entity::role;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RoleSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub sort: Option<i32>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub remark: Option<String>,
 }

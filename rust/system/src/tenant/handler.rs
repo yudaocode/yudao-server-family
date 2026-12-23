@@ -59,7 +59,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     public.merge(admin)
 }
 
-#[utoipa::path(post, path = "/admin-api/system/tenant/create", tag = "管理后台 - 租户", summary = "创建租户", request_body = TenantSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/tenant/create", tag = "管理后台 - 租户", summary = "创建租户", request_body = TenantSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_tenant(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -71,7 +71,7 @@ async fn create_tenant(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/tenant/update", tag = "管理后台 - 租户", summary = "更新租户", request_body = TenantSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/tenant/update", tag = "管理后台 - 租户", summary = "更新租户", request_body = TenantSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_tenant(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -83,7 +83,7 @@ async fn update_tenant(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/tenant/delete", tag = "管理后台 - 租户", summary = "删除租户", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/tenant/delete", tag = "管理后台 - 租户", summary = "删除租户", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_tenant(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -98,7 +98,7 @@ async fn delete_tenant(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/tenant/delete-list", tag = "管理后台 - 租户", summary = "批量删除租户", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/tenant/delete-list", tag = "管理后台 - 租户", summary = "批量删除租户", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_tenant_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -113,7 +113,7 @@ async fn delete_tenant_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/tenant/get", tag = "管理后台 - 租户", summary = "获得租户", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/tenant/get", tag = "管理后台 - 租户", summary = "获得租户", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<TenantRespVo>)))]
 async fn get_tenant(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -141,7 +141,8 @@ async fn get_tenant(
         ("contactMobile" = Option<String>, Query),
         ("status" = Option<i32>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<TenantRespVo>>))
 )]
 async fn get_tenant_page(
     auth: Authorize,
@@ -240,7 +241,7 @@ async fn export_tenant(
     summary = "使用租户名，获得租户编号",
     description = "登录界面，根据用户的租户名，获得租户编号",
     params(("name" = String, Query, description = "租户名", example = "1024")),
-    responses((status = 200, description = "CommonResult<Long>")),
+    responses((status = 200, body = CommonResult<JsonLong>)),
     security(())
 )]
 async fn get_tenant_id_by_name(
@@ -263,7 +264,7 @@ async fn get_tenant_id_by_name(
     tag = "管理后台 - 租户",
     summary = "获取租户精简信息列表",
     description = "只包含被开启的租户，用于【首页】功能的选择租户选项",
-    responses((status = 200, description = "CommonResult<List<TenantRespVO>>")),
+    responses((status = 200, body = CommonResult<Vec<TenantRespVo>>)),
     security(())
 )]
 async fn get_tenant_simple_list(State(ctx): State<Ctx>) -> Result<CommonResult<Vec<TenantRespVo>>> {
@@ -289,7 +290,7 @@ static WEBSITE_PATTERN: LazyLock<Regex> =
     summary = "使用域名，获得租户信息",
     description = "登录界面，根据用户的域名，获得租户信息",
     params(("website" = String, Query, description = "域名", example = "www.iocoder.cn")),
-    responses((status = 200, description = "CommonResult<TenantRespVO>")),
+    responses((status = 200, body = CommonResult<TenantRespVo>)),
     security(())
 )]
 async fn get_tenant_by_website(
@@ -308,7 +309,8 @@ async fn get_tenant_by_website(
     tag = "用户 App - 租户",
     summary = "使用域名，获得租户信息",
     params(("website" = String, Query, description = "域名")),
-    security(())
+    security(()),
+    responses((status = 200, body = CommonResult<AppTenantRespVo>))
 )]
 async fn get_app_tenant_by_website(
     State(ctx): State<Ctx>,

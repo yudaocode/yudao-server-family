@@ -24,6 +24,7 @@ use crate::entity::{notify_message, notify_template};
 use crate::enums::error_code::{
     NOTIFY_SEND_TEMPLATE_PARAM_MISS, NOTIFY_TEMPLATE_CODE_DUPLICATE, NOTIFY_TEMPLATE_NOT_EXISTS,
 };
+use crate::support::small_int;
 
 // ========== 模板 ==========
 
@@ -128,7 +129,7 @@ pub(super) async fn create_template<C: ConnectionTrait>(
         nickname: Set(req.nickname.unwrap_or_default()),
         params: Set(Some(params_json(&content)?)),
         content: Set(content),
-        r#type: Set(req.r#type.unwrap_or_default() as i16),
+        r#type: Set(small_int(req.r#type.unwrap_or_default())?),
         status: Set(req.status.unwrap_or_default() as i16),
         remark: Set(req.remark),
         creator: Set(operator.clone()),
@@ -162,7 +163,7 @@ pub(super) async fn update_template<C: ConnectionTrait>(
         .col_expr(Column::Content, Expr::value(content))
         .col_expr(
             Column::Type,
-            Expr::value(req.r#type.unwrap_or_default() as i16),
+            Expr::value(small_int(req.r#type.unwrap_or_default())?),
         )
         .col_expr(
             Column::Status,

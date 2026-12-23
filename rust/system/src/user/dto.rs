@@ -24,6 +24,7 @@ static USERNAME: LazyLock<Regex> =
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UserSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub username: Option<String>,
     pub nickname: Option<String>,
     pub remark: Option<String>,
@@ -84,7 +85,9 @@ impl Validate for UserSaveReqVo {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UserUpdatePasswordReqVo {
+    #[schema(required = true)]
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub password: Option<String>,
 }
 
@@ -110,7 +113,9 @@ impl Validate for UserUpdatePasswordReqVo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UserUpdateStatusReqVo {
+    #[schema(required = true)]
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub status: Option<i32>,
 }
 
@@ -240,7 +245,9 @@ impl Validate for UserProfileUpdateReqVo {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UserProfileUpdatePasswordReqVo {
+    #[schema(required = true)]
     pub old_password: Option<String>,
+    #[schema(required = true)]
     pub new_password: Option<String>,
 }
 

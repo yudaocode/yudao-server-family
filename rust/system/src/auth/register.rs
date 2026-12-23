@@ -37,10 +37,9 @@ pub(super) async fn register_user<C: ConnectionTrait>(
     if !is_register_enabled(enabled.as_deref()) {
         return Err(Error::service(USER_REGISTER_DISABLED));
     }
-    // 1.2 校验账户配额（Java `handleTenantInfo`：租户存在时才比较）
-    if let Some(tenant_id) = tenant.id()
-        && let Some(info) = TenantService::get_tenant_in(db, tenant_id).await?
-    {
+    // 1.2 校验账户配额
+    if let Some(tenant_id) = tenant.id() {
+        let info = TenantService::get_tenant_in(db, tenant_id).await?;
         let count = user::Entity::find()
             .filter(tenant.condition(user::Column::TenantId))
             .filter(not_deleted(user::Entity))

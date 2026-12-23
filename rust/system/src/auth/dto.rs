@@ -88,8 +88,11 @@ impl Validate for AuthLoginReqVo {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthSocialLoginReqVo {
+    #[schema(required = true)]
     pub r#type: Option<i32>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub state: Option<String>,
 }
 
@@ -121,7 +124,9 @@ impl Validate for AuthSocialLoginReqVo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthSmsSendReqVo {
+    #[schema(required = true)]
     pub mobile: Option<String>,
+    #[schema(required = true)]
     pub scene: Option<i32>,
     pub captcha_verification: Option<String>,
 }
@@ -145,7 +150,9 @@ impl Validate for AuthSmsSendReqVo {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthSmsLoginReqVo {
+    #[schema(required = true)]
     pub mobile: Option<String>,
+    #[schema(required = true)]
     pub code: Option<String>,
 }
 
@@ -165,8 +172,11 @@ impl Validate for AuthSmsLoginReqVo {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthResetPasswordReqVo {
+    #[schema(required = true)]
     pub password: Option<String>,
+    #[schema(required = true)]
     pub mobile: Option<String>,
+    #[schema(required = true)]
     pub code: Option<String>,
 }
 
@@ -195,8 +205,11 @@ impl Validate for AuthResetPasswordReqVo {
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthRegisterReqVo {
     pub captcha_verification: Option<String>,
+    #[schema(required = true)]
     pub username: Option<String>,
+    #[schema(required = true)]
     pub nickname: Option<String>,
+    #[schema(required = true)]
     pub password: Option<String>,
 }
 
@@ -250,6 +263,7 @@ impl Validate for AuthQrcodeConfirmReqVo {
 #[serde(rename_all = "camelCase")]
 pub(super) struct AuthQrcodePollReqVo {
     pub qrcode_id: Option<String>,
+    #[schema(required = true)]
     pub secret: Option<String>,
 }
 
@@ -401,7 +415,7 @@ impl From<&menu::Model> for MenuVo {
 mod tests {
     use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
-    use super::{AuthQrcodeConfirmReqVo, AuthQrcodePollReqVo, AuthRegisterReqVo};
+    use super::{AuthLoginReqVo, AuthQrcodeConfirmReqVo, AuthQrcodePollReqVo, AuthRegisterReqVo};
 
     /// 与 `ValidatedJson` 一致：按字段名排序后取首个字段的首条文案。
     fn first_message(result: Result<(), ValidationErrors>) -> Option<String> {
@@ -479,6 +493,71 @@ mod tests {
                 register(username, nickname, password).as_deref(),
                 Some(message),
                 "{username:?} {nickname:?} {password:?}"
+            );
+        }
+    }
+
+    /// 文案对应 `AuthLoginReqVO`；社交参数只在带 `socialType` 时必填，长度上限是 Rust 额外加的（见 DIFF.md）。
+    #[test]
+    fn login_validation_messages() {
+        let long = "c".repeat(257);
+        for (changes, message) in [
+            (serde_json::json!({}), None),
+            (
+                serde_json::json!({"username": null}),
+                Some("登录账号不能为空"),
+            ),
+            (
+                serde_json::json!({"username": ""}),
+                Some("登录账号不能为空"),
+            ),
+            (
+                serde_json::json!({"username": "abc"}),
+                Some("账号长度为 4-30 位"),
+            ),
+            (serde_json::json!({"username": "a".repeat(30)}), None),
+            (
+                serde_json::json!({"username": "a".repeat(31)}),
+                Some("账号长度为 4-30 位"),
+            ),
+            (
+                serde_json::json!({"username": "ab_cd"}),
+                Some("账号格式为数字以及字母"),
+            ),
+            (serde_json::json!({"password": null}), Some("密码不能为空")),
+            (
+                serde_json::json!({"password": "123"}),
+                Some("密码长度为 4-16 位"),
+            ),
+            (
+                serde_json::json!({"password": "1".repeat(17)}),
+                Some("密码长度为 4-16 位"),
+            ),
+            (
+                serde_json::json!({"socialType": 20}),
+                Some("授权码不能为空"),
+            ),
+            (
+                serde_json::json!({"socialType": 20, "socialCode": "c"}),
+                Some("授权 state 不能为空"),
+            ),
+            (
+                serde_json::json!({"socialType": 20, "socialCode": "c", "socialState": "s"}),
+                None,
+            ),
+            (
+                serde_json::json!({"socialCode": long}),
+                Some(super::AUTH_CODE_TOO_LONG),
+            ),
+        ] {
+            let mut body = serde_json::json!({"username": "abcd", "password": "pass1234"});
+            let fields = body.as_object_mut().unwrap();
+            fields.extend(changes.as_object().unwrap().clone());
+            let req: AuthLoginReqVo = serde_json::from_value(body).unwrap();
+            assert_eq!(
+                first_message(req.validate()).as_deref(),
+                message,
+                "{changes}"
             );
         }
     }

@@ -72,7 +72,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
 
 // ========== 模板 ==========
 
-#[utoipa::path(post, path = "/admin-api/system/notify-template/create", tag = "管理后台 - 站内信模版", summary = "创建站内信模版", request_body = NotifyTemplateSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/notify-template/create", tag = "管理后台 - 站内信模版", summary = "创建站内信模版", request_body = NotifyTemplateSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_template(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -82,7 +82,7 @@ async fn create_template(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/notify-template/update", tag = "管理后台 - 站内信模版", summary = "更新站内信模版", request_body = NotifyTemplateSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/notify-template/update", tag = "管理后台 - 站内信模版", summary = "更新站内信模版", request_body = NotifyTemplateSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_template(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -92,7 +92,7 @@ async fn update_template(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/notify-template/delete", tag = "管理后台 - 站内信模版", summary = "删除站内信模版", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/notify-template/delete", tag = "管理后台 - 站内信模版", summary = "删除站内信模版", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_template(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -104,7 +104,7 @@ async fn delete_template(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/notify-template/delete-list", tag = "管理后台 - 站内信模版", summary = "批量删除站内信模版", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/notify-template/delete-list", tag = "管理后台 - 站内信模版", summary = "批量删除站内信模版", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_template_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -116,7 +116,7 @@ async fn delete_template_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/notify-template/get", tag = "管理后台 - 站内信模版", summary = "获得站内信模版", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/notify-template/get", tag = "管理后台 - 站内信模版", summary = "获得站内信模版", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<NotifyTemplateRespVo>)))]
 async fn get_template(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -140,7 +140,8 @@ async fn get_template(
         ("name" = Option<String>, Query),
         ("status" = Option<i32>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<NotifyTemplateRespVo>>))
 )]
 async fn get_template_page(
     auth: Authorize,
@@ -163,7 +164,8 @@ async fn get_template_page(
     get,
     path = "/admin-api/system/notify-template/simple-list",
     tag = "管理后台 - 站内信模版",
-    summary = "获得站内信模版精简列表（只包含开启的）"
+    summary = "获得站内信模版精简列表（只包含开启的）",
+    responses((status = 200, body = CommonResult<Vec<NotifyTemplateSimpleRespVo>>))
 )]
 async fn get_simple_templates(
     State(ctx): State<Ctx>,
@@ -181,7 +183,7 @@ async fn get_simple_templates(
 }
 
 /// `userType` 为会员（1）时发给会员，其余都按管理员发送（与 Java 一致）。
-#[utoipa::path(post, path = "/admin-api/system/notify-template/send-notify", tag = "管理后台 - 站内信模版", summary = "发送站内信", request_body = NotifyTemplateSendReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/notify-template/send-notify", tag = "管理后台 - 站内信模版", summary = "发送站内信", request_body = NotifyTemplateSendReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn send_notify(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -206,7 +208,7 @@ async fn send_notify(
 
 // ========== 消息 ==========
 
-#[utoipa::path(get, path = "/admin-api/system/notify-message/get", tag = "管理后台 - 我的站内信", summary = "获得站内信", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/notify-message/get", tag = "管理后台 - 我的站内信", summary = "获得站内信", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<NotifyMessageRespVo>)))]
 async fn get_message(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -232,7 +234,8 @@ async fn get_message(
         ("templateCode" = Option<String>, Query),
         ("templateType" = Option<i32>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<NotifyMessageRespVo>>))
 )]
 async fn get_message_page(
     auth: Authorize,
@@ -263,7 +266,8 @@ async fn get_message_page(
         ("pageSize" = Option<i32>, Query),
         ("createTime" = Option<Vec<String>>, Query),
         ("readStatus" = Option<bool>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<NotifyMessageRespVo>>))
 )]
 async fn get_my_message_page(
     State(ctx): State<Ctx>,
@@ -325,7 +329,7 @@ fn bind_boolean_field(query: Option<&str>, name: &str) -> Result<Option<bool>> {
     }
 }
 
-#[utoipa::path(put, path = "/admin-api/system/notify-message/update-read", tag = "管理后台 - 我的站内信", summary = "标记站内信为已读", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(put, path = "/admin-api/system/notify-message/update-read", tag = "管理后台 - 我的站内信", summary = "标记站内信为已读", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn update_read(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -358,14 +362,15 @@ fn list_conversion_error(params: &RequestParams, name: &str, error: Error) -> Er
     put,
     path = "/admin-api/system/notify-message/update-all-read",
     tag = "管理后台 - 我的站内信",
-    summary = "标记所有站内信为已读"
+    summary = "标记所有站内信为已读",
+    responses((status = 200, body = CommonResult<bool>))
 )]
 async fn update_all_read(State(ctx): State<Ctx>, caller: Caller) -> Result<CommonResult<bool>> {
     service::update_read(&ctx.db, &caller.tenant, caller.user.id, None).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/notify-message/get-unread-list", tag = "管理后台 - 我的站内信", summary = "获取当前用户的最新站内信列表，默认 10 条", params(("size" = Option<i32>, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/notify-message/get-unread-list", tag = "管理后台 - 我的站内信", summary = "获取当前用户的最新站内信列表，默认 10 条", params(("size" = Option<i32>, Query)), responses((status = 200, body = CommonResult<Vec<NotifyMessageRespVo>>)))]
 async fn get_unread_list(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -385,7 +390,8 @@ async fn get_unread_list(
     get,
     path = "/admin-api/system/notify-message/get-unread-count",
     tag = "管理后台 - 我的站内信",
-    summary = "获得当前用户的未读站内信数量"
+    summary = "获得当前用户的未读站内信数量",
+    responses((status = 200, body = CommonResult<JsonLong>))
 )]
 async fn get_unread_count(
     State(ctx): State<Ctx>,

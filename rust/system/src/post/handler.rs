@@ -42,7 +42,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/post/create", tag = "管理后台 - 岗位", summary = "创建岗位", request_body = PostSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/post/create", tag = "管理后台 - 岗位", summary = "创建岗位", request_body = PostSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_post(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -52,7 +52,7 @@ async fn create_post(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/post/update", tag = "管理后台 - 岗位", summary = "修改岗位", request_body = PostSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/post/update", tag = "管理后台 - 岗位", summary = "修改岗位", request_body = PostSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_post(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -62,7 +62,7 @@ async fn update_post(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/post/delete", tag = "管理后台 - 岗位", summary = "删除岗位", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/post/delete", tag = "管理后台 - 岗位", summary = "删除岗位", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_post(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -75,7 +75,7 @@ async fn delete_post(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/post/delete-list", tag = "管理后台 - 岗位", summary = "批量删除岗位", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/post/delete-list", tag = "管理后台 - 岗位", summary = "批量删除岗位", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_post_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -88,7 +88,7 @@ async fn delete_post_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/post/get", tag = "管理后台 - 岗位", summary = "获得岗位信息", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/post/get", tag = "管理后台 - 岗位", summary = "获得岗位信息", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<PostRespVo>)))]
 async fn get_post(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -106,7 +106,8 @@ async fn get_post(
     get,
     path = "/admin-api/system/post/simple-list",
     tag = "管理后台 - 岗位",
-    summary = "获取岗位全列表"
+    summary = "获取岗位全列表",
+    responses((status = 200, body = CommonResult<Vec<PostSimpleRespVo>>))
 )]
 async fn get_simple_post_list(
     State(ctx): State<Ctx>,
@@ -134,7 +135,8 @@ async fn get_simple_post_list(
         ("status" = Option<i32>, Query),
         ("code" = Option<String>, Query),
         ("name" = Option<String>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<PostRespVo>>))
 )]
 async fn get_post_page(
     auth: Authorize,

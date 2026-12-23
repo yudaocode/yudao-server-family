@@ -9,6 +9,7 @@ use sea_orm::{ActiveValue, ConnectionTrait, IsolationLevel, TransactionTrait};
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::common::util::long_set::LongSet;
+use yudao_framework::common::util::str::is_hutool_blank_text;
 use yudao_framework::datapermission::DataScope;
 use yudao_framework::operatelog::{Diff, OperateLog};
 use yudao_framework::security::Caller;
@@ -33,7 +34,7 @@ use crate::enums::role_code;
 use crate::logger::operate_log::{self, log_type};
 use crate::oauth2::token::{clear_cached_tokens, remove_user_tokens};
 use crate::permission::service as permission;
-use crate::support::Actor;
+use crate::support::{Actor, small_int};
 use crate::tenant::TenantService;
 use crate::{dept, post};
 
@@ -90,7 +91,25 @@ impl<'a> UserService<'a> {
         let tenant = self.tenant();
         let scope = &self.actor.scope;
         let txn = self.ctx.db.begin().await?;
-        let id = req.id.unwrap_or_default();
+        let Some(id) = req.id else {
+            // Java：编号为 null 时不查用户，唯一性、部门、岗位照常校验；随后 `WHERE id = NULL` 更新 0 行，
+            // 有岗位时插入空的 user_id 失败，有昵称或头像时取旧用户的字段报空指针，否则直接成功
+            validate_user_for_create_or_update(&txn, tenant, None, &req).await?;
+            if !req
+                .post_ids
+                .clone()
+                .unwrap_or_default()
+                .members()
+                .is_empty()
+                || req.nickname.is_some()
+                || req.avatar.is_some()
+            {
+                return Err(Error::internal(
+                    "修改用户未带编号（Java 空指针或违反非空约束）",
+                ));
+            }
+            return Ok(());
+        };
         let old = validate_user_for_create_or_update(&txn, tenant, Some(id), &req)
             .await?
             .ok_or_else(|| Error::service(USER_NOT_EXISTS))?;
@@ -117,7 +136,7 @@ impl<'a> UserService<'a> {
             columns.push((Column::Mobile, value.into()));
         }
         if let Some(value) = req.sex {
-            columns.push((Column::Sex, (value as i16).into()));
+            columns.push((Column::Sex, small_int(value)?.into()));
         }
         if let Some(value) = req.avatar.clone() {
             columns.push((Column::Avatar, value.into()));
@@ -378,7 +397,7 @@ impl<'a> UserService<'a> {
                 let key = row
                     .username
                     .clone()
-                    .filter(|name| !name.trim().is_empty())
+                    .filter(|name| !is_hutool_blank_text(name))
                     .unwrap_or_else(|| format!("第 {} 行", index + 1));
                 result.fail(key, constraint_violation_message(&errors));
                 continue;
@@ -492,7 +511,7 @@ impl<'a> UserService<'a> {
             }
         }
         if let Some(sex) = req.sex {
-            columns.push((Column::Sex, (sex as i16).into()));
+            columns.push((Column::Sex, small_int(sex)?.into()));
         }
         repo::update_by_id(
             db,
@@ -543,9 +562,8 @@ pub(crate) async fn create_user_in<C: ConnectionTrait>(
     req: UserSaveReqVo,
 ) -> Result<(i64, OperateLog)> {
     // Java handleTenantInfo：用户数带数据权限计数（Java 现状）
-    if let Some(tenant_id) = tenant.id()
-        && let Some(info) = TenantService::get_tenant_in(db, tenant_id).await?
-    {
+    if let Some(tenant_id) = tenant.id() {
+        let info = TenantService::get_tenant_in(db, tenant_id).await?;
         let count = repo::count(db, tenant, scope).await?;
         if count >= u64::try_from(info.account_count).unwrap_or(0) {
             return Err(Error::service_args(USER_COUNT_MAX, &[&info.account_count]));
@@ -576,9 +594,10 @@ pub(crate) async fn create_user_in<C: ConnectionTrait>(
         post_ids: set(req.post_ids.as_ref().map(LongSet::to_column)),
         email: set(req.email.clone()),
         mobile: set(req.mobile.clone()),
-        sex: req.sex.map_or(ActiveValue::NotSet, |sex| {
-            ActiveValue::Set(Some(sex as i16))
-        }),
+        sex: match req.sex {
+            Some(sex) => ActiveValue::Set(Some(small_int(sex)?)),
+            None => ActiveValue::NotSet,
+        },
         avatar: set(req.avatar.clone()),
         status: ActiveValue::Set(common_status::ENABLE),
         ..Default::default()
@@ -657,7 +676,7 @@ async fn validate_unique<C: ConnectionTrait>(
     value: Option<&str>,
     error: yudao_framework::ErrorCode,
 ) -> Result<()> {
-    let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
+    let Some(value) = value.filter(|value| !is_hutool_blank_text(value)) else {
         return Ok(());
     };
     match repo::select_one_by(db, tenant, scope, column, value).await? {

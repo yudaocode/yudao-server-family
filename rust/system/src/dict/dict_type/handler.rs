@@ -51,7 +51,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/dict-type/create", tag = "管理后台 - 字典类型", summary = "创建字典类型", request_body = DictTypeSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/dict-type/create", tag = "管理后台 - 字典类型", summary = "创建字典类型", request_body = DictTypeSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_dict_type(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -61,7 +61,7 @@ async fn create_dict_type(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/dict-type/update", tag = "管理后台 - 字典类型", summary = "修改字典类型", request_body = DictTypeSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/dict-type/update", tag = "管理后台 - 字典类型", summary = "修改字典类型", request_body = DictTypeSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_dict_type(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -71,7 +71,7 @@ async fn update_dict_type(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/dict-type/delete", tag = "管理后台 - 字典类型", summary = "删除字典类型", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/dict-type/delete", tag = "管理后台 - 字典类型", summary = "删除字典类型", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_dict_type(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -83,7 +83,7 @@ async fn delete_dict_type(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/dict-type/delete-list", tag = "管理后台 - 字典类型", summary = "批量删除字典类型", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/dict-type/delete-list", tag = "管理后台 - 字典类型", summary = "批量删除字典类型", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_dict_type_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -109,7 +109,8 @@ async fn delete_dict_type_list(
         ("name" = Option<String>, Query),
         ("status" = Option<i32>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<DictTypeRespVo>>))
 )]
 async fn get_dict_type_page(
     auth: Authorize,
@@ -191,7 +192,7 @@ async fn export_dict_type(
     ExcelFile::write("字典类型.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/system/dict-type/get", tag = "管理后台 - 字典类型", summary = "查询字典类型详细", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/dict-type/get", tag = "管理后台 - 字典类型", summary = "查询字典类型详细", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<DictTypeRespVo>)))]
 async fn get_dict_type(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -208,7 +209,8 @@ async fn get_dict_type(
     get,
     path = "/admin-api/system/dict-type/simple-list",
     tag = "管理后台 - 字典类型",
-    summary = "获得全部字典类型列表"
+    summary = "获得全部字典类型列表",
+    responses((status = 200, body = CommonResult<Vec<DictTypeSimpleRespVo>>))
 )]
 async fn get_simple_dict_type_list(
     State(ctx): State<Ctx>,

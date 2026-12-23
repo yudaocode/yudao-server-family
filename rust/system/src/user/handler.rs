@@ -78,7 +78,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/user/create", tag = "管理后台 - 用户", summary = "新增用户", request_body = UserSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/user/create", tag = "管理后台 - 用户", summary = "新增用户", request_body = UserSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_user(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -89,7 +89,7 @@ async fn create_user(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/user/update", tag = "管理后台 - 用户", summary = "修改用户", request_body = UserSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/user/update", tag = "管理后台 - 用户", summary = "修改用户", request_body = UserSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_user(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -100,7 +100,7 @@ async fn update_user(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/user/delete", tag = "管理后台 - 用户", summary = "删除用户", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/user/delete", tag = "管理后台 - 用户", summary = "删除用户", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_user(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -114,7 +114,7 @@ async fn delete_user(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/user/delete-list", tag = "管理后台 - 用户", summary = "批量删除用户", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/user/delete-list", tag = "管理后台 - 用户", summary = "批量删除用户", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_user_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -130,7 +130,7 @@ async fn delete_user_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/user/update-password", tag = "管理后台 - 用户", summary = "重置用户密码", request_body = UserUpdatePasswordReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/user/update-password", tag = "管理后台 - 用户", summary = "重置用户密码", request_body = UserUpdatePasswordReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_user_password(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -146,7 +146,7 @@ async fn update_user_password(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/user/update-status", tag = "管理后台 - 用户", summary = "修改用户状态", request_body = UserUpdateStatusReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/user/update-status", tag = "管理后台 - 用户", summary = "修改用户状态", request_body = UserUpdateStatusReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_user_status(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -204,7 +204,8 @@ async fn to_simple_list(
         ("createTime" = Option<Vec<String>>, Query),
         ("deptId" = Option<i64>, Query),
         ("roleId" = Option<i64>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<UserRespVo>>))
 )]
 async fn get_user_page(
     auth: Authorize,
@@ -351,7 +352,7 @@ async fn import_template(State(ctx): State<Ctx>) -> Result<ExcelFile> {
     ExcelFile::write("用户导入模板.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/system/user/list", tag = "管理后台 - 用户", summary = "获得用户列表", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/user/list", tag = "管理后台 - 用户", summary = "获得用户列表", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<Vec<UserRespVo>>)))]
 async fn get_user_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -370,7 +371,7 @@ async fn get_user_list(
 }
 
 /// 只包含开启的用户。无权限码，只需登录。
-#[utoipa::path(get, path = "/admin-api/system/user/simple-list", tag = "管理后台 - 用户", summary = "获取用户精简信息列表", params(("deptId" = Option<i64>, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/user/simple-list", tag = "管理后台 - 用户", summary = "获取用户精简信息列表", params(("deptId" = Option<i64>, Query)), responses((status = 200, body = CommonResult<Vec<UserSimpleRespVo>>)))]
 async fn get_simple_user_list(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -385,7 +386,7 @@ async fn get_simple_user_list(
     )))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/user/get", tag = "管理后台 - 用户", summary = "获得用户详情", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/user/get", tag = "管理后台 - 用户", summary = "获得用户详情", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<UserRespVo>)))]
 async fn get_user(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -404,7 +405,7 @@ async fn get_user(
     ))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/user/get-simple", tag = "管理后台 - 用户", summary = "获得用户精简信息", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/user/get-simple", tag = "管理后台 - 用户", summary = "获得用户精简信息", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<UserSimpleRespVo>)))]
 async fn get_simple_user(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -421,7 +422,7 @@ async fn get_simple_user(
     ))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/user/list-by-nickname", tag = "管理后台 - 用户", summary = "根据昵称获得用户列表", params(("nickname" = String, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/user/list-by-nickname", tag = "管理后台 - 用户", summary = "根据昵称获得用户列表", params(("nickname" = String, Query)), responses((status = 200, body = CommonResult<Vec<UserSimpleRespVo>>)))]
 async fn get_user_list_by_nickname(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -445,7 +446,8 @@ async fn get_user_list_by_nickname(
     get,
     path = "/admin-api/system/user/profile/get",
     tag = "管理后台 - 用户个人中心",
-    summary = "获得登录用户信息"
+    summary = "获得登录用户信息",
+    responses((status = 200, body = CommonResult<UserProfileRespVo>))
 )]
 async fn get_user_profile(
     State(ctx): State<Ctx>,
@@ -512,7 +514,7 @@ async fn get_user_profile(
     })))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/user/profile/update", tag = "管理后台 - 用户个人中心", summary = "修改用户个人信息", request_body = UserProfileUpdateReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/user/profile/update", tag = "管理后台 - 用户个人中心", summary = "修改用户个人信息", request_body = UserProfileUpdateReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_user_profile(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -525,7 +527,7 @@ async fn update_user_profile(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/user/profile/update-password", tag = "管理后台 - 用户个人中心", summary = "修改用户个人密码", request_body = UserProfileUpdatePasswordReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/user/profile/update-password", tag = "管理后台 - 用户个人中心", summary = "修改用户个人密码", request_body = UserProfileUpdatePasswordReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_user_profile_password(
     State(ctx): State<Ctx>,
     caller: Caller,

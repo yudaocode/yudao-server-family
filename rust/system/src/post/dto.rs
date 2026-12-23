@@ -12,8 +12,11 @@ use crate::entity::post;
 #[serde(rename_all = "camelCase")]
 pub(super) struct PostSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub sort: Option<i32>,
     pub status: Option<i32>,
     pub remark: Option<String>,

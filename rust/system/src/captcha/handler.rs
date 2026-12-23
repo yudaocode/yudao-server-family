@@ -124,7 +124,7 @@ fn resolve_type(
     tag = "管理后台 - 验证码",
     summary = "获得验证码",
     request_body = CaptchaReqVo,
-    responses((status = 200, description = "ResponseModel")),
+    responses((status = 200, body = ResponseModel)),
     security(())
 )]
 async fn get_captcha(
@@ -155,7 +155,7 @@ async fn get_captcha(
     tag = "管理后台 - 验证码",
     summary = "校验验证码",
     request_body = CaptchaReqVo,
-    responses((status = 200, description = "ResponseModel")),
+    responses((status = 200, body = ResponseModel)),
     security(())
 )]
 async fn check_captcha(

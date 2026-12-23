@@ -12,12 +12,15 @@ use crate::entity::dept;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DeptSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
     pub parent_id: Option<i64>,
+    #[schema(required = true)]
     pub sort: Option<i32>,
     pub leader_user_id: Option<i64>,
     pub phone: Option<String>,
     pub email: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
 }
 

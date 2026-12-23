@@ -17,13 +17,21 @@ use crate::entity::{mail_account, mail_log, mail_template};
 #[serde(rename_all = "camelCase")]
 pub(super) struct MailAccountSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub mail: Option<String>,
+    #[schema(required = true)]
     pub username: Option<String>,
+    #[schema(required = true)]
     pub password: Option<String>,
+    #[schema(required = true)]
     pub host: Option<String>,
+    #[schema(required = true)]
     pub port: Option<i32>,
+    #[schema(required = true)]
     pub ssl_enable: Option<bool>,
+    #[schema(required = true)]
     pub starttls_enable: Option<bool>,
+    #[schema(required = true)]
     pub timeout: Option<i32>,
 }
 
@@ -109,12 +117,18 @@ pub(super) struct AccountPageQuery {
 #[serde(rename_all = "camelCase")]
 pub(super) struct MailTemplateSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub code: Option<String>,
+    #[schema(required = true)]
     pub account_id: Option<i64>,
     pub nickname: Option<String>,
+    #[schema(required = true)]
     pub title: Option<String>,
+    #[schema(required = true)]
     pub content: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub remark: Option<String>,
 }
@@ -190,6 +204,7 @@ pub(super) struct MailTemplateSendReqVo {
     pub to_mails: Option<Vec<Option<String>>>,
     pub cc_mails: Option<Vec<Option<String>>>,
     pub bcc_mails: Option<Vec<Option<String>>>,
+    #[schema(required = true)]
     pub template_code: Option<String>,
     #[schema(value_type = Object)]
     pub template_params: Option<BTreeMap<String, serde_json::Value>>,

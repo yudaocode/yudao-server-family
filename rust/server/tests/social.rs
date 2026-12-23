@@ -1664,7 +1664,7 @@ async fn social_client_authorize_login_bind_unbind() {
     assert_eq!(row["nickname"], "长".repeat(32));
 
     // ===== 解绑 =====
-    // 传入本人没有绑定的社交身份：不解绑本人在该平台实际绑定的账号
+    // 传入别人的社交身份：同 Java，解绑本人在该平台绑定的账号；之后重复解绑仍成功
     let body = app
         .send(
             Method::DELETE,
@@ -1675,7 +1675,7 @@ async fn social_client_authorize_login_bind_unbind() {
         .await;
     assert_eq!(body["data"], true, "{body}");
     assert!(
-        bind_list(&app, &plain)
+        !bind_list(&app, &plain)
             .await
             .iter()
             .any(|item| item["openid"] == "union-long")

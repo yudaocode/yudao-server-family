@@ -225,8 +225,7 @@ async fn social_auth_redirect(
     client: ClientInfo,
     params: RequestParams,
 ) -> Result<CommonResult<String>> {
-    // `Integer` 溢出时 Java 报参数类型错误；这里按未知平台处理（「社交平台未开启」）
-    let social_type = i32::try_from(params.required_long("type")?).unwrap_or(i32::MIN);
+    let social_type = params.required_int("type")?;
     let redirect_uri = params.required("redirectUri")?;
     let tenant = tenant.scope()?;
     let url = AuthService::new(&ctx, tenant, &client)

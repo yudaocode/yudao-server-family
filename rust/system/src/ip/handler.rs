@@ -33,7 +33,8 @@ fn node(id: i32) -> Option<AreaNodeRespVo> {
     get,
     path = "/admin-api/system/area/tree",
     tag = "管理后台 - 地区",
-    summary = "获得地区树"
+    summary = "获得地区树",
+    responses((status = 200, body = CommonResult<Vec<AreaNodeRespVo>>))
 )]
 pub(super) async fn get_area_tree() -> Result<CommonResult<Vec<AreaNodeRespVo>>> {
     let china = ip::area(ID_CHINA).ok_or_else(|| Error::internal("获取不到中国"))?;
@@ -49,14 +50,15 @@ pub(super) async fn get_area_tree() -> Result<CommonResult<Vec<AreaNodeRespVo>>>
     tag = "用户 App - 地区",
     summary = "获得地区树",
     security(()),
-    params(("tenant-id" = i64, Header, description = "租户编号"))
+    params(("tenant-id" = i64, Header, description = "租户编号")),
+    responses((status = 200, body = CommonResult<Vec<AreaNodeRespVo>>))
 )]
 pub(super) async fn get_app_area_tree() -> Result<CommonResult<Vec<AreaNodeRespVo>>> {
     get_area_tree().await
 }
 
 /// IP 不合法时 Java 由 ip2region 抛异常，落入系统异常。
-#[utoipa::path(get, path = "/admin-api/system/area/get-by-ip", tag = "管理后台 - 地区", summary = "获得 IP 对应的地区名", params(("ip" = String, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/area/get-by-ip", tag = "管理后台 - 地区", summary = "获得 IP 对应的地区名", params(("ip" = String, Query)), responses((status = 200, body = CommonResult<String>)))]
 pub(super) async fn get_area_by_ip(params: RequestParams) -> Result<CommonResult<String>> {
     let ip = params.required("ip")?;
     let id = ip::area_id(&ip).map_err(Error::internal)?;

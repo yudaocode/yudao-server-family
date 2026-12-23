@@ -16,6 +16,7 @@ use yudao_module_infra::api::{SseSenderApi, WebSocketSenderApi};
 use super::dto::{NoticePushContent, NoticeSaveReqVo};
 use crate::entity::notice::{ActiveModel, Column, Entity, Model};
 use crate::enums::error_code::NOTICE_NOT_FOUND;
+use crate::support::small_int;
 
 /// 推送类型，对应 Java `notice-push`。
 const NOTICE_PUSH: &str = "notice-push";
@@ -54,12 +55,15 @@ pub(super) async fn create_notice<C: ConnectionTrait>(
     let model = ActiveModel {
         id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         title: Set(req.title.unwrap_or_default()),
-        r#type: Set(req.r#type.unwrap_or_default() as i16),
+        r#type: Set(small_int(req.r#type.unwrap_or_default())?),
         // 金仓允许 NULL，写入前拒绝，避免 INSERT RETURNING 解码失败时已留下空正文。
         content: Set(req
             .content
             .ok_or_else(|| Error::internal("system_notice.content 不能为 null"))?),
-        status: req.status.map_or(NotSet, |status| Set(status as i16)),
+        status: match req.status {
+            Some(status) => Set(small_int(status)?),
+            None => NotSet,
+        },
         creator: Set(operator.clone()),
         updater: Set(operator),
         create_time: Set(now),
@@ -90,13 +94,13 @@ pub(super) async fn update_notice<C: ConnectionTrait>(
         update = update.col_expr(Column::Title, Expr::value(title));
     }
     if let Some(kind) = req.r#type {
-        update = update.col_expr(Column::Type, Expr::value(kind as i16));
+        update = update.col_expr(Column::Type, Expr::value(small_int(kind)?));
     }
     if let Some(content) = req.content {
         update = update.col_expr(Column::Content, Expr::value(content));
     }
     if let Some(status) = req.status {
-        update = update.col_expr(Column::Status, Expr::value(status as i16));
+        update = update.col_expr(Column::Status, Expr::value(small_int(status)?));
     }
     update
         .filter(Column::Id.eq(id))

@@ -31,7 +31,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/notice/create", tag = "管理后台 - 通知公告", summary = "创建通知公告", request_body = NoticeSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/notice/create", tag = "管理后台 - 通知公告", summary = "创建通知公告", request_body = NoticeSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_notice(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -41,7 +41,7 @@ async fn create_notice(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/notice/update", tag = "管理后台 - 通知公告", summary = "修改通知公告", request_body = NoticeSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/notice/update", tag = "管理后台 - 通知公告", summary = "修改通知公告", request_body = NoticeSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_notice(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -51,7 +51,7 @@ async fn update_notice(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/notice/delete", tag = "管理后台 - 通知公告", summary = "删除通知公告", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/notice/delete", tag = "管理后台 - 通知公告", summary = "删除通知公告", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_notice(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -64,7 +64,7 @@ async fn delete_notice(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/notice/delete-list", tag = "管理后台 - 通知公告", summary = "批量删除通知公告", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/notice/delete-list", tag = "管理后台 - 通知公告", summary = "批量删除通知公告", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_notice_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -87,7 +87,8 @@ async fn delete_notice_list(
         ("pageSize" = Option<i32>, Query),
         ("title" = Option<String>, Query),
         ("status" = Option<i32>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<NoticeRespVo>>))
 )]
 async fn get_notice_page(
     auth: Authorize,
@@ -103,7 +104,7 @@ async fn get_notice_page(
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/notice/get", tag = "管理后台 - 通知公告", summary = "获得通知公告", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/notice/get", tag = "管理后台 - 通知公告", summary = "获得通知公告", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<NoticeRespVo>)))]
 async fn get_notice(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -116,7 +117,7 @@ async fn get_notice(
     Ok(CommonResult::success(notice.map(Into::into)))
 }
 
-#[utoipa::path(post, path = "/admin-api/system/notice/push", tag = "管理后台 - 通知公告", summary = "推送通知公告", params(("id" = i64, Query), ("transport" = Option<String>, Query)))]
+#[utoipa::path(post, path = "/admin-api/system/notice/push", tag = "管理后台 - 通知公告", summary = "推送通知公告", params(("id" = i64, Query), ("transport" = Option<String>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn push_notice(
     auth: Authorize,
     State(ctx): State<Ctx>,

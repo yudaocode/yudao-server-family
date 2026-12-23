@@ -3,6 +3,7 @@
 //! 与 Java 的差异：`permission_menu_ids`、`menu_role_ids` 缓存不实现，权限判定每次查库。
 
 use sea_orm::{ActiveValue, TransactionTrait};
+use yudao_framework::common::util::str::is_hutool_blank_text;
 use yudao_framework::security::Caller;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::{Error, Result};
@@ -17,6 +18,7 @@ use crate::enums::error_code::{
 };
 use crate::enums::{menu_type, role_code};
 use crate::permission::service as permission;
+use crate::support::small_int;
 use crate::tenant::service as tenant_service;
 
 pub(super) struct MenuService<'a> {
@@ -59,7 +61,7 @@ impl<'a> MenuService<'a> {
         if let Some(component_name) = req
             .component_name
             .as_deref()
-            .filter(|value| !value.trim().is_empty())
+            .filter(|value| !is_hutool_blank_text(value))
             && let Some(menu) = repo::select_by_component_name(db, component_name).await?
             && Some(menu.id) != id
         {
@@ -70,7 +72,7 @@ impl<'a> MenuService<'a> {
 
     /// Java `initMenuProperty`：按钮清空组件、组件名、图标、路由。
     fn init_menu_property(req: &mut MenuSaveVo) {
-        if req.r#type.map(|value| value as i16) == Some(menu_type::BUTTON) {
+        if req.r#type == Some(menu_type::BUTTON.into()) {
             req.component = Some(String::new());
             req.component_name = Some(String::new());
             req.icon = Some(String::new());
@@ -89,14 +91,14 @@ impl<'a> MenuService<'a> {
             id: yudao_framework::db::request_id(self.ctx.db.get_database_backend(), req.id),
             name: ActiveValue::Set(req.name.unwrap_or_default()),
             permission: req.permission.map_or(ActiveValue::NotSet, ActiveValue::Set),
-            r#type: ActiveValue::Set(req.r#type.unwrap_or_default() as i16),
+            r#type: ActiveValue::Set(small_int(req.r#type.unwrap_or_default())?),
             sort: ActiveValue::Set(req.sort.unwrap_or_default()),
             parent_id: ActiveValue::Set(req.parent_id.unwrap_or_default()),
             path: set(req.path),
             icon: set(req.icon),
             component: set(req.component),
             component_name: set(req.component_name),
-            status: ActiveValue::Set(req.status.unwrap_or_default() as i16),
+            status: ActiveValue::Set(small_int(req.status.unwrap_or_default())?),
             visible: flag(req.visible),
             keep_alive: flag(req.keep_alive),
             always_show: flag(req.always_show),
@@ -128,7 +130,7 @@ impl<'a> MenuService<'a> {
             }
         }
         if let Some(value) = req.r#type {
-            columns.push((Column::Type, (value as i16).into()));
+            columns.push((Column::Type, small_int(value)?.into()));
         }
         if let Some(value) = req.sort {
             columns.push((Column::Sort, value.into()));
@@ -137,7 +139,7 @@ impl<'a> MenuService<'a> {
             columns.push((Column::ParentId, value.into()));
         }
         if let Some(value) = req.status {
-            columns.push((Column::Status, (value as i16).into()));
+            columns.push((Column::Status, small_int(value)?.into()));
         }
         for (column, value) in [
             (Column::Visible, req.visible),

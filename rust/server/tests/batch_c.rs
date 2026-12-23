@@ -8,7 +8,7 @@ mod common;
 use std::time::Duration;
 
 use axum::http::Method;
-use common::{Fixture, TestApp, execute, query};
+use common::{Fixture, TestApp, execute, get_int, query};
 use futures_util::{SinkExt, StreamExt};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value as Json, json};
@@ -625,6 +625,176 @@ async fn finished_logs(db: &DatabaseConnection, job_id: i64) -> Vec<(i64, i64, S
         .into_iter()
         .filter(|(_, status, _)| *status != 0)
         .collect()
+}
+
+/// `Integer` 参数越界报类型错误；`int` 范围内但超出列宽的由数据库拒绝。都不写库。
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn integer_params_out_of_range() {
+    let mut app = TestApp::new().await;
+    app.serve(yudao_server::AppOptions::default()).await;
+    let fixture = Fixture::new("c-int");
+    fixture.cleanup(&app.db).await;
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let (admin, user) = super_admin(&app, &fixture, tenant, "rustcintadm").await;
+    execute(
+        &app.db,
+        "INSERT INTO infra_api_error_log (trace_id, user_id, user_type, application_name, request_method, request_url, \
+         request_params, user_ip, user_agent, exception_time, exception_name, exception_message, \
+         exception_root_cause_message, exception_stack_trace, exception_class_name, exception_file_name, \
+         exception_method_name, exception_line_number, process_status, tenant_id) \
+         VALUES ('', 0, 2, 'rust-it-int', 'GET', '/admin-api/rust-it-int', '{}', '127.0.0.1', 'it', NOW(), \
+         'E', 'm', 'r', 's', '', '', '', 0, 0, ?)",
+        vec![tenant.into()],
+    )
+    .await;
+    let log_id = count(
+        &app.db,
+        "SELECT id FROM infra_api_error_log WHERE tenant_id = ?",
+        vec![tenant.into()],
+    )
+    .await;
+
+    let overflow = "2147483648";
+    for (method, uri, name) in [
+        (
+            Method::PUT,
+            "infra/job/update-status?id=1&status=",
+            "status",
+        ),
+        (Method::GET, "infra/job/get_next_times?id=1&count=", "count"),
+        (
+            Method::PUT,
+            "infra/api-error-log/update-status?id=1&processStatus=",
+            "processStatus",
+        ),
+        (
+            Method::GET,
+            "system/auth/social-auth-redirect?redirectUri=x&type=",
+            "type",
+        ),
+    ] {
+        let body = admin
+            .send(&app, method, &format!("/admin-api/{uri}{overflow}"), None)
+            .await;
+        assert_eq!(
+            error(&body),
+            (
+                400,
+                format!(
+                    "请求参数类型错误:Method parameter '{name}': Failed to convert value of type 'java.lang.String' to required type 'java.lang.Integer'; For input string: \"{overflow}\""
+                )
+            )
+        );
+    }
+
+    // 65537 截成 16 位是 1，不能存成「已处理」
+    for value in [40_000, 65_537] {
+        let uri = format!(
+            "/admin-api/infra/api-error-log/update-status?id={log_id}&processStatus={value}"
+        );
+        let body = admin.send(&app, Method::PUT, &uri, None).await;
+        assert_eq!(body["code"], 500, "{body}");
+        let rows = query(
+            &app.db,
+            "SELECT process_status FROM infra_api_error_log WHERE id = ?",
+            vec![log_id.into()],
+        )
+        .await;
+        assert_eq!(get_int(&rows[0], "process_status"), Some(0));
+    }
+
+    let file = json!({"configId": 0, "path": "rust-it-int.txt", "name": "rust-it-int.txt",
+        "url": "http://127.0.0.1/rust-it-int.txt", "type": "text/plain", "size": 4_294_967_297_i64});
+    let body = admin
+        .send(
+            &app,
+            Method::POST,
+            "/admin-api/infra/file/create",
+            Some(file),
+        )
+        .await;
+    assert_eq!(body["code"], 500, "{body}");
+    let files = "SELECT COUNT(*) FROM infra_file WHERE path = 'rust-it-int.txt'";
+    assert_eq!(count(&app.db, files, vec![]).await, 0);
+
+    let config = |id: Option<i64>, storage: i32| json!({"id": id, "name": "rust-it-int", "storage": storage, "config": {"domain": "http://127.0.0.1"}});
+    let uri = "/admin-api/infra/file-config/create";
+    let id = id_of(
+        &admin
+            .send(&app, Method::POST, uri, Some(config(None, 1)))
+            .await,
+    );
+    let uri = "/admin-api/infra/file-config/update";
+    let body = admin
+        .send(&app, Method::PUT, uri, Some(config(Some(id), 65_537)))
+        .await;
+    assert_eq!(body["code"], 500, "{body}");
+    let uri = format!("/admin-api/infra/file-config/get?id={id}");
+    assert_eq!(ok(&admin.get(&app, &uri).await)["storage"], 1);
+    let uri = format!("/admin-api/infra/file-config/delete?id={id}");
+    ok(&admin.send(&app, Method::DELETE, &uri, None).await);
+
+    // 没有枚举校验的字段：65536、65537 截成 16 位是 0、1，不能写进库
+    for (path, table, column, body) in [
+        (
+            "dict-type",
+            "system_dict_type",
+            "type",
+            json!({"name": "rust-it-int", "type": "rust-it-int", "status": 65_536}),
+        ),
+        (
+            "menu",
+            "system_menu",
+            "name",
+            json!({"name": "rust-it-int", "type": 65_539, "sort": 1, "parentId": 0, "status": 0}),
+        ),
+        (
+            "menu",
+            "system_menu",
+            "name",
+            json!({"name": "rust-it-int", "type": 3, "sort": 1, "parentId": 0, "status": 65_536}),
+        ),
+        (
+            "notice",
+            "system_notice",
+            "title",
+            json!({"title": "rust-it-int", "type": 65_537, "content": "x", "status": 0}),
+        ),
+        (
+            "notice",
+            "system_notice",
+            "title",
+            json!({"title": "rust-it-int", "type": 1, "content": "x", "status": 65_536}),
+        ),
+        (
+            "notify-template",
+            "system_notify_template",
+            "code",
+            json!({"name": "x", "code": "rust-it-int", "nickname": "x", "content": "x", "type": 65_537, "status": 0}),
+        ),
+        (
+            "user",
+            "system_users",
+            "username",
+            json!({"username": "rustitint", "nickname": "x", "password": "pass1234", "sex": 65_537}),
+        ),
+    ] {
+        let key = body[column].as_str().unwrap().to_owned();
+        let uri = format!("/admin-api/system/{path}/create");
+        let result = admin.send(&app, Method::POST, &uri, Some(body)).await;
+        assert_eq!(result["code"], 500, "{path}: {result}");
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} = ?");
+        assert_eq!(count(&app.db, &sql, vec![key.into()]).await, 0, "{path}");
+    }
+    let uri = "/admin-api/system/user/profile/update";
+    let body = admin
+        .send(&app, Method::PUT, uri, Some(json!({"sex": 65_537})))
+        .await;
+    assert_eq!(body["code"], 500, "{body}");
+    let changed = "SELECT COUNT(*) FROM system_users WHERE id = ? AND sex = 1";
+    assert_eq!(count(&app.db, changed, vec![user.into()]).await, 0);
+    fixture.cleanup(&app.db).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

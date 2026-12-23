@@ -34,7 +34,7 @@ pub(crate) fn admin_router() -> Router<Ctx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/system/dept/create", tag = "管理后台 - 部门", summary = "创建部门", request_body = DeptSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/system/dept/create", tag = "管理后台 - 部门", summary = "创建部门", request_body = DeptSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_dept(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -52,7 +52,7 @@ async fn create_dept(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/system/dept/update", tag = "管理后台 - 部门", summary = "更新部门", request_body = DeptSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/system/dept/update", tag = "管理后台 - 部门", summary = "更新部门", request_body = DeptSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_dept(
     State(ctx): State<Ctx>,
     caller: Caller,
@@ -70,7 +70,7 @@ async fn update_dept(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/dept/delete", tag = "管理后台 - 部门", summary = "删除部门", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/dept/delete", tag = "管理后台 - 部门", summary = "删除部门", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_dept(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -91,7 +91,7 @@ async fn delete_dept(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/system/dept/delete-list", tag = "管理后台 - 部门", summary = "批量删除部门", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/system/dept/delete-list", tag = "管理后台 - 部门", summary = "批量删除部门", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_dept_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -112,7 +112,7 @@ async fn delete_dept_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/dept/list", tag = "管理后台 - 部门", summary = "获取部门列表", params(("name" = Option<String>, Query), ("status" = Option<i32>, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/dept/list", tag = "管理后台 - 部门", summary = "获取部门列表", params(("name" = Option<String>, Query), ("status" = Option<i32>, Query)), responses((status = 200, body = CommonResult<Vec<DeptRespVo>>)))]
 async fn get_dept_list(
     auth: Authorize,
     State(ctx): State<Ctx>,
@@ -141,7 +141,8 @@ async fn get_dept_list(
     get,
     path = "/admin-api/system/dept/simple-list",
     tag = "管理后台 - 部门",
-    summary = "获取部门精简信息列表"
+    summary = "获取部门精简信息列表",
+    responses((status = 200, body = CommonResult<Vec<DeptSimpleRespVo>>))
 )]
 async fn get_simple_dept_list(
     State(ctx): State<Ctx>,
@@ -161,7 +162,7 @@ async fn get_simple_dept_list(
     )))
 }
 
-#[utoipa::path(get, path = "/admin-api/system/dept/get", tag = "管理后台 - 部门", summary = "获得部门信息", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/system/dept/get", tag = "管理后台 - 部门", summary = "获得部门信息", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<DeptRespVo>)))]
 async fn get_dept(
     auth: Authorize,
     State(ctx): State<Ctx>,

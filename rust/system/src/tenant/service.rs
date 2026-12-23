@@ -20,6 +20,7 @@ use crate::enums::{role_code, role_type};
 use crate::logger::operate_log;
 use crate::permission::grant::service as grant;
 use crate::permission::role;
+use crate::support::small_int;
 use crate::tenant::package::service as package_service;
 use crate::user::UserSaveReqVo;
 
@@ -35,12 +36,14 @@ impl<'a> TenantService<'a> {
         Self { ctx }
     }
 
-    /// 在调用方的连接或事务里取租户。
+    /// 在调用方的连接或事务里取当前租户；不存在时 Java `handleTenantInfo` 空指针，这里报系统异常。
     pub(crate) async fn get_tenant_in<C: sea_orm::ConnectionTrait>(
         db: &C,
         id: i64,
-    ) -> Result<Option<tenant::Model>> {
-        repo::select_by_id(db, id).await
+    ) -> Result<tenant::Model> {
+        repo::select_by_id(db, id)
+            .await?
+            .ok_or_else(|| Error::internal(format!("租户({id})不存在")))
     }
 
     pub(crate) async fn get_tenant(&self, id: i64) -> Result<Option<tenant::Model>> {
@@ -102,7 +105,7 @@ pub(crate) async fn get_tenant_count_by_package_id<C: ConnectionTrait>(
 }
 
 /// Java `handleTenantMenu`：当前租户可用的菜单编号（套餐的 `Set<Long>`，历史数据可含 `null`）；系统租户为
-/// `None`（全部菜单）。
+/// `None`（全部菜单）。租户或套餐不存在时 Java 空指针，这里报系统异常，不能当成空菜单。
 pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
     db: &C,
     tenant_id: i64,
@@ -110,7 +113,7 @@ pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
 ) -> Result<Option<LongSet>> {
     let tenant = repo::select_by_id_with_lock(db, tenant_id, lock)
         .await?
-        .ok_or_else(|| Error::service(TENANT_NOT_EXISTS))?;
+        .ok_or_else(|| Error::internal(format!("租户({tenant_id})不存在")))?;
     if tenant.package_id == PACKAGE_ID_SYSTEM {
         return Ok(None);
     }
@@ -121,12 +124,9 @@ pub(crate) async fn get_tenant_menu_ids<C: ConnectionTrait>(
             .next()
     } else {
         crate::tenant::package::repo::select_by_id(db, tenant.package_id).await?
-    };
-    Ok(Some(
-        package
-            .map(|package| package_service::menu_ids(&package))
-            .unwrap_or_default(),
-    ))
+    }
+    .ok_or_else(|| Error::internal(format!("租户套餐({})不存在", tenant.package_id)))?;
+    Ok(Some(package_service::menu_ids(&package)))
 }
 
 /// Java `updateTenantRoleMenu`：租户管理员角色对齐套餐菜单（套餐含 `null` 时插入失败、整体回滚），其它角色只保留
@@ -226,7 +226,7 @@ impl<'a> TenantAdminService<'a> {
             name: ActiveValue::Set(name),
             contact_name: ActiveValue::Set(req.contact_name.clone().unwrap_or_default()),
             contact_mobile: ActiveValue::Set(req.contact_mobile.clone()),
-            status: ActiveValue::Set(req.status.unwrap_or_default() as i16),
+            status: ActiveValue::Set(small_int(req.status.unwrap_or_default())?),
             websites: req
                 .websites
                 .as_ref()
@@ -343,7 +343,7 @@ impl<'a> TenantAdminService<'a> {
             columns.push((Column::ContactMobile, value.into()));
         }
         if let Some(value) = req.status {
-            columns.push((Column::Status, (value as i16).into()));
+            columns.push((Column::Status, small_int(value)?.into()));
         }
         if let Some(value) = req.websites {
             columns.push((Column::Websites, join_websites(&value).into()));

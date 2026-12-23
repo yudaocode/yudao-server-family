@@ -14,9 +14,12 @@ use crate::support::json_long_set;
 #[serde(rename_all = "camelCase")]
 pub(super) struct TenantPackageSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub status: Option<i32>,
     pub remark: Option<String>,
+    #[schema(required = true)]
     pub menu_ids: Option<LongSet>,
 }
 

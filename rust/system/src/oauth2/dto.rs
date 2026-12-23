@@ -18,20 +18,29 @@ use crate::entity::{oauth2_access_token, oauth2_client};
 pub(super) struct OAuth2ClientSaveReqVo {
     #[serde(default, deserialize_with = "jackson::long")]
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub client_id: Option<String>,
+    #[schema(required = true)]
     pub secret: Option<String>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub logo: Option<String>,
     pub description: Option<String>,
     #[serde(default, deserialize_with = "jackson::integer")]
+    #[schema(required = true)]
     pub status: Option<i32>,
     #[serde(default, deserialize_with = "jackson::integer")]
+    #[schema(required = true)]
     pub access_token_validity_seconds: Option<i32>,
     #[serde(default, deserialize_with = "jackson::integer")]
+    #[schema(required = true)]
     pub refresh_token_validity_seconds: Option<i32>,
     #[serde(default, deserialize_with = "jackson::string_list")]
+    #[schema(required = true)]
     pub redirect_uris: Option<Vec<Option<String>>>,
     #[serde(default, deserialize_with = "jackson::string_list")]
+    #[schema(required = true)]
     pub authorized_grant_types: Option<Vec<Option<String>>>,
     #[serde(default, deserialize_with = "jackson::string_list")]
     pub scopes: Option<Vec<Option<String>>>,

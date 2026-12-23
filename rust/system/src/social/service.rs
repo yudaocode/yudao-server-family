@@ -800,7 +800,8 @@ pub(crate) async fn bind_social_user(
         .filter(Column::SocialUserId.eq(social_user.id))
         .exec(&txn)
         .await?;
-    delete_binds_by_user_and_type(&txn, tenant, user_type, user_id, social_user.r#type).await?;
+    delete_binds_by_user_and_type(&txn, tenant, user_type, user_id, social_user.r#type.into())
+        .await?;
     let now = yudao_framework::common::util::time::now();
     let bind = social_user_bind::ActiveModel {
         user_id: Set(user_id),
@@ -825,7 +826,7 @@ async fn delete_binds_by_user_and_type<C: ConnectionTrait>(
     tenant: &TenantCtx,
     user_type: i16,
     user_id: i64,
-    social_type: i16,
+    social_type: i32,
 ) -> Result<()> {
     use social_user_bind::Column;
     mark_deleted(social_user_bind::Entity::update_many())
@@ -840,8 +841,7 @@ async fn delete_binds_by_user_and_type<C: ConnectionTrait>(
 
 /// Java `unbindSocialUser`：类型或 openid 为空时找不到社交用户（Java 的 `= NULL` 条件）。
 ///
-/// 只删除本人与这个社交身份（同类型、同 openid 的社交用户）之间的绑定；Java 删除本人在该平台的全部绑定，
-/// 传入别的 openid 也会解绑本人实际绑定的账号。本人没有绑定这个身份时什么都不删，仍返回成功。
+/// `openid` 只用来确认社交用户存在，之后删除本人在该平台的全部绑定。
 pub(super) async fn unbind_social_user(
     ctx: &Ctx,
     tenant: &TenantCtx,
@@ -853,27 +853,15 @@ pub(super) async fn unbind_social_user(
     let (Some(social_type), Some(openid)) = (social_type, openid) else {
         return Err(Error::service(SOCIAL_USER_NOT_FOUND));
     };
-    let social_user_ids: Vec<i64> = user_scoped(ctx.db.get_database_backend(), tenant)
+    let social_user = user_scoped(ctx.db.get_database_backend(), tenant)
         .filter(social_user::Column::Type.eq(social_type))
         .filter(social_user::Column::Openid.eq(openid))
-        .all(&ctx.db)
-        .await?
-        .into_iter()
-        .map(|user| user.id)
-        .collect();
-    if social_user_ids.is_empty() {
+        .one(&ctx.db)
+        .await?;
+    if social_user.is_none() {
         return Err(Error::service(SOCIAL_USER_NOT_FOUND));
     }
-    use social_user_bind::Column;
-    mark_deleted(social_user_bind::Entity::update_many())
-        .filter(tenant.condition(Column::TenantId))
-        .filter(Column::UserType.eq(user_type))
-        .filter(Column::UserId.eq(user_id))
-        .filter(Column::SocialType.eq(social_type))
-        .filter(Column::SocialUserId.is_in(social_user_ids))
-        .exec(&ctx.db)
-        .await?;
-    Ok(())
+    delete_binds_by_user_and_type(&ctx.db, tenant, user_type, user_id, social_type).await
 }
 
 /// Java `getSocialUserList`：用户的绑定 → 社交用户（按编号升序）。
