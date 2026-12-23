@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from redis.asyncio import Redis
 
+from app.framework.db import Database
 from app.framework.job import (
     JobDefinition,
     NoSuchBeanDefinitionException,
@@ -23,6 +25,8 @@ from app.framework.job import (
 )
 from app.framework.job.cluster import JobCluster
 from app.framework.job.scheduler import HandlerCancelledError
+from app.framework.tasks import PostCommitTasks
+from app.infra.job.service import JobService, _definition_of
 
 ZONE = ZoneInfo("Asia/Shanghai")
 NEVER = "0 0 3 1 1 ? 2099"  # 远期的一次性表达式：只由 schedule_first 的首次触发或手动触发执行
@@ -471,8 +475,49 @@ class FakeRedis:
         return reply
 
 
+async def unchanged(job: JobDefinition, _: int | None) -> JobDefinition:
+    """库里的定义没有变化。"""
+    return job
+
+
 def cluster_of(redis: FakeRedis) -> JobCluster:
-    return JobCluster(cast(Redis, redis), AsyncMock(return_value=True), AsyncMock())
+    return JobCluster(cast(Redis, redis), unchanged, AsyncMock())
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_cluster_runs_definition_from_recheck(deleted: bool) -> None:
+    """取得租约后按复核得到的定义执行；定义有变化时通知同步，不应执行时只释放锁。"""
+    redis = FakeRedis(claims=[["ok", 0]])
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler])
+    latest = None if deleted else dataclasses.replace(definition(), handler_param="new")
+    cluster = JobCluster(cast(Redis, redis), AsyncMock(return_value=latest), AsyncMock())
+    await scheduler._run_cluster(cluster, definition(), 123000)
+    assert handler.calls == ([] if deleted else ["new"]) and len(logs.rows) == len(handler.calls)
+    assert cluster.wake.is_set() and redis.actions == ["release"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "planned", "manual"),
+    [
+        ({}, "same", "same"),
+        ({"handler_param": "new", "retry_count": 3}, "latest", "same"),
+        ({"cron_expression": "* * * * * ?"}, "latest", "same"),
+        ({"cron_expression": "0 0 0 1 1 ?"}, None, "same"),
+        ({"handler_name": "other"}, None, "same"),
+        ({"status": 2}, None, "same"),
+        (None, None, None),
+    ],
+)
+async def test_job_recheck(changed: dict[str, object] | None, planned: str | None, manual: str | None) -> None:
+    """到点触发按最新的定义执行，暂停、换了处理器或新表达式此刻不触发时放弃；手动触发按触发时的定义执行，删除后才放弃。"""
+    job, at = definition(), 123000
+    row = None if changed is None else {**dataclasses.asdict(job), "status": 1, **changed}
+    service = JobService(cast(Database, None), make([])[0], PostCommitTasks())
+    service.get_job = AsyncMock(return_value=row)
+    want = {None: None, "same": job, "latest": row and _definition_of(row)}
+    assert await service.current(job, at) == want[planned]
+    assert await service.current(job, None) == want[manual]
 
 
 @pytest.mark.parametrize("slow", [0.3, 1.5])

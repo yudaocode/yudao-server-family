@@ -393,10 +393,11 @@ class Scheduler:
 
         renewal = asyncio.create_task(lease.keep_alive())
         try:
-            if not await cluster.current(definition, manual):
-                cluster.wake.set()
-                return
-            await self._execute(definition, 0 if manual else definition.retry_count, definition.retry_interval, lease)
+            current = await cluster.current(definition, planned)
+            if current != definition:
+                cluster.wake.set()  # 其他实例改过定义，随即同步本机的调度
+            if current is not None:
+                await self._execute(current, 0 if manual else current.retry_count, current.retry_interval, lease)
         finally:
             renewal.cancel()
             with contextlib.suppress(asyncio.CancelledError):

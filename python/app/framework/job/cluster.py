@@ -25,7 +25,7 @@ class JobCluster:
     def __init__(
         self,
         redis: Redis,
-        current: Callable[[JobDefinition, bool], Awaitable[bool]],
+        current: Callable[[JobDefinition, int | None], Awaitable[JobDefinition | None]],
         refresh: Callable[[], Awaitable[None]],
     ) -> None:
         self.redis = redis

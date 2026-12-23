@@ -137,10 +137,23 @@ class JobService:
         count = await self._serialized(lambda _: self._reconcile_all(schedule_unknown=True))
         logger.info("[syncJob][同步完成]", extra={"count": count})
 
-    async def current(self, definition: JobDefinition, manual: bool) -> bool:
-        """取得租约后复核库中的定义，手动触发允许暂停状态。"""
+    async def current(self, definition: JobDefinition, planned: int | None) -> JobDefinition | None:
+        """取得租约后按库复核，返回这次执行用的定义，不应执行时返回 None。手动触发（planned 为 None）只要任务还在，就按
+        触发时的定义执行（Java 的参数随触发器保存）；到点触发按库里最新的定义执行，任务已暂停、换了处理器（新处理器
+        另行认领）或新表达式在 planned 不触发时不执行。"""
         row = await self.get_job(definition.id)
-        return row is not None and (manual or row["status"] == JOB_STATUS_NORMAL) and _definition_of(row) == definition
+        if row is None:
+            return None
+        if planned is None:
+            return definition
+        latest = _definition_of(row)
+        if row["status"] != JOB_STATUS_NORMAL or latest.handler_name != definition.handler_name:
+            return None
+        if latest.cron_expression != definition.cron_expression:
+            cron = CronExpression.parse(latest.cron_expression)
+            if cron.next_after(planned - 1000, self._scheduler.zone) != planned:
+                return None
+        return latest
 
     async def refresh(self) -> None:
         """在管理操作的同一把锁下同步其他实例提交的变更。"""

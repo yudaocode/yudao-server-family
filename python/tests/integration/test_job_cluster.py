@@ -12,7 +12,7 @@ from app.framework.tasks import PostCommitTasks
 from app.infra.enums import JOB_HANDLER_EXISTS
 from app.infra.job.schemas import JobSaveReqVO
 from app.infra.job.service import JobService
-from tests.framework.job.test_scheduler import NEVER, FuncHandler, definition, make, ok
+from tests.framework.job.test_scheduler import NEVER, FuncHandler, definition, make, ok, unchanged
 
 from .conftest import Env
 
@@ -58,7 +58,7 @@ async def test_fast_clock_runs_once_when_redis_reaches_plan(env: Env) -> None:
         await asyncio.wait_for(
             asyncio.gather(
                 *(
-                    scheduler._run_cluster(JobCluster(redis, AsyncMock(return_value=True), AsyncMock()), job, planned)
+                    scheduler._run_cluster(JobCluster(redis, unchanged, AsyncMock()), job, planned)
                     for scheduler, _ in nodes
                 )
             ),
@@ -77,7 +77,7 @@ async def test_fast_clock_runs_once_when_redis_reaches_plan(env: Env) -> None:
 
 async def test_lost_lock_stops_retry(env: Env) -> None:
     redis = env.resources.redis
-    cluster = JobCluster(redis, AsyncMock(return_value=True), AsyncMock())
+    cluster = JobCluster(redis, unchanged, AsyncMock())
     job = definition(handler=secrets.token_hex(10), retry_count=2)
     lease = Lease(cluster, job)
 
@@ -97,7 +97,7 @@ async def test_lost_lock_stops_retry(env: Env) -> None:
 
 async def test_manual_waits_and_rechecks(env: Env) -> None:
     redis = env.resources.redis
-    current = AsyncMock(return_value=False)
+    current = AsyncMock(return_value=None)
     cluster = JobCluster(redis, current, AsyncMock())
     job = definition(handler=secrets.token_hex(10))
     lease = Lease(cluster, job)
@@ -110,7 +110,7 @@ async def test_manual_waits_and_rechecks(env: Env) -> None:
         current.assert_not_awaited()
         assert await lease.owner("release")
         await asyncio.wait_for(cluster.wake.wait(), 3)
-        current.assert_awaited_once_with(job, True)
+        current.assert_awaited_once_with(job, None)
         assert not logs.rows
         assert await redis.get(lease.last) is None
     finally:
@@ -120,7 +120,7 @@ async def test_manual_waits_and_rechecks(env: Env) -> None:
 
 async def test_lease_loss_cancels_handler_and_records_failure(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     redis = env.resources.redis
-    cluster = JobCluster(redis, AsyncMock(return_value=True), AsyncMock())
+    cluster = JobCluster(redis, unchanged, AsyncMock())
     job = definition(handler=secrets.token_hex(10), retry_count=1)
     lease = Lease(cluster, job)
     monkeypatch.setattr("app.framework.job.cluster.LEASE_MS", 1500)
