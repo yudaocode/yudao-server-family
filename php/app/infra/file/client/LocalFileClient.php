@@ -162,19 +162,14 @@ final readonly class LocalFileClient implements FileClient
      */
     private static function createTemp(string $directory): string
     {
-        for ($i = 0; $i < 10; ++$i) {
-            $name = $directory . '/.upload.' . bin2hex(random_bytes(8)) . '.tmp';
-            $handle = @fopen($name, 'xb');
-            if ($handle !== false) {
-                fclose($handle);
-
-                return $name;
-            }
-            if (!file_exists($name)) {
-                break;
-            }
+        $name = $directory . '/.upload.' . bin2hex(random_bytes(8)) . '.tmp';
+        $handle = @fopen($name, 'xb');
+        if ($handle === false) {
+            throw new \RuntimeException('写入本地存储失败：无法创建临时文件');
         }
-        throw new \RuntimeException('写入本地存储失败：无法创建临时文件');
+        fclose($handle);
+
+        return $name;
     }
 
     private static function remove(string $path): void

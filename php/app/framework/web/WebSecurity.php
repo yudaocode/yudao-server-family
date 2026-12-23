@@ -181,7 +181,8 @@ final class WebSecurity
 
     /**
      * 当前请求的部门数据权限（DeptDataPermissionRule#getExpression）：未登录、非管理员时规则不生效；正在访问其它租户
-     * （visit-tenant-id）时跳过（skipPermissionCheck）；其余按当前租户查询登录用户的部门数据权限，同一请求只查一次。
+     * （visit-tenant-id）时跳过（skipPermissionCheck）；其余按当前租户查询登录用户的部门数据权限，同一请求只查一次，没有租户
+     * 上下文时按系统异常。
      * 与 tenantScope 一样先判定路由登记的权限码。
      */
     public static function dataPermission(HttpRequest $request): DataPermissionScope
@@ -197,7 +198,7 @@ final class WebSecurity
             $user === null => DataPermissionScope::ignore('未登录，数据权限规则不生效'),
             $user->userType !== UserType::ADMIN => DataPermissionScope::ignore('非管理员，数据权限规则不生效'),
             $user->isVisiting() => DataPermissionScope::ignore('跨租户访问 skipPermissionCheck'),
-            $context->backend === null || $context->tenantId === null => DataPermissionScope::ignore('没有租户上下文'),
+            $context->backend === null || $context->tenantId === null => throw new \RuntimeException('没有租户上下文，不能判断数据范围'),
             default => DataPermissionScope::of($user->id, $context->backend->getDeptDataPermission($user, $context->tenantId)),
         };
     }

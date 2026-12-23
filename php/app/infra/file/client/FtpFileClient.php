@@ -9,6 +9,7 @@ use League\Flysystem\Config;
 use League\Flysystem\Ftp\FtpAdapter;
 use League\Flysystem\Ftp\FtpConnectionOptions;
 use League\Flysystem\UnableToCreateDirectory;
+use League\Flysystem\UnableToDeleteFile;
 use League\Flysystem\UnableToWriteFile;
 
 /**
@@ -19,9 +20,7 @@ use League\Flysystem\UnableToWriteFile;
  * Active 为主动模式（PORT，同 Java），其它值按系统异常。被动模式不用服务器 PASV 应答里的地址，数据连接连控制连接的
  * 主机（同 Go；服务器在 NAT 之后时应答里的地址常常不可达）。传输按二进制，控制连接不发送 `OPTS UTF8 ON`（同 Java）。
  *
- * 与 Java 的差异（php/AGENTS.md 第 13 节）：
- * - 超时：Java 连接 3 秒、每次读写 10 秒；ext-ftp 只有一个超时，连接与每次读写都是 10 秒。
- * - 删除幂等（php/AGENTS.md 第 9 节）：文件或所在目录不存在都成功（Java 进不去目录时报错）；删不掉而文件仍在时报错。
+ * 与 Java 的差异（php/AGENTS.md 第 13 节）：Java 连接超时 3 秒、每次读写 10 秒；ext-ftp 只有一个超时，都是 10 秒。
  */
 final readonly class FtpFileClient implements FileClient
 {
@@ -93,9 +92,22 @@ final readonly class FtpFileClient implements FileClient
         return FileUrls::format($this->domain, $this->configId, $path);
     }
 
+    /**
+     * FtpFileClient#delete（hutool Ftp#delFile）：进不去所在目录时抛异常；文件不存在或服务器拒绝删除时，Java 不看返回值，
+     * 都按成功。
+     */
     public function delete(string $path): void
     {
-        $this->run(static fn(FtpAdapter $adapter, string $location) => $adapter->delete($location), $path);
+        $this->run(static function (FtpAdapter $adapter, string $location): void {
+            if (!$adapter->directoryExists(dirname($location))) {
+                throw new \RuntimeException('进入 FTP 目录失败');
+            }
+            try {
+                $adapter->delete($location);
+            } catch (UnableToDeleteFile) {
+                // 同 Java，服务器拒绝删除时不报错
+            }
+        }, $path);
     }
 
     /**

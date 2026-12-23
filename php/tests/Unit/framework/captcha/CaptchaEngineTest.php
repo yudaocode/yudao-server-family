@@ -108,8 +108,8 @@ final class CaptchaEngineTest extends TestCase
         $answer = '[' . implode(',', array_map(static function (?array $p): string {
             self::assertNotNull($p);
 
-            // 偏差 25 以内通过，且保持在 310×155 内
-            return sprintf('{"x":%d,"y":%d}', $p['x'] >= 25 ? $p['x'] - 25 : $p['x'] + 25, $p['y'] - 25);
+            // 偏差 25 以内通过
+            return sprintf('{"x":%d,"y":%d}', $p['x'] - 25, $p['y'] - 25);
         }, $points)) . ']';
         $engine->check($got['token'], CaptchaCodec::encrypt($answer, $got['secretKey']));
 
@@ -119,6 +119,26 @@ final class CaptchaEngineTest extends TestCase
         self::assertNotNull($points[0]);
         $short = sprintf('[{"x":%d,"y":%d}]', $points[0]['x'], $points[0]['y']);
         $this->assertFailure('6111', fn() => $engine->check($got['token'], CaptchaCodec::encrypt($short, $got['secretKey'])));
+    }
+
+    /** AJ 只比较与答案的差值：答案靠近边缘时，图片外、偏差 25 以内的点也通过。 */
+    public function testClickWordAcceptsPointsOutsideTheImageWithinTolerance(): void
+    {
+        $engine = $this->engine(CaptchaEngine::CLICK_WORD);
+        $key = CaptchaCodec::generateKey();
+        $challenge = '[' . CaptchaCodec::pointJson($key, 13, 30) . ',' . CaptchaCodec::pointJson($key, 290, 130) . ']';
+        foreach ([[-12, 315, true], [-13, 315, false], [-12, 316, false]] as [$left, $right, $passes]) {
+            $token = CaptchaCodec::newToken();
+            $this->redis->data[CaptchaStore::PREFIX . $token] = [$challenge, CaptchaStore::CHALLENGE_TTL];
+            $plain = sprintf('[{"x":%d,"y":30},{"x":%d,"y":130}]', $left, $right);
+            $cipher = CaptchaCodec::encrypt($plain, $key);
+            if ($passes) {
+                $engine->check($token, $cipher);
+                self::assertArrayHasKey(CaptchaStore::SECOND_PREFIX . CaptchaCodec::encrypt($token . '---' . $plain, $key), $this->redis->data);
+            } else {
+                $this->assertFailure('6111', fn() => $engine->check($token, $cipher));
+            }
+        }
     }
 
     public function testPictureWord(): void

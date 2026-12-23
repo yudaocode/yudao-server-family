@@ -21,6 +21,9 @@ final readonly class JdbcUrl
     public const string POSTGRESQL = 'postgresql';
     public const string SQLSERVER = 'sqlserver';
 
+    /** mssql-jdbc 的同义属性名，都写小写。 */
+    private const array SQLSERVER_SYNONYMS = ['server' => 'servername', 'port' => 'portnumber', 'database' => 'databasename'];
+
     /**
      * @param list<array{host: string, port: int}> $hosts
      */
@@ -67,8 +70,8 @@ final readonly class JdbcUrl
     }
 
     /**
-     * mssql-jdbc 的 `主机[:端口][;属性=值]…`：属性名不分大小写（params 里存小写），值可以写在花括号里（`}}` 表示一个右花括号），
-     * 重名取第一个，库名取 databaseName 或 database。命名实例（`主机\实例`）不支持。
+     * mssql-jdbc 的 `[主机[:端口]][;属性=值]…`：属性名不分大小写（params 里存小写），值可以写在花括号里（`}}` 表示一个右花括号），
+     * 重名取最后一个；serverName、portNumber 覆盖前面的主机、端口。命名实例（`主机\实例`、instanceName）不支持。
      */
     private static function parseSqlServer(string $rest): ?self
     {
@@ -77,16 +80,23 @@ final readonly class JdbcUrl
         if ($host === null || str_contains($text, "\0")) {
             return null;
         }
-        $params = [];
+        $params = ['servername' => [$host['host']], 'portnumber' => [(string) $host['port']]];
         for ($i = 0; ($i += strspn($text, '; ', $i)) < strlen($text); $i += strlen($match[0])) {
             if (preg_match('/\G([^=]+)=\s*+(?:\{((?:[^}]|\}\})*)\}(?=\s*(?:;|\z))|([^{;][^;]*|))/A', $text, $match, 0, $i) !== 1) {
                 return null;
             }
-            $params[strtolower(trim($match[1]))] ??= [isset($match[3]) ? trim($match[3]) : str_replace('}}', '}', $match[2] ?? '')];
+            $name = strtolower(trim($match[1]));
+            $params[self::SQLSERVER_SYNONYMS[$name] ?? $name] = [isset($match[3]) ? trim($match[3]) : str_replace('}}', '}', $match[2] ?? '')];
         }
         $params = new Params($params);
+        $name = $params->first('servername') ?? '';
+        // 主机名会拼进 PDO 的 DSN，不能带分隔符
+        if (strpbrk($name, '@\\/,;{}[]') !== false || ($params->first('instancename') ?? '') !== '') {
+            return null;
+        }
+        $host = self::splitHostPort('[' . $name . ']:' . ($params->first('portnumber') ?? ''), 1433);
 
-        return new self(self::SQLSERVER, [$host], $params->first('databasename') ?: ($params->first('database') ?? ''), $params);
+        return $host === null ? null : new self(self::SQLSERVER, [$host], $params->first('databasename') ?? '', $params);
     }
 
     /**

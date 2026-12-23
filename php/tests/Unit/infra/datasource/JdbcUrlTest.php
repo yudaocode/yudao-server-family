@@ -26,7 +26,11 @@ final class JdbcUrlTest extends TestCase
             ['jdbc:postgresql://127.0.0.1/yudao?sslmode=disable&currentSchema=s1', 'postgresql', [['127.0.0.1', 5432]], 'yudao'],
             ['jdbc:postgresql://[::1]/', 'postgresql', [['::1', 5432]], ''],
             ['jdbc:sqlserver://h;databaseName=x', 'sqlserver', [['h', 1433]], 'x'],
-            ['jdbc:sqlserver://h:1434;encrypt=false; DATABASE = {a;b}}c} ;database=other;', 'sqlserver', [['h', 1434]], 'a;b}c'],
+            // 主机、端口、库名的同义词与覆盖顺序同 mssql-jdbc：后写的覆盖先写的，serverName、portNumber 覆盖前面的主机、端口
+            ['jdbc:sqlserver://h:1434;encrypt=false;databaseName=other; DATABASE = {a;b}}c} ;', 'sqlserver', [['h', 1434]], 'a;b}c'],
+            ['jdbc:sqlserver://;serverName=h;databaseName=x', 'sqlserver', [['h', 1433]], 'x'],
+            ['jdbc:sqlserver://a:1;SERVER=h;port=1434;databaseName=x;database=y', 'sqlserver', [['h', 1434]], 'y'],
+            ['jdbc:sqlserver://;portNumber=1434', 'sqlserver', [['localhost', 1434]], ''],
             ['jdbc:sqlserver://h;user=;databaseName=y', 'sqlserver', [['h', 1433]], 'y'],
             ['jdbc:sqlserver://h', 'sqlserver', [['h', 1433]], ''],
         ];
@@ -40,6 +44,7 @@ final class JdbcUrlTest extends TestCase
         foreach ([
             '', ' jdbc:mysql://h/x', 'JDBC:MYSQL://h/x', 'jdbc:oracle:thin:@127.0.0.1:1521:xe',
             'jdbc:sqlserver://h\\instance;databaseName=x', 'jdbc:sqlserver://h,1433;databaseName=x', 'jdbc:sqlserver://h;databaseName', 'jdbc:sqlserver://h;databaseName={x',
+            'jdbc:sqlserver://h;instanceName=i', 'jdbc:sqlserver://;serverName=h\\i', 'jdbc:sqlserver://;serverName={h;Database=x}', 'jdbc:sqlserver://h;portNumber=abc',
             'jdbc:mysql://user:pw@h/x', 'jdbc:mysql://address=(host=h)(port=3306)/x', 'jdbc:mysql://h:0/x', 'jdbc:mysql://h:70000/x',
             'jdbc:mysql://h:abc/x', 'jdbc:mysql://[::1/x', 'jdbc:mysql://h/x?a=%zz',
             // PDO 的 DSN 以 ; 分隔：主机、库名里的 ; 不能拼进别的连接参数

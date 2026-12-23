@@ -116,6 +116,15 @@ final class WebHardeningTest extends TestCase
         }
     }
 
+    public function testDataPermissionFailsClosedWithoutTenant(): void
+    {
+        $request = new HttpRequest();
+        $request->context()->loginUser = new LoginUser(1, UserType::ADMIN, 1, [], new \DateTimeImmutable('+1 hour'), []);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('没有租户上下文');
+        WebSecurity::dataPermission($request);
+    }
+
     public function testGuardFailsClosedWhenPermissionNotChecked(): void
     {
         $backend = new class implements SecurityBackend {
