@@ -6,22 +6,18 @@ namespace app\infra\file;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
-use app\framework\db\Transactions;
 use app\framework\web\binding\LongList;
 use app\framework\web\HttpUtils;
 use app\framework\web\PageParam;
 use app\infra\enums\ErrorCode;
-use app\infra\file\client\DbFileClient;
-use app\infra\file\client\FileClient;
 use app\infra\file\filetype\FileTypes;
 use think\db\ConnectionInterface;
 
 /**
  * 文件（Java FileServiceImpl）：上传、前端直传登记、预签名、下载与文件记录的查询、删除。
  *
- * 上传的一致性（php/AGENTS.md 第 9、13 节）：DB 存储器的内容行与文件记录在同一事务里写入，登记失败时回滚的只是本次
- * 插入的内容行（Java 分两次提交，同 Go）；其它存储器（LOCAL、FTP、SFTP、S3）先写对象再登记，登记失败时保留对象
- * （同 Java）。同一配置下同一天同名上传共用一个对象路径，登记失败时无法确认该路径上的对象仍属于本次请求：别的请求
+ * 上传同 Java，没有事务：先写内容再登记，登记失败时保留内容，DB 存储器的内容行也一样（php/AGENTS.md 第 9、13 节）。
+ * 同一配置下同一天同名上传共用一个对象路径，登记失败时无法确认该路径上的对象仍属于本次请求：别的请求
  * 可能已覆盖写入、尚未登记（其它 FPM 进程、其它实例，或 S3 预签名直传），按路径删除会让它登记成功的记录失效。所以
  * 不做补偿删除，留下的孤儿对象可由同名上传覆盖或按记录对账回收。
  *
@@ -77,9 +73,12 @@ final class FileService
         $name = self::appendExtension($name, $type);
         $path = $this->generateUploadPath($name, $directory);
         $client = $this->configs->getMasterFileClient();
-        $row = ['config_id' => $client->id(), 'name' => $name, 'path' => $path, 'type' => $type, 'size' => strlen($content)];
+        $url = $client->upload($content, $path, $type, $operator);
+        $this->files->insert($this->conn, [
+            'config_id' => $client->id(), 'name' => $name, 'path' => $path, 'url' => $url, 'type' => $type, 'size' => strlen($content),
+        ], $operator);
 
-        return $this->saveFile($operator, $client, $content, $row);
+        return $url;
     }
 
     /**
@@ -208,28 +207,6 @@ final class FileService
     private function validateFileExists(int $id): FileDO
     {
         return $this->files->selectById($this->conn, $id) ?? throw ServiceException::of(ErrorCode::fileNotExists());
-    }
-
-    /**
-     * 写入内容并登记文件记录，返回存储器给出的访问 URL：DB 存储器的内容与记录在同一事务里插入；其它存储器先写入对象
-     * 再登记，登记失败时对象保留（见类注释）。
-     *
-     * @param array<string, mixed> $row
-     */
-    private function saveFile(?int $operator, FileClient $client, string $content, array $row): string
-    {
-        if ($client instanceof DbFileClient) {
-            return Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $client, $content, $row): string {
-                $row['url'] = $client->withConnection($conn)->upload($content, (string) $row['path'], (string) $row['type'], $operator);
-                $this->files->insert($conn, $row, $operator);
-
-                return $row['url'];
-            });
-        }
-        $row['url'] = $client->upload($content, (string) $row['path'], (string) $row['type'], $operator);
-        $this->files->insert($this->conn, $row, $operator);
-
-        return $row['url'];
     }
 
     /**

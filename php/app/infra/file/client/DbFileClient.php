@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace app\infra\file\client;
 
 use app\infra\file\FileContentRepository;
-use app\infra\file\FileService;
 use app\infra\file\FileUrls;
 use think\db\ConnectionInterface;
 
@@ -22,14 +21,6 @@ final readonly class DbFileClient implements FileClient
         private FileContentRepository $contents,
         private ConnectionInterface $conn,
     ) {}
-
-    /**
-     * 用调用方事务的连接读写：内容与文件记录在同一个库，一起提交或回滚（FileService 的上传）。
-     */
-    public function withConnection(ConnectionInterface $conn): self
-    {
-        return new self($this->configId, $this->domain, $this->contents, $conn);
-    }
 
     public function id(): int
     {

@@ -18,7 +18,7 @@ use think\db\PDOConnection;
 use think\db\Raw;
 
 /**
- * DB 存储器的字节读写，与文件删除的顺序。只建本用例的行，结束时逻辑删除；LOCAL
+ * DB 存储器的字节读写，与文件上传、删除的顺序。只建本用例的行，结束时逻辑删除；LOCAL
  * 存储只用本用例的临时目录。
  *
  * - DBFileClient：insert 一行内容；getContent 取编号最大的一行；delete 为 deleteByConfigIdAndPath（不填 updater）
@@ -175,6 +175,26 @@ final class FileServiceTest extends IntegrationTestCase
             $path = $directory . '/' . self::make(YudaoConfig::class)->now()->format('Ymd') . '/a.txt';
             self::assertSame('one', file_get_contents($this->temp . '/base/' . $path));
             self::assertSame(0, Db::table(self::conn(), FileRepository::TABLE)->where('path', '=', $path)->count());
+        });
+    }
+
+    /** DB 存储器也是先写内容再登记，没有事务：登记失败时内容行留下、没有记录。 */
+    public function testUploadKeepsDbContentWhenRecordInsertFails(): void
+    {
+        $configId = $this->dbConfig();
+        $this->withMaster($configId, function () use ($configId): void {
+            $directory = 'it-keep-' . self::suffix();
+            // 超出 infra_file.name 的 256，路径没有超出内容表的 512
+            $name = str_repeat('a', 300) . '.txt';
+            $service = self::make(FileService::class);
+            self::assertNotInstanceOf(ServiceException::class, self::failure(static fn() => $service->createFile(7, $name, 'one', $directory)));
+            $path = $directory . '/' . self::make(YudaoConfig::class)->now()->format('Ymd') . '/' . $name;
+            self::assertSame([['0', '7', hash('sha256', 'one')]], array_map(
+                static fn(array $r): array => [$r['d'], $r['creator'], $r['sha']],
+                $this->contentRows($configId, $path),
+            ));
+            self::assertSame(0, Db::table(self::conn(), FileRepository::TABLE)->where('path', '=', $path)->count());
+            self::assertSame([$name, 'one'], $service->getFileContent($configId, $path));
         });
     }
 
