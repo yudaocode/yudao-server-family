@@ -25,6 +25,8 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
 
     private static readonly string[] EmptyTableName = [""];
 
+    private static readonly string[] CommaTableName = ["zzz_codegen_none,aaa_codegen_first"];
+
     private static readonly string[] CsFiles = ["ItDateDO.cs", "ItDateDtos.cs", "ItDateService.cs", "ItDateController.cs", "ItDateErrorCodes.cs"];
 
     private Task<JsonElement> CallAsync(HttpMethod method, string url, string token, object? json = null) =>
@@ -169,6 +171,9 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
                 new { id = AdminSeed.AssertJavaLong(ids[0]) }));
             Http.AssertError(await CallAsync(HttpMethod.Post, "/infra/codegen/create-list", token,
                 new { dataSourceConfigId = 0, tableNames = EmptyTableName }), 1_001_004_002, "表定义已经存在");
+            // 按逗号拆开后匹配到同一张表；不拆时是「导入的表不存在」
+            Http.AssertError(await CallAsync(HttpMethod.Post, "/infra/codegen/create-list", token,
+                new { dataSourceConfigId = 0, tableNames = CommaTableName }), 1_001_004_002, "表定义已经存在");
             Assert.Equal(1, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_codegen_table WHERE table_name = @name", new { name = first }));
         }
         finally

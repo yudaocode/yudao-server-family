@@ -492,7 +492,7 @@ internal sealed class CodegenService(DbFactory dbFactory, AppClock clock, DataSo
 
     /// <summary>
     /// CodegenServiceImpl#generationCodes：校验表与字段存在、主表的子表与关联字段，取数据源的数据库类型，再生成代码。数据源不存在时 Java 取
-    /// getUrl 空指针，按系统异常。不支持的前端（只支持 Vue3 Element Plus）与模板类型（树表）在这些校验之后返回「功能未实现」。
+    /// getUrl 空指针，按系统异常。不支持的前端与模板类型（见 CodegenEngine.SupportsTemplate）在这些校验之后返回「功能未实现」。
     /// </summary>
     private async Task<List<CodegenFile>> GenerationCodesAsync(long tableId)
     {

@@ -59,6 +59,16 @@ internal sealed class CodegenMetaReader(DbConnection connection, string kind)
         }
     }
 
+    /// <summary>
+    /// 导入时 <paramref name="name"/> 是否选中该表：StrategyConfig.Builder#addInclude(String) 按逗号拆开（<c>String#split</c>，去掉末尾的空段），
+    /// 任一段匹配即选中；只有逗号时没有任何条件，全部选中。
+    /// </summary>
+    internal static bool IncludeMatches(string name, string table)
+    {
+        var names = name.TrimEnd(',');
+        return names.Length == 0 || names.Split(',').Any(pattern => TableNameMatches(pattern, table));
+    }
+
     /// <summary>MySQL 列的 JDBC 类型名（Connector/J MysqlType 对应的 java.sql.Types）。</summary>
     internal static string MySqlJdbcType(string dataType, string columnType) => dataType switch
     {
@@ -265,14 +275,14 @@ internal sealed class CodegenMetaReader(DbConnection connection, string kind)
     }
 
     /// <summary>
-    /// DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 null。
+    /// DatabaseTableServiceImpl#getTable：按名匹配（<see cref="IncludeMatches"/>）后排序取第一张，没有时为 null。
     /// 名字为 null 或空串时 Java 不加 include、改加列表的 exclude（<c>StrUtil.isNotEmpty(name)</c>），取排除系统表后的第一张。
     /// </summary>
     public async Task<DbTableInfo?> GetTableAsync(string? name)
     {
         var matched = string.IsNullOrEmpty(name)
             ? await ListTablesAsync().ConfigureAwait(false)
-            : SortByName((await AllTablesAsync().ConfigureAwait(false)).Where(table => TableNameMatches(name, table.Name)));
+            : SortByName((await AllTablesAsync().ConfigureAwait(false)).Where(table => IncludeMatches(name, table.Name)));
         if (matched.Count == 0)
         {
             return null;

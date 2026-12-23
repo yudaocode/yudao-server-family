@@ -638,6 +638,16 @@ public class CodegenTests
         }
     }
 
+    /// <summary>导入的表名按逗号拆开，任一段匹配即选中；只有逗号时选中全部，系统表也在内。</summary>
+    [Theory]
+    [InlineData("a_user,b_user", "b_user", true)]
+    [InlineData("a_user,b_user", "c_user", false)]
+    [InlineData(",a_user,", "A_USER", true)]
+    [InlineData("zzz,b_.*", "b_user", true)]
+    [InlineData(",,", "ACT_x", true)]
+    [InlineData("a_user, b_user", "b_user", false)]
+    public void IncludeMatches(string name, string table, bool want) => Assert.Equal(want, CodegenMetaReader.IncludeMatches(name, table));
+
     [Fact]
     public void TableNameMatches()
     {
