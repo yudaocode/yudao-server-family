@@ -1,9 +1,16 @@
 """令牌提取、请求头编号、AntPathMatcher 语义与 Java 字符串工具。"""
 
+from datetime import datetime
+from unittest.mock import AsyncMock
+
+import pytest
+from starlette.requests import Request
+
+from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.common.util.text import has_text, trim_control
-from app.framework.security import ant_match, obtain_authorization
+from app.framework.security import LoginUser, SecurityBackend, ant_match, obtain_authorization
 from app.framework.tenant import TenantScope
-from app.framework.web.security import parse_long_header
+from app.framework.web.security import SecurityContext, data_scope, parse_long_header
 
 
 def test_obtain_authorization() -> None:
@@ -24,6 +31,19 @@ def test_parse_long_header() -> None:
     assert parse_long_header("not-a-number") is None
     assert parse_long_header("9223372036854775808") is None
     assert parse_long_header(None) is None
+
+
+async def test_data_scope_requires_tenant_for_admin() -> None:
+    """DeptDataPermissionRule：管理员已登录却没有租户编号时按系统异常，不能放开数据范围；未登录时规则不生效。"""
+    backend = AsyncMock(spec=SecurityBackend)
+    user = LoginUser(id=1, user_type=USER_TYPE_ADMIN, tenant_id=1, expires_time=datetime(2030, 1, 1))
+    request = Request({"type": "http"})
+    request.state.yudao_security = SecurityContext(backend=backend, tenant_id=None, user=user)
+    with pytest.raises(RuntimeError):
+        await data_scope(request)
+    backend.get_dept_data_permission.assert_not_awaited()
+    request.state.yudao_security = SecurityContext(backend=backend, tenant_id=None, user=None)
+    assert (await data_scope(request)).is_ignore
 
 
 def test_ant_match() -> None:

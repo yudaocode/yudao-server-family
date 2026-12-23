@@ -243,7 +243,7 @@ async def data_scope(request: Request) -> DataScope:
     elif user.is_visiting:
         scope = DataScope.ignore("跨租户访问 skipPermissionCheck")
     elif context.tenant_id is None:
-        scope = DataScope.ignore("没有租户上下文")
+        raise RuntimeError("查询数据权限时 TenantContextHolder 不存在租户编号")
     else:
         permission = await context.backend.get_dept_data_permission(context.tenant_id, user.id)
         scope = DataScope.of(user.id, permission)
