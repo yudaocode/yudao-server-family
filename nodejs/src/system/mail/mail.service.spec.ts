@@ -140,6 +140,24 @@ describe('邮件的纯函数', () => {
     const named = smtpAccountOf({ ...account, username: 'u\u200b', host: 'mail.example.com' });
     expect([named.username, named.host]).toEqual(['u\u200b', 'mail.example.com']);
   });
+
+  it('端口 -1 用默认端口：25，开启 SSL 时 465；其它越界端口原样保留，由连接阶段报失败', () => {
+    const portOf = (port: number, sslEnable: boolean): number =>
+      smtpAccountOf({
+        id: 1n,
+        mail: 'sender@example.com',
+        username: 'u',
+        password: 'p',
+        host: 'mail.example.com',
+        port,
+        sslEnable,
+        starttlsEnable: true,
+        timeout: 100,
+        createTime: new Date(0),
+      }).port;
+    expect([portOf(-1, false), portOf(-1, true)]).toEqual([25, 465]);
+    expect([portOf(-2, false), portOf(0, false), portOf(70000, true)]).toEqual([-2, 0, 70000]);
+  });
 });
 
 describe('MailService 后台发送', () => {

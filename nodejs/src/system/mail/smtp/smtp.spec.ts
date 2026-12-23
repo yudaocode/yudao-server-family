@@ -490,6 +490,7 @@ describe('sendMail', () => {
       },
       { name: 'DATA 超时', configure: (c) => (c.stall = 'DATA'), want: 'SMTP 投递超时（500 毫秒）' },
       { name: '端口不合法', port: 70000, want: 'SMTP 连接失败：无法连接服务器' },
+      { name: '端口为负数', port: -2, want: 'SMTP 连接失败：无法连接服务器' },
     ];
     for (const item of cases) {
       const port = item.port ?? (await fakeServer(item.configure)).port;

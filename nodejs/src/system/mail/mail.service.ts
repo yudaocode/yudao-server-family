@@ -142,12 +142,13 @@ export class MailSet {
 
 /**
  * MailSendServiceImpl#buildMailAccount 加上 Hutool 6.0.0-M22 MailAccount#defaultIfEmpty 的回退：用户名为 StrUtil.isBlank
- * 时用发件邮箱（Go 侧实跑：output/go/mail-smtp-probe 的 blank_user），主机为空白时用 `smtp.` 加发件邮箱 `@` 之后的部分。
+ * 时用发件邮箱（Go 侧实跑：output/go/mail-smtp-probe 的 blank_user），主机为空白时用 `smtp.` 加发件邮箱 `@` 之后的部分。端口
+ * -1 对 Angus Mail 表示没有指定（SMTPTransport#protocolConnect），用默认端口：25，开启 SSL 时 465。
  */
 export function smtpAccountOf(account: MailAccount): SmtpAccount {
   return {
     host: isBlank(account.host) ? `smtp.${account.mail.slice(account.mail.indexOf('@') + 1)}` : account.host,
-    port: account.port,
+    port: account.port === -1 ? (account.sslEnable ? 465 : 25) : account.port,
     username: isBlank(account.username) ? account.mail : account.username,
     password: account.password,
     ssl: account.sslEnable,
