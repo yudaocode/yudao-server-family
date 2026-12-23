@@ -75,6 +75,8 @@ final readonly class NotifyTemplateDO
      */
     public function toSimpleRespVO(): array
     {
+        NotifyJson::decodeParams($this->params); // 不输出，但 Java 查出整行时就会解析，坏数据按系统异常
+
         return ['id' => $this->id, 'name' => $this->name, 'code' => $this->code];
     }
 }
