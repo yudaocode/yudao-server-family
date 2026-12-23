@@ -33,7 +33,7 @@ impl Default for PageParam {
 }
 
 /// Java `PageResult<T>`：`{total, list}`。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct PageResult<T> {
     pub total: JsonLong,
     pub list: Vec<T>,

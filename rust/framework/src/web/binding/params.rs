@@ -91,17 +91,32 @@ impl RequestParams {
 
     /// 可选的数字参数，规则同 [`Self::required_long`]。
     pub fn optional_long(&self, name: &str) -> Result<Option<i64>> {
+        self.number(name, "java.lang.Long", i64::from_str_radix)
+    }
+
+    /// 对应 `@RequestParam("name") Integer name`，规则同 [`Self::required_long`]，超出 `int` 范围为类型错误。
+    pub fn required_int(&self, name: &str) -> Result<i32> {
+        self.number(name, "java.lang.Integer", i32::from_str_radix)?
+            .ok_or_else(|| Error::missing_param(name))
+    }
+
+    fn number<T: std::str::FromStr>(
+        &self,
+        name: &str,
+        target: &str,
+        parse_radix: fn(&str, u32) -> std::result::Result<T, std::num::ParseIntError>,
+    ) -> Result<Option<T>> {
         let values = self.all(name);
         let Some(raw) = values.first().copied() else {
             return Ok(None);
         };
-        parse_java_long(raw).map_err(|cause| {
+        parse_java_integer(raw, parse_radix).map_err(|cause| {
             let source = if values.len() > 1 {
                 "java.lang.String[]"
             } else {
                 "java.lang.String"
             };
-            type_mismatch(name, source, "java.lang.Long", &cause)
+            type_mismatch(name, source, target, &cause)
         })
     }
 
@@ -408,6 +423,28 @@ mod tests {
         let error = bind("size=+&size=5").unwrap_err();
         assert!(error.contains("java.lang.String[]"));
         assert!(error.ends_with(r#"For input string: ",5""#));
+    }
+
+    #[test]
+    fn required_int_rejects_overflow() {
+        let int = |query: &str| {
+            RequestParams::from_query(query)
+                .required_int("status")
+                .map_err(message)
+        };
+        assert_eq!(int("status=1"), Ok(1));
+        assert_eq!(int("status=-2147483648&status=x"), Ok(i32::MIN));
+        for query in ["", "status="] {
+            assert_eq!(int(query), Err("请求参数缺失:status".to_owned()));
+        }
+        for value in ["2147483648", "-2147483649", "65537000000"] {
+            assert_eq!(
+                int(&format!("status={value}")),
+                Err(format!(
+                    "请求参数类型错误:Method parameter 'status': Failed to convert value of type 'java.lang.String' to required type 'java.lang.Integer'; For input string: \"{value}\""
+                ))
+            );
+        }
     }
 
     #[test]

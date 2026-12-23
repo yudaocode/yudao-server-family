@@ -6,8 +6,9 @@
 //! 未实现 AJ 的请求频率限制（Java 基线 `req-frequency-limit-enable: false`）。
 //!
 //! 比 AJ 更严的地方（防御性，响应格式不变）：一次校验用 `GETDEL` 原子消费挑战，并发请求只有一个能拿到；
-//! `token` 必须是本引擎生成的 32 位小写十六进制，使一次 key 与 `second-` 开头的二次 key 不会互相命中；
-//! 坐标按 i64 比较并限制在 310×155 的图片内；文字点选的点数必须与挑战一致。
+//! `token` 必须是本引擎生成的 32 位小写十六进制，使一次 key 与 `second-` 开头的二次 key 不会互相命中。
+//!
+//! 文字点选同 AJ，按挑战的点依次比较：多交的点忽略；先比到错点返回 6111，先比到缺少的点按系统异常。
 
 use std::collections::HashSet;
 
@@ -34,9 +35,6 @@ const SLIP_OFFSET: i32 = 5;
 /// `font-size` 默认 25（`HAN_ZI_SIZE`），水印字号为其一半。
 const HAN_ZI_SIZE: i32 = 25;
 const HAN_ZI_SIZE_HALF: i32 = HAN_ZI_SIZE / 2;
-/// 底图尺寸（`resources/captcha` 下的原图均为 310×155），坐标超出时直接判为不通过。
-const IMAGE_WIDTH: i64 = 310;
-const IMAGE_HEIGHT: i64 = 155;
 /// `click-word-count` 默认 4。
 const WORD_COUNT: usize = 4;
 /// AJ `ClickWordCaptchaServiceImpl.HAN_ZI`。
@@ -466,9 +464,7 @@ pub async fn check(
                 CaptchaType::BlockPuzzle => vec![parse_point(&plain)],
                 _ => parse_points(&plain),
             };
-            if actual.len() != expected.len() {
-                return Ok(Err(RepError::coordinate()));
-            }
+            // 同 Java，按挑战的点逐个比较：多交的点忽略，少交时取不到点，按系统异常
             let tolerance = if kind == CaptchaType::BlockPuzzle {
                 SLIP_OFFSET
             } else {
@@ -504,14 +500,11 @@ pub async fn check(
     Ok(Ok(()))
 }
 
-/// 坐标比较：在图片范围内，且与挑战的差值不超过容差（i64 计算，不会溢出）。
+/// 坐标比较：与挑战的差值不超过容差（i64 计算，不会溢出）。
 fn point_matches(kind: CaptchaType, actual: &Point, expected: &Point, tolerance: i32) -> bool {
     let (x, y) = (i64::from(actual.x), i64::from(actual.y));
     let (ex, ey) = (i64::from(expected.x), i64::from(expected.y));
     let tolerance = i64::from(tolerance);
-    if !(0..=IMAGE_WIDTH).contains(&x) || !(0..=IMAGE_HEIGHT).contains(&y) {
-        return false;
-    }
     if kind == CaptchaType::BlockPuzzle {
         (x - ex).abs() <= tolerance && y == ey
     } else {
@@ -535,7 +528,7 @@ pub async fn verification(
     store: &dyn CaptchaStore,
     captcha_verification: &str,
 ) -> Result<std::result::Result<(), &'static str>> {
-    if captcha_verification.trim().is_empty() {
+    if captcha_verification.is_empty() {
         return Ok(Err("captchaVerification不能为空"));
     }
     if store
@@ -649,6 +642,48 @@ mod tests {
         }
     }
 
+    /// 滑块横向相差 5 以内且纵向相等才通过，小数先截断；点选横纵各相差 25 以内。
+    #[tokio::test]
+    async fn point_tolerance_boundaries() {
+        for (x, y, passed) in [
+            ("225", "5", true),
+            ("235", "5", true),
+            ("235.9", "5.9", true),
+            ("224", "5", false),
+            ("236", "5", false),
+            ("230", "4", false),
+            ("230", "6", false),
+        ] {
+            let store = MemoryStore::default();
+            let key = put_block(&store);
+            let point_json = answer(&key, x, y);
+            let result = check(&store, CaptchaType::BlockPuzzle, TOKEN, Some(&point_json))
+                .await
+                .unwrap();
+            assert_eq!(result.is_ok(), passed, "{x},{y}");
+        }
+        let point = |x, y| Point {
+            secret_key: String::new(),
+            x,
+            y,
+        };
+        for (x, y, passed) in [
+            (75, 55, true),
+            (125, 105, true),
+            (74, 80, false),
+            (126, 80, false),
+            (100, 54, false),
+            (100, 106, false),
+        ] {
+            let (actual, expected) = (point(x, y), point(100, 80));
+            assert_eq!(
+                point_matches(CaptchaType::ClickWord, &actual, &expected, HAN_ZI_SIZE),
+                passed,
+                "{x},{y}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn block_puzzle_passes_once_and_ticket_is_single_use() {
         let store = MemoryStore::default();
@@ -669,9 +704,14 @@ mod tests {
             verification(&store, &ticket).await.unwrap(),
             Err(CAPTCHA_INVALID)
         );
+        // 只有空串算没传，纯空白按票据不存在处理
+        assert_eq!(
+            verification(&store, "").await.unwrap(),
+            Err("captchaVerification不能为空")
+        );
         assert_eq!(
             verification(&store, "  ").await.unwrap(),
-            Err("captchaVerification不能为空")
+            Err(CAPTCHA_INVALID)
         );
     }
 
@@ -732,7 +772,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn click_word_requires_exact_point_count() {
+    async fn click_word_ignores_extra_points_and_fails_on_missing() {
         let store = MemoryStore::default();
         let key = super::super::codec::generate_key();
         let points: Vec<String> = [(20, 30), (80, 40), (150, 60)]
@@ -747,9 +787,18 @@ mod tests {
             })
             .collect();
         let stored = format!("[{}]", points.join(","));
-        for answer_points in [
-            "[{\"x\":20,\"y\":30},{\"x\":80,\"y\":40}]",
-            "[{\"x\":20,\"y\":30},{\"x\":80,\"y\":40},{\"x\":150,\"y\":60},{\"x\":1,\"y\":1}]",
+        // 先比到不对的点时为 6111，比到缺少的点时为系统异常；都不签发票据，挑战作废
+        for (answer_points, code) in [
+            ("[]", None),
+            ("[{\"x\":20,\"y\":30},{\"x\":80,\"y\":40}]", None),
+            (
+                "[{\"x\":120,\"y\":30},{\"x\":80,\"y\":40}]",
+                Some(RepError::coordinate().code),
+            ),
+            (
+                "[{\"x\":120,\"y\":30},{\"x\":20,\"y\":30},{\"x\":80,\"y\":40},{\"x\":150,\"y\":60}]",
+                Some(RepError::coordinate().code),
+            ),
         ] {
             store
                 .0
@@ -757,15 +806,28 @@ mod tests {
                 .unwrap()
                 .insert(format!("{KEY_PREFIX}{TOKEN}"), stored.clone());
             let point_json = encrypt(answer_points, &key).unwrap();
-            let result = check(&store, CaptchaType::ClickWord, TOKEN, Some(&point_json))
-                .await
-                .unwrap();
+            let result = check(&store, CaptchaType::ClickWord, TOKEN, Some(&point_json)).await;
             assert_eq!(
-                result.unwrap_err().code,
-                RepError::coordinate().code,
+                result.ok().map(|result| result.unwrap_err().code),
+                code,
                 "{answer_points}"
             );
+            assert!(store.0.lock().unwrap().is_empty(), "{answer_points}");
         }
+        store
+            .0
+            .lock()
+            .unwrap()
+            .insert(format!("{KEY_PREFIX}{TOKEN}"), stored.clone());
+        let extra = encrypt(
+            "[{\"x\":20,\"y\":30},{\"x\":80,\"y\":40},{\"x\":150,\"y\":60},{\"x\":1,\"y\":1}]",
+            &key,
+        )
+        .unwrap();
+        check(&store, CaptchaType::ClickWord, TOKEN, Some(&extra))
+            .await
+            .unwrap()
+            .unwrap();
         store
             .0
             .lock()

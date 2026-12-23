@@ -17,8 +17,8 @@
 //! - 标量转换同 Jackson 各类型的反序列化器：整数见 [`jackson::whole_number`]；布尔收 `true`/`True`/`TRUE`
 //!   等文本（去首尾空白）和整数（非 0 为 true），小数为类型错误；字符串收数字原文与 `true`/`false`；浮点按
 //!   `Double.parseDouble`。去首尾空白后为空或为 `null` 的文本对数值、布尔按 null 处理；
-//! - 字符串转集合、对象：空白串转对象、`Map`、字符串集合为 `InvalidFormatException`（值为空），其它为类型错误；
-//!   可空的集合、对象字段收到 `""` 按 null 接受（比 Java 宽松，见 `DIFF.md`）；
+//! - 字符串转集合、对象：空白串转对象、`Map`、字符串集合为 `InvalidFormatException`（值为空），其它为类型错误，
+//!   可空字段也不按 null 接受；
 //! - 根值为 `null` 时同 Spring 报「request body 缺失」。
 //!
 //! 工作量与内存（下面是按源码推出的上界，不是性能实测；普通业务请求的实测是各遍访问值的次数与值的个数之比，
@@ -33,7 +33,7 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write as _};
 
 use serde::de::{
@@ -207,11 +207,11 @@ impl<'a> Doc<'a> {
             };
             match T::deserialize(root) {
                 Err(BindError {
-                    kind: ErrorKind::Retry(path, target),
+                    kind: ErrorKind::Retry(path),
                     at,
                     ..
                 }) => {
-                    if shared.learned.borrow_mut().insert(path, target).is_some() {
+                    if !shared.learned.borrow_mut().insert(path) {
                         // 同一位置不会再要求重来，出现即为缺陷，按类型错误返回
                         return Err(BindError {
                             message: "可空字段的空串处理未生效".to_owned(),
@@ -597,15 +597,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// 可空字段收到按 null 处理的文本时，目标类型的类别。
-#[derive(Clone, Copy, Debug)]
-enum Target {
-    /// 数值、布尔：去首尾空白后为空或为 `null`（同 Jackson）。
-    Scalar,
-    /// 集合、对象：只有 `""`（比 Java 宽松）。
-    Container,
-}
-
 /// 重复的键绑定成的标量（对应的 `deserialize_*`）。
 #[derive(Clone, Copy, Debug)]
 enum Scalar {
@@ -620,8 +611,8 @@ enum Scalar {
 
 /// 各遍绑定共用的信息：按类型位置（[`Doc::path`] 的 `schema` 形式）记下的转换，以及当作结构体绑定过的对象。
 struct Shared {
-    /// 可空字段按 null 处理的位置。
-    learned: RefCell<HashMap<String, Target>>,
+    /// 可空的数值、布尔字段按 null 处理的位置。
+    learned: RefCell<HashSet<String>>,
     /// 重复的键绑定成标量的位置，以及是否在 `Option` 里。
     scalars: RefCell<HashMap<String, (Scalar, bool)>>,
     /// 按节点编号：当作结构体绑定过的对象（重复的键要单独判定，类型位置的键用字段名）。
@@ -683,8 +674,8 @@ enum ErrorKind {
     Stream,
     /// Rust 的目标类型放不下（Java 照收），按系统异常报，带字段路径。
     Unrepresentable,
-    /// 可空字段收到按 null 处理的文本：记下位置后重来。
-    Retry(String, Target),
+    /// 可空的数值、布尔字段收到按 null 处理的文本：记下位置后重来。
+    Retry(String),
 }
 
 impl BindError {
@@ -782,11 +773,11 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
     }
 
     /// 收到 null 或按 null 处理的文本：可空字段记下位置后重来，否则 Rust 类型放不下 null，报类型错误。
-    fn null_text(&self, target: Target) -> BindError {
+    fn null_text(&self) -> BindError {
         if self.in_option && matches!(self.node().kind, Kind::String(_)) {
             BindError {
                 message: String::new(),
-                kind: ErrorKind::Retry(self.pass.doc.path(self.id, Some(self.pass.shared)), target),
+                kind: ErrorKind::Retry(self.pass.doc.path(self.id, Some(self.pass.shared))),
                 at: None,
             }
         } else {
@@ -797,19 +788,13 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
     /// 这个可空字段的位置已记下按 null 处理。
     fn learned_null(&self, text: &str) -> bool {
         let learned = self.pass.shared.learned.borrow();
-        if learned.is_empty() {
-            return false;
-        }
-        match learned.get(&self.pass.doc.path(self.id, Some(self.pass.shared))) {
-            Some(Target::Scalar) => jackson::is_null_text(text),
-            Some(Target::Container) => text.is_empty(),
-            None => false,
-        }
+        !learned.is_empty()
+            && jackson::is_null_text(text)
+            && learned.contains(&self.pass.doc.path(self.id, Some(self.pass.shared)))
     }
 
     fn whole<T: TryFrom<i64> + jackson::Bounded>(&self) -> std::result::Result<T, BindError> {
-        jackson::whole_number::<T, BindError>(self.token())?
-            .ok_or_else(|| self.null_text(Target::Scalar))
+        jackson::whole_number::<T, BindError>(self.token())?.ok_or_else(|| self.null_text())
     }
 
     /// `Boolean`：`true`/`True`/`TRUE`、`false`/`False`/`FALSE`（去首尾空白）与整数（非 0 为 true），小数为类型错误。
@@ -819,15 +804,13 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
             Kind::Number { text, float: false } => {
                 Ok(text.bytes().any(|byte| matches!(byte, b'1'..=b'9')))
             }
-            Kind::String(text) if jackson::is_null_text(text) => {
-                Err(self.null_text(Target::Scalar))
-            }
+            Kind::String(text) if jackson::is_null_text(text) => Err(self.null_text()),
             Kind::String(text) => match jackson::java_trim(text) {
                 "true" | "True" | "TRUE" => Ok(true),
                 "false" | "False" | "FALSE" => Ok(false),
                 other => Err(jackson::invalid_format(other)),
             },
-            Kind::Null => Err(self.null_text(Target::Scalar)),
+            Kind::Null => Err(self.null_text()),
             _ => Err(jackson::mismatched_input("")),
         }
     }
@@ -889,15 +872,13 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
     fn float(&self) -> std::result::Result<f64, BindError> {
         match &self.node().kind {
             Kind::Number { text, .. } => text.parse().map_err(de::Error::custom),
-            Kind::String(text) if jackson::is_null_text(text) => {
-                Err(self.null_text(Target::Scalar))
-            }
+            Kind::String(text) if jackson::is_null_text(text) => Err(self.null_text()),
             Kind::String(text) => {
                 let text = jackson::java_trim(text);
                 jackson::check_number_length(text)?;
                 java_parse_double(text).ok_or_else(|| jackson::invalid_format(text))
             }
-            Kind::Null => Err(self.null_text(Target::Scalar)),
+            Kind::Null => Err(self.null_text()),
             _ => Err(jackson::mismatched_input("")),
         }
     }
@@ -979,9 +960,6 @@ impl<'p, 'a> NodeDeserializer<'p, 'a> {
                     de.pass.shared.structs.borrow_mut()[de.id] = true;
                 }
                 visitor.visit_map(Map::new(de, members))
-            }
-            Kind::String(text) if text.is_empty() && de.in_option => {
-                Err(de.null_text(Target::Container))
             }
             // Jackson：空白串转对象、`Map` 为 `InvalidFormatException`（值为空），其它字符串为类型错误
             Kind::String(text) if jackson::java_trim(text).is_empty() => {
@@ -1239,9 +1217,6 @@ impl<'a> Deserializer<'a> for NodeDeserializer<'_, 'a> {
     ) -> std::result::Result<V::Value, BindError> {
         self.enter(|de| match &de.node().kind {
             Kind::Array(items) => visitor.visit_seq(Seq::new(de, items)),
-            Kind::String(text) if text.is_empty() && de.in_option => {
-                Err(de.null_text(Target::Container))
-            }
             // 空白串：字符串集合（`StringCollectionDeserializer`）为 `InvalidFormatException`，其它集合为类型错误
             Kind::String(text) if jackson::java_trim(text).is_empty() => {
                 match visitor.visit_seq(ElementProbe { done: false }) {
@@ -1489,15 +1464,9 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/web/jackson-binding.java.out"
     ));
-    const ALL_NULL: &str = "200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m=null";
 
     /// 已知与 Java 不同的用例：标签、Rust 的结果、原因（见 `DIFF.md`）。测试同时确认它们确实与 Java 不同。
     const KNOWN: &[(&str, &str, &str)] = &[
-        ("type-empty-list", ALL_NULL, "可空集合收到空串按 null 接受"),
-        ("children-empty", ALL_NULL, "可空集合收到空串按 null 接受"),
-        ("tags-empty", ALL_NULL, "可空集合收到空串按 null 接受"),
-        ("child-empty", ALL_NULL, "可空对象收到空串按 null 接受"),
-        ("map-empty", ALL_NULL, "可空 Map 收到空串按 null 接受"),
         (
             "map-big",
             "200 deptId=null sort=null enabled=null name=null ids=null tags=null child=null children=null m={a=1.111111111111111e+29}",

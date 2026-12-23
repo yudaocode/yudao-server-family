@@ -49,6 +49,46 @@ pub fn is_hutool_blank(c: char) -> bool {
         )
 }
 
+/// hutool `StrUtil.isBlank`：空串或全部是 [`is_hutool_blank`] 字符。
+pub fn is_hutool_blank_text(text: &str) -> bool {
+    text.chars().all(is_hutool_blank)
+}
+
+/// JDK 17 `Character.digit(char, 10)` 认可的 BMP 十进制数字：每段 10 个连续码点，此处是各段 `0` 的码点
+/// （JDK 17、21 逐个枚举结果一致）。
+const JAVA_DIGIT_ZEROS: [u32; 37] = [
+    0x0030, 0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6,
+    0x0D66, 0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80,
+    0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0,
+    0xFF10,
+];
+
+/// 对应 JDK 17 `Integer.parseInt(s, 10)`：可带一个 `+`/`-`，数字含上表的 BMP 十进制数字（BMP 外字符在 Java
+/// 里是代理对，必不合法），超出 `int` 范围失败。
+pub fn parse_java_int(s: &str) -> Option<i32> {
+    let (negative, digits) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    // 与 Java 一样按负数累加，`Integer.MIN_VALUE` 才不会溢出
+    let mut value: i32 = 0;
+    for c in digits.chars() {
+        let c = u32::from(c);
+        let zero = JAVA_DIGIT_ZEROS
+            .iter()
+            .find(|zero| (**zero..**zero + 10).contains(&c))?;
+        value = value.checked_mul(10)?.checked_sub((c - zero) as i32)?;
+    }
+    if negative {
+        Some(value)
+    } else {
+        value.checked_neg()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
