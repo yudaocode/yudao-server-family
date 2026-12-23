@@ -1107,14 +1107,14 @@ class WireTest(CollectionWireCases, unittest.TestCase):
                                    token=token), ok(True))
 
     def test_request_param_positions(self):
-        # 查询串、表单体与 `ids[]` 回退都能取到 @RequestParam；JSON 体不算参数
+        # 查询串、表单体与 `ids[]` 回退都能取到 @RequestParam；JSON 体不算参数。方括号要编码，Tomcat 10.1 对未编码的返回 HTTP 400
         post_id = self.call("POST", "/system/post/create", {"name": "位置 " + self.suffix, "code": "pos" + self.suffix,
                                                             "sort": 0, "status": 0})["data"]
         self.assertEqual(self.call("GET", "/system/post/get", **{"id": post_id})["data"]["id"], post_id)
         headers = {**bearer(root_token(), self.tenant_id), "Content-Type": "application/x-www-form-urlencoded"}
         form = request("POST", "/admin-api/system/post/delete-list", headers=headers, data=f"ids={post_id}".encode())
         self.assertEqual(form["code"], 405, form)
-        self.assertEqual(request("DELETE", f"/admin-api/system/post/delete-list?ids[]={post_id}",
+        self.assertEqual(request("DELETE", f"/admin-api/system/post/delete-list?ids%5B%5D={post_id}",
                                  headers=bearer(root_token(), self.tenant_id)), ok(True))
         self.assertEqual(count(f"SELECT COUNT(*) FROM system_post WHERE id = {post_id} AND deleted = b'0';"), 0)
         self.assertEqual(self.call("DELETE", "/system/post/delete", {"id": post_id}), error(400, "请求参数缺失:id"))
