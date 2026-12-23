@@ -147,7 +147,10 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             if (scheduleUnknown)
             {
                 await redis.GetDatabase().KeyDeleteAsync(CronNullParamKey).ConfigureAwait(false);
-                scheduler.ForgetPaused();
+                foreach (var row in rows)
+                {
+                    scheduler.Rebuild(DefinitionOf(row));
+                }
             }
             else
             {

@@ -344,12 +344,11 @@ public class JobSchedulerTests
         }
     }
 
-    /// <summary>恢复后从暂停期间错过的第一次接着触发，逾期满 60 秒只补最后一次；「同步」之后恢复的从当前时刻起算。</summary>
+    /// <summary>恢复后从暂停期间错过的第一次接着触发，逾期满 60 秒只补最后一次。</summary>
     [Theory]
-    [InlineData(60, false, 1)]
-    [InlineData(61, false, 61)]
-    [InlineData(60, true, 61)]
-    public async Task ResumeStartsFromTheMissedFire(int pausedSeconds, bool synced, int expectedSecond)
+    [InlineData(60, 1)]
+    [InlineData(61, 61)]
+    public async Task ResumeStartsFromTheMissedFire(int pausedSeconds, int expectedSecond)
     {
         var (scheduler, time, entry, release) = NewBusy();
         using (scheduler)
@@ -360,23 +359,44 @@ public class JobSchedulerTests
             scheduler.Unschedule(1);
             time.Advance(TimeSpan.FromSeconds(pausedSeconds));
             scheduler.Unschedule(1); // 集群对账每轮都会对暂停的任务再调用一次
-            if (synced)
-            {
-                scheduler.ForgetPaused();
-            }
             Assert.True(scheduler.Schedule(EverySecond));
             Assert.Equal(at.AddSeconds(expectedSecond), scheduler.EntryOf(1)!.First);
             await StopNowAsync(scheduler);
         }
     }
 
-    /// <summary>集群模式遇到忙锁：每秒用同一计划时刻再认领，已逾期的时间计入允许的迟到，取得后执行一次。</summary>
+    /// <summary>暂停 60 秒后「同步」、再过 resumeAfter 秒恢复：同步之前错过的不补，从同步那一秒接着触发，逾期满 60 秒只补最后一次。0 秒即开启的任务同步后随即调度。</summary>
+    [Theory]
+    [InlineData(0, 60)]
+    [InlineData(5, 60)]
+    [InlineData(61, 121)]
+    public async Task SyncRestartsFromTheCurrentSecond(int resumeAfter, int expectedSecond)
+    {
+        var (scheduler, time, entry, release) = NewBusy();
+        using (scheduler)
+        {
+            release.SetResult();
+            var at = time.GetUtcNow();
+            Assert.Equal(at, await scheduler.FireAsync(EverySecond, entry, at));
+            scheduler.Unschedule(1);
+            time.Advance(TimeSpan.FromSeconds(60));
+            scheduler.Rebuild(EverySecond);
+            scheduler.Unschedule(1); // 「同步」随后对暂停的任务停止调度，不能丢掉刚记下的触发
+            Assert.Null(scheduler.EntryOf(1));
+            time.Advance(TimeSpan.FromSeconds(resumeAfter));
+            Assert.True(scheduler.Schedule(EverySecond));
+            Assert.Equal(at.AddSeconds(expectedSecond), scheduler.EntryOf(1)!.First);
+            await StopNowAsync(scheduler);
+        }
+    }
+
+    /// <summary>集群模式遇到忙锁：每 200 毫秒用同一计划时刻再认领（每秒的积压才追得平），已逾期的时间计入允许的迟到，取得后执行一次。</summary>
     [Fact]
     public async Task ClusterFireWaitsForTheBusyHandler()
     {
         var time = new ManualTime();
         var calls = 0;
-        var redis = ScriptedRedis.Create("busy", "busy", "ok");
+        var redis = ScriptedRedis.Create("busy", "busy", "busy", "busy", "busy", "ok");
         using var scheduler = NewScheduler(new FakeLogs(), [Handler("slow", (_, _) =>
         {
             Interlocked.Increment(ref calls);
@@ -385,15 +405,17 @@ public class JobSchedulerTests
         scheduler.EnableCluster(new JobCluster(redis.Connection), (_, _) => Task.FromResult<JobDefinition?>(EverySecond), _ => Task.CompletedTask);
         var at = time.GetUtcNow();
         var firing = scheduler.FireAsync(EverySecond, null, at);
-        var (first, _) = await time.WaitForPendingTimerAsync(0, TestContext.Current.CancellationToken);
-        time.Advance(TimeSpan.FromSeconds(1));
-        await time.WaitForPendingTimerAsync(first, TestContext.Current.CancellationToken);
-        Assert.False(firing.IsCompleted);
-        time.Advance(TimeSpan.FromSeconds(1));
+        var timer = 0;
+        for (var round = 0; round < 5; round++)
+        {
+            (timer, _) = await time.WaitForPendingTimerAsync(timer, TestContext.Current.CancellationToken);
+            Assert.False(firing.IsCompleted);
+            time.Advance(TimeSpan.FromMilliseconds(200));
+        }
         Assert.Equal(at, await firing.WaitAsync(Wait, TestContext.Current.CancellationToken));
         await WaitForAsync(() => Volatile.Read(ref calls) == 1);
         var seconds = at.ToUnixTimeSeconds();
-        Assert.Equal([(seconds, 5L), (seconds, 6L), (seconds, 7L)], redis.Claims());
+        Assert.Equal([(seconds, 5L), (seconds, 5L), (seconds, 5L), (seconds, 5L), (seconds, 5L), (seconds, 6L)], redis.Claims());
         await StopNowAsync(scheduler);
         Assert.Equal(1, calls);
     }

@@ -46,7 +46,7 @@ public sealed partial class JobScheduler : IDisposable
     /// <summary>不再触发的定义（表达式不正确、已耗尽或计算出错），集群对账据此跳过，替换或停止调度时清除。</summary>
     private readonly Dictionary<long, JobDefinition> _finished = new();
 
-    /// <summary>暂停的任务在暂停时的调度，恢复时据此补上错过的触发；重新调度、删除与「同步」时清除。</summary>
+    /// <summary>暂停的任务在暂停时的调度，恢复时据此补上错过的触发；重新调度、删除时清除，「同步」时重建。</summary>
     private readonly Dictionary<long, Entry> _paused = new();
     private readonly Dictionary<string, SemaphoreSlim> _busy = new(StringComparer.Ordinal);
     private readonly Dictionary<long, HashSet<PendingTrigger>> _pending = new();
@@ -246,13 +246,34 @@ public sealed partial class JobScheduler : IDisposable
         Cancel(cancel);
     }
 
-    /// <summary>「同步」重建全部触发器（Java syncJob 先删再加）：暂停的任务恢复后从当前时刻起算，不补同步之前错过的触发。</summary>
-    public void ForgetPaused()
+    /// <summary>
+    /// 「同步」重建触发器（Java syncJob 先删再加，暂停的随后暂停）：停止旧的调度，记下从当前整秒起（含本秒）的第一次触发，此前错过的不再补。
+    /// 随后的 <see cref="Schedule"/> 从它开始：开启的任务立即调用，暂停的任务到恢复时调用。
+    /// </summary>
+    public void Rebuild(JobDefinition definition)
     {
+        ArgumentNullException.ThrowIfNull(definition);
+        var cron = TryParse(definition.CronExpression);
+        DateTimeOffset? first = null;
+        try
+        {
+            first = cron?.GetNextValidTimeAfter(_time.GetUtcNow().AddSeconds(-1));
+        }
+        catch (CronComputeException)
+        {
+            // Schedule 重新计算时同样出错并记日志
+        }
+        List<CancellationTokenSource> cancel = [];
         lock (_gate)
         {
-            _paused.Clear();
+            UnscheduleLocked(definition.Id, cancel);
+            _paused.Remove(definition.Id);
+            if (first is { } at)
+            {
+                _paused[definition.Id] = new Entry(definition, cron!, at);
+            }
         }
+        Cancel(cancel);
     }
 
     private void UnscheduleLocked(long id, List<CancellationTokenSource> cancel)

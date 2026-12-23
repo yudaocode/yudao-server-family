@@ -16,8 +16,8 @@ public sealed partial class JobScheduler
     /// <summary>每轮对账的时限，数据库卡住时放开任务管理的锁，下轮重试。</summary>
     private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(3);
 
-    /// <summary>到点时处理器仍在执行，再次尝试认领的间隔。</summary>
-    private static readonly TimeSpan BusyPoll = TimeSpan.FromSeconds(1);
+    /// <summary>处理器仍在执行时再次尝试认领的间隔。积压的触发按它逐个补上，要明显短于最密的 Cron（每秒），否则追不平。</summary>
+    private static readonly TimeSpan BusyPoll = TimeSpan.FromMilliseconds(200);
 
     private JobCluster? _cluster;
     private Func<long, bool, Task<JobDefinition?>>? _latest;
@@ -157,7 +157,7 @@ public sealed partial class JobScheduler
                     await ExecuteClaimedAsync(lease, definition, null).ConfigureAwait(false);
                     return;
                 }
-                await Task.Delay(200, _stoppedCts.Token).ConfigureAwait(false);
+                await Task.Delay(BusyPoll, _stoppedCts.Token).ConfigureAwait(false);
             }
         });
     }
