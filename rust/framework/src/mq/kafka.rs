@@ -12,8 +12,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use futures_util::StreamExt;
+use rskafka::BackoffConfig;
 use rskafka::client::consumer::{StartOffset, StreamConsumerBuilder};
 use rskafka::client::partition::{Compression, PartitionClient, UnknownTopicHandling};
 use rskafka::client::{Client, ClientBuilder};
@@ -29,6 +31,10 @@ const KAFKA: &str = "kafka";
 const DEFAULT_BOOTSTRAP: &str = "localhost:9092";
 /// 单次拉取的最长等待。
 const MAX_WAIT_MS: i32 = 500;
+/// 单条消息的最长发布时间。
+const PUBLISH_TIMEOUT: Duration = Duration::from_secs(5);
+/// 启动时连接、查找或创建主题并取定位置的最长时间。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct KafkaPublisher {
     topic: String,
@@ -51,15 +57,23 @@ impl KafkaPublisher {
             timestamp: chrono::Utc::now(),
         };
         let index = self.next.fetch_add(1, Ordering::Relaxed) % self.partitions.len();
-        if let Err(error) = self.partitions[index]
-            .produce(vec![record], Compression::NoCompression)
-            .await
-        {
+        // rskafka 会一直重试，由这里限定时长
+        let result = tokio::time::timeout(
+            PUBLISH_TIMEOUT,
+            self.partitions[index].produce(vec![record], Compression::NoCompression),
+        )
+        .await;
+        let error = match result {
+            Ok(Ok(_)) => None,
+            Ok(Err(error)) => Some(error.to_string()),
+            Err(elapsed) => Some(elapsed.to_string()),
+        };
+        if let Some(error) = error {
             tracing::error!(
                 target: LOG_TARGET,
                 kind = self.scope,
                 topic = self.topic,
-                %error,
+                error,
                 event_id = message.event_id.as_deref().unwrap_or_default(),
                 "[message_bus] 发送消息到 Kafka 失败"
             );
@@ -106,14 +120,29 @@ async fn partitions(client: &Client, topic: &str) -> rskafka::client::error::Res
         if let Some(found) = find(client.list_topics().await?).filter(|found| !found.is_empty()) {
             return Ok(found);
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
     Ok(vec![0])
 }
 
 /// 连接并从各分区的最新位置订阅 `topic`，收到的报文在后台交给 `receive`。订阅位置在返回前已取定。
-/// `client_id_prefix` 取 Java 的消费组名（客户端编号再加随机后缀）；`scope` 只用于日志。
+/// `client_id_prefix` 取 Java 的消费组名（客户端编号再加随机后缀）；`scope` 只用于日志。Broker 在
+/// [`CONNECT_TIMEOUT`] 内不可用时返回错误。
 pub(crate) async fn connect(
+    bootstrap_servers: Option<&str>,
+    topic: &str,
+    client_id_prefix: &str,
+    scope: &'static str,
+    receive: Receive,
+) -> Result<KafkaPublisher, MqError> {
+    let subscribing = subscribe(bootstrap_servers, topic, client_id_prefix, scope, receive);
+    match tokio::time::timeout(CONNECT_TIMEOUT, subscribing).await {
+        Ok(result) => result,
+        Err(elapsed) => Err(MqError::connect(KAFKA, elapsed)),
+    }
+}
+
+async fn subscribe(
     bootstrap_servers: Option<&str>,
     topic: &str,
     client_id_prefix: &str,
@@ -135,6 +164,11 @@ pub(crate) async fn connect(
         .collect();
     let client = ClientBuilder::new(bootstrap)
         .client_id(format!("{client_id_prefix}-{}", uuid::Uuid::new_v4()))
+        // 默认的重试间隔会涨到 500 秒，Broker 恢复后仍长时间收不到消息
+        .backoff_config(BackoffConfig {
+            max_backoff: RECONNECT_DELAY,
+            ..BackoffConfig::default()
+        })
         .build()
         .await
         .map_err(|error| MqError::connect(KAFKA, error))?;

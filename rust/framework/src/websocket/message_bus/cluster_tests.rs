@@ -141,6 +141,59 @@ async fn mq_cluster_round_trip(
     }
 }
 
+fn docker(args: &[&str]) {
+    let output = std::process::Command::new("docker")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "docker {args:?}: {output:?}");
+}
+
+/// 发送一条消息，必须在 7 秒内有结果（成功或失败），返回耗时。
+async fn send_promptly(a: &WebSocketMessageSender) -> Duration {
+    let started = std::time::Instant::now();
+    let _ = tokio::time::timeout(
+        Duration::from_secs(7),
+        a.send(2, Some(1), 1, "mq-test", r#"{"during":"outage"}"#.into()),
+    )
+    .await
+    .expect("Broker 不可用时发布没有按时返回");
+    started.elapsed()
+}
+
+/// 反复发送带 `mark` 的消息，直到实例 B 在 60 秒内收到；故障期间的迟到消息忽略。
+async fn assert_recovers(a: &WebSocketMessageSender, on_b: &mut mpsc::Receiver<WsOut>, mark: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while tokio::time::Instant::now() < deadline {
+        let _ = a
+            .send(2, Some(1), 1, "mq-test", format!(r#"{{"after":"{mark}"}}"#))
+            .await;
+        while let Some(text) = next_ws(on_b, 1_000).await {
+            if text.contains(mark) {
+                return;
+            }
+        }
+    }
+    panic!("{mark} 之后发布或订阅未恢复");
+}
+
+/// Broker 无响应（暂停）与停机重启期间发布按时返回，恢复后发布和订阅自动继续。停机时长超过客户端的
+/// 前几次重试，容器须映射固定端口（随机映射的端口重启后会变）。
+async fn assert_survives_outages(
+    container: &str,
+    a: &WebSocketMessageSender,
+    on_b: &mut mpsc::Receiver<WsOut>,
+) {
+    for (down, up) in [("pause", "unpause"), ("stop", "start")] {
+        docker(&[down, container]);
+        send_promptly(a).await;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        send_promptly(a).await;
+        docker(&[up, container]);
+        assert_recovers(a, on_b, up).await;
+    }
+}
+
 /// Java 报文（消息体无租户，只有 `tenant-id` 头）注入总线后按头里的租户投递。
 fn java_ws_payload(text: &str) -> String {
     format!(
@@ -215,31 +268,20 @@ async fn rabbitmq_sender_spans_instances() {
 
     // Broker 断开全部连接后，订阅与发布都自动恢复
     if let Ok(container) = std::env::var("YUDAO_TEST_RABBITMQ_CONTAINER") {
-        let status = std::process::Command::new("docker")
-            .args([
-                "exec",
-                &container,
-                "rabbitmqctl",
-                "close_all_connections",
-                "yudao-it",
-            ])
-            .output()
-            .unwrap();
-        assert!(status.status.success(), "{status:?}");
-        let mut recovered = false;
-        for _ in 0..30 {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            if a.send(2, Some(1), 1, "mq-test", r#"{"after":"reconnect"}"#.into())
-                .await
-                .is_ok()
-                && let Some(text) = next_ws(&mut on_b, 1_000).await
-            {
-                assert!(text.contains("reconnect"), "{text}");
-                recovered = true;
-                break;
-            }
-        }
-        assert!(recovered, "断开后未恢复");
+        let rabbitmqctl = |args: &[&str]| {
+            docker(&[&["exec", container.as_str(), "rabbitmqctl"], args].concat());
+        };
+        rabbitmqctl(&["close_all_connections", "yudao-it"]);
+        assert_recovers(&a, &mut on_b, "reconnect").await;
+
+        // 内存告警时 Broker 不再处理发布：首次等到超时，之后已知流控、立即失败；解除后原连接继续可用
+        rabbitmqctl(&["set_vm_memory_high_watermark", "0"]);
+        send_promptly(&a).await;
+        assert!(send_promptly(&a).await < Duration::from_secs(1));
+        rabbitmqctl(&["set_vm_memory_high_watermark", "0.6"]);
+        assert_recovers(&a, &mut on_b, "unblocked").await;
+
+        assert_survives_outages(&container, &a, &mut on_b).await;
     }
 }
 
@@ -256,7 +298,7 @@ async fn kafka_sender_spans_instances() {
     };
     let unique = &uuid::Uuid::new_v4().simple().to_string()[..8];
     let Cluster {
-        names, mut on_b, ..
+        a, names, mut on_b, ..
     } = mq_cluster_round_trip(SenderType::Kafka, &brokers, unique, false).await;
 
     // 按 Spring Kafka `JsonSerializer` 的头发布 Java 报文
@@ -298,6 +340,34 @@ async fn kafka_sender_spans_instances() {
     let text = next_ws(&mut on_b, 10_000).await.unwrap();
     assert!(text.contains("after-bad"), "{text}");
     assert!(next_ws(&mut on_b, 500).await.is_none());
+
+    if let Ok(container) = std::env::var("YUDAO_TEST_KAFKA_CONTAINER") {
+        assert_survives_outages(&container, &a, &mut on_b).await;
+    }
+}
+
+/// Broker 连不上时启动返回错误，不无限等待。
+#[cfg(feature = "mq-kafka")]
+#[tokio::test]
+#[ignore = "需等待 30 秒的启动超时"]
+async fn kafka_start_fails_when_broker_is_down() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let brokers = SenderBrokers {
+        kafka_bootstrap_servers: Some(format!("127.0.0.1:{port}")),
+        ..SenderBrokers::default()
+    };
+    let config = WebSocketConfig {
+        sender: SenderType::Kafka,
+        names: mq_test_names("down", "websocket"),
+        ..WebSocketConfig::default()
+    };
+    let sender = WebSocketMessageSender::new(config, Vec::new());
+    let started = tokio::time::timeout(Duration::from_secs(40), sender.start(&brokers)).await;
+    assert!(started.expect("启动一直等待").is_err());
 }
 
 #[cfg(feature = "mq-rocketmq")]
@@ -337,7 +407,7 @@ async fn rocketmq_sender_spans_instances() {
         ..SenderBrokers::default()
     };
     let Cluster {
-        names, mut on_b, ..
+        a, names, mut on_b, ..
     } = mq_cluster_round_trip(SenderType::RocketMq, &brokers, unique, true).await;
 
     // 按 Java `TenantRocketMQSendMessageHook` 的用户属性发布 Java 报文
@@ -381,5 +451,16 @@ async fn rocketmq_sender_spans_instances() {
     assert!(texts[0].contains("after-bad"), "{texts:?}");
     assert!(texts[1].contains("header"), "{texts:?}");
     assert!(next_ws(&mut on_b, 1_000).await.is_none());
+
+    if let Ok(container) = std::env::var("YUDAO_TEST_ROCKETMQ_BROKER_CONTAINER") {
+        // Broker 默认关闭空闲 120 秒的连接：空闲之后首条消息就要送达
+        tokio::time::sleep(Duration::from_secs(130)).await;
+        a.send(2, Some(1), 1, "mq-test", r#"{"after":"idle"}"#.into())
+            .await
+            .unwrap();
+        let text = next_ws(&mut on_b, 10_000).await.unwrap();
+        assert!(text.contains("idle"), "{text}");
+        assert_survives_outages(&container, &a, &mut on_b).await;
+    }
     producer.shutdown().await;
 }
