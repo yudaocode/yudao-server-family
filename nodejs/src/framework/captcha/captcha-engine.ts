@@ -342,10 +342,8 @@ export class CaptchaEngine {
         throw new Error('验证码坐标为空');
       }
       const actual = this.type === 'blockPuzzle' ? [parsePoint(decrypted)] : parsePoints(decrypted);
-      if (actual.length !== expected.length) {
-        return repCoordinate();
-      }
       const tolerance = this.type === 'blockPuzzle' ? SLIP_OFFSET : HAN_ZI_SIZE;
+      // 同 Java，按挑战的点逐个比较：多交的点忽略，少交时取不到点，按系统异常
       for (let i = 0; i < expected.length; i++) {
         const expectedPoint = expected[i];
         const actualPoint = actual[i];

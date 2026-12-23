@@ -107,6 +107,34 @@ describe('CaptchaEngine clickWord', () => {
     );
     expect(result?.code).toBe('6111');
   });
+
+  it('多交的点忽略，但前三点必须都对', async () => {
+    for (const extra of [1, 100]) {
+      const { engine, generated, stored } = await setup('clickWord');
+      const right = parsePoints(stored).map((point) => ({ x: point?.x ?? 0, y: point?.y ?? 0 }));
+      const plain = JSON.stringify([...right, ...Array.from({ length: extra }, () => ({ x: 1, y: 1 }))]);
+      expect(await engine.check(generated.token, encrypt(plain, generated.secretKey))).toBeNull();
+      expect(await engine.verification(ticketOf(generated, plain))).toEqual({ passed: true });
+    }
+
+    const { store, engine, generated, stored } = await setup('clickWord');
+    const right = parsePoints(stored).map((point) => ({ x: point?.x ?? 0, y: point?.y ?? 0 }));
+    const plain = JSON.stringify([{ x: (right[0]?.x ?? 0) + 60, y: right[0]?.y ?? 0 }, ...right]);
+    expect((await engine.check(generated.token, encrypt(plain, generated.secretKey)))?.code).toBe('6111');
+    expect(secondKeys(store)).toEqual([]);
+  });
+
+  it('少交点时按系统异常，挑战作废，不签发票据', async () => {
+    for (const count of [0, 1, 2]) {
+      const { store, engine, generated, stored } = await setup('clickWord');
+      const right = parsePoints(stored).map((point) => ({ x: point?.x ?? 0, y: point?.y ?? 0 }));
+      const submit = (points: typeof right) =>
+        engine.check(generated.token, encrypt(JSON.stringify(points), generated.secretKey));
+      await expect(submit(right.slice(0, count))).rejects.toThrow('验证码坐标格式不正确');
+      expect(secondKeys(store)).toEqual([]);
+      expect((await submit(right))?.code).toBe('6110');
+    }
+  });
 });
 
 describe('坐标容差（Java 为闭区间，不限制坐标范围）', () => {
