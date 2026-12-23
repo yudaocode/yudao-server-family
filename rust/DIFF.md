@@ -31,8 +31,15 @@
   - 令牌：刷新令牌与访问令牌同 Java 一样从 `system_oauth2_access_token_seq` 取主键（`OAuth2RefreshTokenDO`、`OAuth2AccessTokenDO` 的 `@KeySequence`）。早先 Rust 按表名从 `system_oauth2_refresh_token_seq` 给刷新令牌取主键，这样写过的库里刷新令牌的主键可能越过共用序列；落后时报错退出（Java 同样的库在签发时主键冲突、登录报 500）。回退到这类旧版本前，停掉现版写入方后执行 `rust/deploy/postgresql-before-rollback.sql`，把不再使用的 `system_oauth2_refresh_token_seq` 推过刷新令牌表的最大编号。
   - 租户：原样导入根 SQL 后 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为 167～172 的角色，首次创建租户报「已经存在名为【租户管理员】的角色」，与 Java 相同；Rust 启动时只记警告、照常启动，部署方导入后执行上述脚本即可第一次创建成功（种子角色不变）。
 - 操作日志的差异字段按 Java 属性名排序输出，Java 的实际顺序未逐一对照。
+- 操作日志写库前按列宽截断：`action` 2000 个字符，`request_url` 255，`user_agent` 512（`system/src/logger/operate_log.rs`）；`user_ip` 不截断。Java 不截断，超长时写库失败，只丢这条日志，业务结果不受影响（`user_agent` 超长已实跑）。
+- 登录日志写库前按列宽截断：`username` 50 个字符，`user_agent` 512（`system/src/logger/login_log.rs`）；`user_ip` 不截断。Java 不截断，超长时写库失败（按源码核对）。
+- 请求防火墙：只有文件下载接口检查路径，拒绝 `%2f`、`.` 与 `..` 段和不能解码的转义（`infra/src/file/handler.rs`）。Java 由 Spring Security 与 Tomcat 对全部请求检查，下面几种返回 400，Rust 没有实现：
+  - 路径含 `//`、分号、反斜杠、`%2e`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029。
+  - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
+  - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符。
 - API 日志：`operate_module`、`operate_name` 与 `@ApiAccessLog` 配置取自固定 Java 控制器生成的路由表（`framework/src/apilog/routes_gen.rs`，与 Go 参照逐条一致），过滤器阶段结束与没有匹配到路由时同 Java 不写；参数配置的 `value`、文件登记的 `url`、客户端密钥、社交授权码与 state、短信验证码按家族约定在请求参数里多删（同 Go 第 13 节，认证失败、404、405 时按路径同样删除），Java 原样记录；`trace_id` 为空。错误日志的异常类、文件、方法、行号取系统异常的产生位置（`Error::internal` 的调用处，`?` 转换时为 `?` 所在行）：类名是函数所在的 Rust 模块路径（如 `yudao_module_infra::config::service`），方法名按调用栈的调试符号解析（没有调试符号时为 `<unknown>`、类名按源文件路径推断），文件名是 `.rs` 文件；异常栈只有这一帧加错误链（`Caused by:`），没有 Java 的完整调用栈。
 - `@URL` 校验按 JDK 17 `java.net.URL` 的解析规则实现（内置协议、`jar:` 的 `!/`、`mailto:` 收件人、IPv6 字面量与 `Integer.parseInt` 端口），端口的非 ASCII 数字只认全角数字（Java `Character.digit` 认全部 Unicode 十进制数字）。`AdminUserProfileUpdateMessage` 事件没有发布。删除用户时不删除其 OAuth2 授权码。
+- `@Email` 校验（`framework/src/common/validation/rules.rs` 的 `email`）是近似规则：不支持带引号的本地部分、`[IPv4]` 与 `[IPv6:…]` 域名、国际化域名，不限制本地部分 64、域名 255 个字符的长度，并接受以点开头、结尾或有连续两个点的本地部分。Java 按 Hibernate Validator 8.0.3 判断。邮件收件人另按 Hutool 判断，不受影响。
 - 文件类型识别移植 Apache Tika 3.3.1 的 `tika-core`（`infra/src/file/filetype/`，规则文件原样内嵌），单测按 Java 实跑结果逐条比对。只在畸形 XML 上可能不同：不展开 DTD 实体、不应用 `ATTLIST` 默认属性，UCS-4、EBCDIC 开头的文档视为没有根元素，GBK、Big5、Shift_JIS、EUC 声明的文档只区分汉字与符号。上传整体读入内存（上限 32 MB），Java 边读边写。
 - 多个校验同时失败时，按字段名排序取第一个（Java 顺序不确定）。`framework::validation::Violations` 保留同一字段的全部违规；HTTP 校验失败只返回一条（按字段名排序的第一个字段的第一条）。用户导入的逐行原因列出全部违规，按 `UserSaveReqVO` 字段声明顺序、同字段按注解顺序拼接（Java 为 `HashSet` 顺序，不确定）。
 - JSON 请求体（`parse_json_body`，`web::json::json_bind`）按 Jackson 2.21.4 默认配置绑定，与 Java 的差异只有下面几处；其余（重复的键、错误先后、标量转换与错误类型、数字原文与长度上限、根值后的内容、嵌套上限）与 JDK 17.0.17 实测逐条一致，用例与 Java 结果见 `framework/tests/fixtures/web/jackson-binding.{cases,java.out}`（`JacksonBindingProbe.java` 生成），单测 `json_bind::tests::matches_jackson_probe` 逐条比较，下面的差异也在其中列明并确认与 Java 不同：
@@ -80,6 +87,7 @@
 - 文件存储：
   - LOCAL 在 Java 词法检查之上解析符号链接，读写删都不能经链接逃出基础目录（越界报 1_001_003_003），写入先写临时文件再改名，目标是符号链接时替换链接本身；Java 只做 `normalize` + `startsWith`，会跟随链接。基础路径本身由持有 `infra:file-config:*` 权限的管理员配置，与 Java 相同。
   - 元数据一致性见 [AGENTS.md](AGENTS.md) 第 7 节「事务」：上传与 Java 一样不开事务，登记失败时保留已写入的内容；SFTP 远端文件缺失时删除返回业务码 500 并保留记录（`test_infra_file_storage.SftpTest.test_missing_file_and_delete_missing`）。单个与批量删除的先后、共享对象的处理与 Java 相同；批量删除按编号从小到大处理（Java `selectByIds` 不指定排序）。
+  - 文件主配置：切换时先按编号锁住全部未删除的配置行，单删、批删锁住目标行，在锁内判断是否存在、是否主配置，所以切换与删除互相等待。Java 不加锁，并发时可能没有主配置，或删掉刚被设为主配置的行。
   - 上传到 S3 时，SVG、HTML 等可携带脚本的类型带 `Content-Disposition: attachment`，公开桶的直链按附件下载；Java 上传接口走的
     流式上传不带（字节数组版带），直链会直接打开。公共用例断言现在的行为。
   - S3 删除返回 404 时视为成功。下载不存在的文件：LOCAL、FTP、DB 为 404，SFTP、S3 与 Java 一样为 500。
