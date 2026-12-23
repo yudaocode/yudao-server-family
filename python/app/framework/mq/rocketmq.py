@@ -40,7 +40,7 @@ async def start(stack: AsyncExitStack, config: SenderConfig, receive: Receive) -
     consumer.set_message_listener(Listener())
     stack.push_async_callback(asyncio.to_thread, consumer.shutdown)
     await asyncio.to_thread(consumer.start)
-    # 主题还没建、NameServer 暂时连不上时同 Java 照常启动，SDK 定时重新分配队列
+    # 主题还没建时同 Java 照常启动，SDK 定时重新分配队列；NameServer 连不上时上一行抛错，启动失败，也同 Java
     if not consumer.assigned_queue_count():
         logger.warning("RocketMQ 主题 %s 还没有分配到消费队列，等待重新分配", config.topic)
 
