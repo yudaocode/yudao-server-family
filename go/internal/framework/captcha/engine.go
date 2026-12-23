@@ -4,7 +4,7 @@
 // 键格式与 Java 一致：一级 `RUNNING:CAPTCHA:{token}`（120 秒），二级 `RUNNING:CAPTCHA:second-{AES(token---明文)}`
 // （180 秒，值为 token）。与 AJ 不同的防御性处理（响应格式不变）：一级挑战与二级票据都用原子的取出并删除，
 // 并发请求只有一个能通过；token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替；
-// 坐标按 int64 比较并限制在 310×155 的图片内；文字点选的点数必须与挑战一致。
+// 坐标按 int64 比较，不会溢出。
 // 未实现 AJ 的请求频率限制（Java 基线 req-frequency-limit-enable: false）。
 //
 // 引擎只依赖 Store，Redis 适配在 framework/redis；HTTP 接口、配置和登录时的二次校验在 system。
@@ -404,9 +404,6 @@ func (e *Engine) Check(ctx context.Context, token string, pointJSON *string) (*R
 		} else {
 			actual = parsePoints(decrypted)
 		}
-		if len(actual) != len(expected) {
-			return repCoordinate(), nil
-		}
 		tolerance := int64(hanZiSize)
 		if e.kind == BlockPuzzle {
 			tolerance = slipOffset
@@ -415,7 +412,8 @@ func (e *Engine) Check(ctx context.Context, token string, pointJSON *string) (*R
 			if !expected[i].ok {
 				return nil, fmt.Errorf("验证码缓存格式不正确")
 			}
-			if !actual[i].ok {
+			// 同 AJ：文字点选少点时，前面的点都对才按系统异常返回；多出的点忽略
+			if i >= len(actual) || !actual[i].ok {
 				return nil, fmt.Errorf("验证码坐标格式不正确")
 			}
 			if !pointMatches(e.kind, actual[i].point, expected[i].point, tolerance) {

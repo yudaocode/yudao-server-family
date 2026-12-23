@@ -117,7 +117,7 @@ func TestBlockPuzzleRejectsOverflowAndOutOfRange(t *testing.T) {
 	engine, store := newTestEngine(t, BlockPuzzle)
 	for _, c := range [][2]string{
 		{"-2147483648", "5"}, {"2147483878", "5"}, {"1e300", "5"}, {"-1e300", "5"},
-		{"230", "-2147483648"}, {"311", "5"}, {"230", "156"}, {"NaN", "5"}, {"236", "5"}, {"230", "6"},
+		{"230", "-2147483648"}, {"311", "5"}, {"230", "156"}, {"NaN", "5"}, {"224", "5"}, {"236", "5"}, {"230", "4"}, {"230", "6"},
 	} {
 		key := putBlock(store)
 		rep, err := engine.Check(context.Background(), testToken, answer(t, key, c[0], c[1]))
@@ -126,6 +126,16 @@ func TestBlockPuzzleRejectsOverflowAndOutOfRange(t *testing.T) {
 		}
 		if len(store.data) != 0 {
 			t.Fatalf("失败后挑战也应被消费")
+		}
+	}
+}
+
+func TestBlockPuzzleToleranceBoundary(t *testing.T) {
+	engine, store := newTestEngine(t, BlockPuzzle)
+	for _, x := range []string{"225", "235", "235.9"} {
+		key := putBlock(store)
+		if rep, err := engine.Check(context.Background(), testToken, answer(t, key, x, "5.9")); rep != nil || err != nil {
+			t.Errorf("横向相差 5 应通过 %s: %v %v", x, rep, err)
 		}
 	}
 }
@@ -199,7 +209,7 @@ func TestCheckTokenCannotReachSecondLevelKeys(t *testing.T) {
 	}
 }
 
-func TestClickWordRequiresExactPointCount(t *testing.T) {
+func TestClickWordPoints(t *testing.T) {
 	engine, store := newTestEngine(t, ClickWord)
 	key := generateKey()
 	var points []string
@@ -208,9 +218,10 @@ func TestClickWordRequiresExactPointCount(t *testing.T) {
 	}
 	stored := "[" + strings.Join(points, ",") + "]"
 	for _, answerPoints := range []string{
-		`[{"x":20,"y":30},{"x":80,"y":40}]`,
-		`[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60},{"x":1,"y":1}]`,
 		`[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":86}]`,
+		`[{"x":46,"y":30},{"x":80,"y":40},{"x":150,"y":60}]`,
+		`[{"x":120,"y":30},{"x":80,"y":40}]`,                               // 少点，但先遇到不对的点
+		`[{"x":1,"y":1},{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60}]`, // 多出的点在前面
 	} {
 		store.data[keyPrefix+testToken] = stored
 		encrypted, _ := encrypt(answerPoints, key)
@@ -218,7 +229,20 @@ func TestClickWordRequiresExactPointCount(t *testing.T) {
 			t.Errorf("%s: %v %v", answerPoints, rep, err)
 		}
 	}
+	// 少点而前面的点都对：AJ 数组越界，按系统异常返回，挑战已消费，不签发票据
+	for _, answerPoints := range []string{`[{"x":20,"y":30},{"x":80,"y":40}]`, `[]`} {
+		store.data[keyPrefix+testToken] = stored
+		encrypted, _ := encrypt(answerPoints, key)
+		if rep, err := engine.Check(context.Background(), testToken, &encrypted); rep != nil || err == nil {
+			t.Errorf("少点应按系统异常返回 %s: %v %v", answerPoints, rep, err)
+		}
+	}
+	if len(store.data) != 0 {
+		t.Fatalf("失败后不应留下挑战或票据: %v", store.data)
+	}
 	for _, answerPoints := range []string{
+		`[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60},{"x":1,"y":1}]`, // 多出的点忽略
+		`[{"x":45,"y":5},{"x":55,"y":65},{"x":150,"y":60}]`,
 		`[{"x":22,"y":31},{"x":79,"y":45},{"x":150,"y":60}]`,
 		`[{"x":-5,"y":31},{"x":79,"y":45},{"x":150,"y":60}]`, // 图片外但在容差内，AJ 只比较差值
 	} {
@@ -279,6 +303,10 @@ func TestPictureWordCaseInsensitiveAndSingleUse(t *testing.T) {
 	store.data[keyPrefix+testToken] = "AB2C," + key
 	if rep, _ := engine.Check(context.Background(), testToken, nil); rep == nil || rep.Code != "6111" {
 		t.Fatalf("pointJson 为 null 应失败: %v", rep)
+	}
+	store.data[keyPrefix+testToken] = "AB2C," + key
+	if rep, _ := engine.Check(context.Background(), testToken, new(" ab2c ")); rep == nil || rep.Code != "6111" {
+		t.Fatalf("首尾空白不去掉: %v", rep)
 	}
 }
 
