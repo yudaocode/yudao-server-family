@@ -28,7 +28,8 @@ final class OperateLogs
         try {
             $writer->createOperateLogs($tenantId, $request, array_values($records));
         } catch (\Throwable $e) {
-            $logger->error('写入操作日志失败', ['url' => $request->url, 'count' => count($records), 'exception' => $e]);
+            // 只记异常类型，不带消息（消息里有整条 SQL 与参数值）
+            $logger->error('写入操作日志失败', ['url' => $request->url, 'count' => count($records), 'exception' => $e::class]);
         }
     }
 }

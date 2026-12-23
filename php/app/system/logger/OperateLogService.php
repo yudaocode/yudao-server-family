@@ -17,7 +17,8 @@ use think\db\ConnectionInterface;
  * 操作日志：写入（OperateLogWriter）、分页与详情，对应 Java OperateLogServiceImpl、OperateLogMapper。
  *
  * 与 Java 的差异：Java 由 mzt-biz-log 在方法返回后异步写入，这里由最外层 Service 在事务提交成功后同步写入（失败只记
- * 日志，同 Go）；trace_id 为空串（未接入链路追踪）；creator、updater 取列默认值（Java 异步线程取不到登录用户）。
+ * 日志，同 Go）；trace_id 为空串（未接入链路追踪）。creator、updater 为操作人（Java 用 TtlRunnable 把登录用户带进异步线程）；
+ * 各列原样写入、不截断，超过列宽时写库失败，这条日志丢失、业务照常成功（Java 9be291b8 实跑）。
  */
 final class OperateLogService implements OperateLogWriter
 {
@@ -38,14 +39,14 @@ final class OperateLogService implements OperateLogWriter
                 'type' => $record->type,
                 'sub_type' => $record->subType,
                 'biz_id' => $record->bizId,
-                'action' => mb_substr($record->action, 0, 2000),
-                'extra' => mb_substr($record->extra, 0, 2000),
+                'action' => $record->action,
+                'extra' => $record->extra,
                 'request_method' => $request->method,
-                'request_url' => mb_substr($request->url, 0, 255),
-                'user_ip' => mb_substr($request->userIp, 0, 50),
-                'user_agent' => mb_substr($request->userAgent, 0, 512),
+                'request_url' => $request->url,
+                'user_ip' => $request->userIp,
+                'user_agent' => $request->userAgent,
                 'tenant_id' => $tenantId,
-            ], null, $this->config->now());
+            ], $request->operator(), $this->config->now());
         }
     }
 
