@@ -30,6 +30,14 @@ final class FileConfigRepository
     }
 
     /**
+     * 已逻辑删除的行，只供 FileConfigService::getFileClient 判断本实例是否构造过它的客户端。
+     */
+    public function selectDeletedById(ConnectionInterface $conn, int $id): ?FileConfigDO
+    {
+        return $this->rows(Db::table($conn, self::TABLE)->where('id', '=', $id)->where('deleted', '=', 1)->limit(1))[0] ?? null;
+    }
+
+    /**
      * @param list<int> $ids
      * @return list<FileConfigDO>
      */

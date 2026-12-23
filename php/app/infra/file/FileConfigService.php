@@ -14,6 +14,7 @@ use app\infra\file\client\DbFileClient;
 use app\infra\file\client\FileClient;
 use app\infra\file\client\FileClientConfig;
 use app\infra\file\client\FtpFileClient;
+use app\infra\file\client\LoadedFileClients;
 use app\infra\file\client\LocalFileClient;
 use app\infra\file\client\S3FileClient;
 use app\infra\file\client\SftpFileClient;
@@ -23,7 +24,8 @@ use think\db\ConnectionInterface;
  * 文件配置（Java FileConfigServiceImpl）。
  *
  * 与 Java 的差异（同 Go，php/AGENTS.md 第 13 节）：
- * - Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端；这里每次按库里的配置构造，不缓存。
+ * - Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端；这里每次按库里的配置构造，不缓存。配置删除后，本实例
+ *   构造过的仍可用（LoadedFileClients）；修改后没再用过就删除的不可用，Java 会沿用修改前的客户端。
  * - 切换主配置、删除、批量删除在 READ COMMITTED 事务里先按编号顺序锁住全部未删除的配置行，再在锁内判断目标是否存在、
  *   是否主配置，三者彼此串行，始终恰好留一条主配置。Java 在事务外判断：切换时目标被并发删除会让所有配置都不是主配置，
  *   删除时目标被并发设为主配置会删掉主配置。校验的顺序与错误码不变。
@@ -39,6 +41,7 @@ final class FileConfigService
         private readonly ConnectionInterface $conn,
         private readonly FileConfigRepository $repository,
         private readonly FileContentRepository $contents,
+        private readonly LoadedFileClients $loaded,
     ) {}
 
     /**
@@ -71,6 +74,7 @@ final class FileConfigService
             $values['remark'] = $req->remark;
         }
         $this->repository->updateById($this->conn, $found->id, $values, $operator);
+        $this->loaded->forget($found->id);
     }
 
     /**
@@ -177,14 +181,22 @@ final class FileConfigService
     }
 
     /**
-     * FileConfigServiceImpl#getFileClient：每次按库里的配置构造（Java 有 Guava 缓存，见类注释）。配置不存在时 Java 的
-     * 缓存加载得到 null（Guava InvalidCacheLoadException），按系统异常。
+     * FileConfigServiceImpl#getFileClient：每次按库里的配置构造（Java 有 Guava 缓存，见类注释）。配置已删除时，本实例
+     * 构造过的客户端仍可用；没有构造过的 Java 缓存加载得到 null（Guava InvalidCacheLoadException），按系统异常。
      */
     public function getFileClient(int $id): FileClient
     {
-        $found = $this->getFileConfig($id) ?? throw new \RuntimeException('文件配置 ' . $id . ' 不存在，无法取得客户端');
+        $found = $this->getFileConfig($id) ?? $this->loadedDeletedConfig($id)
+            ?? throw new \RuntimeException('文件配置 ' . $id . ' 不存在，无法取得客户端');
 
         return $this->clientOf($found);
+    }
+
+    private function loadedDeletedConfig(int $id): ?FileConfigDO
+    {
+        $deleted = $this->repository->selectDeletedById($this->conn, $id);
+
+        return $deleted?->config !== null && $this->loaded->contains($id, $deleted->config) ? $deleted : null;
     }
 
     /**
@@ -205,7 +217,7 @@ final class FileConfigService
     /**
      * FileClientFactoryImpl#createOrUpdateFileClient：按库里的 storage 选客户端类，以 `@class` 解析出的配置构造。两者
      * 不一致、或配置为空白历史值（读成 null）时，hutool ReflectUtil.newInstance 找不到匹配的构造器，按系统异常。
-     * 构造只解析配置、不访问网络（FTP、SFTP 每次操作才连接）。
+     * 构造只解析配置、不访问网络（FTP、SFTP 每次操作才连接）。构造成功后记入 LoadedFileClients。
      */
     private function clientOf(FileConfigDO $found): FileClient
     {
@@ -214,7 +226,7 @@ final class FileConfigService
             throw new \RuntimeException('文件配置 ' . $found->id . ' 的存储器与配置类型不一致');
         }
 
-        return match ($found->storage) {
+        $client = match ($found->storage) {
             FileStorage::DB => new DbFileClient($found->id, $config->string('domain'), $this->contents, $this->conn),
             FileStorage::LOCAL => new LocalFileClient(
                 $found->id,
@@ -226,6 +238,9 @@ final class FileConfigService
             FileStorage::S3 => new S3FileClient($found->id, $config),
             default => throw new \RuntimeException('未知的文件存储器 ' . $found->storage),
         };
+        $this->loaded->add($found->id, $config);
+
+        return $client;
     }
 
     /**
