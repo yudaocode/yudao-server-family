@@ -19,7 +19,9 @@ import { exception, SystemError } from '../../framework/common/exception/service
 import { isJavaWhitespace } from '../../framework/common/util/string/string.js';
 import type { JavaValue } from '../../framework/common/util/json/json-value.js';
 import { ErrorCodes } from '../enums/error-code.js';
+import { FileStorage } from '../enums/index.js';
 import { type ClientConfig, parseClientConfig, parseStoredConfig } from './client/client-config.js';
+import { DbFileClient } from './client/db-file-client.js';
 import { type FileClient } from './client/file-client.js';
 import { newFileClient } from './client/file-client-factory.js';
 import type { FileConfigSaveReqVO } from './file.dto.js';
@@ -131,7 +133,6 @@ export class FileConfigService {
 
   /** FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，再把该配置置为主配置。 */
   async updateFileConfigMaster(operator: bigint | null, id: bigint): Promise<void> {
-    await this.validateFileConfigExists(id);
     await readCommittedTransaction(this.dataSource, async (manager) => {
       const locked = await this.lockConfigs(manager);
       if (!locked.has(id)) {
@@ -144,7 +145,6 @@ export class FileConfigService {
 
   /** FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。 */
   async deleteFileConfig(operator: bigint | null, id: bigint): Promise<void> {
-    await this.validateFileConfigExists(id);
     await readCommittedTransaction(this.dataSource, async (manager) => {
       const found = (await this.lockConfigs(manager)).get(id);
       if (found === undefined) {
@@ -241,14 +241,23 @@ export class FileConfigService {
       return this.newClient(row.id, used);
     }
     const created = { storage: row.storage, config };
+    if (config.storage !== row.storage) {
+      throw new SystemError(`文件配置 ${row.id} 的存储器 ${row.storage} 与配置类型不一致`);
+    }
     const client = this.newClient(row.id, created);
     this.usedClients.set(row.id, created);
     return client;
   }
 
-  /** 客户端类型与配置类型（@class）不一致时，Java 构造失败或在使用时 ClassCastException，按系统异常。 */
+  /**
+   * 用过的客户端换成另一种配置类型后，Java 在重新初始化或使用时 ClassCastException，按系统异常。DBFileClient 除外：它初始化、
+   * 读取、删除都不看配置，只有上传写入内容后拼地址时才出错。
+   */
   private newClient(id: bigint, { storage, config }: UsedClient): FileClient {
     if (config.storage !== storage) {
+      if (storage === FileStorage.DB) {
+        return new DbFileClient(id, null, this.manager, this.contents, this.clock);
+      }
       throw new SystemError(`文件配置 ${id} 的存储器 ${storage} 与配置类型不一致`);
     }
     return newFileClient(id, config, this.manager, this.contents, this.clock);

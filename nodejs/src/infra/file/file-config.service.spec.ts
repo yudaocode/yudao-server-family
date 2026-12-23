@@ -24,7 +24,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-function setup() {
+function setup(contents: Partial<FileContentRepository> = {}) {
   const rows = new Map<bigint, FileConfigRow>();
   const repository = {
     selectById: (_manager: unknown, _clock: unknown, id: bigint) => Promise.resolve(rows.get(id) ?? null),
@@ -33,7 +33,7 @@ function setup() {
   const service = new FileConfigService(
     { manager: {} } as DataSource,
     repository as unknown as FileConfigRepository,
-    {} as FileContentRepository,
+    contents as FileContentRepository,
     new ZoneClock('Asia/Shanghai'),
   );
   const save = (values: Partial<FileConfigRow> = {}) =>
@@ -42,6 +42,7 @@ function setup() {
 }
 
 const local = (domain: string): string => JSON.stringify({ '@class': `${CLIENT}.local.LocalFileClientConfig`, basePath: base, domain });
+const db = (domain: string): string => JSON.stringify({ '@class': `${CLIENT}.db.DBFileClientConfig`, domain });
 const upload = async (service: FileConfigService, name: string): Promise<string> =>
   (await service.getFileClient(ID)).upload(Buffer.from('content'), name, 'text/plain', null);
 
@@ -102,5 +103,36 @@ describe('文件客户端', () => {
     await expect(service.getFileClient(ID)).rejects.toBeInstanceOf(SystemError);
     rows.clear();
     await expect(service.getFileClient(ID)).rejects.toBeInstanceOf(SystemError);
+  });
+
+  it('用过的数据库客户端换成另一种配置类型：仍能读取、删除；上传写入内容后才在拼地址时出错', async () => {
+    const stored = new Map<string, Buffer>();
+    const contents = {
+      insert: (_manager: unknown, values: Record<string, unknown>) => {
+        stored.set(values.path as string, values.content as Buffer);
+        return Promise.resolve(1n);
+      },
+      selectLatest: (_manager: unknown, _configId: bigint, path: string) => Promise.resolve(stored.get(path) ?? null),
+      deleteByConfigIdAndPath: (_manager: unknown, _configId: bigint, path: string) => Promise.resolve(stored.delete(path) ? 1 : 0),
+    };
+    const { service, rows, save } = setup(contents);
+    save({ storage: FileStorage.DB, config: db('http://a') });
+    await upload(service, 'a.txt');
+    save({ storage: FileStorage.LOCAL, config: local('http://b') });
+    for (const deleted of [false, true]) {
+      if (deleted) {
+        rows.clear();
+      }
+      const client = await service.getFileClient(ID);
+      expect((await client.read('a.txt'))?.toString()).toBe('content');
+      await expect(client.upload(Buffer.from('new'), 'b.txt', 'text/plain', null)).rejects.toBeInstanceOf(SystemError);
+      expect(stored.get('b.txt')?.toString()).toBe('new');
+      await client.delete('b.txt');
+      expect([...stored.keys()]).toEqual(['a.txt']);
+    }
+
+    const fresh = setup(contents);
+    fresh.save({ storage: FileStorage.DB, config: local('http://b') });
+    await expect(fresh.service.getFileClient(ID)).rejects.toBeInstanceOf(SystemError);
   });
 });
