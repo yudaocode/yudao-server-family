@@ -238,6 +238,11 @@ internal sealed class <%Cs.Class%>Service(DbFactory dbFactory, AppClock clock) :
                 }
             }
         }
+        // Java selectOne 的条件值为 null 时是 = NULL，没有匹配行；SqlSugar 会改写成 IS NULL，所以先返回
+        if (request.<%Cs.TreeParent%> is null || request.<%Cs.TreeName%> is null)
+        {
+            return;
+        }
         var same = await db.TenantQueryable<<%Cs.Class%>DO>(tenant)
             .Where(it => it.<%Cs.TreeParent%> == request.<%Cs.TreeParent%> && it.<%Cs.TreeName%> == request.<%Cs.TreeName%>)
             .Take(2).ToListAsync().ConfigureAwait(false);
@@ -403,7 +408,9 @@ internal sealed class <%Cs.Class%>Service(DbFactory dbFactory, AppClock clock) :
 <%end%>
         };
 <%if Cs.HasErpSubs && !s.Many%>
-        if (await db.TenantQueryable<<%s.Cs.Class%>DO>(tenant).Where(it => it.<%s.JoinProperty%> == row.<%s.JoinProperty%>).AnyAsync().ConfigureAwait(false))
+        // 同 Java selectOne：已有多行按系统异常<%if !s.JoinPrimary%>；关联字段为 null 时是 = NULL，没有匹配行<%end%>
+        if (<%if !s.JoinPrimary%>row.<%s.JoinProperty%> is not null && <%end%>(await db.TenantQueryable<<%s.Cs.Class%>DO>(tenant)
+            .Where(it => it.<%s.JoinProperty%> == row.<%s.JoinProperty%>).Take(2).ToListAsync().ConfigureAwait(false)).SingleOrDefault() is not null)
         {
             throw ServiceException.Of(<%Cs.Class%>ErrorCodes.<%s.Cs.Class%>Exists);
         }

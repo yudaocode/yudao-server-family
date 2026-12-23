@@ -154,6 +154,32 @@ public sealed class JobClusterTests(ServerFixture fixture)
         }
     }
 
+    /// <summary>库里已有一行同名处理器时报重复，已有多行时同 Java selectOne 按系统异常，都不写库。</summary>
+    [Fact]
+    public async Task CreateWithDuplicatedHandlerRowsIsSystemError()
+    {
+        string[] handlers = ["it" + Guid.NewGuid().ToString("N")];
+        Node[] nodes = [new(fixture, handlers)];
+        try
+        {
+            await nodes[0].Service.CreateJobAsync(null, Request(handlers[0]), Http.Ct);
+            await Assert.ThrowsAsync<ServiceException>(() => nodes[0].Service.CreateJobAsync(null, Request(handlers[0]), Http.Ct));
+            await fixture.Db.Create().InsertAsync(new JobDO
+            {
+                Name = "重复行",
+                Status = JobStatus.Stop,
+                HandlerName = handlers[0],
+                CronExpression = "0 0 0 1 1 ? 2099",
+            }, fixture.Clock.Now(), null);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => nodes[0].Service.CreateJobAsync(null, Request(handlers[0]), Http.Ct));
+            Assert.Equal(2, await CountAsync(handlers[0]));
+        }
+        finally
+        {
+            await DisposeAsync(nodes, handlers);
+        }
+    }
+
     /// <summary>两个实例各把一个任务改成同一处理器名，只有一个成功。</summary>
     [Fact]
     public async Task ConcurrentRenameAcrossInstancesKeepsHandlerUnique()

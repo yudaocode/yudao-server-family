@@ -244,7 +244,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
         new(row.Id, row.HandlerName, row.HandlerParam, row.CronExpression, row.RetryCount, row.RetryInterval);
 
     /// <summary>
-    /// JobServiceImpl#createJob（有事务）：校验 CRON、处理器名唯一（查重取第一行）、处理器已登记；插入后照 Java 加入 Quartz 的时机算第一次触发，
+    /// JobServiceImpl#createJob（有事务）：校验 CRON、处理器名唯一（查重是 selectOne，已有多行按系统异常）、处理器已登记；插入后照 Java 加入 Quartz 的时机算第一次触发，
     /// 表达式不再触发（如过去的年份、等锁期间已过的一次性时间）或计算出错时按系统异常、事务回滚。请求里的 id 照写（BeanUtils 同名映射，MySQL）；
     /// Java 先以 INIT 插入、加入调度后改为 NORMAL，结果与直接写 NORMAL 相同。负数编号：Java 插入后回填生成键越界，事务随之回滚、不留行；这里在写库前
     /// 返回同样的系统异常、不写库（与没有事务、行保留的部门等创建不同）。提交后按算好的第一次触发调度。
@@ -274,7 +274,8 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
             {
                 id = await InWriteTransactionAsync(handlerName, async tx =>
                 {
-                    if (await FirstAsync(tx, it => it.HandlerName == handlerName).ConfigureAwait(false) is not null)
+                    var same = await tx.QueryableNoTenant<JobDO>().Where(it => it.HandlerName == handlerName).Take(2).ToListAsync().ConfigureAwait(false);
+                    if (same.SingleOrDefault() is not null)
                     {
                         throw ServiceException.Of(ErrorCodeConstants.JobHandlerExists);
                     }

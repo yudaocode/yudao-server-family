@@ -411,6 +411,9 @@ public class CodegenTests
                     Assert.Contains("[HttpGet(\"demo-course/page\")]\n    [PreAuthorize(\"infra:demo01-contact:query\")]", controller, StringComparison.Ordinal);
                     Assert.Contains("[HttpPost(\"demo-course/create\")]\n    [PreAuthorize(\"infra:demo01-contact:create\")]", controller, StringComparison.Ordinal);
                     Assert.Contains("InfraDemoGradeExists", service, StringComparison.Ordinal);
+                    // 一对一查重同 Java selectOne：取两行，多行按系统异常；关联字段为 null 时没有匹配行
+                    Assert.Contains("if (row.F0 is not null && (await db.TenantQueryable<InfraDemoGradeDO>(tenant)\n"
+                        + "            .Where(it => it.F0 == row.F0).Take(2).ToListAsync().ConfigureAwait(false)).SingleOrDefault() is not null)", service, StringComparison.Ordinal);
                 }
                 else
                 {
@@ -472,6 +475,8 @@ public class CodegenTests
         Assert.DoesNotContain("PageSize", controller, StringComparison.Ordinal);
         var service = files.Single(file => file.Path.EndsWith("Service.cs", StringComparison.Ordinal)).Code;
         Assert.Contains("it.ParentId == request.ParentId && it.Name == request.Name", service, StringComparison.Ordinal);
+        Assert.Contains("if (request.ParentId is null || request.Name is null)\n        {\n            return;", service, StringComparison.Ordinal);
+        Assert.Contains("same.SingleOrDefault() is { } existing && existing.Id != id", service, StringComparison.Ordinal);
         Assert.Contains("ParentIsChild", service, StringComparison.Ordinal);
         Assert.Contains("HasChildren", service, StringComparison.Ordinal);
         var errors = files.Single(file => file.Path.EndsWith("ErrorCodes.cs", StringComparison.Ordinal)).Code;
