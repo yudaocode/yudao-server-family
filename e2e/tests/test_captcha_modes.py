@@ -1,6 +1,7 @@
 """clickWord 与 pictureWord 两种验证码的 HTTP E2E（各自一个服务实例，与主实例共用库与 Redis）。
 
-断言来源：AJ-Captcha 2.0.0 ClickWordCaptchaServiceImpl（3 个点，容差 HAN_ZI_SIZE = 25）、yudao
+断言来源：AJ-Captcha 2.0.0 ClickWordCaptchaServiceImpl（3 个点，容差 HAN_ZI_SIZE = 25；取出挑战即作废，按挑战的点依次
+比较：多交的点忽略，先遇到错点是 6111，前面都对但少交时越界，按系统异常）、yudao
 PictureWordCaptchaServiceImpl（4 位字母数字，Redis 值为「文字,密钥」，忽略大小写比较，票据用明文输入加密）、
 AbstractCaptchaService#verification（二级票据 RUNNING:CAPTCHA:second-{AES(token---明文)}）。
 关闭验证码（--server-env YUDAO_CAPTCHA_ENABLE=false）时验证码接口照常工作，登录不校验票据。
@@ -47,24 +48,56 @@ class ClickWordTest(unittest.TestCase):
         return request("POST", "/admin-api/system/captcha/check", base_url=self.base,
                        body={"captchaType": "clickWord", "token": token, "pointJson": aes_encrypt(compact(points), key)})
 
-    def test_success_and_login(self):
-        token, key, points = self.get()
-        answer = [{"x": p["x"] + 10, "y": p["y"] - 10} for p in points]
+    def assert_passed_once(self, token, key, answer):
+        """通过后挑战作废，票据（用提交的完整明文加密）只能登录一次。"""
         checked = self.check(token, key, answer)
-        self.assertEqual((checked["repCode"], checked["repData"]["result"]), ("0000", True))
+        self.assertEqual((checked.get("repCode"), (checked.get("repData") or {}).get("result")), ("0000", True), checked)
+        self.assertEqual(self.check(token, key, answer)["repCode"], "6110")
         verification = aes_encrypt(token + "---" + compact(answer), key)
         self.assertEqual(login_with(self.base, verification)["code"], 0)
         self.assertEqual(login_with(self.base, verification)["code"], reused_ticket_code())
 
-    def test_wrong_count_and_offset(self):
-        token, key, points = self.get()
-        self.assertEqual(self.check(token, key, points[:2])["repCode"], "6111")
+    def assert_consumed(self, token, key, points, answer):
+        """没有通过：挑战同样作废，再交正确答案是 6110；提交的内容换不到票据。"""
         self.assertEqual(self.check(token, key, points)["repCode"], "6110")
+        for plain in (answer, points):
+            verification = aes_encrypt(token + "---" + compact(plain), key)
+            self.assertEqual(login_with(self.base, verification)["code"], reused_ticket_code())
+
+    def test_success_and_login(self):
         token, key, points = self.get()
-        self.assertEqual(self.check(token, key, points + [{"x": 1, "y": 1}])["repCode"], "6111")
-        token, key, points = self.get()
-        shifted = [dict(points[0]), dict(points[1]), {"x": points[2]["x"], "y": points[2]["y"] + 26}]
-        self.assertEqual(self.check(token, key, shifted)["repCode"], "6111")
+        self.assert_passed_once(token, key, [{"x": p["x"] + 10, "y": p["y"] - 10} for p in points])
+
+    def test_extra_points_are_ignored(self):
+        for extra in (1, 100):
+            with self.subTest(extra=extra):
+                token, key, points = self.get()
+                self.assert_passed_once(token, key, points + [{"x": 1, "y": 1}] * extra)
+
+    def test_missing_point_after_correct_ones_is_system_error(self):
+        for count in (2, 1, 0):
+            with self.subTest(count=count):
+                token, key, points = self.get()
+                body = self.check(token, key, points[:count])
+                self.assertEqual((body.get("code"), body.get("msg"), body.get("repCode")), (500, "系统异常", None), body)
+                self.assert_consumed(token, key, points, points[:count])
+
+    def test_first_wrong_point_fails_whatever_the_count(self):
+        def wrong(point):
+            return {"x": point["x"], "y": point["y"] + 26}
+
+        cases = {
+            "第三点偏 26": lambda p: [p[0], p[1], wrong(p[2])],
+            "只交一点且偏 26": lambda p: [wrong(p[0])],
+            "交两点、第二点偏 26": lambda p: [p[0], wrong(p[1])],
+            "错点在前、后面补齐正确三点": lambda p: [wrong(p[0]), *p],
+        }
+        for name, build in cases.items():
+            with self.subTest(name):
+                token, key, points = self.get()
+                answer = build(points)
+                self.assertEqual(self.check(token, key, answer).get("repCode"), "6111")
+                self.assert_consumed(token, key, points, answer)
 
 
 class PictureWordTest(unittest.TestCase):
