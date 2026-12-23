@@ -1,16 +1,19 @@
-"""FileConfigService 取客户端，对照 Java FileConfigServiceImpl 的 clientCache 与 FileClientFactoryImpl（9be291b8）。"""
+"""FileConfigService 取客户端、切换主配置与删除，对照 Java FileConfigServiceImpl（含 clientCache）与
+FileClientFactoryImpl（9be291b8）。"""
 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
 
+from app.framework.common.exception import ServiceException
 from app.framework.db import Database
+from app.infra.enums import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS
 from app.infra.file import repository
 from app.infra.file.client import (
     DbClient,
@@ -18,9 +21,10 @@ from app.infra.file.client import (
     LocalClient,
     SftpClient,
     StorageMismatchError,
+    StoredConfigError,
     parse_client_config,
 )
-from app.infra.file.config_service import FileClientMissingError, FileConfigService
+from app.infra.file.config_service import FileClientMissingError, FileConfigService, SelectByIdsEmptyError
 
 DB, LOCAL = 1, 10
 LOCAL_CONFIG = {"basePath": "/tmp/it", "domain": "http://local"}
@@ -150,3 +154,86 @@ async def test_used_local_client_needs_own_config(monkeypatch: pytest.MonkeyPatc
         await service.get_file_client(1)
     rows[1] = {**local, "storage": DB}
     assert await service.get_file_client(1) == used
+
+
+def _admin_service(
+    monkeypatch: pytest.MonkeyPatch, rows: dict[int, dict[str, Any]], change: dict[str, Any] | None = None
+) -> tuple[FileConfigService, list[str]]:
+    """返回 service 与写库、提交的记录。change 模拟检查读完之后、写入之前别的请求改了编号 1（空字典是删除）。"""
+
+    def read(ids: Sequence[int]) -> list[dict[str, Any]]:
+        found = [dict(rows[item]) for item in ids if item in rows]
+        if change is not None:
+            rows[1].update(change) if change else rows.pop(1)
+        return found
+
+    async def select_config(_: Any, config_id: int) -> dict[str, Any] | None:
+        return next(iter(read([config_id])), None)
+
+    async def select_configs(_: Any, ids: Sequence[int]) -> list[dict[str, Any]]:
+        return read(ids)
+
+    async def update_configs(_: Any, values: dict[str, Any], now: datetime, operator: int, *where: Any) -> None:
+        conditions = [str(item.compile(compile_kwargs={"literal_binds": True})) for item in where]
+        events.append(f"update {values} {conditions}")
+
+    async def delete_configs(_: Any, ids: Sequence[int], now: datetime, operator: int) -> None:
+        events.append(f"delete {list(ids)}")
+
+    for function in (select_config, select_configs, update_configs, delete_configs):
+        monkeypatch.setattr(repository, function.__name__, function)
+    database = FakeDatabase()
+    events = database.events
+    return FileConfigService(cast(Database, database)), events
+
+
+async def _call(service: FileConfigService, action: str, config_id: int) -> None:
+    if action == "master":
+        await service.update_file_config_master(7, config_id)
+    elif action == "delete":
+        await service.delete_file_config(7, config_id)
+    else:
+        await service.delete_file_config_list(7, [config_id, 9], False)
+
+
+WRITES = {
+    "master": ["update {'master': False} []", "update {'master': True} ['infra_file_config.id = 1']", "commit"],
+    "delete": ["delete [1]", "commit"],
+    "delete-list": ["delete [1, 9]", "commit"],
+}
+
+
+@pytest.mark.parametrize("change", [None, {}, {"master": True}], ids=["none", "deleted", "master"])
+@pytest.mark.parametrize("action", list(WRITES))
+async def test_writes_follow_first_check(
+    monkeypatch: pytest.MonkeyPatch, action: str, change: dict[str, Any] | None
+) -> None:
+    """检查之后目标被别的请求删除或设为主配置时不再复查，照常写入、返回成功（Java 不加锁，固定 Java 实测三种并发都返回
+    成功）；不存在的编号 9 忽略。"""
+    service, events = _admin_service(monkeypatch, {1: {**_row(1, "http://a"), "master": False}}, change)
+    await _call(service, action, 1)
+    assert events == WRITES[action]
+
+
+async def test_rejected_without_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = {
+        1: {**_row(1, "http://a"), "master": True},
+        2: {**_row(2, "http://b"), "master": True, "config": "{}"},
+    }
+    service, events = _admin_service(monkeypatch, rows)
+    for action, config_id, expected in (
+        ("master", 3, FILE_CONFIG_NOT_EXISTS),
+        ("delete", 3, FILE_CONFIG_NOT_EXISTS),
+        ("delete", 1, FILE_CONFIG_DELETE_FAIL_MASTER),
+        ("delete-list", 1, FILE_CONFIG_DELETE_FAIL_MASTER),
+    ):
+        with pytest.raises(ServiceException) as caught:
+            await _call(service, action, config_id)
+        assert (caught.value.code, caught.value.msg) == (expected.code, expected.msg)
+    # 读出的行先解析 config，再判断主配置
+    for action in WRITES:
+        with pytest.raises(StoredConfigError):
+            await _call(service, action, 2)
+    with pytest.raises(SelectByIdsEmptyError):
+        await service.delete_file_config_list(7, [], True)
+    assert events == []

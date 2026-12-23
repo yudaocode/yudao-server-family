@@ -57,11 +57,6 @@ class MasterConfigError(RuntimeError):
     """FileConfigMapper#selectByMaster 是 selectOne：没有主配置或有多个主配置。"""
 
 
-async def read_committed(session: AsyncSession) -> None:
-    """当前事务用 READ COMMITTED（须是事务里的第一条语句之前调用），与 Go 参照的加锁事务一致。"""
-    await session.connection(execution_options={"isolation_level": "READ COMMITTED"})
-
-
 class FileConfigService:
     def __init__(self, database: Database) -> None:
         self._db = database
@@ -99,46 +94,35 @@ class FileConfigService:
             await repository.update_configs(session, values, self._db.now(), operator, file_config.c.id == found["id"])
 
     async def update_file_config_master(self, operator: int | None, config_id: int) -> None:
-        """FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，再把该配置置为
-        主配置。目标在锁内判断存在（lock_configs），不存在时整体回滚。"""
-        async with self._db.session() as session:
-            await self._validate_exists(session, config_id)
+        """FileConfigServiceImpl#updateFileConfigMaster（事务，默认隔离级别、不加锁）：先把所有未删除的配置置为非主配置，
+        再把该配置置为主配置，不检查更新行数。"""
         async with self._db.session() as session, session.begin():
-            await read_committed(session)
-            locked = await repository.lock_configs(session)
-            if config_id not in locked:
-                raise ServiceException.of(FILE_CONFIG_NOT_EXISTS)
+            await self._validate_exists(session, config_id)
             now = self._db.now()
             await repository.update_configs(session, {"master": False}, now, operator)
             await repository.update_configs(session, {"master": True}, now, operator, file_config.c.id == config_id)
 
     async def delete_file_config(self, operator: int | None, config_id: int) -> None:
-        """FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。是否存在、是否主配置在锁内判断。"""
+        """FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。Java 没有事务，检查之后直接删除。"""
         async with self._db.session() as session:
-            await self._validate_exists(session, config_id)
+            found = await self._validate_exists(session, config_id)
+        if found["master"]:
+            raise ServiceException.of(FILE_CONFIG_DELETE_FAIL_MASTER)
         async with self._db.session() as session, session.begin():
-            await read_committed(session)
-            locked = await repository.lock_configs(session)
-            found = locked.get(config_id)
-            if found is None:
-                raise ServiceException.of(FILE_CONFIG_NOT_EXISTS)
-            if found["master"]:
-                raise ServiceException.of(FILE_CONFIG_DELETE_FAIL_MASTER)
             await repository.delete_configs(session, [config_id], self._db.now(), operator)
 
     async def delete_file_config_list(self, operator: int | None, ids: Sequence[int], empty: bool) -> None:
         """FileConfigServiceImpl#deleteFileConfigList：先 selectByIds（空集合报系统异常；读出的行逐行解析 config，
-        失败按系统异常），任一为主配置时整体拒绝；不存在的编号忽略。在锁内检查。"""
+        失败按系统异常），任一为主配置时整体拒绝；不存在的编号忽略。Java 没有事务，检查之后直接删除。"""
         if empty:
             raise SelectByIdsEmptyError("FileConfigServiceImpl#deleteFileConfigList selectByIds 空集合")
+        async with self._db.session() as session:
+            rows = await repository.select_configs(session, ids)
+        for row in rows:
+            parse_stored_config(row["config"])
+        if any(row["master"] for row in rows):
+            raise ServiceException.of(FILE_CONFIG_DELETE_FAIL_MASTER)
         async with self._db.session() as session, session.begin():
-            await read_committed(session)
-            locked = await repository.lock_configs(session)
-            rows = sorted((locked[item] for item in set(ids) if item in locked), key=lambda row: row["id"])
-            for row in rows:
-                parse_stored_config(row["config"])
-            if any(row["master"] for row in rows):
-                raise ServiceException.of(FILE_CONFIG_DELETE_FAIL_MASTER)
             await repository.delete_configs(session, ids, self._db.now(), operator)
 
     async def get_file_config(self, config_id: int) -> RowMapping | None:

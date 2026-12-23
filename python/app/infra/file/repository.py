@@ -40,10 +40,11 @@ async def select_master_configs(session: AsyncSession) -> list[RowMapping]:
     return list((await session.execute(stmt)).mappings())
 
 
-async def lock_configs(session: AsyncSession) -> dict[int, RowMapping]:
-    """按编号顺序锁住全部未删除的配置行（SELECT … FOR UPDATE），返回编号到行的映射。"""
-    stmt = _select_config().order_by(file_config.c.id).with_for_update()
-    return {row["id"]: row for row in (await session.execute(stmt)).mappings()}
+async def select_configs(session: AsyncSession, ids: Sequence[int]) -> list[RowMapping]:
+    if not ids:
+        return []
+    stmt = _select_config(file_config.c.id.in_(list(ids))).order_by(file_config.c.id)
+    return list((await session.execute(stmt)).mappings())
 
 
 async def select_config_page(
