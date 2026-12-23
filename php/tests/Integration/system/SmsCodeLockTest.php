@@ -33,6 +33,41 @@ final class SmsCodeLockTest extends IntegrationTestCase
         $repository->unlockMobile($b, $mobile);
     }
 
+    /**
+     * lockMobileRow 只在 OceanBase 上使用，这里直接调用，普通 MySQL 也能验证 SQL 与锁的持有范围。
+     */
+    public function testRowLockIsHeldUntilTransactionEndsAndLeavesNoRow(): void
+    {
+        self::onlyMySql('行锁只用于 MySQL 协议的 OceanBase');
+        $repository = self::make(SmsCodeRepository::class);
+        $mobile = '136' . substr((string) random_int(100000000, 999999999), 0, 8);
+        $holder = self::newConnection();
+        $waiter = self::newConnection();
+        // 等锁最多 1 秒；OceanBase 用自己的变量，单位微秒
+        $waiter->execute($repository->needsMobileRowLock($waiter) ? 'SET SESSION ob_trx_lock_timeout = 1000000' : 'SET SESSION innodb_lock_wait_timeout = 1');
+        try {
+            $holder->startTrans();
+            $repository->lockMobileRow($holder, $mobile);
+            $waiter->startTrans();
+            $error = '取得了行锁';
+            try {
+                $repository->lockMobileRow($waiter, $mobile);
+            } catch (\Exception $e) {
+                $error = $e->getMessage();
+            }
+            self::assertStringContainsStringIgnoringCase('lock wait timeout', $error, '持锁事务结束前，同一手机号的另一个事务应等到超时');
+            $waiter->rollback();
+            $holder->commit();
+            $waiter->startTrans();
+            $repository->lockMobileRow($waiter, $mobile);
+            $waiter->commit();
+            self::assertSame([], $waiter->query('SELECT id FROM ' . SmsCodeRepository::TABLE . ' WHERE id < 0'), '占用主键的行不应留下');
+        } finally {
+            $holder->close();
+            $waiter->close();
+        }
+    }
+
     public function testLockIsReleasedWhenConnectionCloses(): void
     {
         $repository = self::make(SmsCodeRepository::class);

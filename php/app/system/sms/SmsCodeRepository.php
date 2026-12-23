@@ -6,9 +6,11 @@ namespace app\system\sms;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
+use app\framework\db\enums\DbType;
 use app\framework\db\NamedLock;
 use think\db\BaseQuery;
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
 
 /**
  * system_sms_code（SmsCodeMapper）：@TenantIgnore，查询不带租户条件；签发租户由 Service 写入 tenant_id 并在认领时比对。
@@ -67,6 +69,26 @@ final class SmsCodeRepository
     public function unlockMobile(ConnectionInterface $conn, string $mobile): void
     {
         NamedLock::release($conn, self::LOCK_PREFIX, $mobile);
+    }
+
+    /**
+     * OceanBase 4.4 首次并发 GET_LOCK 同一名字时可能各分配一个锁编号，几个会话都返回成功，取锁后还要 lockMobileRow。
+     */
+    public function needsMobileRowLock(PDOConnection $conn): bool
+    {
+        return $conn->getConfig('type') === DbType::MY_SQL
+            && str_contains((string) $conn->query('SELECT VERSION() AS version')[0]['version'], 'OceanBase');
+    }
+
+    /**
+     * 在当前事务里占用由手机号算出的负数主键：插入后马上删除，行锁保留到事务结束，不留行。同一手机号的另一个事务在插入时
+     * 等待。写法同定时任务的 JobRepository#lockHandlerRow。
+     */
+    public function lockMobileRow(PDOConnection $conn, string $mobile): void
+    {
+        $id = -(int) hexdec(substr(sha1($mobile), 0, 13)) - 1;
+        $conn->execute('INSERT INTO ' . self::TABLE . " (id, mobile, code, create_ip, scene, today_index, used) VALUES (?, '', '', '', 0, 0, 0)", [$id]);
+        $conn->execute('DELETE FROM ' . self::TABLE . ' WHERE id = ?', [$id]);
     }
 
     /**

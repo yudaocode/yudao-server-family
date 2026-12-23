@@ -6,12 +6,14 @@ namespace app\system\sms;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
+use app\framework\db\Transactions;
 use app\framework\redis\RedisConnection;
 use app\framework\tenant\TenantScope;
 use app\system\enums\ErrorCode;
 use app\system\enums\SmsScene;
 use Psr\Log\LoggerInterface;
 use think\db\ConnectionInterface;
+use think\db\PDOConnection;
 
 /**
  * 短信验证码（Java SmsCodeServiceImpl、SmsCodeRedisDAO），yudao.sms-code.* 取 Java 默认值：有效 10 分钟、发送间隔 1 分钟、
@@ -104,6 +106,8 @@ final class SmsCodeService
     /**
      * SmsCodeServiceImpl#createSmsCode：发送间隔按手机号 + 场景，当日条数按手机号（都跨租户），再依次占用 IP 当日与当前
      * 小时的额度（小时额度不足时归还当日额度）。同一手机号的签发串行：拿不到命名锁时报发送过于频繁（不等待）。
+     * OceanBase 的命名锁首次并发时可能不互斥，读取与写入另在事务里占用手机号对应的主键，READ COMMITTED 下读到前一个
+     * 签发已提交的记录。
      */
     private function createSmsCode(?int $operator, int $tenantId, string $mobile, int $scene, string $ip): string
     {
@@ -111,6 +115,15 @@ final class SmsCodeService
             throw ServiceException::of(ErrorCode::smsCodeSendTooFast());
         }
         try {
+            $conn = $this->conn;
+            if ($conn instanceof PDOConnection && $this->repository->needsMobileRowLock($conn)) {
+                return Transactions::run($conn, function () use ($conn, $operator, $tenantId, $mobile, $scene, $ip): string {
+                    $this->repository->lockMobileRow($conn, $mobile);
+
+                    return $this->createSmsCodeLocked($operator, $tenantId, $mobile, $scene, $ip);
+                }, Transactions::READ_COMMITTED);
+            }
+
             return $this->createSmsCodeLocked($operator, $tenantId, $mobile, $scene, $ip);
         } finally {
             try {
