@@ -15,6 +15,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
+import { JsonNumber } from '../../framework/web/json/json-decode.js';
 import { registerOpenAPI } from '../../framework/web/openapi.js';
 import { execute, type GenColumnInput, type GenFile, type GenSubInput, type GenTableInput } from './engine/engine.js';
 
@@ -449,5 +450,64 @@ describe('生成的 TypeScript 后端代码', () => {
     await service.updateDemo01Contact(ts, null, request({ id: 5n, demoCourses: [] }));
     expect(removed).toEqual([1n, 2n]);
     expect(await service.createDemo01Contact(ts, null, request({}))).toBe(9n);
+  }, 60_000);
+
+  // serviceImpl.vm：list.forEach(o -> o.setXxx(...)) 遇到 null 成员抛空指针；CollectionUtils#diffList 每条旧数据只匹配第一个同编号的成员
+  it('主子表的子表列表含 null 成员按系统异常，不写子表；编号重复时只更新第一条，第二条按新增，顺序是新增、更新、删除', async () => {
+    const dir = join(CHECK_DIR, 'x02');
+    const business = readdirSync(dir)[0]!;
+    interface GeneratedService {
+      createDemo01Contact(ts: TenantScope, operator: bigint | null, req: unknown): Promise<bigint>;
+      updateDemo01Contact(ts: TenantScope, operator: bigint | null, req: unknown): Promise<void>;
+    }
+    const { Demo01ContactService: Service } = (await import(join(dir, business, `${business}.service.ts`))) as Record<
+      string,
+      new (...dependencies: unknown[]) => GeneratedService
+    >;
+    const calls: string[] = [];
+    const master = {
+      selectById: async () => ({}),
+      insert: async () => {
+        calls.push('主表新增');
+        return 9n;
+      },
+      updateById: async () => {
+        calls.push('主表更新');
+      },
+    };
+    const courses = {
+      selectListByMasterId: async () => [{ id: 1n }, { id: 2n }],
+      insert: async (_manager: unknown, values: Record<string, unknown>) => {
+        calls.push(`新增 ${String(values.id)} ${String(values.name)}`);
+      },
+      updateById: async (_manager: unknown, _ts: unknown, id: bigint, values: Record<string, unknown>) => {
+        calls.push(`更新 ${id} ${String(values.name)}`);
+      },
+      deleteByIds: async (_manager: unknown, _ts: unknown, ids: bigint[]) => {
+        calls.push(`删除 ${ids.join()}`);
+      },
+    };
+    const dataSource = {
+      manager: {},
+      transaction: async (work: (manager: unknown) => Promise<unknown>) => {
+        try {
+          return await work({});
+        } catch (error) {
+          calls.push('回滚');
+          throw error;
+        }
+      },
+    };
+    const service = new Service!(dataSource, master, courses, {}, { format: () => '2026-01-02 03:04:05.000' });
+    const request = (fields: Record<string, unknown>): unknown =>
+      new Proxy(fields, { get: (target, name) => target[name as string] ?? null });
+    const ts = TenantScope.of(1n);
+    const row = (id: string, name: string): unknown => ({ id: new JsonNumber(id), name });
+    await expect(service.createDemo01Contact(ts, null, request({ demoCourses: [row('1', '甲'), null] }))).rejects.toBeInstanceOf(SystemError);
+    expect(calls.splice(0)).toEqual(['主表新增', '回滚']);
+    await expect(service.updateDemo01Contact(ts, null, request({ id: 5n, demoCourses: [row('1', '甲'), null] }))).rejects.toBeInstanceOf(SystemError);
+    expect(calls.splice(0)).toEqual(['主表更新', '回滚']);
+    await service.updateDemo01Contact(ts, null, request({ id: 5n, demoCourses: [row('1', '甲'), row('1', '乙'), row('7', '丙')] }));
+    expect(calls).toEqual(['主表更新', '新增 1 乙', '新增 7 丙', '更新 1 甲', '删除 2']);
   }, 60_000);
 });

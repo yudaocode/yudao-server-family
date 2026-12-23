@@ -768,31 +768,45 @@ function cascadeSubMethods(si: SubInfo): string {
   if (sub.many) {
     // createXxxList / updateXxxList：旧数据与新数据按编号比较（diffList），新增、修改、删除
     return `${common}
-  private async create${name}List(${operatorArgs}, items: readonly ${item}[] | null): Promise<void> {
-    for (const item of items ?? []) {
+  private async create${name}List(${operatorArgs}, items: ReadonlyArray<${item} | null> | null): Promise<void> {
+    for (const item of this.require${name}Items(items ?? [])) {
       await this.insert${name}(manager, ts, operator, joinId, item);
     }
   }
 
-  /** updateXxxList：编号匹配的更新，没有匹配的新增，旧数据里没有出现的删除；请求没有带列表时报错，不当作清空。 */
-  private async update${name}List(${operatorArgs}, items: readonly ${item}[] | null): Promise<void> {
+  /** updateXxxList：与旧数据按编号比较，先新增、再更新、最后删除；请求没有带列表时报错，不当作清空。 */
+  private async update${name}List(${operatorArgs}, items: ReadonlyArray<${item} | null> | null): Promise<void> {
     if (items === null) {
       throw new SystemError(${str(`${sub.fieldName} 为 null`)});
     }
-    const olds = await this.${repoVar}.selectListBy${join}(manager, this.clock, ts, joinId);
-    const oldIds = new Set(olds.map((old) => old.${n.fixed.id}));
-    const keptIds = new Set<bigint>();
-    for (const item of items) {
-      const id = ${pk};
-      if (id !== null && oldIds.has(id)) {
-        keptIds.add(id);
-        await this.update${name}Row(manager, ts, operator, joinId, id, item);
+    const creates = this.require${name}Items(items);
+    const updates: Array<[bigint, ${item}]> = [];
+    const removed: bigint[] = [];
+    for (const old of await this.${repoVar}.selectListBy${join}(manager, this.clock, ts, joinId)) {
+      const index = creates.findIndex((item) => ${pk} === old.${n.fixed.id});
+      if (index < 0) {
+        removed.push(old.${n.fixed.id});
       } else {
-        await this.insert${name}(manager, ts, operator, joinId, item);
+        updates.push([old.${n.fixed.id}, creates.splice(index, 1)[0] as ${item}]);
       }
     }
-    const removed = olds.map((old) => old.${n.fixed.id}).filter((id) => !keptIds.has(id));
+    for (const item of creates) {
+      await this.insert${name}(manager, ts, operator, joinId, item);
+    }
+    for (const [id, item] of updates) {
+      await this.update${name}Row(manager, ts, operator, joinId, id, item);
+    }
     await this.${repoVar}.deleteByIds(manager, ts, removed, updateAudit(this.clock.format(new Date()), operator));
+  }
+
+  /** 列表含 null 成员时按系统异常，事务回滚（Java 遍历设置关联字段时抛空指针）。 */
+  private require${name}Items(items: ReadonlyArray<${item} | null>): ${item}[] {
+    return items.map((item) => {
+      if (item === null) {
+        throw new SystemError(${str(`${sub.fieldName} 含 null 成员`)});
+      }
+      return item;
+    });
   }
 `;
   }
@@ -1138,15 +1152,15 @@ function parse${s}Row(value: unknown, path: string): ${item} {
 ${parsed}  };
 }`;
   const parseMany = si.sub.many
-    ? `/** 解析请求体里的${comment(si.sub.table.classComment)}列表；缺省为 null。 */
-export function parse${s}Items(value: unknown, path: string): ${item}[] | null {
+    ? `/** 解析请求体里的${comment(si.sub.table.classComment)}列表；缺省为 null，null 成员保留。 */
+export function parse${s}Items(value: unknown, path: string): Array<${item} | null> | null {
   if (value === null || value === undefined) {
     return null;
   }
   if (!Array.isArray(value)) {
     throw typeMismatch(path);
   }
-  return value.map((row, index) => parse${s}Row(row, \`\${path}[\${index}]\`));
+  return value.map((row, index) => (row === null ? null : parse${s}Row(row, \`\${path}[\${index}]\`)));
 }`
     : `/** 解析请求体里的${comment(si.sub.table.classComment)}（一对一）；缺省为 null。 */
 export function parse${s}Item(value: unknown, path: string): ${item} | null {
