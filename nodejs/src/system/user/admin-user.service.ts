@@ -274,10 +274,11 @@ export class AdminUserService {
       const old = await this.validateUserForCreateOrUpdate(manager, ts, req.id, req);
       const postIds = postIdsOf(req);
       if (req.id === null || old === null) {
-        // MyBatis-Plus updateById 的 id 为 null 时不更新；之后按 user_id 为 null 插入用户岗位时违反 NOT NULL，昵称、头像
-        // 不为 null 时取修改前的用户比较（publishUserProfileUpdatedIfChanged）出错，其余没有效果（mzt 也不记录日志）
+        // MyBatis-Plus updateById 的 id 为 null 时不更新；插入用户岗位时省略为 null 的 user_id，落到列的默认值 0（按
+        // user_id 为 null 查不到已有的行，每次都插入）；昵称、头像不为 null 时取修改前的用户比较
+        // （publishUserProfileUpdatedIfChanged）出错，连同岗位一起回滚；mzt 不记录日志
         if (postIds !== null && postIds.length > 0) {
-          throw new SystemError('system_user_post.user_id 不能为 null');
+          await this.posts.insertUserPosts(manager, ts, op.userId, 0n, hashSetOrder(postIds));
         }
         if (req.nickname !== null || req.avatar !== null) {
           throw new SystemError('修改用户没有编号，取不到修改前的用户');
