@@ -25,7 +25,7 @@ func TestOpenAPI(t *testing.T) {
 	sys := system.New(nil, nil, nil, system.Config{}, system.InfraAPI{})
 	stream := sse.DefaultConfig()
 	stream.Enable = true
-	in := infra.New(nil, nil, infra.Config{SSE: stream})
+	in := infra.New(nil, nil, infra.Config{WebSocketEnable: true, SSE: stream})
 	defer in.SseHandler().Shutdown()
 	req := httptest.NewRequest(http.MethodGet, "/v3/api-docs", nil)
 	off := httptest.NewRecorder()

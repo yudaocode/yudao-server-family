@@ -40,9 +40,26 @@ func TestRedisTenantHeader(t *testing.T) {
 	if err != nil || sse.TenantID != nil {
 		t.Fatalf("%+v %v", sse, err)
 	}
-	for _, s := range []string{`{"messageType":"a","tenantId":"oops"}`, `{"messageType":"a","userId":1.1}`, `{}`} {
+	for _, s := range []string{`{"messageType":"a","tenantId":"oops"}`, `{"messageType":"a","userId":1.1}`} {
 		if _, _, err := decode(WebSocketChannel, []byte(s)); err == nil {
 			t.Fatal(s)
+		}
+	}
+}
+
+// 缺少或为 null 的字段照常投递，编号为空串的目标按没有指定处理（Java 的消息类字段都可以为 null）。
+func TestWireNullFields(t *testing.T) {
+	for channel, samples := range map[string][]string{
+		WebSocketChannel: {`{"userType":2,"messageContent":"c"}`,
+			`{"sessionId":"","userType":2,"messageType":null,"messageContent":"c","eventId":null,"timestamp":null}`},
+		SSEChannel: {`{"message":{"userType":2,"messageContent":"c"}}`,
+			`{"message":{"connectionId":"","userType":2,"messageType":null,"messageContent":"c","eventId":null,"timestamp":null}}`},
+	} {
+		for _, sample := range samples {
+			target, p, err := decode(channel, []byte(sample))
+			if err != nil || target != nil || !reflect.DeepEqual(p, Push{UserType: new(2), Content: new("c")}) {
+				t.Errorf("%s: %+v %v", sample, p, err)
+			}
 		}
 	}
 }

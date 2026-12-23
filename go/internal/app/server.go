@@ -57,7 +57,9 @@ func serve(ctx context.Context, addr string, router http.Handler, infraModule *i
 		err := server.Shutdown(shutdownCtx)
 		slog.Info("HTTP 请求已排空", "error", err)
 		// 已升级的 WebSocket 连接不归 http.Server 管理：发 1001 关闭并等读循环退出
-		infraModule.WebSocketHandler().Shutdown()
+		if webSocketHandler := infraModule.WebSocketHandler(); webSocketHandler != nil {
+			webSocketHandler.Shutdown()
+		}
 		// 后台短信、邮件发送用到数据库：关库前等它们结束，与 HTTP 停止共用 10 秒上限
 		if !systemModule.WaitBackground(shutdownCtx) {
 			slog.Warn("停止服务时仍有短信或邮件在后台发送，不再等待")

@@ -31,8 +31,9 @@ import (
 
 // Module infra 模块。
 type Module struct {
-	configs   *config.Service
-	logs      *logger.Service
+	configs *config.Service
+	logs    *logger.Service
+	// webSocket、sender 在 WebSocket 关闭时为 nil
 	webSocket *frameworkws.Handler
 	sender    *frameworkws.Sender
 	// sse、sseSender 在 SSE 关闭时为 nil
@@ -46,6 +47,8 @@ type Module struct {
 
 // Config infra 模块的配置。
 type Config struct {
+	// WebSocketEnable yudao.websocket.enable；为 false 时不建连接管理与发送器（YudaoWebSocketAutoConfiguration 不生效）。
+	WebSocketEnable bool
 	// SSE yudao.sse.*；Enable 为 false 时不建 SSE 的连接与心跳（YudaoSseAutoConfiguration 不生效）。
 	SSE frameworksse.Config
 	// MasterDatabaseURL 本服务的主库连接串，作为数据源配置编号 0 展示（不含密码）。
@@ -63,14 +66,11 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 	configs := config.NewService(gdb)
 	logs := logger.NewService(gdb)
 	fileConfigs := file.NewConfigService(gdb)
-	sessions := frameworkws.NewSessionManager()
-	sender := frameworkws.NewSender(sessions)
-	m := &Module{
-		configs:   configs,
-		logs:      logs,
-		webSocket: frameworkws.NewHandler(sessions, websocket.NewDemoListener(sender)),
-		sender:    sender,
-		dicts:     &lateDicts{},
+	m := &Module{configs: configs, logs: logs, dicts: &lateDicts{}}
+	if moduleConfig.WebSocketEnable {
+		sessions := frameworkws.NewSessionManager()
+		m.sender = frameworkws.NewSender(sessions)
+		m.webSocket = frameworkws.NewHandler(sessions, websocket.NewDemoListener(m.sender))
 	}
 	if sseConfig.Enable {
 		connections := frameworksse.NewManager(sseConfig.SendTimeout)
@@ -90,7 +90,7 @@ func New(gdb *gorm.DB, redisClient *goredis.Client, moduleConfig Config) *Module
 		logger.NewHandler(logs, m.dicts),
 		file.NewConfigHandler(fileConfigs),
 		file.NewHandler(file.NewService(gdb, fileConfigs)),
-		sse.NewHandler(sseConfig, m.sseSender),
+		sse.NewHandler(sseConfig, m.sseSender, moduleConfig.WebSocketEnable),
 		redis.NewHandler(redisClient),
 		datasource.NewHandler(dataSources),
 		codegen.NewHandler(codegen.NewService(gdb, dataSources)),
@@ -107,7 +107,7 @@ func (m *Module) SubscribePush(ctx context.Context, client *goredis.Client, ws, 
 			b.Close()
 		}
 	}
-	if ws.Type != "local" {
+	if ws.Type != "local" && m.sender != nil {
 		bus, err := m.sender.SubscribePush(ctx, client, ws)
 		if err != nil {
 			return nil, err
@@ -150,7 +150,7 @@ func (m *Module) APILogWriter() apilog.Writer {
 	return m.logs
 }
 
-// WebSocketHandler /infra/ws 的握手与会话（登记在根路由上，不在 /admin-api 下）。
+// WebSocketHandler /infra/ws 的握手与会话（登记在根路由上，不在 /admin-api 下）；WebSocket 关闭时为 nil。
 func (m *Module) WebSocketHandler() *frameworkws.Handler {
 	return m.webSocket
 }

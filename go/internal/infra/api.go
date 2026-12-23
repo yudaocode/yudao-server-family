@@ -7,7 +7,7 @@ import (
 	"yudao-server-family/go/internal/infra/websocket"
 )
 
-// WebSocketSenderAPI 给 system 的 WebSocket 发送入口。
+// WebSocketSenderAPI 给 system 的 WebSocket 发送入口，WebSocket 关闭时不发送、不报错。
 func (m *Module) WebSocketSenderAPI() api.WebSocketSenderAPI {
 	return websocket.NewSenderAPI(m.sender)
 }

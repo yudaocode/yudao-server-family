@@ -1,6 +1,6 @@
 // Package sse 服务端推送（Java yudao-spring-boot-starter-websocket 的 framework.sse）：/infra/sse/connect 建立
-// text/event-stream 长连接，/infra/sse/close 关闭自己的连接，按用户与租户投递消息、定时心跳。只有 local 发送者
-// （进程内投递），与 WebSocket 一致。
+// text/event-stream 长连接，/infra/sse/close 关闭自己的连接，按用户与租户投递消息、定时心跳。发送者有 local
+// （进程内投递）与跨实例的几种，与 WebSocket 一致。
 package sse
 
 import (
@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/web"
 )
 
@@ -25,23 +26,21 @@ const (
 // data 为 {type, content, eventId, timestamp}。
 func encodeMessage(m message) ([]byte, error) {
 	data, err := web.Marshal(struct {
-		Type      *string  `json:"type"`
-		Content   *string  `json:"content"`
-		EventID   string   `json:"eventId"`
-		Timestamp web.Long `json:"timestamp"`
-	}{m.messageType, m.content, m.eventID, web.Long(m.timestamp)})
+		Type      *string   `json:"type"`
+		Content   *string   `json:"content"`
+		EventID   *string   `json:"eventId"`
+		Timestamp *web.Long `json:"timestamp"`
+	}{m.messageType, m.content, m.eventID, m.timestamp})
 	if err != nil {
 		return nil, err
 	}
 	name := eventDefault
-	if m.messageType != nil {
-		if sanitized := sanitizeField(*m.messageType); !isBlank(sanitized) {
-			name = sanitized
-		}
+	if sanitized := sanitizeField(str.Value(m.messageType)); !isBlank(sanitized) {
+		name = sanitized
 	}
 	var b strings.Builder
 	b.WriteString("event:" + name + "\n")
-	if id := sanitizeField(m.eventID); id != "" {
+	if id := sanitizeField(str.Value(m.eventID)); id != "" {
 		b.WriteString("id:" + id + "\n")
 	}
 	b.WriteString("data:" + string(data) + "\n\n")

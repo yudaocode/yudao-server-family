@@ -46,3 +46,11 @@ func IsTypeJSON(text string) bool {
 	first, last := trimmed[0], trimmed[len(trimmed)-1]
 	return first == '{' && last == '}' || first == '[' && last == ']'
 }
+
+// Value 取指针的值，nil 按空串。
+func Value(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
+}

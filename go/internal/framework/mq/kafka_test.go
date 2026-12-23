@@ -60,7 +60,7 @@ func TestKafkaBroadcast(t *testing.T) {
 	var starting sync.WaitGroup
 	for i, inbox := range received {
 		starting.Go(func() {
-			buses[i], errs[i] = SubscribePush(t.Context(), nil, c, WebSocketChannel, func(_ *string, p Push) { inbox <- p.EventID })
+			buses[i], errs[i] = SubscribePush(t.Context(), nil, c, WebSocketChannel, func(_ *string, p Push) { inbox <- *p.EventID })
 		})
 	}
 	starting.Wait()
@@ -72,7 +72,7 @@ func TestKafkaBroadcast(t *testing.T) {
 	}
 	for i, bus := range buses {
 		id := fmt.Sprintf("event-%d", i)
-		if err := bus.Publish(nil, Push{MessageType: "a", EventID: id}); err != nil {
+		if err := bus.Publish(nil, Push{EventID: new(id)}); err != nil {
 			t.Fatal(err)
 		}
 		for j, inbox := range received {

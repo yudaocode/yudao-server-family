@@ -17,6 +17,7 @@ import (
 	"yudao-server-family/go/internal/framework/common/enums"
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/datapermission"
+	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/framework/security"
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -313,6 +314,11 @@ func TestSenderTenantFilter(t *testing.T) {
 	readNothing(t, b3, 100*time.Millisecond)
 	server.sender.SendToSession(&tenant2, b3Session.ID(), "y", &content)
 	if got := read(t, b3); got != `{"type":"y","content":"c"}` {
+		t.Fatalf("收到 %s", got)
+	}
+	// 总线上没有消息类型的消息照常投递
+	server.sender.receive(nil, mq.Push{UserType: new(enums.UserTypeAdmin), TenantID: new(web.Long(2)), Content: &content})
+	if got := read(t, b3); got != `{"type":null,"content":"c"}` {
 		t.Fatalf("收到 %s", got)
 	}
 }

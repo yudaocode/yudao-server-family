@@ -1,10 +1,12 @@
 package app
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"yudao-server-family/go/internal/framework/apilog"
+	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/framework/sse"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra"
@@ -17,7 +19,7 @@ import (
 func TestRegisteredRoutesHaveJavaMetadata(t *testing.T) {
 	sseConfig := sse.DefaultConfig()
 	sseConfig.Enable = true
-	infraModule := infra.New(nil, nil, infra.Config{SSE: sseConfig})
+	infraModule := infra.New(nil, nil, infra.Config{WebSocketEnable: true, SSE: sseConfig})
 	defer infraModule.SseHandler().Shutdown()
 	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{}, false)
 	routes := router.Routes()
@@ -31,5 +33,49 @@ func TestRegisteredRoutesHaveJavaMetadata(t *testing.T) {
 		if _, ok := apilog.LookupRoute(route.Method, route.Path); !ok {
 			t.Errorf("%s %s 不在 Java 路由表里", route.Method, route.Path)
 		}
+	}
+}
+
+// TestWebSocketSwitch YUDAO_WEBSOCKET_ENABLE 默认开启；关闭时 /infra/ws 按未知地址处理，发送入口与跨实例订阅都不生效，
+// SSE 不受影响。
+func TestWebSocketSwitch(t *testing.T) {
+	t.Setenv("YUDAO_DATABASE_URL", "mysql://u:p@127.0.0.1:1/db")
+	t.Setenv("YUDAO_REDIS_URL", "redis://127.0.0.1:1/0")
+	for value, enable := range map[string]bool{"": true, "true": true, "false": false} {
+		t.Setenv(envWebSocketEnable, value)
+		cfg, err := LoadConfig()
+		if err != nil || cfg.WebSocketEnable != enable {
+			t.Fatalf("%q：%v", value, err)
+		}
+		sseConfig := sse.DefaultConfig()
+		sseConfig.Enable = true
+		infraModule := infra.New(nil, nil, infra.Config{WebSocketEnable: cfg.WebSocketEnable, SSE: sseConfig})
+		defer infraModule.SseHandler().Shutdown()
+		router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{}, true)
+		// 匿名：开启时握手拦截返回空响应体，关闭时未登记的地址要求登录
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest("GET", "/infra/ws", nil))
+		if body := recorder.Body.String(); (body == "") != enable || !enable && !strings.Contains(body, `"code":401`) {
+			t.Errorf("%q：/infra/ws 返回 %q", value, body)
+		}
+		recorder = httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest("GET", "/v3/api-docs", nil))
+		if body := recorder.Body.String(); strings.Contains(body, `"/infra/ws"`) != enable || !strings.Contains(body, `"/infra/sse/connect"`) {
+			t.Errorf("%q：接口文档里的推送地址不对", value)
+		}
+		if err := infraModule.WebSocketSenderAPI().SendObject(nil, 2, "notice-push", "x"); err != nil {
+			t.Errorf("%q：%v", value, err)
+		}
+		if !enable {
+			closePush, err := infraModule.SubscribePush(t.Context(), nil, mq.Config{Type: "redis"}, mq.Config{Type: "local"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			closePush()
+		}
+	}
+	t.Setenv(envWebSocketEnable, "off")
+	if _, err := LoadConfig(); err == nil {
+		t.Error("无效的开关未被拒绝")
 	}
 }

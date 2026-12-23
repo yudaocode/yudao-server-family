@@ -7,6 +7,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -18,9 +19,9 @@ type message struct {
 	userID       *int64
 	messageType  *string
 	content      *string
-	eventID      string
+	eventID      *string
 	tenantID     *int64
-	timestamp    int64
+	timestamp    *web.Long
 }
 
 // Sender 本地与跨实例发送（LocalSseMessageSender、SseMessageSender）。tenantID 对应 Java 发送时 TenantContextHolder 的
@@ -51,17 +52,17 @@ func NewSender(manager *Manager, sendTimeout time.Duration, maxSendFailures int)
 func (s *Sender) Send(tenantID *int64, connectionID string, userType *int, userID *int64, messageType string, content *string) (string, error) {
 	m := message{
 		connectionID: connectionID, userType: userType, userID: userID, messageType: &messageType, content: content,
-		eventID: randomHex(), tenantID: tenantID, timestamp: time.Now().UnixMilli(),
+		eventID: new(randomHex()), tenantID: tenantID, timestamp: new(web.Long(time.Now().UnixMilli())),
 	}
 	if s.bus != nil {
 		var target *string
 		if connectionID != "" {
 			target = &connectionID
 		}
-		return m.eventID, s.bus.Publish(target, mq.Push{UserType: userType, UserID: web.LongPtr(userID), MessageType: messageType, Content: content, EventID: m.eventID, TenantID: web.LongPtr(tenantID), Timestamp: m.timestamp})
+		return *m.eventID, s.bus.Publish(target, mq.Push{UserType: userType, UserID: web.LongPtr(userID), MessageType: &messageType, Content: content, EventID: m.eventID, TenantID: web.LongPtr(tenantID), Timestamp: m.timestamp})
 	}
 	s.deliver(m)
-	return m.eventID, nil
+	return *m.eventID, nil
 }
 
 // SendObjectToUserType sendObject(userType, messageType, messageContent)：content 按 JsonUtils#toJsonString 序列化。
@@ -75,11 +76,8 @@ func (s *Sender) SendObjectToUserType(tenantID *int64, userType int, messageType
 }
 
 func (s *Sender) receive(target *string, p mq.Push) {
-	m := message{userType: p.UserType, userID: (*int64)(p.UserID), messageType: &p.MessageType, content: p.Content, eventID: p.EventID, tenantID: (*int64)(p.TenantID), timestamp: p.Timestamp}
+	m := message{userType: p.UserType, userID: (*int64)(p.UserID), messageType: p.MessageType, content: p.Content, eventID: p.EventID, tenantID: (*int64)(p.TenantID), timestamp: p.Timestamp}
 	if target != nil {
-		if *target == "" {
-			return
-		}
 		m.connectionID = *target
 	}
 	s.deliver(m)
@@ -89,12 +87,12 @@ func (s *Sender) deliver(m message) {
 	connections := s.connectionsOf(m)
 	if len(connections) == 0 {
 		slog.Debug("SSE 消息未匹配到连接", "connection", m.connectionID, "tenantId", m.tenantID, "userType", m.userType,
-			"userId", m.userID, "messageType", *m.messageType)
+			"userId", m.userID, "messageType", str.Value(m.messageType))
 		return
 	}
 	frame, err := encodeMessage(m)
 	if err != nil {
-		slog.Error("SSE 消息编码失败", "eventId", m.eventID, "error", err)
+		slog.Error("SSE 消息编码失败", "eventId", str.Value(m.eventID), "error", err)
 		return
 	}
 	for _, connection := range connections {
@@ -104,15 +102,16 @@ func (s *Sender) deliver(m message) {
 
 // sendTo SseMessageSender#doSend：写出失败直接移除连接；等锁超时跳过，连续失败达到上限时移除。
 func (s *Sender) sendTo(connection *Connection, frame []byte, m message) {
+	eventID := str.Value(m.eventID)
 	switch connection.send(frame, s.sendTimeout) {
 	case sendSuccess:
-		slog.Info("SSE 发送消息成功", "connection", connection.id, "eventId", m.eventID, "messageType", *m.messageType)
+		slog.Info("SSE 发送消息成功", "connection", connection.id, "eventId", eventID, "messageType", str.Value(m.messageType))
 	case sendFailed:
-		slog.Warn("SSE 发送消息失败，移除连接", "connection", connection.id, "eventId", m.eventID)
+		slog.Warn("SSE 发送消息失败，移除连接", "connection", connection.id, "eventId", eventID)
 		s.manager.abort(connection)
 	default:
 		failures := int(connection.failures.Load())
-		slog.Warn("SSE 等待发送锁超时，跳过消息", "connection", connection.id, "eventId", m.eventID, "failures", failures)
+		slog.Warn("SSE 等待发送锁超时，跳过消息", "connection", connection.id, "eventId", eventID, "failures", failures)
 		if failures >= s.maxSendFailures {
 			s.manager.abort(connection)
 		}

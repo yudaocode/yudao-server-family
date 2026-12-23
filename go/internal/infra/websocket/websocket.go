@@ -10,18 +10,21 @@ import (
 	framework "yudao-server-family/go/internal/framework/websocket"
 )
 
-// SenderAPI WebSocketSenderApiImpl：委托给框架的发送器。
+// SenderAPI WebSocketSenderApiImpl：委托给框架的发送器；sender 为 nil（yudao.websocket.enable=false）时不发送、不报错。
 type SenderAPI struct {
 	sender *framework.Sender
 }
 
-// NewSenderAPI 创建发送入口。
+// NewSenderAPI 创建发送入口，sender 可以为 nil。
 func NewSenderAPI(sender *framework.Sender) SenderAPI {
 	return SenderAPI{sender: sender}
 }
 
 // SendObject 发给指定用户类型的全部在线连接。
 func (a SenderAPI) SendObject(tenantID *int64, userType int, messageType string, content any) error {
+	if a.sender == nil {
+		return nil
+	}
 	_, err := a.sender.SendObjectToUserType(tenantID, userType, messageType, content)
 	return err
 }

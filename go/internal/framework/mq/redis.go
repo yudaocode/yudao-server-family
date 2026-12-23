@@ -18,15 +18,15 @@ const (
 	SSEChannel       = "RedisSseMessage"
 )
 
-// Push 是两个通道共用的消息内容。保留 Java Long 的数字与字符串两种表示。
+// Push 是两个通道共用的消息内容。保留 Java Long 的数字与字符串两种表示；字段都可以为 null，同 Java 的消息类。
 type Push struct {
 	UserType    *int      `json:"userType"`
 	UserID      *web.Long `json:"userId"`
-	MessageType string    `json:"messageType"`
+	MessageType *string   `json:"messageType"`
 	Content     *string   `json:"messageContent"`
-	EventID     string    `json:"eventId"`
+	EventID     *string   `json:"eventId"`
 	TenantID    *web.Long `json:"tenantId"`
-	Timestamp   int64     `json:"timestamp"`
+	Timestamp   *web.Long `json:"timestamp"`
 }
 
 func (p Push) headers() map[string]string {
@@ -81,8 +81,8 @@ type incoming struct {
 	TenantID     *number           `json:"tenantId"`
 	MessageType  *string           `json:"messageType"`
 	Content      *string           `json:"messageContent"`
-	EventID      string            `json:"eventId"`
-	Timestamp    number            `json:"timestamp"`
+	EventID      *string           `json:"eventId"`
+	Timestamp    *number           `json:"timestamp"`
 }
 
 func decode(channel string, b []byte) (*string, Push, error) {
@@ -120,13 +120,14 @@ func parse(channel string, b []byte, tenant string, wrapped bool) (*string, Push
 			m.TenantID = (*number)(&v)
 		}
 	}
-	if m.MessageType == nil {
-		return nil, Push{}, fmt.Errorf("缺少推送消息类型")
-	}
-	p := Push{UserID: (*web.Long)(m.UserID), TenantID: (*web.Long)(m.TenantID), MessageType: *m.MessageType, Content: m.Content, EventID: m.EventID, Timestamp: int64(m.Timestamp)}
+	p := Push{UserID: (*web.Long)(m.UserID), TenantID: (*web.Long)(m.TenantID), MessageType: m.MessageType, Content: m.Content, EventID: m.EventID, Timestamp: (*web.Long)(m.Timestamp)}
 	if m.UserType != nil {
 		v := int(*m.UserType)
 		p.UserType = &v
+	}
+	// 会话、连接编号为空串时按没有指定处理（Java 用 StrUtil.isNotEmpty 判断）
+	if target != nil && *target == "" {
+		target = nil
 	}
 	return target, p, nil
 }

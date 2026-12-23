@@ -24,6 +24,7 @@ const (
 	envCaptchaType      = "YUDAO_CAPTCHA_TYPE"
 	envCaptchaWaterMark = "YUDAO_CAPTCHA_WATER_MARK"
 	envAccessLogEnable  = "YUDAO_ACCESS_LOG_ENABLE"
+	envWebSocketEnable  = "YUDAO_WEBSOCKET_ENABLE"
 	envSseEnable        = "YUDAO_SSE_ENABLE"
 	envSseHeartbeat     = "YUDAO_SSE_HEARTBEAT_INTERVAL"
 	envSseEmitterTime   = "YUDAO_SSE_EMITTER_TIMEOUT"
@@ -60,6 +61,8 @@ type Config struct {
 	// 只控制 API 访问日志，API 错误日志总是记录。
 	AccessLogEnable bool
 	OpenAPIEnable   bool
+	// WebSocketEnable yudao.websocket.enable，默认 true。
+	WebSocketEnable bool
 	// SSE yudao.sse.*，默认关闭（与 Java 一致）；时长写成 Go 的时长（如 25s、500ms）或毫秒整数。
 	SSE                        sse.Config
 	WebSocketSender, SseSender mq.Config
@@ -106,6 +109,9 @@ func LoadConfig() (*Config, error) {
 	cfg.CaptchaType = kind
 	if cfg.Encryptor, err = db.NewEncryptor(config.EnvOr(envEncryptorPass, db.DefaultEncryptorPassword)); err != nil {
 		return nil, fmt.Errorf("%s 不正确: %w", envEncryptorPass, err)
+	}
+	if cfg.WebSocketEnable, err = strconv.ParseBool(config.EnvOr(envWebSocketEnable, "true")); err != nil {
+		return nil, fmt.Errorf("%s 只能是 true 或 false", envWebSocketEnable)
 	}
 	if cfg.SSE, err = loadSSEConfig(); err != nil {
 		return nil, err

@@ -35,7 +35,7 @@ func TestRabbitSurvivesLongOutage(t *testing.T) {
 	for i := range received {
 		inbox := make(chan string, 8)
 		received[i] = inbox
-		bus, err := SubscribePush(t.Context(), nil, c, WebSocketChannel, func(_ *string, p Push) { inbox <- p.EventID })
+		bus, err := SubscribePush(t.Context(), nil, c, WebSocketChannel, func(_ *string, p Push) { inbox <- *p.EventID })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,13 +63,13 @@ func TestRabbitSurvivesLongOutage(t *testing.T) {
 			t.Fatalf("docker %s：%v %s", command, err, out)
 		}
 	}
-	if err := buses[0].Publish(nil, Push{MessageType: "a", EventID: "before"}); err != nil {
+	if err := buses[0].Publish(nil, Push{EventID: new("before")}); err != nil {
 		t.Fatal(err)
 	}
 	expect("before")
 	docker("stop")
 	time.Sleep(time.Minute)
-	if err := buses[0].Publish(nil, Push{MessageType: "a", EventID: "down"}); err == nil {
+	if err := buses[0].Publish(nil, Push{EventID: new("down")}); err == nil {
 		t.Fatal("断线期间发布应返回错误")
 	}
 	docker("start")
@@ -77,7 +77,7 @@ func TestRabbitSurvivesLongOutage(t *testing.T) {
 	// 两个实例的重连有先后，等各自恢复后再发业务消息
 	deadline := time.Now().Add(60 * time.Second)
 	for i, bus := range buses {
-		for bus.Publish(nil, Push{MessageType: "a", EventID: "probe"}) != nil {
+		for bus.Publish(nil, Push{EventID: new("probe")}) != nil {
 			if time.Now().After(deadline) {
 				t.Fatalf("实例 %d 没有恢复发布", i)
 			}
@@ -92,7 +92,7 @@ func TestRabbitSurvivesLongOutage(t *testing.T) {
 			}
 		}
 	}
-	if err := buses[1].Publish(nil, Push{MessageType: "a", EventID: "after"}); err != nil {
+	if err := buses[1].Publish(nil, Push{EventID: new("after")}); err != nil {
 		t.Fatal(err)
 	}
 	expect("after")

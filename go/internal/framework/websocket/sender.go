@@ -9,6 +9,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"yudao-server-family/go/internal/framework/common/util/str"
 	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -36,7 +37,7 @@ func NewSender(manager *SessionManager) *Sender {
 
 // message JsonWebSocketMessage：content 是业务消息序列化后的 JSON 文本，整个信封再序列化一次。
 type message struct {
-	Type    string  `json:"type"`
+	Type    *string `json:"type"`
 	Content *string `json:"content"`
 }
 
@@ -56,12 +57,12 @@ func (s *Sender) SendToSession(tenantID *int64, sessionID, messageType string, c
 }
 
 func (s *Sender) send(target *string, tenant *int64, kind *int, user *int64, typ string, content *string) (string, error) {
-	p := mq.Push{TenantID: web.LongPtr(tenant), UserType: kind, UserID: web.LongPtr(user), MessageType: typ, Content: content, EventID: newEventID(), Timestamp: time.Now().UnixMilli()}
+	p := mq.Push{TenantID: web.LongPtr(tenant), UserType: kind, UserID: web.LongPtr(user), MessageType: &typ, Content: content, EventID: new(newEventID()), Timestamp: new(web.Long(time.Now().UnixMilli()))}
 	if s.bus != nil {
-		return p.EventID, s.bus.Publish(target, p)
+		return *p.EventID, s.bus.Publish(target, p)
 	}
 	s.receive(target, p)
-	return p.EventID, nil
+	return *p.EventID, nil
 }
 
 func (s *Sender) receive(target *string, p mq.Push) {
@@ -76,7 +77,7 @@ func (s *Sender) receive(target *string, p mq.Push) {
 	case p.UserType != nil:
 		sessions = s.manager.typeSessions(*p.UserType)
 	}
-	s.deliver(filterTenant(sessions, (*int64)(p.TenantID)), p.MessageType, p.Content, p.EventID)
+	s.deliver(filterTenant(sessions, (*int64)(p.TenantID)), p)
 }
 
 // SendObject 同 Send，content 按 JsonUtils#toJsonString 序列化（WebSocketMessageSender#sendObject）。
@@ -116,12 +117,13 @@ func filterTenant(sessions []*Session, tenantID *int64) []*Session {
 }
 
 // deliver doSend：信封序列化一次，逐个会话发送；单个会话失败只记日志（该连接随之断开），不影响其它会话。
-func (s *Sender) deliver(sessions []*Session, messageType string, content *string, eventID string) {
+func (s *Sender) deliver(sessions []*Session, p mq.Push) {
+	messageType, eventID := str.Value(p.MessageType), str.Value(p.EventID)
 	if len(sessions) == 0 {
 		slog.Debug("WebSocket 消息未匹配到会话", "messageType", messageType, "eventId", eventID)
 		return
 	}
-	payload, err := web.Marshal(message{Type: messageType, Content: content})
+	payload, err := web.Marshal(message{Type: p.MessageType, Content: p.Content})
 	if err != nil {
 		slog.Error("WebSocket 消息序列化失败", "messageType", messageType, "error", err)
 		return

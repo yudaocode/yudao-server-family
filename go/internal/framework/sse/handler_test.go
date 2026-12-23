@@ -185,7 +185,7 @@ func connectedID(t *testing.T, s *stream) string {
 func TestEncode(t *testing.T) {
 	text := `{"a":"中文\n"}`
 	kind := "demo-sse-test"
-	frame, err := encodeMessage(message{messageType: &kind, content: &text, eventID: "e1", timestamp: 1700000000000})
+	frame, err := encodeMessage(message{messageType: &kind, content: &text, eventID: new("e1"), timestamp: new(web.Long(1700000000000))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,10 +194,14 @@ func TestEncode(t *testing.T) {
 		t.Errorf("message：\n%q\n%q", frame, want)
 	}
 	for kind, name := range map[string]string{"a\r\nb": "ab", " 　\t": "message", "\r\n": "message", " x": " x"} {
-		frame, _ := encodeMessage(message{messageType: &kind, eventID: "e"})
+		frame, _ := encodeMessage(message{messageType: &kind, eventID: new("e")})
 		if !strings.HasPrefix(string(frame), "event:"+name+"\nid:e\ndata:{\"type\":") {
 			t.Errorf("类型 %q 的事件名：%q", kind, frame)
 		}
+	}
+	frame, _ = encodeMessage(message{})
+	if got := string(frame); got != "event:message\ndata:{\"type\":null,\"content\":null,\"eventId\":null,\"timestamp\":null}\n\n" {
+		t.Errorf("字段都为 null：%q", got)
 	}
 	if got := string(encodeConnected("sse:x", 25000, 5000, 42)); got != "retry:5000\nevent:connected\ndata:{\"connectionId\":\"sse:x\",\"heartbeatInterval\":25000,\"retryInterval\":5000,\"serverTime\":42}\n\n" {
 		t.Errorf("connected：%q", got)

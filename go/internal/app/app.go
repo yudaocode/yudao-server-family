@@ -51,9 +51,10 @@ func Run(ctx context.Context, cfg *Config) error {
 	}
 	slog.Info("验证码", "enable", cfg.CaptchaEnable, "type", string(cfg.CaptchaType))
 
+	slog.Info("WebSocket", "enable", cfg.WebSocketEnable)
 	slog.Info("SSE", "enable", cfg.SSE.Enable)
 	infraModule := infra.New(gdb, redisClient,
-		infra.Config{SSE: cfg.SSE, MasterDatabaseURL: cfg.DatabaseURL, Encryptor: cfg.Encryptor,
+		infra.Config{WebSocketEnable: cfg.WebSocketEnable, SSE: cfg.SSE, MasterDatabaseURL: cfg.DatabaseURL, Encryptor: cfg.Encryptor,
 			TimeZone: cfg.TimeZone, JobCluster: cfg.JobCluster})
 	closePush, err := infraModule.SubscribePush(ctx, redisClient, cfg.WebSocketSender, cfg.SseSender)
 	if err != nil {
@@ -81,7 +82,9 @@ func Run(ctx context.Context, cfg *Config) error {
 	// 推送连接的凭据复核（家族差异，见 security.TokenCheck）：WebSocket 在 serve 停止时、SSE 在 HTTP 停止开始时随
 	// 各自的 Shutdown 停止
 	check := security.BackendTokenCheck(systemModule.SecurityBackend())
-	infraModule.WebSocketHandler().StartRecheck(cfg.PushRecheck.WebSocket, check)
+	if webSocketHandler := infraModule.WebSocketHandler(); webSocketHandler != nil {
+		webSocketHandler.StartRecheck(cfg.PushRecheck.WebSocket, check)
+	}
 	if sseHandler := infraModule.SseHandler(); sseHandler != nil {
 		sseHandler.StartRecheck(cfg.PushRecheck.SSE, check)
 	}

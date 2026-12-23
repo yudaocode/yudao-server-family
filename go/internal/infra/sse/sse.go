@@ -37,13 +37,14 @@ func (a SenderAPI) SendObject(tenantID *int64, userType int, messageType string,
 
 // Handler 管理后台 - SSE。sender 为 nil 表示 SSE 关闭。
 type Handler struct {
-	config framework.Config
-	sender *framework.Sender
+	config          framework.Config
+	sender          *framework.Sender
+	webSocketEnable bool
 }
 
-// NewHandler 创建处理器。
-func NewHandler(config framework.Config, sender *framework.Sender) *Handler {
-	return &Handler{config: config, sender: sender}
+// NewHandler 创建处理器，webSocketEnable 只用于 get-config 的展示。
+func NewHandler(config framework.Config, sender *framework.Sender, webSocketEnable bool) *Handler {
+	return &Handler{config: config, sender: sender, webSocketEnable: webSocketEnable}
 }
 
 // Register 登记路由。
@@ -58,12 +59,11 @@ type SseConfigRespVO struct {
 	SsePath              *string   `json:"ssePath"`
 	SseHeartbeatInterval *web.Long `json:"sseHeartbeatInterval"`
 	SseRetryInterval     *web.Long `json:"sseRetryInterval"`
-	// WebsocketEnabled Go 的 WebSocket 总是开启（yudao.websocket.enable 基线为 true）
-	WebsocketEnabled bool `json:"websocketEnabled"`
+	WebsocketEnabled     bool      `json:"websocketEnabled"`
 }
 
 func (h *Handler) getConfig(c *gin.Context) {
-	resp := SseConfigRespVO{SseEnabled: h.sender != nil, WebsocketEnabled: true}
+	resp := SseConfigRespVO{SseEnabled: h.sender != nil, WebsocketEnabled: h.webSocketEnable}
 	if h.sender != nil {
 		path := framework.Path
 		heartbeat, retry := web.Long(h.config.HeartbeatInterval.Milliseconds()), web.Long(h.config.RetryInterval.Milliseconds())

@@ -29,12 +29,16 @@ func newRouter(systemModule *system.Module, infraModule *infra.Module, apiLog we
 	systemModule.Register(routes)
 	infraModule.Register(routes)
 	systemModule.RegisterApp(web.NewRouteGroup(router.Group("/app-api")).WithOpenAPI(doc))
-	infraModule.WebSocketHandler().Register(router)
+	if webSocketHandler := infraModule.WebSocketHandler(); webSocketHandler != nil {
+		webSocketHandler.Register(router)
+	}
 	if sseHandler := infraModule.SseHandler(); sseHandler != nil {
 		sseHandler.Register(router)
 	}
 	if doc != nil {
-		doc.Add("GET", websocket.Path, web.Access{TenantIgnore: true}, web.QueryParam("token", "string", false), web.QueryParam("clientId", "string", false), web.WebSocketHandshake())
+		if infraModule.WebSocketHandler() != nil {
+			doc.Add("GET", websocket.Path, web.Access{TenantIgnore: true}, web.QueryParam("token", "string", false), web.QueryParam("clientId", "string", false), web.WebSocketHandshake())
+		}
 		if infraModule.SseHandler() != nil {
 			doc.Add("GET", sse.Path+"/connect", web.Access{TenantIgnore: true}, web.QueryParam("clientId", "string", false), web.EventStream())
 			doc.Add("POST", sse.Path+"/close", web.Access{TenantIgnore: true}, web.QueryParam("connectionId", "string", true))
