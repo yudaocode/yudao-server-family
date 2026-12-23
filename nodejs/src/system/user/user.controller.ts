@@ -2,7 +2,7 @@ import { ApiBody, ApiConsumes, ApiQuery } from '@nestjs/swagger';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
-import { missingParam } from '../../framework/common/exception/service-exception.js';
+import { SystemError } from '../../framework/common/exception/service-exception.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { javaTrim } from '../../framework/common/util/string/string.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
@@ -168,6 +168,7 @@ export class UserController {
 
   /**
    * UserController#importExcel：`@RequestParam("file") MultipartFile` 必填，`updateSupport` 缺省 false；先绑定参数，再判定权限。
+   * 没有 file 时 Spring 抛 MissingServletRequestPartException（不是 multipart 请求时 MultipartException），Java 没有单独处理，按系统异常。
    * 响应的 failureUsernames 按插入顺序写出，用 sendSuccessJson。
    */
   @ApiConsumes('multipart/form-data')
@@ -177,7 +178,7 @@ export class UserController {
   async importExcel(@Ctx() ctx: WebContext, @Req() request: Request, @Res() response: Response): Promise<void> {
     const file = formFile(request, 'file');
     if (file === null) {
-      throw missingParam('file');
+      throw new SystemError('用户导入的请求里没有 file 文件部件');
     }
     const updateSupport = ctx.optionalBool('updateSupport') ?? false;
     const ts = await ctx.tenantScope();

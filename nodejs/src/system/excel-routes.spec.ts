@@ -16,6 +16,7 @@ import {
   routeLines,
   TENANT_SCOPE,
 } from '../../test/support/excel-wire.js';
+import { SystemError } from '../framework/common/exception/service-exception.js';
 import { JavaValue } from '../framework/common/util/json/json-value.js';
 import { contentDisposition, EXCEL_CONTENT_TYPE } from '../framework/excel/excel-writer.js';
 import { initRequestState } from '../framework/web/request-state.js';
@@ -204,19 +205,15 @@ describe('用户导出与导入路由', () => {
       return out.body as Buffer;
     }
 
-    it('缺少 file 时报「请求参数缺失:file」，不鉴权、不导入', async () => {
-      const calls: Call[] = [];
-      await expect(controllerWith(calls, null).importExcel(fakeCtx(calls), multipartRequest(null), fakeResponse().response)).rejects.toThrow(
-        '请求参数缺失:file',
-      );
-      expect(calls).toEqual([]);
-    });
-
-    it('不是 multipart 请求时同样报缺少 file', async () => {
+    it.each([
+      ['只有文本部件', () => multipartRequest(null)],
+      ['file 没有文件名', () => request('multipart/form-data; boundary=b', Buffer.from('--b\r\nContent-Disposition: form-data; name="file"\r\n\r\nx\r\n--b--\r\n'))],
+      ['不是 multipart 请求', () => request(undefined, Buffer.alloc(0))],
+    ])('没有 file 文件部件（%s）时按系统异常，先于 updateSupport 与权限，不导入', async (_name, build) => {
       const calls: Call[] = [];
       await expect(
-        controllerWith(calls, null).importExcel(fakeCtx(calls), request(undefined, Buffer.alloc(0)), fakeResponse().response),
-      ).rejects.toThrow('请求参数缺失:file');
+        controllerWith(calls, null).importExcel(fakeCtx(calls, { updateSupport: 'bad' }), build(), fakeResponse().response),
+      ).rejects.toBeInstanceOf(SystemError);
       expect(calls).toEqual([]);
     });
 
