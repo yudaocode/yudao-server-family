@@ -1661,6 +1661,35 @@ class UserTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/system/user/create", {"username": "e2eq" + self.suffix, "nickname": "n",
                                                                    "password": "pass1234"}, token=token, tenant_id=other)["code"], 0)
 
+    def test_update_without_id(self):
+        # AdminUserServiceImpl#updateUser 不带编号：updateById 匹配不到行；updateUserPost 按 user_id 为 null 查不到已有的
+        # 岗位，每次都插入，省略的 user_id 落到列默认值 0；昵称、头像不为 null 时取修改前的用户为空指针，岗位一起回滚
+        taken, free = "e2enoid" + self.suffix, "e2efree" + self.suffix
+        create_user(self.tenant_id, taken, "pass1234")
+        posts = sorted(self.call("POST", "/system/post/create", {"name": f"无编号{index}{self.suffix}", "sort": 0, "status": 0,
+                                                                 "code": f"ni{index}{self.suffix}"})["data"] for index in (1, 2))
+        in_posts = f"post_id IN ({posts[0]}, {posts[1]})"
+        self.addCleanup(run_sql, f"DELETE FROM system_user_post WHERE {in_posts};")
+
+        def update(**values):
+            return self.call("PUT", "/system/user/update", {"username": free, "password": "pass1234", **values})
+
+        def user_posts():
+            return run_sql(f"SELECT user_id, post_id, tenant_id FROM system_user_post WHERE {in_posts} AND deleted = b'0' "
+                           "ORDER BY post_id, id;")
+
+        self.assertEqual(update(username=taken, postIds=posts), error(1002003000, "用户账号已经存在"))
+        for values in ({"nickname": "n"}, {"avatar": "http://a.com/a.png"}):
+            with self.subTest(values):
+                self.assertEqual(update(**values, postIds=posts), SYSTEM_ERROR)
+        self.assertEqual(update(), ok(True))
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_user_post WHERE {in_posts};"), 0)
+        for times in (1, 2):
+            with self.subTest(times=times):
+                self.assertEqual(update(postIds=posts), ok(True))
+                self.assertEqual(user_posts(), [["0", str(post), str(self.tenant_id)] for post in posts for _ in range(times)])
+        self.assertEqual(count(f"SELECT COUNT(*) FROM system_users WHERE username = {sql_string(free)};"), 0)
+
     def test_wire_and_profile(self):
         user_id = create_user(self.tenant_id, "e2end" + self.suffix, "pass1234")
         # 批删含 null 成员：Java 清理缓存时键为 null，整体回滚
