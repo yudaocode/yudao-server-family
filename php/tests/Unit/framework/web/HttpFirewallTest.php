@@ -48,14 +48,27 @@ final class HttpFirewallTest extends TestCase
         yield 'encoded truncated utf-8' => ['/admin-api/infra/file/1/get/a%e2%80', true];
         yield 'encoded overlong period' => ['/admin-api/infra/file/1/get/%c0%ae%c0%ae/x', true];
         yield 'encoded surrogate' => ['/admin-api/infra/file/1/get/a%ed%a0%80', true];
+        yield 'malformed encoding' => ['/admin-api/infra/file/1/get/a%zz', true];
+        yield 'truncated encoding' => ['/admin-api/infra/file/1/get/a%4', true];
         yield 'raw non-ascii' => ["/admin-api/infra/file/1/get/\u{4E2D}.png", true];
         yield 'raw tab' => ["/admin-api/infra/file/1/get/a\tb", true];
+        foreach (str_split('"#<>[\\]^`{|}') as $char) {
+            yield 'raw ' . $char => ['/admin-api/system/user/page' . $char, true];
+            yield 'raw query ' . $char => ['/admin-api/system/user/page?a=' . $char . '&b=1', true];
+            yield 'encoded query ' . $char => ['/admin-api/system/user/page?a=' . rawurlencode($char) . '&b=1', false];
+        }
+        yield 'raw query name' => ['/admin-api/system/user/page?ids[0]=1', true];
+        yield 'raw query non-ascii' => ["/admin-api/system/user/page?a=\u{4E2D}", true];
+        yield 'raw query control' => ["/admin-api/system/user/page?a=\x7F", true];
+        yield 'query path tokens' => ['/admin-api/system/user/page?a=//./;', false];
+        yield 'query malformed encoding' => ['/admin-api/system/user/page?a=%ff%zz%', false];
+        yield 'query other characters' => ["/admin-api/system/user/page?a=!$'()*+,-.:=?@_~", false];
     }
 
     #[DataProvider('paths')]
-    public function testRejects(string $path, bool $rejected): void
+    public function testRejects(string $uri, bool $rejected): void
     {
-        self::assertSame($rejected, HttpFirewall::rejects($path), $path);
+        self::assertSame($rejected, HttpFirewall::rejects($uri), $uri);
     }
 
     public function testRejectsUnknownMethods(): void
