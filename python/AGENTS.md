@@ -316,7 +316,9 @@ e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 ### 角色、菜单、授权与操作日志
 
 - 角色、菜单、角色菜单、用户角色每次查库（Java `role`、`permission_menu_ids`、`menu_role_ids`、`user_role_ids` 缓存），变更立即生效。
-- 角色的创建、更新、删除在事务提交后写操作日志（Java 由 mzt-biz-log 在方法返回后异步写入）；匿名请求、回滚的修改不写；操作日志的超长文本按列宽截断。`creator`、`updater` 不写（Java 异步线程里取不到登录用户）。角色、用户、租户的操作日志经 `PostCommitLogWriter` 交给与令牌缓存共用的 `PostCommitTasks`：提交后请求被取消（客户端断开）也照常写一次，停机时与缓存任务一起有界排空（10 秒）；Java 的异步写入在停机时不保证完成。
+- 角色的创建、更新、删除在事务提交后写操作日志（Java 由 mzt-biz-log 在方法返回后异步写入）；匿名请求、回滚的修改不写。角色、用户、租户的操作日志经 `PostCommitLogWriter` 交给与令牌缓存共用的 `PostCommitTasks`：提交后请求被取消（客户端断开）也照常写一次，停机时与缓存任务一起有界排空（10 秒）；Java 的异步写入在停机时不保证完成。
+- 操作日志的 `creator`、`updater` 不写操作人。Java 写操作人：线程池用 `TtlRunnable` 把登录用户带进异步线程，再由 `DefaultDBFieldHandler` 填充（实跑）。
+- 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java 不截断，超长时写库失败，只丢这条日志，业务结果不受影响（`user_agent` 超长已实跑）。
 - 赋予角色菜单（`/system/permission/assign-role-menu`）：与 Go 参照相同的增强，在 READ COMMITTED 事务里先对租户行、套餐行加共享锁（FOR SHARE）再读菜单范围并写授权；Java 在事务外读菜单范围，与并发的套餐缩减、租户换套餐可能交错。`menuIds` 显式 null 按系统异常（Java removeIf NPE），null 成员丢弃（租户的历史套餐菜单含 null 时除外，见租户与租户套餐）。
 - 同一角色（或同一用户）的并发授权是已知边界，不加锁（与 Java 相同）：赋予角色菜单、赋予用户角色各自读当前授权、按差集增删；两个请求并发时都以提交前的授权为基准，结果可能是两次新增的并集，同一菜单也可能各插一行（`system_role_menu`、`system_user_role` 没有唯一索引）。Java `assignRoleMenu`、`assignUserRole` 同样先查后按差集写，默认隔离级别下有相同风险。上面对租户行、套餐行的共享锁只与套餐缩减、换套餐串行，不串行同一角色的两次授权。
 - 赋予角色数据权限的 `dataScopeDeptIds` 含 null 成员时，照 Java 保存到 JSON 列并在角色详情与分页中原样返回。自定义部门范围实际构造查询条件遇到 null 时按 Java 拆箱失败处理，返回系统异常（`framework/datapermission/dept.py`）。赋予用户角色的 `roleIds` 含 null 时不写库按系统异常（Java 插入失败后整体回滚，结果相同）。
@@ -376,7 +378,11 @@ e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。`config` 里的字段值是 JSON 对象或数组、目标字段是字符串时输出紧凑 JSON（键按请求里的顺序）；hutool `toString` 的键顺序与数字格式边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑 39 条对照）。
 - 下载 `/admin-api/infra/file/{configId}/get`（`get` 之后没有 `/`）与 Java 一样匹配 `/get/**`，路径为空按系统异常；路径放行不限方法，匿名的 POST 等到达下载路径时与 Java 一样返回 405（`RouteGroup.is_permit_all_path`，`errors._unmatched`）。
 - HEAD 由下载处理器处理，只读取头部（识别类型所需的字节）后返回与 GET 相同的 `Content-Type`、`Content-Disposition` 等响应头，不读其余内容、不带 `Content-Length`；Tomcat HEAD 是否给出 `Content-Length` 没有实跑。GET 流式输出，不设 `Content-Length`、不支持 Range。下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
-- 请求地址先过 `framework/web/firewall.py`，对应 Spring Security 的 `StrictHttpFirewall`：原始 URI 不是规范路径（`//`、`.`、`..` 段）或含编码的 `/`、`\`、`%`、`;` 等写法时返回 HTTP 400、空响应体。通过之后下载路径再按解码后的内容校验。
+- 请求地址先过 `framework/web/firewall.py`，对应 Spring Security 的 `StrictHttpFirewall`：原始 URI 不是规范路径（`//`、`.`、`..` 段）或含编码的 `/`、`\`、`%`、`;` 等写法时返回 HTTP 400、空响应体。通过之后下载路径再按解码后的内容校验。下面几种 Java 返回 400，这里没有检查：
+  - 路径里编码的 U+2028、U+2029，以及不能按 UTF-8 解码的百分号编码（如 `%zz`、`%80`）。
+  - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
+  - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
+  - WebSocket 升级请求的路径。Java 的防火墙对升级请求同样生效（按源码得出，没有实跑）。
 - multipart 里有多个 `file` 部件时取第一个（Java 数据绑定按多文件处理）。解析失败时一律没有请求体参数（Java 在文本字段合计超过 `maxPostSize` 时保留已加入的字段）；顶层 Content-Type 是其它 `multipart/*` 时不解析；boundary 按 Go `mime.ParseMediaType` 的严格语法取（Tomcat 的逗号分隔、重复参数取后一个不模拟）；`Content-Disposition` 的 RFC 2231、RFC 2047 解码只支持 UTF-8、ISO-8859-1、US-ASCII，其它字符集（如 GBK）保留原值（同 Go）。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 
