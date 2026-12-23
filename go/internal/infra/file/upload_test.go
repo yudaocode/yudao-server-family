@@ -20,17 +20,19 @@ import (
 var errUploadInsert = errors.New("注入的写入失败")
 
 // TestSaveFileMatchesJava FileServiceImpl#createFile：DB 存储器先写内容再登记记录，不开事务；登记失败时内容留下，
-// 写内容失败时不登记。写完内容后客户端断开，仍登记记录。
+// 写内容失败时不登记。写完内容后客户端断开，仍登记记录。配置已换成别的类型时，写完内容才报错，不登记。
 func TestSaveFileMatchesJava(t *testing.T) {
 	for _, c := range []struct {
 		name, failOn string
 		cancel       bool
+		mismatched   bool
 		want         []string
 	}{
-		{"成功", "", false, []string{"内容", "记录"}},
-		{"写完内容后客户端断开", "", true, []string{"内容", "记录"}},
-		{"登记失败", "记录", false, []string{"内容", "记录"}},
-		{"写内容失败", "内容", false, []string{"内容"}},
+		{"成功", "", false, false, []string{"内容", "记录"}},
+		{"写完内容后客户端断开", "", true, false, []string{"内容", "记录"}},
+		{"登记失败", "记录", false, false, []string{"内容", "记录"}},
+		{"写内容失败", "内容", false, false, []string{"内容"}},
+		{"配置已换成别的类型", "", false, true, []string{"内容"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -53,9 +55,9 @@ func TestSaveFileMatchesJava(t *testing.T) {
 			}
 			fileType := "text/plain"
 			row := &model.File{Path: "x/a.txt", Type: &fileType}
-			client := dbClient{db: gdb, configID: 1, domain: "http://a"}
+			client := dbClient{db: gdb, configID: 1, domain: "http://a", mismatched: c.mismatched}
 			err = NewService(gdb, NewConfigService(gdb)).saveFile(ctx, client, strings.NewReader("正文"), row, nil)
-			if errors.Is(err, errUploadInsert) != (c.failOn != "") || (err != nil) != (c.failOn != "") {
+			if errors.Is(err, errUploadInsert) != (c.failOn != "") || (err != nil) != (c.failOn != "" || c.mismatched) {
 				t.Errorf("错误不符：%v", err)
 			}
 			if !reflect.DeepEqual(store.events, c.want) {

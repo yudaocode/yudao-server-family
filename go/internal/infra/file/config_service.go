@@ -301,6 +301,9 @@ func (s *ConfigService) clientOf(row model.FileConfig) (fileClient, error) {
 	defer s.mu.Unlock()
 	built, exists := s.clients[row.ID]
 	if !exists {
+		if stored.Storage() != row.Storage {
+			return nil, storageMismatch(row.ID, row.Storage)
+		}
 		built.storage = row.Storage
 	}
 	built.config = *stored
@@ -311,12 +314,21 @@ func (s *ConfigService) clientOf(row model.FileConfig) (fileClient, error) {
 	return client, err
 }
 
-// newClient 按记下的存储器与配置构造客户端。配置的类型由 @class 决定，与存储器不一致时 Java 构造或使用客户端失败。
+// newClient 按记下的存储器与配置构造客户端。用过之后配置换成别的类型（由 @class 决定）时，Java 的客户端读配置就报错；
+// DBFileClient 只在上传后拼地址时读配置，下载、删除照常。
 func (s *ConfigService) newClient(id int64, built builtClient) (fileClient, error) {
-	if built.config.Storage() != built.storage {
-		return nil, fmt.Errorf("文件配置 %d 的存储器 %d 与配置类型不一致", id, built.storage)
+	switch {
+	case built.config.Storage() == built.storage:
+		return newFileClient(s.db, id, built.config)
+	case built.storage == enums.FileStorageDB:
+		return dbClient{db: s.db, configID: id, mismatched: true}, nil
+	default:
+		return nil, storageMismatch(id, built.storage)
 	}
-	return newFileClient(s.db, id, built.config)
+}
+
+func storageMismatch(id int64, storage int) error {
+	return fmt.Errorf("文件配置 %d 的存储器 %d 与配置类型不一致", id, storage)
 }
 
 func (s *ConfigService) validateFileConfigExists(ctx context.Context, id *int64) (*model.FileConfig, error) {

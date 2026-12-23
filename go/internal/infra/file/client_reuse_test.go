@@ -78,6 +78,50 @@ func TestFileClientReuseMatchesJava(t *testing.T) {
 	}
 }
 
+// TestUsedDBClientIgnoresConfigType DBFileClient 下载、删除不读配置：用过之后配置换成别的类型，或再删除配置，仍能下载、
+// 删除。没有用过、存储器与配置类型不一致的建不成。
+func TestUsedDBClientIgnoresConfigType(t *testing.T) {
+	for _, used := range []bool{true, false} {
+		ctx, storage := context.Background(), int64(enums.FileStorageLocal)
+		store := &deleteStore{files: []model.File{deleteRow(101, deleteDBConfig, "x/a.txt")}, content: "正文",
+			onContent: func(string) error { return nil }, configs: map[int64][]driver.Value{deleteDBConfig: {deleteDBConfig,
+				int64(enums.FileStorageDB), `{"@class":"` + classPrefix + `db.DBFileClientConfig","domain":"http://a"}`}}}
+		service := store.open(t)
+		if used {
+			if _, err := service.configs.GetFileClient(ctx, deleteDBConfig); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			storage = int64(enums.FileStorageDB)
+		}
+		store.configs[deleteDBConfig] = []driver.Value{deleteDBConfig, storage, localConfigRow(enums.FileStorageLocal, t.TempDir())[2]}
+		for _, step := range []string{"换成别的类型", "再删除配置"} {
+			content, err := service.OpenFile(ctx, deleteDBConfig, "x/a.txt")
+			if (err == nil) != used {
+				t.Errorf("用过=%v %s：下载 %v", used, step, err)
+			}
+			if err == nil {
+				if data, err := io.ReadAll(content); err != nil || string(data) != "正文" {
+					t.Errorf("%s：下载到 %q %v", step, data, err)
+				}
+				_ = content.Close()
+			}
+			store.events = nil
+			if err := service.DeleteFile(ctx, 101, nil); (err == nil) != used {
+				t.Errorf("用过=%v %s：删除 %v", used, step, err)
+			}
+			var want []string
+			if used {
+				want = []string{"内容 x/a.txt", "记录 [101] 删除人 <nil>"}
+			}
+			if !reflect.DeepEqual(store.events, want) {
+				t.Errorf("用过=%v %s：删除顺序 %q，应为 %q", used, step, store.events, want)
+			}
+			delete(store.configs, deleteDBConfig)
+		}
+	}
+}
+
 // TestFileClientReuseRefreshes 用过的客户端仍跟随库里的配置，配置删除后沿用最近一次读到的。
 func TestFileClientReuseRefreshes(t *testing.T) {
 	ctx, first, second := context.Background(), t.TempDir(), t.TempDir()

@@ -142,11 +142,12 @@ func deleteRow(id, configID int64, path string) model.File {
 }
 
 // deleteStore 脚本化的 MySQL 驱动：按编号回答文件与配置的查询，events 依次记下事务、内容与记录的删除。configs 不为空时
-// 由它回答配置的查询（编号、存储器、配置），键 0 是主配置。
+// 由它回答配置的查询（编号、存储器、配置），键 0 是主配置。content 是内容表里每个路径的内容。
 type deleteStore struct {
 	files     []model.File
 	configs   map[int64][]driver.Value
 	base      string
+	content   string
 	onContent func(path string) error
 	events    []string
 }
@@ -200,6 +201,8 @@ func (c deleteConn) QueryContext(_ context.Context, query string, args []driver.
 			}
 		}
 		return rows, nil
+	case strings.Contains(query, "FROM `"+model.TableFileContent+"`"):
+		return &deleteRows{columns: []string{"id", "content"}, values: [][]driver.Value{{int64(1), []byte(c.s.content)}}}, nil
 	case strings.Contains(query, "FROM `"+model.TableFileConfig+"`"):
 		rows := &deleteRows{columns: []string{"id", "storage", "config"}}
 		if c.s.configs != nil {

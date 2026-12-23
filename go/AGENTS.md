@@ -379,7 +379,8 @@ P1-B 文件（第 9 节）的差异：
 - 有意差异：上传接口（`/infra/file/upload`）写 S3 时，SVG、HTML、XML 等可携带脚本的类型带 `Content-Disposition: attachment`，公开桶的直链打开时按附件下载。Java 的流式上传（`upload(InputStream, …)`）不设这个头，只有字节数组上传（测试上传等）设置，所以 Java 公开桶里经上传接口写入的 SVG 直链按对象的类型内联打开（按源码推断，没有用 Java 实跑）。其它类型与私有桶的预签名地址（带 `response-content-disposition`）与 Java 相同。
 - S3 的 endpoint 不能带路径（minio-go 的 endpoint 只有主机与端口），带路径、查询串或用户信息时按系统异常；Java 的 `endpointOverride` 对带路径的地址如何处理没有实跑。minio-go 的重试次数限为 3（默认 10，不可达的 endpoint 要等很久），没有对照 AWS SDK for Java v2 的重试次数与退避间隔。
 - S3、SFTP 读取不存在的文件按系统异常、FTP 按 404，与 Java 各存储器的行为一致；DB、LOCAL 按 404。
-- 文件配置每次查库，改配置、换主配置后立即生效；Java 的 `LoadingCache` 每 10 秒刷新，多实例时刷新前可能沿用旧配置。建过的客户端同 Java `FileClientFactoryImpl` 不移除：本进程用过的配置删除后，其中的文件仍能下载、删除，直到重启；只改 `storage` 时沿用原来的存储器。本进程没用过的，两种情况都按系统异常。
+- 文件配置每次查库，改配置、换主配置后立即生效；Java 的 `LoadingCache` 每 10 秒刷新，多实例时刷新前可能沿用旧配置。建过的客户端同 Java `FileClientFactoryImpl` 不移除：本进程用过的配置删除后，其中的文件仍能下载、删除，直到重启；只改 `storage` 时沿用原来的存储器。用过的 DB 存储器，配置换成别的类型后仍能下载、删除，上传写入内容行后报错，同 Java `DBFileClient`。本进程没用过的，几种情况都按系统异常。
+- FTP、SFTP 用到时才连接，配置正确就算用过；Java 建客户端时就连接，连不上的不算用过，这时再删除配置，服务器恢复后也不能访问其中的文件。
 - 设为主配置、单删、批删在事务里先按编号顺序锁住全部未删除的配置行（`lockConfigs`，READ COMMITTED），在锁内判断目标是否存在、是否主配置，三者串行，始终恰好一条主配置。Java `updateFileConfigMaster` 带 `@Transactional`，存在校验在事务内但只是普通读取、不持行锁，随后整表置非主、按编号置主（目标已被并发逻辑删除时更新 0 行、不报错）；`deleteFileConfig`、`deleteFileConfigList` 不带事务，读取并判断主配置后再删除。所以切换时目标被并发删除会让所有配置都不是主配置，删除时目标被并发设为主配置会删掉主配置。事务外的存在性校验照旧先做，错误码与顺序不变；只在并发时结果不同（切换回滚并返回「文件配置不存在」，删除返回主配置不允许删除）。
 - 上传先写内容再登记，不开事务，登记失败时内容留在存储器里，与 Java 相同。测试上传（`/file-config/test`）照 Java 只写内容、不登记。
 - 登记文件记录、删除每个文件的内容、删除记录各限时 60 秒，超时按系统异常；Java 不另设时限。

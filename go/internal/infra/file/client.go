@@ -82,6 +82,8 @@ type dbClient struct {
 	db       *gorm.DB
 	configID int64
 	domain   string
+	// mismatched 用过之后配置换成了别的类型，取不到域名
+	mismatched bool
 }
 
 func (c dbClient) id() int64 { return c.configID }
@@ -91,7 +93,7 @@ func (c dbClient) query(ctx context.Context, path string) *gorm.DB {
 		Where("config_id = ? AND path = ?", c.configID, path)
 }
 
-// upload DBFileClient#upload：整体读入内存后插入一行。
+// upload DBFileClient#upload：整体读入内存后插入一行，再拼地址；取不到域名时报错，写入的行留下。
 func (c dbClient) upload(ctx context.Context, content io.Reader, path, _ string, operator *int64) (string, error) {
 	data, err := io.ReadAll(content)
 	if err != nil {
@@ -100,6 +102,9 @@ func (c dbClient) upload(ctx context.Context, content io.Reader, path, _ string,
 	row := &model.FileContent{ConfigID: c.configID, Path: path, Content: data}
 	if err := db.InsertRow(c.db.WithContext(ctx), model.TableFileContent, row, operator); err != nil {
 		return "", err
+	}
+	if c.mismatched {
+		return "", storageMismatch(c.configID, enums.FileStorageDB)
 	}
 	return formatFileURL(c.domain, c.configID, path), nil
 }
