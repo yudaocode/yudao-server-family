@@ -3,6 +3,7 @@
 import pytest
 
 from app.framework.mq.broadcast import SenderConfig
+from app.framework.sse.encoder import SseMessage, encode_message
 from app.framework.websocket.message_bus import Message, MessageBus
 
 
@@ -33,6 +34,22 @@ async def test_wire(kind: str, sse: bool) -> None:
 
     sender.publish = publish
     await sender.send(message)
+
+
+@pytest.mark.parametrize("kind", ["redis", "kafka", "rabbitmq", "rocketmq"])
+def test_missing_fields_stay_null(kind: str) -> None:
+    """跨实例收到缺字段的报文：Java 反序列化后是 null，SSE 照样把 null 写给前端，不写 id 行。"""
+    body = '{"userType":2,"messageType":"demo","messageContent":"c"}'
+    message = bus(kind, True).decode('{"message":' + body + "}" if kind == "redis" else body, None)
+    assert (message.event_id, message.timestamp) == (None, None)
+    frame = SseMessage(
+        "", message.user_type, None, message.message_type, message.content, message.event_id, None, message.timestamp
+    )
+    assert encode_message(frame).decode() == (
+        'event:demo\ndata:{"type":"demo","content":"c","eventId":null,"timestamp":null}\n\n'
+    )
+    websocket = bus(kind, False).decode(body, None)
+    assert (websocket.event_id, websocket.timestamp) == (None, None)
 
 
 def test_tenant_header_only_used_for_websocket() -> None:

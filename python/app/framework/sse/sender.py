@@ -34,13 +34,14 @@ class SseSender:
     ) -> str:
         """send(connectionId, userType, userId, messageType, messageContent)：connection_id 非空时只发这条连接；
         否则 user_type、user_id 都有时发给该用户，只有 user_type 时发给该类型的全部用户；返回事件编号。"""
+        event_id = random_hex()
         message = SseMessage(
             connection_id=connection_id,
             user_type=user_type,
             user_id=user_id,
             message_type=message_type,
             content=content,
-            event_id=random_hex(),
+            event_id=event_id,
             tenant_id=tenant_id,
             timestamp=now_millis(),
         )
@@ -59,7 +60,7 @@ class SseSender:
             )
         else:
             await self._deliver(message)
-        return message.event_id
+        return event_id
 
     async def send_object_to_user_type(
         self, tenant_id: int | None, user_type: int, message_type: str, content: Any

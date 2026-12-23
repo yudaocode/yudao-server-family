@@ -24,9 +24,9 @@ class SseMessage:
     user_id: int | None
     message_type: str | None
     content: str | None
-    event_id: str
+    event_id: str | None
     tenant_id: int | None
-    timestamp: int
+    timestamp: int | None
 
 
 def random_hex() -> str:
@@ -51,7 +51,7 @@ def encode_message(message: SseMessage) -> bytes:
         if not is_blank(sanitized):
             name = sanitized
     text = "event:" + name + "\n"
-    event_id = sanitize_field(message.event_id)
+    event_id = sanitize_field(message.event_id or "")
     if event_id:
         text += "id:" + event_id + "\n"
     return (text + "data:" + data + "\n\n").encode("utf-8")

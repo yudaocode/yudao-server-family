@@ -23,9 +23,9 @@ class Message:
     user_id: int | None
     message_type: str | None
     content: str | None
-    event_id: str
+    event_id: str | None
     tenant_id: int | None
-    timestamp: int
+    timestamp: int | None
 
 
 def _number(value: object, bits: int = 64) -> int | None:
@@ -83,9 +83,9 @@ class MessageBus:
             _number(body.get("userId")),
             _text(body.get("messageType")),
             _text(body.get("messageContent")),
-            _text(body.get("eventId")) or "",
+            _text(body.get("eventId")),
             tenant_id,
-            _number(body.get("timestamp")) or 0,
+            _number(body.get("timestamp")),
         )
 
     async def send(self, message: Message) -> None:

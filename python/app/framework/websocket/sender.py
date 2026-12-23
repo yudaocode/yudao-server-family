@@ -35,32 +35,20 @@ class WebSocketSender:
         self, tenant_id: int | None, user_type: int, user_id: int, message_type: str, content: str | None
     ) -> str:
         """发给指定用户的全部会话（send(userType, userId, messageType, messageContent)），返回事件编号。"""
-        return await self._send(
-            Message(
-                None, user_type, user_id, message_type, content, new_event_id(), tenant_id, time.time_ns() // 1_000_000
-            )
-        )
+        return await self._send(tenant_id, None, user_type, user_id, message_type, content)
 
     async def send_to_user_type(
         self, tenant_id: int | None, user_type: int, message_type: str, content: str | None
     ) -> str:
         """发给指定用户类型的全部会话（send(userType, messageType, messageContent)）。"""
-        return await self._send(
-            Message(
-                None, user_type, None, message_type, content, new_event_id(), tenant_id, time.time_ns() // 1_000_000
-            )
-        )
+        return await self._send(tenant_id, None, user_type, None, message_type, content)
 
     async def send_to_session(
         self, tenant_id: int | None, session_id: str, message_type: str, content: str | None
     ) -> str:
         """发给指定会话（send(sessionId, messageType, messageContent)）：会话不属于 tenant_id 时不发，避免伪造的
         会话编号跨租户投递。"""
-        return await self._send(
-            Message(
-                session_id, None, None, message_type, content, new_event_id(), tenant_id, time.time_ns() // 1_000_000
-            )
-        )
+        return await self._send(tenant_id, session_id, None, None, message_type, content)
 
     async def send_object(
         self, tenant_id: int | None, user_type: int, user_id: int, message_type: str, content: Any
@@ -74,12 +62,22 @@ class WebSocketSender:
         """同 send_to_user_type，content 按 JSON 序列化。"""
         return await self.send_to_user_type(tenant_id, user_type, message_type, dumps(content).decode("utf-8"))
 
-    async def _send(self, message: Message) -> str:
+    async def _send(
+        self,
+        tenant_id: int | None,
+        session_id: str | None,
+        user_type: int | None,
+        user_id: int | None,
+        message_type: str,
+        content: str | None,
+    ) -> str:
+        event_id, now = new_event_id(), time.time_ns() // 1_000_000
+        message = Message(session_id, user_type, user_id, message_type, content, event_id, tenant_id, now)
         if self.bus:
             await self.bus.send(message)
         else:
             await self.receive(message)
-        return message.event_id
+        return event_id
 
     async def receive(self, message: Message) -> None:
         """doSend：信封 {type, content} 序列化一次，逐个会话发送；单个会话失败只记日志，不影响其它会话。"""
