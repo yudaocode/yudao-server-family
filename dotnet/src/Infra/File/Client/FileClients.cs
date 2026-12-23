@@ -49,7 +49,7 @@ internal static class FileClientUrls
 /// <summary>
 /// DBFileClient：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。
 /// </summary>
-internal sealed class DbFileClient(DbFactory dbFactory, AppClock clock, long configId, string? domain) : IFileClient
+internal sealed class DbFileClient(DbFactory dbFactory, AppClock clock, long configId, FileClientConfig config) : IFileClient
 {
     public long Id => configId;
 
@@ -59,7 +59,10 @@ internal sealed class DbFileClient(DbFactory dbFactory, AppClock clock, long con
         await content.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
         await dbFactory.Create().InsertAsync(new FileContentDO { ConfigId = configId, Path = path, Content = buffer.ToArray() }, clock.Now(),
             operatorId).ConfigureAwait(false);
-        return FileClientUrls.FormatFileUrl(domain, configId, path);
+        // 配置已换成其它存储器的类型时，Java 写完内容、取域名时才类型转换失败，内容行留在库里
+        return config.Storage == FileStorage.Db
+            ? FileClientUrls.FormatFileUrl(config.Str("domain"), configId, path)
+            : throw new InvalidOperationException($"文件配置 {configId} 的配置类型不是 DB 存储器");
     }
 
     /// <summary>FileContentMapper#deleteByConfigIdAndPath：按条件逻辑删除该路径的所有行（delete(Wrapper) 不补 updater）。</summary>
@@ -210,34 +213,72 @@ internal sealed class LocalFileClient(long configId, string basePath, string? do
 }
 
 /// <summary>
-/// 按配置构造客户端（FileClientFactoryImpl#createOrUpdateFileClient）。DB、LOCAL、FTP、SFTP 的客户端只是配置的持有者（FTP、SFTP 每次操作
-/// 才新建连接），每次按当前配置新建；S3 的 SDK 客户端有构造成本，按配置编号缓存，配置内容变了才重建（Java 同样每个配置各留一个客户端，
-/// 配置变更时重新初始化）。配置不合法（FTP 的 <c>mode</c>、S3 的 endpoint 与区域等）时抛 <see cref="InvalidOperationException"/>，
-/// 调用方按系统异常返回，同 Java 的 <c>init()</c> 失败。
+/// FileClientFactoryImpl：用过的客户端按配置编号留在进程内，不移除。配置内容变了才重建，存储器沿用第一次创建时的，不看库里后来的 storage；
+/// 配置删除后仍可取到。客户端只持有配置（FTP、SFTP 每次操作才新建连接），S3 另持有 SDK 客户端。配置不合法（FTP 的 <c>mode</c>、S3 的
+/// endpoint 与区域等）时抛 <see cref="InvalidOperationException"/>，调用方按系统异常返回，同 Java 的 <c>init()</c> 失败。
 /// </summary>
 internal sealed class FileClientFactory(DbFactory dbFactory, AppClock clock)
 {
-    private readonly ConcurrentDictionary<long, (string Fingerprint, S3FileClient Client)> _s3Clients = new();
+    private readonly ConcurrentDictionary<long, UsedClient> _clients = new();
 
-    public IFileClient Create(long configId, FileClientConfig config) => config.Storage switch
+    /// <summary>createOrUpdateFileClient 后取客户端。第一次创建时 storage 必须与配置类型一致（Java 按 storage 的类反射构造，类型不符时失败）。</summary>
+    public IFileClient CreateOrUpdate(long configId, int storage, FileClientConfig config)
     {
-        FileStorage.Db => new DbFileClient(dbFactory, clock, configId, config.Str("domain")),
+        var fingerprint = config.ToJson();
+        if (_clients.TryGetValue(configId, out var used))
+        {
+            if (used.Client is { } current && used.Fingerprint == fingerprint)
+            {
+                return current;
+            }
+            storage = used.Storage;
+        }
+        else if (config.Storage != storage)
+        {
+            throw Mismatch(configId, storage);
+        }
+        IFileClient? client = null;
+        try
+        {
+            client = Create(configId, storage, config);
+            return client;
+        }
+        finally
+        {
+            // 重建失败时旧配置的客户端也不再可用；第一次创建失败时不留
+            if (client is not null || used is not null)
+            {
+                _clients[configId] = new UsedClient(storage, fingerprint, client);
+            }
+        }
+    }
+
+    /// <summary>配置已删除时取本进程用过的客户端，没有时抛异常（Java 返回 null，Guava 抛 InvalidCacheLoadException）。</summary>
+    public IFileClient GetUsed(long configId) =>
+        _clients.TryGetValue(configId, out var used) && used.Client is { } client
+            ? client
+            : throw new InvalidOperationException($"文件配置 {configId} 不存在，无法取得客户端");
+
+    /// <summary>按配置自身的存储器新建客户端，不留在进程内。</summary>
+    internal IFileClient Create(long configId, FileClientConfig config) => Create(configId, config.Storage, config);
+
+    /// <summary>
+    /// 存储器与配置类型不一致只出现在用过的客户端上：DB 的读取、删除不看配置，仍可用；其它存储器每个操作都要取配置，Java 类型转换失败。
+    /// </summary>
+    private IFileClient Create(long configId, int storage, FileClientConfig config) => storage switch
+    {
+        FileStorage.Db => new DbFileClient(dbFactory, clock, configId, config),
+        _ when config.Storage != storage => throw Mismatch(configId, storage),
         FileStorage.Local => new LocalFileClient(configId, config.Str("basePath") ?? "", config.Str("domain")),
         FileStorage.Ftp => new FtpFileClient(configId, config),
         FileStorage.Sftp => new SftpFileClient(configId, config),
-        FileStorage.S3 => CreateS3(configId, config),
-        _ => throw new InvalidOperationException($"未知的文件存储器 {config.Storage}"),
+        FileStorage.S3 => new S3FileClient(configId, config),
+        _ => throw new InvalidOperationException($"未知的文件存储器 {storage}"),
     };
 
-    private S3FileClient CreateS3(long configId, FileClientConfig config)
-    {
-        var fingerprint = config.ToJson();
-        if (_s3Clients.TryGetValue(configId, out var cached) && cached.Fingerprint == fingerprint)
-        {
-            return cached.Client;
-        }
-        var client = new S3FileClient(configId, config);
-        _s3Clients[configId] = (fingerprint, client);
-        return client;
-    }
+    private static InvalidOperationException Mismatch(long configId, int storage) =>
+        new($"文件配置 {configId} 的存储器 {storage} 与配置类型不一致");
+
+    /// <summary>用过的客户端；Client 为 null 表示最近一次按新配置重建失败。</summary>
+    private sealed record UsedClient(int Storage, string Fingerprint, IFileClient? Client);
 }

@@ -310,6 +310,38 @@ public class ExternalStorageTests
         Assert.Equal(20, created.Id);
     }
 
+    /// <summary>
+    /// FileClientFactoryImpl：客户端按配置编号保留，内容不变时复用；storage 变了仍用原存储器；换成其它类型的配置后，只有 DB 还能取到客户端。
+    /// </summary>
+    [Fact]
+    public void FactoryKeepsUsedClients()
+    {
+        var factory = new FileClientFactory(null!, null!);
+        var local = Config(FileStorage.Local, ("basePath", "/upload"), ("domain", "http://api.example.com"));
+        var moved = Config(FileStorage.Local, ("basePath", "/moved"), ("domain", "http://api.example.com"));
+        var db = Config(FileStorage.Db, ("domain", "http://api.example.com"));
+
+        // 没用过；第一次创建时类型不一致，不留下客户端
+        Assert.Throws<InvalidOperationException>(() => factory.GetUsed(1));
+        Assert.Throws<InvalidOperationException>(() => factory.CreateOrUpdate(1, FileStorage.Db, local));
+        Assert.Throws<InvalidOperationException>(() => factory.GetUsed(1));
+
+        var client = Assert.IsType<LocalFileClient>(factory.CreateOrUpdate(1, FileStorage.Local, local));
+        Assert.Same(client, factory.CreateOrUpdate(1, FileStorage.Db, local));
+        Assert.Same(client, factory.GetUsed(1));
+        var changed = Assert.IsType<LocalFileClient>(factory.CreateOrUpdate(1, FileStorage.Db, moved));
+        Assert.NotSame(client, changed);
+        Assert.Same(changed, factory.GetUsed(1));
+
+        Assert.Throws<InvalidOperationException>(() => factory.CreateOrUpdate(1, FileStorage.Db, db));
+        Assert.Throws<InvalidOperationException>(() => factory.GetUsed(1));
+        Assert.IsType<LocalFileClient>(factory.CreateOrUpdate(1, FileStorage.Local, local));
+
+        Assert.IsType<DbFileClient>(factory.CreateOrUpdate(2, FileStorage.Db, db));
+        Assert.IsType<DbFileClient>(factory.CreateOrUpdate(2, FileStorage.Local, local));
+        Assert.IsType<DbFileClient>(factory.GetUsed(2));
+    }
+
     [Theory]
     [InlineData("Bogus")]
     [InlineData("passive")]

@@ -282,14 +282,14 @@ System 管理面的差异（由 `tests/IntegrationTests` 与 `e2e/tests/test_sys
 - 业务写入链（Service 与 Repository 的写操作，含文件上传、测试上传与删除）不接收请求取消信号；`RequestAborted` 只用在读取类的步骤（读请求体与表单、认证、权限与租户校验、验证码与租户公开查询、写响应、文件下载）。客户端断开后，已进入 Service 的写操作照常提交，提交后的清缓存与操作日志照常执行，按 Tomcat 默认行为（不因客户端断开中断处理）判断，没有对 Java 实跑。API 日志分发器停止时不补报限频窗口里压掉的丢弃条数。
 - 库里 JSON 集合列（套餐 `menu_ids`、角色 `data_scope_dept_ids`、用户 `post_ids`）的 null 成员（历史数据或照 Java 新写入的）：响应照 Java HashSet 输出 `null`（排在 0 号桶）；授权、岗位查询用去掉 null 的投影；自定义数据范围的部门含 null 且不是「全部」时照 Java 的拆箱失败按系统异常。套餐改菜单时旧值含 null 与新值不相等，照 Java 重新同步各租户角色。`ReviewRegressionHttpTests.HistoricalNullMembersAreKeptInResponses` 覆盖。
 
-Infra 文件（DB、LOCAL）的差异（`tests/IntegrationTests/FileHttpTests.cs`、`e2e/tests/test_infra_file.py` 实跑覆盖，另注明的除外），与 Go 第 13 节「P1-B 文件」一致的取舍：
+Infra 文件（DB、LOCAL）的差异（`tests/IntegrationTests/FileHttpTests.cs`、`e2e/tests/test_infra_file.py` 实跑覆盖，另注明的除外）：
 
 - 主配置切换、配置单删与批删在 READ COMMITTED 事务里对全部有效配置行加写锁后再判断与写入，所以并发切换后只有一个主配置，删除不会删掉刚被设为主配置的行；Java 不加锁。批删先校验全部编号（含主配置保护）再删，任一不通过整批不删；不存在的编号忽略。
 - 存储器的内容与文件记录分两步提交，没有事务（同 Java）：上传先写内容再登记，删除先删内容再删记录。批删按编号升序逐个校验路径、取存储器、删内容，最后一次删全部记录；中途出错时前面的内容已删、不恢复，记录全部保留。Java 的 `selectByIds` 没有指定顺序。
-- 不实现 Java 的文件客户端缓存，每次查库建客户端：改配置、换主配置、删除配置后立即生效（删除配置后该配置下文件的下载、删除即为系统异常）；Java 在缓存刷新前沿用旧客户端，本进程用过的配置删除后仍能下载。
+- 文件客户端照 Java `FileClientFactoryImpl` 按配置编号留在进程内、不移除：配置删除后，本进程用过的仍能下载（含匿名下载）、删除文件，没用过的（含重启后）按系统异常。只改 `storage` 时仍用原存储器；再按新类型保存配置后，原存储器是 DB 的仍能读取、删除，上传写入内容后报错，其它存储器按系统异常。与 Java 的差异：每次查库取配置，没有 10 秒缓存，直接改库或其它实例的修改立即生效；按新配置重建失败时，Java 留下半新半旧的客户端，这里每次按新配置重建；FTP、SFTP 创建时不连接，连不上的配置也算用过。
 - 主配置不是恰好一行（0 行或多行）时上传、预签名按系统异常（Java `selectOne` 多行时同样报错，0 行时 NPE）。
 - 库里的 `config` 为空白（按 `Character.isWhitespace`）时照 MyBatis-Plus `AbstractJsonTypeHandler` 读成 null：详情与分页照常返回 `"config": null`，修改、删除照常；用它取客户端（上传、测试上传、下载）按系统异常（Java 构造客户端时 NPE）。E2E `test_file_config_binding.test_blank_stored_config_reads_as_null` 覆盖。
-- 删除文件配置、文件记录写 `updater`、`update_time`（MyBatis-Plus `deleteById` 的填充）；DB 内容行按 `delete(Wrapper)` 只写 `deleted`。Go 的配置与文件删除不写 `updater`，这里照 Java。
+- 删除文件配置、文件记录写 `updater`、`update_time`（MyBatis-Plus `deleteById` 的填充）；DB 内容行按 `delete(Wrapper)` 只写 `deleted`，都同 Java。
 - multipart 解析与 Go 第 4 节的已知差异：只对空请求体按没有部件处理，有内容却没有分隔符的请求体按系统异常（Go 与 Tomcat 视为没有部件）；部件头由 `MultipartReader` 解析，非 UTF-8 字节换成 U+FFFD，超过 8192 字节由读取器的硬上限判超限；只认 UTF-8、ISO-8859-1、US-ASCII 字符集，其它字符集的编码字保留原值（与 Go 相同）。
 - 请求 URI 防火墙（`Framework/Web/RequestFirewallMiddleware.cs`，同 Go `web.Firewall`）：原始请求目标在查询串之前的部分含 `%2f`（Tomcat encodedSolidusHandling=reject）或 StrictHttpFirewall 的默认拒绝项（分号与编码分号、编码的 `.`、反斜杠与编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029）、不是规范路径（`//`、`.` 与 `..` 段）、含控制字符时直接 400 空响应体，不进路由。排在 CORS 之后、API 访问日志之前，被拒绝的请求不写访问日志（Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的拒绝可能写一条）；`%2f` 的拒绝也带 CORS 头（Java 在 Tomcat 层拒绝，不带）。只查 URI，不查请求头与参数名。单测 `RequestFirewallTests`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。
 - LOCAL 读取时不存在或是目录返回 404；命名管道等特殊文件没有单独处理，打开时会阻塞（Go 按打开后的句柄判断，只读普通文件）。

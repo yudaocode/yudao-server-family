@@ -354,6 +354,90 @@ public sealed class FileHttpTests(ServerFixture fixture)
         }
     }
 
+    /// <summary>FileClientFactoryImpl 不移除客户端：配置删除后，本进程用过的仍能下载、删除文件，没用过的按系统异常。</summary>
+    [Fact]
+    public async Task UsedClientSurvivesConfigDelete()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        try
+        {
+            var configId = await CreateDbConfigAsync(token, "it-used-" + AdminSeed.Tag());
+            Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, $"/update-master?id={configId}", token));
+            var url = Http.AssertSuccess(await UploadAsync(token, Jpeg, "a.jpg")).GetString()!;
+            await RestoreMasterAsync();
+            Http.AssertSuccess(await ConfigAsync(HttpMethod.Delete, $"/delete?id={configId}", token));
+
+            using (var response = await DownloadAsync(HttpMethod.Get, PathOf(url)))
+            {
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.Equal(Jpeg, await response.Content.ReadAsByteArrayAsync(Http.Ct));
+            }
+            var fileId = await AdminSeed.ScalarAsync(fixture, "SELECT id FROM infra_file WHERE config_id = @configId", new { configId });
+            Http.AssertSuccess(await FileAsync(HttpMethod.Delete, $"/delete?id={fileId}", token));
+            using (var gone = await DownloadAsync(HttpMethod.Get, PathOf(url)))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+            }
+            Http.AssertError(await ConfigAsync(HttpMethod.Get, $"/test?id={configId}", token), 1_001_006_000, "文件配置不存在");
+
+            var unused = await CreateDbConfigAsync(token, "it-unused-" + AdminSeed.Tag());
+            Http.AssertSuccess(await ConfigAsync(HttpMethod.Delete, $"/delete?id={unused}", token));
+            AdminSeed.AssertSystemError(await Http.GetAsync(fixture.Client, $"/admin-api/infra/file/{unused}/get/a.jpg", tenantId: null));
+        }
+        finally
+        {
+            await RestoreMasterAsync();
+        }
+    }
+
+    /// <summary>
+    /// 只改 storage 时用过的客户端仍是原存储器；之后按新类型保存配置，DB 仍能读取、删除，上传写入内容后报错。没用过的配置只改 storage 后，
+    /// 存储器与配置类型不一致，按系统异常。
+    /// </summary>
+    [Fact]
+    public async Task UsedClientKeepsItsStorage()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        try
+        {
+            var configId = await CreateDbConfigAsync(token, "it-storage-" + AdminSeed.Tag());
+            Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, $"/update-master?id={configId}", token));
+            var url = Http.AssertSuccess(await UploadAsync(token, Jpeg, "a.jpg")).GetString()!;
+
+            await UpdateAsync(configId, new { domain = Domain + "/v2" });
+            Assert.Equal(10, await AdminSeed.ScalarAsync(fixture, "SELECT storage FROM infra_file_config WHERE id = @configId", new { configId }));
+            await AssertReadableAsync(url);
+            Assert.StartsWith(Domain + "/v2/admin-api/", Http.AssertSuccess(await UploadAsync(token, Jpeg, "b.jpg")).GetString()!, StringComparison.Ordinal);
+            Assert.Equal((2L, 2L), (await CountAsync("infra_file_content"), await CountAsync("infra_file")));
+
+            await UpdateAsync(configId, new { basePath = "/it-not-used", domain = Domain });
+            await AssertReadableAsync(url);
+            AdminSeed.AssertSystemError(await UploadAsync(token, Jpeg, "c.jpg"));
+            Assert.Equal((3L, 2L), (await CountAsync("infra_file_content"), await CountAsync("infra_file")));
+            var fileId = await AdminSeed.ScalarAsync(fixture, "SELECT MIN(id) FROM infra_file WHERE config_id = @configId", new { configId });
+            Http.AssertSuccess(await FileAsync(HttpMethod.Delete, $"/delete?id={fileId}", token));
+            Assert.Equal((2L, 1L), (await CountAsync("infra_file_content"), await CountAsync("infra_file")));
+
+            var unused = await CreateDbConfigAsync(token, "it-unused-" + AdminSeed.Tag());
+            await UpdateAsync(unused, new { domain = Domain });
+            AdminSeed.AssertSystemError(await Http.GetAsync(fixture.Client, $"/admin-api/infra/file/{unused}/get/a.jpg", tenantId: null));
+
+            async Task UpdateAsync(long id, object config) =>
+                Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, "/update", token, new { id, name = "it-storage", storage = 10, config }));
+            async Task AssertReadableAsync(string fileUrl)
+            {
+                using var response = await DownloadAsync(HttpMethod.Get, PathOf(fileUrl));
+                Assert.Equal(Jpeg, await response.Content.ReadAsByteArrayAsync(Http.Ct));
+            }
+            Task<long> CountAsync(string table) => AdminSeed.ScalarAsync(fixture,
+                $"SELECT COUNT(*) FROM {table} WHERE config_id = @configId AND deleted = 0", new { configId });
+        }
+        finally
+        {
+            await RestoreMasterAsync();
+        }
+    }
+
     [Fact]
     public async Task LocalStorageAndTestUpload()
     {

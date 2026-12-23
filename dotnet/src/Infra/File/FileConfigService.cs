@@ -16,7 +16,8 @@ namespace Yudao.Module.Infra.File;
 
 /// <summary>
 /// 文件配置服务，对应 Java FileConfigServiceImpl。infra_file_config 是 @TenantIgnore 的表，所有租户共用。
-/// Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端；这里每次按库里的配置构造客户端，不缓存，改配置、换主配置后立即生效。
+/// Java 用 Guava 本地缓存（10 秒刷新）取客户端；这里每次查库取配置，改配置、换主配置后立即生效。用过的客户端同样留在
+/// <see cref="FileClientFactory"/>，配置删除后仍可用。
 /// </summary>
 public interface IFileConfigService
 {
@@ -221,13 +222,12 @@ internal sealed class FileConfigService(DbFactory dbFactory, AppClock clock, Fil
     }
 
     /// <summary>
-    /// FileConfigServiceImpl#getFileClient：配置不存在时 Java 的缓存加载得到 null（Guava 抛 InvalidCacheLoadException），按系统异常。
+    /// FileConfigServiceImpl#getFileClient：配置已删除时用本进程用过的客户端，没有用过时按系统异常。
     /// </summary>
     internal async Task<IFileClient> GetFileClientAsync(long id)
     {
-        var row = await SelectByIdAsync(dbFactory.Create(), id).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"文件配置 {id} 不存在，无法取得客户端");
-        return ClientOf(row);
+        var row = await SelectByIdAsync(dbFactory.Create(), id).ConfigureAwait(false);
+        return row is null ? clients.GetUsed(id) : ClientOf(row);
     }
 
     /// <summary>
@@ -245,18 +245,11 @@ internal sealed class FileConfigService(DbFactory dbFactory, AppClock clock, Fil
         };
     }
 
-    /// <summary>
-    /// Java 按库里的 storage 选客户端、按 <c>@class</c> 解析配置，两者不一致时构造客户端失败（系统异常）；配置为空白（读成 null）时
-    /// FileClientFactoryImpl 取 config 的属性 NPE，同样按系统异常。
-    /// </summary>
+    /// <summary>配置为空白（读成 null）时 FileClientFactoryImpl 取 config 的属性 NPE，按系统异常。</summary>
     private IFileClient ClientOf(FileConfigDO row)
     {
         var config = ParseStored(row) ?? throw new InvalidOperationException($"文件配置 {row.Id} 的 config 为空，无法构造客户端");
-        if (config.Storage != row.Storage)
-        {
-            throw new InvalidOperationException($"文件配置 {row.Id} 的存储器 {row.Storage} 与配置类型不一致");
-        }
-        return clients.Create(row.Id, config);
+        return clients.CreateOrUpdate(row.Id, row.Storage, config);
     }
 
     /// <summary>
