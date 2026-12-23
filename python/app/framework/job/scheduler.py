@@ -1,12 +1,12 @@
 """调度器（python/AGENTS.md 第 9 节）：默认本地调度，集群模式由 Redis 认领计划，不读写 qrtz_*。移植 Go 参照
 `framework/job/scheduler.go`，以 asyncio 实现，对应 Java SchedulerManager 与 JobHandlerInvoker。
 
-- 每个调度中的任务一个计时协程，按 Cron 算出下一次触发，到点在独立的任务里执行处理器，计时不会被处理器卡住。停机期间
-  错过的触发不补跑，启动后从下一次有效触发开始。
-- 到点后先确认计时所属的 entry 仍是该任务当前的调度（未被替换、暂停或删除、未在停止），否则不执行；没有下一次触发（自然
-  耗尽）或计算出错时，计时结束并移出调度，已被替换的新 entry 不受影响。
-- 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则跳过本次触发；
-  手动触发排队等待，与其它执行串行。删除任务（`remove`）时取消它排队中、尚未开始的手动触发。
+- 每个调度中的任务一个计时协程，按 Cron 算出下一次触发，到点在独立的任务里执行处理器。没有下一次触发（自然耗尽）或计算
+  出错时，计时结束并移出调度，已被替换的新 entry 不受影响。停机期间错过的触发不补跑，启动后从下一次有效触发开始。
+- 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则等它结束，手动
+  触发同样排队。删除任务（`remove`）时取消它尚未开始的触发，含排队中的手动触发。
+- 错过的触发同 Quartz：从计划时刻（不是当前时刻）接着算下一次，等待期间错过的结束后逐次补上；落后超过
+  `MISFIRE_THRESHOLD_MS` 时只补一次，再从当前时刻起算。暂停时留下未触发的计划时刻，恢复后按同一规则补。
 - 失败后按重试次数与间隔（毫秒）重试，每次尝试写一条执行日志，execute_index 从 1 递增；手动触发不重试。
 - 停止时不再触发、不再开始新的尝试（含已到点、尚未写日志的第一次），等计时与正在执行的处理器结束；到期后取消处理器，
   再至多等 `stop_grace` 让响应取消的处理器写完结果。执行日志的读写不与处理器同生共死：处理器被取消后结果照常写入，
@@ -47,6 +47,8 @@ LOG_WRITE_TIMEOUT = 10.0
 STOP_GRACE = 3.0
 # `stop` 等计时与执行中的处理器的默认时限（秒）
 STOP_WAIT = 10.0
+# 落后计划时刻超过多久只补一次（Java application.yaml 的 org.quartz.jobStore.misfireThreshold）
+MISFIRE_THRESHOLD_MS = 60_000
 # 手动触发认领时 Redis 连续出错几次后记失败
 MANUAL_CLAIM_ATTEMPTS = 3
 
@@ -78,12 +80,6 @@ class _Slot:
         self.busy = False
         self._waiters: deque[asyncio.Future[None]] = deque()
 
-    def try_acquire(self) -> bool:
-        if self.busy:
-            return False
-        self.busy = True
-        return True
-
     async def acquire(self) -> None:
         if not self.busy:
             self.busy = True
@@ -113,7 +109,7 @@ class _Slot:
 class _Entry:
     definition: JobDefinition
     cron: CronExpression
-    first: int  # 第一次触发（毫秒时间戳）：schedule 时算出，或 schedule_first 传入（可能已过，立即触发）
+    planned: int  # 下一次触发的计划时刻（毫秒时间戳），可能已过；同 Quartz 触发器的 nextFireTime
     task: asyncio.Task[None] | None = field(default=None)
 
 
@@ -145,6 +141,7 @@ class Scheduler:
         self._log_timeout = log_write_timeout
         self._stop_grace = stop_grace
         self._entries: dict[int, _Entry] = {}
+        self._paused: dict[int, _Entry] = {}  # 暂停的任务，恢复时从留下的计划时刻接着算
         self._slots: defaultdict[str, _Slot] = defaultdict(_Slot)
         self._pending: dict[int, set[_Pending]] = {}
         self._rejected: dict[int, JobDefinition] = {}  # 表达式无效或不再触发、未能登记的定义
@@ -210,14 +207,21 @@ class Scheduler:
 
     def schedule_first(self, definition: JobDefinition, first: int) -> bool:
         """同 `schedule`，但第一次触发用调用方先算好的 first（毫秒时间戳；任务创建、修改在写库之前按同一表达式算出，
-        对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发一次（Cron 触发器默认的 misfire 策略
-        MISFIRE_INSTRUCTION_SMART_POLICY 即 FIRE_ONCE_NOW），之后从当前时刻起算；没有之后的触发时计时随之结束。不会因为
+        对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发，没有之后的触发时计时随之结束。不会因为
         写库期间这一时刻已过而跳过一次性任务的最后一次触发。"""
         try:
             cron: CronExpression | None = CronExpression.parse(definition.cron_expression)
         except CronParseError:
             cron = None
         return self._schedule(definition, cron, first, None)
+
+    def resume(self, definition: JobDefinition) -> bool:
+        """恢复暂停的任务：从暂停时留下的计划时刻接着算，期间错过的按模块说明补。没有留下的（不是暂停而来、表达式已变）
+        同 `schedule`。"""
+        paused = self._paused.get(definition.id)
+        if paused is None or paused.definition.cron_expression != definition.cron_expression:
+            return self.schedule(definition)
+        return self._schedule(definition, paused.cron, paused.planned, None)
 
     def _plan(self, expression: str) -> tuple[CronExpression | None, int | None, Exception | None]:
         try:
@@ -253,8 +257,11 @@ class Scheduler:
         return True
 
     def unschedule(self, job_id: int) -> None:
-        """停止该任务的调度（暂停）；正在执行的处理器与排队中的手动触发不受影响。"""
+        """停止该任务的调度（暂停），留下未触发的计划时刻；正在执行的处理器与排队中的手动触发不受影响。"""
+        entry = self._entries.get(job_id) or self._paused.get(job_id)
         self._unschedule(job_id)
+        if entry is not None:
+            self._paused[job_id] = entry
 
     def remove(self, job_id: int) -> None:
         """任务已删除：停止调度，并取消它排队中、尚未开始的手动触发（Java deleteJob 连同任务的触发器一起删除）。正在
@@ -265,6 +272,7 @@ class Scheduler:
 
     def _unschedule(self, job_id: int) -> None:
         self._rejected.pop(job_id, None)
+        self._paused.pop(job_id, None)
         entry = self._entries.pop(job_id, None)
         if entry is not None and entry.task is not None:
             entry.task.cancel()
@@ -276,34 +284,26 @@ class Scheduler:
         return task
 
     async def _loop(self, entry: _Entry) -> None:
-        definition = entry.definition
-        last: int | None = None
+        extra = {"jobId": entry.definition.id}
         while True:
-            if last is None:
-                following = entry.first  # 第一次用 schedule 算好的触发时间
-            else:
-                try:
-                    found = entry.cron.next_after(max(self._now(), last), self._zone)
-                except CronEvaluationError as error:
-                    logger.error(
-                        "定时任务计算下一次触发时间失败，停止调度",
-                        extra={"jobId": definition.id, "errorType": type(error).__name__},
-                    )
-                    self._retire(entry)
-                    return
-                if found is None:
-                    logger.info("定时任务没有下一次触发时间，停止调度", extra={"jobId": definition.id})
-                    self._retire(entry)
-                    return
-                following = found
-            while True:
-                remaining = following - self._now()
-                if remaining <= 0:
-                    break
+            remaining = entry.planned - self._now()
+            if remaining > 0:
                 await asyncio.sleep(remaining / 1000)
-            last = following
-            if not self._fire_if(definition, entry, following):
+                continue
+            base = await self._fire(entry)
+            try:
+                following = entry.cron.next_after(base, self._zone)
+            except CronEvaluationError as error:
+                logger.error(
+                    "定时任务计算下一次触发时间失败，停止调度", extra={**extra, "errorType": type(error).__name__}
+                )
+                self._retire(entry)
                 return
+            if following is None:
+                logger.info("定时任务没有下一次触发时间，停止调度", extra=extra)
+                self._retire(entry)
+                return
+            entry.planned = following
 
     def _retire(self, entry: _Entry) -> None:
         """计时结束（没有下一次触发或计算出错）：entry 仍是该任务当前的 entry 时移出调度；已被替换的新 entry 不动。"""
@@ -312,23 +312,18 @@ class Scheduler:
 
     # ---- 触发 ----
 
-    def _fire_if(self, definition: JobDefinition, entry: _Entry | None, planned: int | None = None) -> bool:
-        """Cron 到点：处理器空闲时在独立的任务里执行，仍在执行时跳过本次。entry 不为 None 时先确认它仍是该任务当前的
-        entry（计时与替换、暂停、删除并发时，到点的计时可能已被取代），不是时不执行并返回 False，计时随之结束。"""
-        if self._stopping or (entry is not None and self._entries.get(definition.id) is not entry):
-            return False
+    async def _fire(self, entry: _Entry) -> int:
+        """Cron 到点：等处理器空闲后在独立的任务里执行，返回计算下一次触发的起点。等待期间任务被替换、暂停、删除或调度器
+        停止时，计时协程随之取消，不再执行。"""
+        definition = entry.definition
         if self.cluster:
-            self._spawn(self._run_cluster(self.cluster, definition, self._now() if planned is None else planned))
-            return True
+            self._spawn(self._run_cluster(self.cluster, definition, entry.planned))
+            return max(self._now(), entry.planned)
         slot = self._slots[definition.handler_name]
-        if not slot.try_acquire():
-            logger.info(
-                "定时任务的处理器仍在执行，跳过本次触发",
-                extra={"jobId": definition.id, "handler": definition.handler_name},
-            )
-            return True
+        await slot.acquire()
         self._spawn(self._run_fired(definition, slot))
-        return True
+        now = self._now()
+        return now if now - entry.planned > MISFIRE_THRESHOLD_MS else entry.planned
 
     async def _run_fired(self, definition: JobDefinition, slot: _Slot) -> None:
         try:

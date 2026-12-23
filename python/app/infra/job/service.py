@@ -182,15 +182,18 @@ class JobService:
                 if not self._scheduler.has_handler(row["handler_name"]):
                     self._scheduler.unschedule(row["id"])
                     continue
-            if self._apply(row, schedule_unknown=schedule_unknown):
+            if self._apply(row, schedule_unknown=schedule_unknown, restart=not refresh):
                 count += 1
         return count
 
-    def _apply(self, row: Mapping[Any, Any] | None, *, schedule_unknown: bool) -> bool:
-        """按任务的当前状态替换调度：开启的调度，暂停的停止调度（排队中的手动触发保留）。"""
+    def _apply(self, row: Mapping[Any, Any] | None, *, schedule_unknown: bool, restart: bool = False) -> bool:
+        """按任务的当前状态替换调度：开启的调度，暂停的停止调度（排队中的手动触发保留）。恢复的任务从暂停时留下的计划时刻
+        接着算；restart（启动、「同步」）时都从当前时刻重算，暂停的同 Java 先加入调度再暂停。"""
         if row is None:
             return False
         if row["status"] != JOB_STATUS_NORMAL:
+            if restart and self._scheduler.has_handler(row["handler_name"]):
+                self._scheduler.schedule(_definition_of(row))
             self._scheduler.unschedule(row["id"])
             return False
         if not self._scheduler.has_handler(row["handler_name"]):
@@ -204,7 +207,8 @@ class JobService:
             logger.warning(
                 "定时任务的处理器未登记，到点将写失败日志", extra={"jobId": row["id"], "handler": row["handler_name"]}
             )
-        return self._scheduler.schedule(_definition_of(row))
+        definition = _definition_of(row)
+        return self._scheduler.schedule(definition) if restart else self._scheduler.resume(definition)
 
     def _apply_planned(self, row: Mapping[Any, Any], plan: _Plan) -> bool:
         """创建、修改提交之后按事务里算好的第一次触发调度：已过时立即触发一次。行不是开启状态、表达式与计算时不同或处理器

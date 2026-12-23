@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
@@ -144,7 +146,7 @@ async def test_none_result_is_not_written() -> None:
     await scheduler.stop()
 
 
-async def test_busy_handler_skips_fire_and_trigger_is_serialized() -> None:
+async def test_trigger_is_serialized() -> None:
     release = asyncio.Event()
     running = 0
     peak = 0
@@ -162,7 +164,6 @@ async def test_busy_handler_skips_fire_and_trigger_is_serialized() -> None:
     entry_def = definition()
     scheduler.schedule_first(entry_def, now_ms() - 1)
     await eventually(lambda: running == 1)
-    assert scheduler._fire_if(entry_def, None) is True  # 到点时仍在执行：跳过，不排队
     scheduler.trigger(definition(2))  # 同一处理器的另一个任务手动触发：排队
     scheduler.trigger(definition(3))
     await asyncio.sleep(0.05)
@@ -173,6 +174,125 @@ async def test_busy_handler_skips_fire_and_trigger_is_serialized() -> None:
     assert [row.job_id for row in logs.rows] == [1, 2, 3]  # 先到先得
     assert peak == 1
     await scheduler.stop()
+
+
+NOON = int(datetime(2030, 1, 1, 12, tzinfo=ZONE).timestamp() * 1000)
+
+
+class Bench:
+    """时钟由用例拨动的任务：处理器每次执行都等 release，经 JobService 按库里的行改状态。"""
+
+    def __init__(self, cron: str, seconds: int) -> None:
+        self.now = NOON + seconds * 1000
+        self.release = asyncio.Event()
+        self.running = self.peak = 0
+        self.logs = FakeLogs()
+        self.scheduler = Scheduler([FuncHandler("h", self.work)], self.logs, ZONE, now_millis=lambda: self.now)
+        database = SimpleNamespace(session=contextlib.nullcontext)
+        self.service = JobService(cast(Database, database), self.scheduler, PostCommitTasks())
+        self.row: dict[Any, Any] = {**dataclasses.asdict(definition(cron=cron)), "status": 1}
+
+    async def work(self, _: str | None) -> str | None:
+        self.running += 1
+        self.peak = max(self.peak, self.running)
+        await self.release.wait()
+        self.running -= 1
+        return "done"
+
+    def at(self, seconds: int) -> None:
+        self.now = NOON + seconds * 1000
+
+    def status(self, status: int) -> None:
+        self.row["status"] = status
+        self.service._apply(self.row, schedule_unknown=True)
+
+    async def settle(self) -> int:
+        """处理器放行后不再有新的执行时，已执行的次数。"""
+        count = -1
+        while count != len(self.logs.rows):
+            count = len(self.logs.rows)
+            await asyncio.sleep(0.1)
+        return count
+
+
+@pytest.mark.parametrize(
+    ("behind", "total", "following"),
+    [
+        (25, 2, 40),  # 等待期间错过一次：补一次
+        (45, 3, 60),  # 错过两次：逐次补
+        (85, 2, 100),  # 落后超过 60 秒（计划在第 20 秒）：只补一次，从当前时刻起算
+    ],
+)
+async def test_busy_handler_catches_up_missed_fires(behind: int, total: int, following: int) -> None:
+    """上一轮未结束时到点：不并行、不丢弃，结束后按 Quartz 的规则补。"""
+    bench = Bench("0/20 * * * * ?", 25)
+    assert bench.scheduler.schedule_first(definition(cron="0/20 * * * * ?"), NOON)
+    await eventually(lambda: bench.running == 1)
+    await asyncio.sleep(0.05)
+    bench.at(behind)
+    assert len(bench.logs.rows) == 1
+    bench.release.set()
+    assert await bench.settle() == total and bench.peak == 1
+    assert bench.scheduler._entries[1].planned == NOON + following * 1000
+    await bench.scheduler.stop()
+
+
+async def test_pause_while_busy_keeps_missed_fire_until_resume() -> None:
+    bench = Bench("0/20 * * * * ?", 25)
+    assert bench.scheduler.schedule_first(definition(cron="0/20 * * * * ?"), NOON)
+    await eventually(lambda: bench.running == 1)
+    await asyncio.sleep(0.05)
+    bench.status(2)
+    bench.release.set()
+    assert await bench.settle() == 1  # 暂停：执行中的跑完，不再触发
+    bench.status(1)
+    assert await bench.settle() == 2 and bench.peak == 1
+    await bench.scheduler.stop()
+
+
+async def test_remove_while_busy_drops_missed_fire() -> None:
+    bench = Bench("0/20 * * * * ?", 25)
+    assert bench.scheduler.schedule_first(definition(cron="0/20 * * * * ?"), NOON)
+    await eventually(lambda: bench.running == 1)
+    await asyncio.sleep(0.05)
+    bench.scheduler.remove(1)
+    bench.release.set()
+    assert await bench.settle() == 1
+    bench.status(1)  # 编号重新出现（直接改库恢复）时从当前时刻起算
+    assert await bench.settle() == 1
+    await bench.scheduler.stop()
+
+
+@pytest.mark.parametrize("resumed", [10, 3600])
+async def test_resume_fires_once_for_time_passed_while_paused(resumed: int) -> None:
+    bench = Bench("0 0 12 1 1 ? 2030", -30)
+    bench.release.set()
+    bench.status(1)
+    bench.status(2)
+    bench.status(2)  # 重复对齐不丢计划时刻
+    bench.at(resumed)
+    assert await bench.settle() == 0
+    bench.status(1)
+    assert await bench.settle() == 1
+    assert bench.scheduler.scheduled_ids() == []
+    await bench.scheduler.stop()
+
+
+@pytest.mark.parametrize(("synced", "total"), [(-10, 1), (10, 0)])
+async def test_sync_replans_paused_job(synced: int, total: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """「同步」同 Java 删除后重新加入再暂停：恢复时只补同步之后错过的。"""
+    bench = Bench("0 0 12 1 1 ?", -30)
+    bench.release.set()
+    bench.status(1)
+    bench.status(2)
+    bench.at(synced)
+    monkeypatch.setattr("app.infra.job.service.repository.select_all", AsyncMock(return_value=[bench.row]))
+    await bench.service.sync_job()
+    assert bench.scheduler.scheduled_ids() == []
+    bench.at(20)
+    bench.status(1)
+    assert await bench.settle() == total
+    await bench.scheduler.stop()
 
 
 async def test_retry_with_execute_index_and_interval() -> None:
