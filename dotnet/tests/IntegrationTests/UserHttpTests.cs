@@ -153,6 +153,30 @@ public sealed class UserHttpTests(ServerFixture fixture)
             await OperateLogsAsync(1, userId));
     }
 
+    /// <summary>
+    /// 修改用户不带 id（Java AdminUserServiceImpl#updateUser，VO 的 id 没有 @NotNull，但要求带密码）：账号已被占用时报已存在；岗位非空、
+    /// 昵称或头像不为 null 时按系统异常；其余返回成功、没有写入。
+    /// </summary>
+    [Fact]
+    public async Task UpdateWithoutIdFollowsJava()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        var suffix = AdminSeed.Tag();
+        var username = "itni" + suffix;
+        var postId = await CreatePostAsync(1, "it 无编号 " + suffix);
+        Task<JsonElement> UpdateAsync(object json) => CallAsync(HttpMethod.Put, "/system/user/update", token, json);
+
+        AdminSeed.AssertInvalid(await UpdateAsync(new { username }), "密码不能为空");
+        Http.AssertError(await UpdateAsync(new { username = "admin", password = "pass1234" }), 1_002_003_000, "用户账号已经存在");
+        AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", postIds = new[] { postId } }));
+        AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", nickname = "无编号" }));
+        AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", avatar = "" }));
+        Assert.True(Http.AssertSuccess(await UpdateAsync(new { username, password = "pass1234" })).GetBoolean());
+        Assert.Equal(0, await AdminSeed.ScalarAsync(fixture,
+            "SELECT (SELECT COUNT(*) FROM system_users WHERE username = @username) + (SELECT COUNT(*) FROM system_user_post WHERE post_id = @postId)",
+            new { username, postId }));
+    }
+
     [Fact]
     public async Task DisableAndDeleteRevokeTokensAndProtectAdmins()
     {

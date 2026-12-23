@@ -1,4 +1,3 @@
-using System.Data;
 using SqlSugar;
 using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
@@ -100,62 +99,38 @@ internal sealed class FileConfigService(DbFactory dbFactory, AppClock clock, Fil
     }
 
     /// <summary>
-    /// 主配置的切换与删除共用的守卫：在事务里按编号顺序锁住全部未删除的配置行（SELECT … FOR UPDATE），三个入口都先拿同一组锁，
-    /// 再在锁内判断目标是否存在、是否主配置，彼此串行，始终恰好留一条主配置。Java 在锁外判断（切换主配置时目标被并发删除会让所有配置
-    /// 都不是主配置，删除时目标被并发设为主配置会删掉主配置），这里收紧（与 Go 相同，dotnet/AGENTS.md 第 13 节）；校验的顺序与错误码不变。
-    /// </summary>
-    private static async Task<Dictionary<long, FileConfigDO>> LockConfigsAsync(ISqlSugarClient tx)
-    {
-        var rows = await tx.QueryableNoTenant<FileConfigDO>().OrderBy(it => it.Id).ToListForUpdateAsync(tx).ConfigureAwait(false);
-        return rows.ToDictionary(row => row.Id);
-    }
-
-    /// <summary>
-    /// FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，再把该配置置为主配置。目标在锁内判断存在，
-    /// 不存在时整体回滚。
+    /// FileConfigServiceImpl#updateFileConfigMaster（事务，默认隔离级别）：校验存在，把所有未删除的配置置为非主配置，再把该配置置为主配置。
+    /// 与 Java 一样不加锁、不看更新行数：目标在校验之后被并发删除时，会没有主配置。
     /// </summary>
     public async Task UpdateFileConfigMasterAsync(long? operatorId, long id)
     {
-        await ValidateFileConfigExistsAsync(dbFactory.Create(), id).ConfigureAwait(false);
         await dbFactory.InTransactionAsync(async tx =>
         {
-            var locked = await LockConfigsAsync(tx).ConfigureAwait(false);
-            if (!locked.ContainsKey(id))
-            {
-                throw ServiceException.Of(ErrorCodeConstants.FileConfigNotExists);
-            }
+            await ValidateFileConfigExistsAsync(tx, id).ConfigureAwait(false);
             var now = clock.Now();
             await tx.UpdateableNoTenant<FileConfigDO>().SetColumns(it => it.Master == false).UpdateFill(now, operatorId)
                 .ExecuteCommandAsync().ConfigureAwait(false);
             await tx.UpdateableNoTenant<FileConfigDO>().SetColumns(it => it.Master == true).UpdateFill(now, operatorId)
                 .Where(it => it.Id == id).ExecuteCommandAsync().ConfigureAwait(false);
             return true;
-        }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
+        }).ConfigureAwait(false);
     }
 
-    /// <summary>FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。是否存在、是否主配置在锁内判断。</summary>
+    /// <summary>FileConfigServiceImpl#deleteFileConfig（没有事务）：主配置不允许删除。</summary>
     public async Task DeleteFileConfigAsync(long? operatorId, long id)
     {
-        await ValidateFileConfigExistsAsync(dbFactory.Create(), id).ConfigureAwait(false);
-        await dbFactory.InTransactionAsync(async tx =>
+        var db = dbFactory.Create();
+        var found = await ValidateFileConfigExistsAsync(db, id).ConfigureAwait(false);
+        if (found.Master)
         {
-            var locked = await LockConfigsAsync(tx).ConfigureAwait(false);
-            if (!locked.TryGetValue(id, out var found))
-            {
-                throw ServiceException.Of(ErrorCodeConstants.FileConfigNotExists);
-            }
-            if (found.Master)
-            {
-                throw ServiceException.Of(ErrorCodeConstants.FileConfigDeleteFailMaster);
-            }
-            await tx.UpdateableNoTenant<FileConfigDO>().Where(it => it.Id == id).MarkDeletedAsync(clock.Now(), operatorId).ConfigureAwait(false);
-            return true;
-        }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
+            throw ServiceException.Of(ErrorCodeConstants.FileConfigDeleteFailMaster);
+        }
+        await db.UpdateableNoTenant<FileConfigDO>().Where(it => it.Id == id).MarkDeletedAsync(clock.Now(), operatorId).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// FileConfigServiceImpl#deleteFileConfigList：先 selectByIds（空集合时生成 <c>IN ()</c>，按系统异常；读出的每行解析 config，失败按
-    /// 系统异常），任一为主配置时整体拒绝；不存在的编号与 null 成员忽略。在锁内判断。
+    /// FileConfigServiceImpl#deleteFileConfigList（没有事务）：先 selectByIds（空集合时生成 <c>IN ()</c>，按系统异常；读出的每行解析 config，
+    /// 失败按系统异常），任一为主配置时整体拒绝；不存在的编号与 null 成员忽略。
     /// </summary>
     public async Task DeleteFileConfigListAsync(long? operatorId, LongList ids)
     {
@@ -164,25 +139,21 @@ internal sealed class FileConfigService(DbFactory dbFactory, AppClock clock, Fil
             throw new InvalidOperationException("selectByIds 的编号为空，生成的 IN () 语法错误（Java 同样按系统异常）");
         }
         var list = ids.Values.ToList();
-        await dbFactory.InTransactionAsync(async tx =>
+        if (list.Count == 0)
         {
-            var locked = await LockConfigsAsync(tx).ConfigureAwait(false);
-            var rows = locked.Values.Where(row => list.Contains(row.Id)).OrderBy(row => row.Id).ToList();
-            foreach (var row in rows)
-            {
-                _ = ParseStored(row);
-            }
-            if (rows.Any(row => row.Master))
-            {
-                throw ServiceException.Of(ErrorCodeConstants.FileConfigDeleteFailMaster);
-            }
-            if (list.Count > 0)
-            {
-                await tx.UpdateableNoTenant<FileConfigDO>().Where(it => list.Contains(it.Id)).MarkDeletedAsync(clock.Now(), operatorId)
-                    .ConfigureAwait(false);
-            }
-            return true;
-        }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
+            return; // 只有 null 成员：IN (NULL) 匹配不到行
+        }
+        var db = dbFactory.Create();
+        var rows = await db.QueryableNoTenant<FileConfigDO>().Where(it => list.Contains(it.Id)).ToListAsync().ConfigureAwait(false);
+        foreach (var row in rows)
+        {
+            _ = ParseStored(row);
+        }
+        if (rows.Any(row => row.Master))
+        {
+            throw ServiceException.Of(ErrorCodeConstants.FileConfigDeleteFailMaster);
+        }
+        await db.UpdateableNoTenant<FileConfigDO>().Where(it => list.Contains(it.Id)).MarkDeletedAsync(clock.Now(), operatorId).ConfigureAwait(false);
     }
 
     /// <summary>FileConfigMapper#selectById：不存在返回 null；config 无法解析按系统异常（Java 的类型处理器在读出时报错）。</summary>

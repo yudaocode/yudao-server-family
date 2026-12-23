@@ -149,6 +149,28 @@ public sealed class FileHttpTests(ServerFixture fixture)
         }
     }
 
+    /// <summary>单删、批删照 Java 不锁其它配置行：另一个事务锁着别的配置时，照常完成。</summary>
+    [Fact]
+    public async Task DeleteDoesNotWaitForOtherConfigs()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        var held = await CreateDbConfigAsync(token, "it-held-" + AdminSeed.Tag());
+        var a = await CreateDbConfigAsync(token, "it-free-a-" + AdminSeed.Tag());
+        var b = await CreateDbConfigAsync(token, "it-free-b-" + AdminSeed.Tag());
+        await fixture.Db.InTransactionAsync(async tx =>
+        {
+            await tx.Ado.SqlQueryAsync<long>(fixture.IsSqlServer
+                ? "SELECT id FROM infra_file_config WITH (UPDLOCK, ROWLOCK) WHERE id = @held"
+                : "SELECT id FROM infra_file_config WHERE id = @held FOR UPDATE", new { held });
+            foreach (var url in new[] { $"/delete?id={a}", $"/delete-list?ids={b}" })
+            {
+                Http.AssertSuccess(await ConfigAsync(HttpMethod.Delete, url, token).WaitAsync(TimeSpan.FromSeconds(30), Http.Ct));
+            }
+            return true;
+        });
+        Assert.Equal(2, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file_config WHERE id IN (@a, @b) AND deleted = b'1'", new { a, b }));
+    }
+
     [Fact]
     public async Task DbUploadDownloadDelete()
     {
