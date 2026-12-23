@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\system\mail;
 
 use app\framework\db\Db;
+use app\framework\db\StringList;
 use app\framework\web\json\RawJson;
 use app\system\notify\NotifyJson;
 
@@ -86,9 +87,9 @@ final readonly class MailLogDO
             'id' => $this->id,
             'userId' => $this->userId,
             'userType' => $this->userType,
-            'toMails' => self::splitMails($this->toMails),
-            'ccMails' => self::splitMails($this->ccMails),
-            'bccMails' => self::splitMails($this->bccMails),
+            'toMails' => StringList::split($this->toMails),
+            'ccMails' => StringList::split($this->ccMails),
+            'bccMails' => StringList::split($this->bccMails),
             'accountId' => $this->accountId,
             'fromMail' => $this->fromMail,
             'templateId' => $this->templateId,
@@ -103,28 +104,5 @@ final readonly class MailLogDO
             'sendException' => $this->sendException,
             'createTime' => $this->createTime,
         ];
-    }
-
-    /**
-     * StringListTypeHandler#getResult：NULL 为 null；否则按逗号拆分、去掉首尾的 Hutool 空白（CharUtil.isBlankChar）并丢弃
-     * 空项（StrUtil.splitTrim）。
-     *
-     * @return list<string>|null
-     */
-    public static function splitMails(?string $text): ?array
-    {
-        if ($text === null) {
-            return null;
-        }
-        $blank = '[\t\n\x{0B}\f\r\x{1C}-\x{1F}\p{Zs}\p{Zl}\p{Zp}\x{FEFF}\x{202A}\x{0000}\x{3164}\x{2800}\x{200C}\x{180E}]';
-        $list = [];
-        foreach (explode(',', $text) as $item) {
-            $trimmed = preg_replace('/^' . $blank . '+|' . $blank . '+\z/u', '', $item) ?? $item;
-            if ($trimmed !== '') {
-                $list[] = $trimmed;
-            }
-        }
-
-        return $list;
     }
 }

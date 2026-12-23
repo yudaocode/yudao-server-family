@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace tests\Unit\system\mail;
 
+use app\framework\db\StringList;
 use app\framework\web\Validation;
 use app\system\mail\HutoolEmail;
 use app\system\mail\MailAccountDO;
-use app\system\mail\MailLogDO;
 use app\system\mail\MailSendService;
 use app\system\mail\MailTemplateService;
 use PHPUnit\Framework\TestCase;
@@ -46,11 +46,11 @@ final class MailRulesTest extends TestCase
 
     public function testSplitMails(): void
     {
-        self::assertSame(['a@b.c', 'x@y.z'], MailLogDO::splitMails(" a@b.c ,,\u{3000}x@y.z ,"));
-        self::assertSame([], MailLogDO::splitMails(''));
-        self::assertNull(MailLogDO::splitMails(null));
+        self::assertSame(['a@b.c', 'x@y.z'], StringList::split(" a@b.c ,,\u{3000}x@y.z ,"));
+        self::assertSame([], StringList::split(''));
+        self::assertNull(StringList::split(null));
         // U+200C、U+180E 按 hutool CharUtil.isBlankChar 去掉；U+0085、U+200B 不算空白（Go output/go/oauth2-probe 实跑）
-        self::assertSame(['a@b.c', "\u{0085}p@q.r\u{200B}"], MailLogDO::splitMails("\u{200C}\u{180E}a@b.c\u{200C},\u{0085}p@q.r\u{200B}"));
+        self::assertSame(['a@b.c', "\u{0085}p@q.r\u{200B}"], StringList::split("\u{200C}\u{180E}a@b.c\u{200C},\u{0085}p@q.r\u{200B}"));
         self::assertTrue(Validation::isHutoolBlank("\u{200C}\u{180E}\u{3000}"));
         self::assertFalse(Validation::isHutoolBlank("\u{200B}"));
     }

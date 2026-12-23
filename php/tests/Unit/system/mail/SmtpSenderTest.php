@@ -148,6 +148,16 @@ final class SmtpSenderTest extends TestCase
         return $headers;
     }
 
+    /**
+     * 服务端声明 8BITMIME、SMTPUTF8 时，MAIL FROM 同 Java（Angus Mail 默认配置）不带对应参数。
+     */
+    public function testMailFromHasNoExtensionParameters(): void
+    {
+        [$port, $logFile] = $this->server(['ehlo' => ['8BITMIME', 'SMTPUTF8']]);
+        SmtpSender::send(new SmtpOptions(localName: 'test'), self::account($port), self::envelope());
+        self::assertSame(['EHLO test', 'MAIL FROM:<from@example.com>'], array_slice(self::log($logFile)['commands'], 0, 2));
+    }
+
     public function testSendPlainWithLoginAuth(): void
     {
         [$port, $logFile] = $this->server();

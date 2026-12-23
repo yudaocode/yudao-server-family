@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\system\tenant;
 
 use app\framework\db\Db;
+use app\framework\db\StringList;
 
 /**
  * system_tenant 的一行（Java TenantDO）。websites 是 StringListTypeHandler 的 `List<String>` 列：库里用 `,` 连接，读取
@@ -38,7 +39,7 @@ final readonly class TenantDO
             (int) $row['id'],
             (string) $row['name'],
             (int) $row['status'],
-            self::splitWebsites(isset($row['websites']) ? (string) $row['websites'] : null),
+            StringList::split(isset($row['websites']) ? (string) $row['websites'] : null),
             Db::parseTime((string) $row['expire_time'], $zone) ?? throw new \UnexpectedValueException('租户缺少过期时间'),
             (int) ($row['package_id'] ?? 0),
             (string) ($row['contact_name'] ?? ''),
@@ -47,18 +48,6 @@ final readonly class TenantDO
             (int) ($row['account_count'] ?? 0),
             Db::parseTime(isset($row['create_time']) ? (string) $row['create_time'] : null, $zone),
         );
-    }
-
-    /**
-     * @return list<string>|null
-     */
-    public static function splitWebsites(?string $text): ?array
-    {
-        if ($text === null) {
-            return null;
-        }
-
-        return array_values(array_filter(array_map('trim', explode(',', $text)), static fn(string $part): bool => $part !== ''));
     }
 
     /**

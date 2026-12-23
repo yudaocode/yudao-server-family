@@ -88,16 +88,10 @@ final class SmtpSender
             $stage = '投递';
             $messageId = self::newMessageId($localName);
             $data = self::buildMessage($envelope, $messageId);
-            $mailFrom = 'MAIL FROM:<' . $envelope->from . '>';
-            if ($ext !== null && array_key_exists('8BITMIME', $ext)) {
-                $mailFrom .= ' BODY=8BITMIME';
-            }
-            if ($ext !== null && array_key_exists('SMTPUTF8', $ext)) {
-                $mailFrom .= ' SMTPUTF8';
-            }
             self::validateLine($envelope->from);
             $conn->beginStep();
-            $conn->cmd(250, $mailFrom);
+            // 同 Angus Mail 默认配置：服务端声明 8BITMIME、SMTPUTF8 时也不带这两个参数（Go net/smtp 会带）
+            $conn->cmd(250, 'MAIL FROM:<' . $envelope->from . '>');
             foreach ([$envelope->to, $envelope->cc, $envelope->bcc] as $list) {
                 foreach ($list as $rcpt) {
                     self::validateLine($rcpt);
