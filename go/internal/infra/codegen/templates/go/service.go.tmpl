@@ -4,6 +4,7 @@ import (
 	"context"
 {{if .HasMany}}
 	"errors"
+	"slices"
 {{end}}
 
 	"gorm.io/gorm"
@@ -28,10 +29,14 @@ func query(ctx context.Context, gdb *gorm.DB, ts tenant.Scope) *gorm.DB {
 	return db.NotDeleted(ts.Table(gdb.WithContext(ctx), Table), Table)
 }
 
-func firstOf(q *gorm.DB) (*{{.Go.Struct}}, error) {
+// selectOne 同 Java selectOne：没有行返回 nil，多于一行按系统异常返回。
+func selectOne(q *gorm.DB) (*{{.Go.Struct}}, error) {
 	var rows []{{.Go.Struct}}
-	if err := q.Order({{quote .Go.PrimaryColumn}}).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
+	if err := q.Order({{quote .Go.PrimaryColumn}}).Limit(2).Find(&rows).Error; err != nil || len(rows) == 0 {
 		return nil, err
+	}
+	if len(rows) > 1 {
+		return nil, db.ErrTooManyResults
 	}
 	return &rows[0], nil
 }
@@ -179,7 +184,7 @@ func (s *Service) validateTree(ctx context.Context, ts tenant.Scope, id *int64, 
 		visited[*parentID] = true
 		parentID = parent.{{.TreeParent.Go.Field}}
 	}
-	sibling, err := firstOf(query(ctx, s.db, ts).Where({{quote (print .TreeParent.ColumnName " = ? AND " .TreeName.ColumnName " = ?")}}, req.{{.TreeParent.Go.Field}}, req.{{.TreeName.Go.Field}}))
+	sibling, err := selectOne(query(ctx, s.db, ts).Where({{quote (print .TreeParent.ColumnName " = ? AND " .TreeName.ColumnName " = ?")}}, req.{{.TreeParent.Go.Field}}, req.{{.TreeName.Go.Field}}))
 	if err != nil {
 		return err
 	}
@@ -227,7 +232,7 @@ func (s *Service) validate{{.Go.Struct}}Exists(ctx context.Context, ts tenant.Sc
 
 // Get{{.Go.Struct}} 获得{{comment .Table.ClassComment}}。
 func (s *Service) Get{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, id int64) (*{{.Go.Struct}}, error) {
-	return firstOf(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " = ?")}}, id))
+	return selectOne(query(ctx, s.db, ts).Where({{quote (print .Go.PrimaryColumn " = ?")}}, id))
 }
 
 {{if .TreeParent}}
@@ -274,7 +279,7 @@ func (s *Service) saveChildren(ctx context.Context, ts tenant.Scope, operator *i
 	}
 {{else}}
 	if req.{{.SubField}} != nil {
-		if err := s.save{{.Go.Struct}}(ctx, ts, operator, id, []{{.Go.Struct}}{*req.{{.SubField}}}); err != nil {
+		if err := s.save{{.Go.Struct}}(ctx, ts, operator, id, []*{{.Go.Struct}}{req.{{.SubField}}}); err != nil {
 			return err
 		}
 	}
@@ -307,9 +312,29 @@ func (s *Service) Get{{.Go.Struct}}List(ctx context.Context, ts tenant.Scope, id
 	err := s.query{{.Go.Struct}}(ctx, ts).Where({{quote (print .Join.ColumnName " = ?")}}, id).Find(&rows).Error
 	return rows, err
 }
+{{if not .Many}}
+
+// Get{{.Go.Struct}} 一对一子表，同 Java selectOne：多于一行按系统异常返回。
+func (s *Service) Get{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, id int64) (*{{.Go.Struct}}, error) {
+	rows, err := s.Get{{.Go.Struct}}List(ctx, ts, id)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	if len(rows) > 1 {
+		return nil, db.ErrTooManyResults
+	}
+	return &rows[0], nil
+}
+{{end}}
 
 // save{{.Go.Struct}} 仅在当前租户和主表编号内比较子项，关联字段始终取服务端主表编号。
-func (s *Service) save{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, id int64, rows []{{.Go.Struct}}) error {
+func (s *Service) save{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, operator *int64, id int64, rows []*{{.Go.Struct}}) error {
+{{if .Many}}
+	// 同 Java 遍历到 null 成员抛空指针，整个事务回滚
+	if slices.Contains(rows, nil) {
+		return errors.New({{quote (print "子表 " .SubJSON " 含有 null 成员")}})
+	}
+{{end}}
 	const table = {{quote .Table.TableName}}
 	tenantID, err := ts.InsertID()
 	if err != nil {
@@ -329,8 +354,7 @@ func (s *Service) save{{.Go.Struct}}(ctx context.Context, ts tenant.Scope, opera
 		return err
 	}
 {{end}}
-	for i := range rows {
-		row := &rows[i]
+	for _, row := range rows {
 		row.TenantID = tenantID
 {{if .Join.Go.Primary}}
 		row.ID = id

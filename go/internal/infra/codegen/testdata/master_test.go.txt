@@ -12,6 +12,7 @@ import (
 
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/db/dbtest"
 	"yudao-server-family/go/internal/framework/tenant"
 )
 
@@ -32,14 +33,39 @@ func TestBindMaster(t *testing.T) {
 			t.Errorf("%s：%+v %v", body, req, err)
 		}
 	}
-	// 有 null 成员：Java 在事务里处理到 null 时抛空指针并回滚；这里绑定时就按系统异常返回，不会写库
-	for _, body := range []string{`{"items":[{"name":"有效"},null]}`, `{"items":[null]}`} {
+	// 有 null 成员：Java 判过权限、查过主表后才遍历到 null 抛空指针，绑定时不报错；写这个子表之前按系统异常返回
+	for _, body := range []string{`{"id":1,"items":[{"name":"有效"},null]}`, `{"id":1,"items":[null]}`} {
 		c.Request = httptest.NewRequest("PUT", "/", strings.NewReader(body))
 		c.Request.Header.Set("Content-Type", "application/json")
-		var service *exception.ServiceError
-		if _, err := bindSave(c); err == nil || errors.As(err, &service) {
-			t.Errorf("%s 应按系统异常返回，实际 %v", body, err)
+		req, err := bindSave(c)
+		if err != nil {
+			t.Errorf("%s 绑定时不应报错：%v", body, err)
+			continue
 		}
+		svc, ts := NewService(dbtest.WithIDs(t)), tenant.Of(1)
+		var service *exception.ServiceError
+		if err := svc.UpdateOrder(t.Context(), ts, nil, req); !errors.As(err, &service) || service.Code != OrderNotExists.Code {
+			t.Errorf("%s 主表不存在时应先报不存在，实际 %v", body, err)
+		}
+		if err := svc.saveChildren(t.Context(), ts, nil, 1, req); err == nil || err.Error() != "子表 items 含有 null 成员" {
+			t.Errorf("%s 应在写子表之前报错，实际 %v", body, err)
+		}
+	}
+}
+
+// 一对一子表同 Java selectOne：没有行返回 nil，多于一行按系统异常返回。
+func TestGetDetailRejectsDuplicateRows(t *testing.T) {
+	get := func(ids ...int64) (*Detail, error) {
+		return NewService(dbtest.WithIDs(t, ids...)).GetDetail(t.Context(), tenant.Of(1), 1)
+	}
+	if _, err := get(1, 2); !errors.Is(err, db.ErrTooManyResults) {
+		t.Errorf("两行时得到 %v", err)
+	}
+	if row, err := get(1); err != nil || row == nil || row.ID != 1 {
+		t.Errorf("一行时得到 %v %v", row, err)
+	}
+	if row, err := get(); err != nil || row != nil {
+		t.Errorf("没有行时得到 %v %v", row, err)
 	}
 }
 
@@ -88,7 +114,7 @@ func TestMaster(t *testing.T) {
 			ctx, svc := t.Context(), NewService(conn)
 			a, b := tenant.Of(201), tenant.Of(202)
 			name := "订单"
-			_, err = svc.CreateOrder(ctx, a, nil, &OrderSaveReqVO{Name: &name, Items: []Item{{}}})
+			_, err = svc.CreateOrder(ctx, a, nil, &OrderSaveReqVO{Name: &name, Items: []*Item{{}}})
 			if err == nil {
 				t.Fatal("缺子表必填列应回滚")
 			}
@@ -96,7 +122,7 @@ func TestMaster(t *testing.T) {
 			if err := query(ctx, conn, a).Count(&count).Error; err != nil || count != 0 {
 				t.Fatalf("回滚后有 %d 条记录，%v", count, err)
 			}
-			id, err := svc.CreateOrder(ctx, a, nil, &OrderSaveReqVO{Name: &name, Items: []Item{{Name: &name}, {Name: &name}}, Detail: &Detail{Name: &name}, Nopks: []Nopk{{Name: &name}}})
+			id, err := svc.CreateOrder(ctx, a, nil, &OrderSaveReqVO{Name: &name, Items: []*Item{{Name: &name}, {Name: &name}}, Detail: &Detail{Name: &name}, Nopks: []*Nopk{{Name: &name}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,15 +156,15 @@ func TestMaster(t *testing.T) {
 				}
 			}
 			for missing, req := range map[string]*OrderSaveReqVO{
-				"items": {ID: &id, Name: &change, Nopks: []Nopk{}},
-				"nopks": {ID: &id, Name: &change, Items: []Item{}},
+				"items": {ID: &id, Name: &change, Nopks: []*Nopk{}},
+				"nopks": {ID: &id, Name: &change, Items: []*Item{}},
 			} {
 				if err := svc.UpdateOrder(ctx, a, nil, req); err == nil || err.Error() != "更新时缺少子表 "+missing {
 					t.Fatalf("缺少 %s：%v", missing, err)
 				}
 				check(name, 2, 1)
 			}
-			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id, Name: &change, Items: []Item{{ID: items[0].ID, Name: &change, OrderId: &id2}}, Nopks: []Nopk{}}); err != nil {
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id, Name: &change, Items: []*Item{{ID: items[0].ID, Name: &change, OrderId: &id2}}, Nopks: []*Nopk{}}); err != nil {
 				t.Fatal(err)
 			}
 			check(change, 1, 0)
@@ -146,10 +172,10 @@ func TestMaster(t *testing.T) {
 			if err != nil || *rows[0].Name != change || rows[0].ID != items[0].ID {
 				t.Fatalf("差量更新 %v %v", rows, err)
 			}
-			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id2, Items: []Item{{Name: &name}}, Nopks: []Nopk{}}); err != nil {
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id2, Items: []*Item{{Name: &name}}, Nopks: []*Nopk{}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id2, Items: []Item{}, Nopks: []Nopk{}}); err != nil {
+			if err := svc.UpdateOrder(ctx, a, nil, &OrderSaveReqVO{ID: &id2, Items: []*Item{}, Nopks: []*Nopk{}}); err != nil {
 				t.Fatal(err)
 			}
 			if rows, err := svc.GetItemList(ctx, a, id2); err != nil || len(rows) != 0 {

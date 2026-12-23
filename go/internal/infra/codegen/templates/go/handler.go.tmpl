@@ -29,7 +29,7 @@ type {{.Go.Struct}}SaveReqVO struct {
 {{end}}
 {{range .Subs}}
 	{{.SubField}}Raw json.RawMessage `json:{{quote .SubJSON}}`
-	{{.SubField}} {{if .Many}}[]{{else}}*{{end}}{{.Go.Struct}} `json:"-"`
+	{{.SubField}} {{if .Many}}[]{{end}}*{{.Go.Struct}} `json:"-"`
 {{end}}
 }
 
@@ -145,16 +145,8 @@ func (h *Handler) get{{.Go.Struct}}(c *gin.Context) {
 		web.Fail(c, err)
 		return
 	}
-	rows, err := h.service.Get{{.Go.Struct}}List(c.Request.Context(), ts, id)
-{{if .Many}}
-	web.Respond(c, rows, err)
-{{else}}
-	var row *{{.Go.Struct}}
-	if len(rows) != 0 {
-		row = &rows[0]
-	}
-	web.Respond(c, row, err)
-{{end}}
+	resp, err := h.service.Get{{.Go.Struct}}{{if .Many}}List{{end}}(c.Request.Context(), ts, id)
+	web.Respond(c, resp, err)
 }
 
 {{end}}
@@ -167,12 +159,15 @@ func bindSave(c *gin.Context) (*{{.Go.Struct}}SaveReqVO, error) {
 {{range .Subs}}
 	if req.{{.SubField}}Raw != nil {
 {{if .Many}}
-		// 空数组（清空子表）与省略、null（更新时报错）要能区分
-		req.{{.SubField}} = []{{.Go.Struct}}{}
+		// 空数组（清空子表）与省略、null（更新时报错）要能区分。null 成员照留，同 Java 判过权限、查过主表后才报错
+		req.{{.SubField}} = []*{{.Go.Struct}}{}
 		if err := web.DecodeNestedArray(req.{{.SubField}}Raw, {{quote .SubJSON}}, func(i int, raw json.RawMessage) error {
-			var row {{.Go.Struct}}
-			if err := web.DecodeNestedJSON(raw, &row, fmt.Sprintf({{quote (print .SubJSON "[%d]")}}, i)); err != nil {
-				return err
+			var row *{{.Go.Struct}}
+			if raw != nil {
+				row = new({{.Go.Struct}})
+				if err := web.DecodeNestedJSON(raw, row, fmt.Sprintf({{quote (print .SubJSON "[%d]")}}, i)); err != nil {
+					return err
+				}
 			}
 			req.{{.SubField}} = append(req.{{.SubField}}, row)
 			return nil

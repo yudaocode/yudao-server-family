@@ -245,7 +245,7 @@ internal/system/permission/
   - 生成的 Go 文件：`go/internal/{模块}/{业务}/model.go`、`service.go`、`handler.go`、`errorcode.go`，对应 Java 后端的 DO、Mapper、Service、Controller 与 VO，用本仓库的 `framework/db`、`web`、`exception`，按租户读写，删除写删除人。文件顺序：Go 文件、`sql/sql.sql`、`index.vue`、表单、API。错误码编号留 TODO 由使用者补。
   - Vben2 单表和独立子表输出 data.ts、列表、Modal 与 API，沿用 Java 9be291b 的 vue3_vben 结构。TestVben2MatchesJava 对 one 夹具的四个文件做逐字节比对。
   - 树表按 Java 的列表接口生成，父级列为可编辑的 Long，名称列须可编辑。生成物检查本租户父节点、上下级循环、同级重名和删除前是否有子节点。前端使用树选择器和 handleTree，去掉普通表的分页、批量删除。
-  - 标准主子表将子表模型、按关联列查询和保存逻辑并入主表包。主表与子表事务内一起新增、差量更新和删除，关联值取主表主键，查询与删除同时受租户和关联列约束。更新时一对多子表省略或为 null 按系统异常回滚（同 Java 遍历 null 列表抛异常），传空数组才清空；一对一子表为 null 时不改旧数据。无主键子表按主表编号整体替换，共享主键时不另取序列。业务表沿用生成包的租户、逻辑删除及审计列约定。
+  - 标准主子表将子表模型、按关联列查询和保存逻辑并入主表包。主表与子表事务内一起新增、差量更新和删除，关联值取主表主键，查询与删除同时受租户和关联列约束。更新时一对多子表省略或为 null 按系统异常回滚（同 Java 遍历 null 列表抛异常），传空数组才清空；含 null 成员时，判过权限、查过主表后才按系统异常回滚。一对一子表为 null 时不改旧数据。读取一对一子表、树表查同级重名时，多于一行按系统异常（同 Java `selectOne`）。无主键子表按主表编号整体替换，共享主键时不另取序列。业务表沿用生成包的租户、逻辑删除及审计列约定。
   - 下载按预览的同一组文件打 ZIP（DEFLATE，不含目录项），文件名 `codegen.zip`。
 - **短信**（`internal/system/sms`）：
   - 管理端照 Java 的 `SmsChannelController`、`SmsTemplateController`、`SmsLogController`；渠道与模板的精简列表另有 `simple-list` 别名。模板保存前依次校验渠道存在且开启、编码唯一、渠道侧模板（经客户端查询，异常按 1_002_012_002 带根因文案，审核中、未通过各自报错），参数名按 `notify` 的 `\{(.*?)}` 解析。删除渠道前校验没有模板，批量删除不校验存在。
@@ -429,6 +429,7 @@ Redis 监控的差异：
 
 - 表结构读取 MySQL（`information_schema`，对应 MyBatis-Plus Generator 3.5.x 的查询与类型转换）与 PostgreSQL（`pg_catalog`，当前 schema 的普通表与分区表，JDBC 类型名按 pgjdbc 42.7.14 `getColumns`，与 Rust 相同）；PostgreSQL 的对照样本取自 Rust 侧的 Java 实测，Go 在 E2E 里逐项比对，数据源指定其它 `currentSchema` 只在 Rust 侧实跑过。其它数据库与 Java 一样连不上时为系统异常。
 - 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出（与 Java 逐张读取时的第一个错误相同）；事务只写本库。连接池为 1 时不会因为在事务里再取主库连接而等待。
+- 生成的一对一子表更新时，请求里没有旧记录的编号，Go 替换旧记录；Java 的 `insertOrUpdate` 另插一行，之后读取该子表因多行报错（按源码推断，未实跑）。
 - 导入时 `tableNames` 含 null 成员按系统异常拒绝；Java 的 `null` 名称让表名过滤不生效，导入按名称排序后的第一张表。
 - 修改请求里 `table` 与 `columns` 的绑定先 `table` 后 `columns`，同时有类型错误时报 `table` 的；Jackson 按文档顺序报第一个。`columns` 的 null 成员按系统异常（按源码推断 Java 在之后的转换或写库时出错，同为系统异常，未实跑）。
 - 预览与下载支持 Vue3 Element Plus（20）的 ONE（1）、TREE（2）、MASTER_NORMAL（10）、SUB（15）和 Vben2（30）的 ONE、SUB；其它前端、主表（ERP、内嵌）返回 501，在表、字段、子表、关联字段、数据源与主子表 `$` 符号的校验之后。后端生成 Go 而不是 Java，Java 的 `yudao.codegen` 配置按其 `application.yaml` 的取值固定（批量删除开、导入与单元测试关、VO 类型 10）。导出 Excel 沿用列表字段与筛选，普通分页校验后查全部，树表用列表，字典按请求缓存。

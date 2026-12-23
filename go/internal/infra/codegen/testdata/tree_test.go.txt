@@ -1,14 +1,36 @@
 package category
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
 
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/db/dbtest"
 	"yudao-server-family/go/internal/framework/tenant"
 )
+
+// 同级重名同 Java selectOne：库里已有多行时按系统异常返回，含「自己加另一行」。
+func TestValidateTreeRejectsDuplicateRows(t *testing.T) {
+	parent, name, self := int64(0), "甲", int64(1)
+	validate := func(id *int64, ids ...int64) error {
+		return NewService(dbtest.WithIDs(t, ids...)).validateTree(t.Context(), tenant.Of(1), id, &CategorySaveReqVO{ParentId: &parent, Name: &name})
+	}
+	for _, id := range []*int64{nil, &self} {
+		if err := validate(id, 1, 2); !errors.Is(err, db.ErrTooManyResults) {
+			t.Errorf("两行时得到 %v", err)
+		}
+	}
+	var service *exception.ServiceError
+	if err := validate(nil, 1); !errors.As(err, &service) || service.Code != CategoryNameDuplicate.Code {
+		t.Errorf("新增时已有一行，得到 %v", err)
+	}
+	if err := validate(&self, 1); err != nil {
+		t.Errorf("只命中自己时得到 %v", err)
+	}
+}
 
 func TestTree(t *testing.T) {
 	for _, key := range []string{"YUDAO_TEST_MYSQL_URL", "YUDAO_TEST_POSTGRES_URL", "YUDAO_TEST_SQLSERVER_URL"} {
