@@ -85,7 +85,7 @@ class DataSourceConfigService:
         )
 
     async def create_data_source_config(self, operator: int | None, req: DataSourceConfigSaveReqVO) -> int:
-        """先校验能连上再插入。请求里带 id 时照写（BeanUtils 同名映射），为 null 或 0 时自增。没有事务（同 Java）。"""
+        """先校验能连上再插入。请求里带 id 时照写（BeanUtils 同名映射），为 null 或 0 时自增。连接校验不在事务里。"""
         assert req.name is not None and req.url is not None and req.username is not None and req.password is not None
         await _validate_connection_ok(req)
         values = {
@@ -139,10 +139,12 @@ class DataSourceConfigService:
         configs = [self._decrypt(row) for row in rows]
         return configs if self._master is None else [self._master, *configs]
 
-    @staticmethod
-    async def _validate_exists(session: AsyncSession, config_id: int | None) -> int:
-        if config_id is None or await repository.select_by_id(session, config_id) is None:
+    async def _validate_exists(self, session: AsyncSession, config_id: int | None) -> int:
+        """Java 的 selectById 读整行时就解密密码，密文不合法时按系统异常，不更新也不删除。"""
+        row = None if config_id is None else await repository.select_by_id(session, config_id)
+        if config_id is None or row is None:
             raise ServiceException.of(DATA_SOURCE_CONFIG_NOT_EXISTS)
+        self._decrypt(row)
         return config_id
 
 

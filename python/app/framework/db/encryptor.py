@@ -87,15 +87,14 @@ class Encryptor:
 
     def decrypt_str(self, value: str) -> str:
         """AES#decryptStr：全是十六进制字符时按十六进制（奇数位前补 0），否则按 hutool Base64Decoder；解密结果按 UTF-8
-        解释（非法字节与 Java 一样替换为 U+FFFD）。密文不合法、填充错误时抛 DecryptError。"""
+        解释（非法字节与 Java 一样替换为 U+FFFD）。密文不合法、填充错误时抛 DecryptError；空密文同样不合法（Java
+        应用带 BouncyCastle，实跑抛 DataLengthException）。"""
         if _HEX.fullmatch(value):
             data = bytes.fromhex(value if len(value) % 2 == 0 else "0" + value)
         else:
             data = hutool_base64_decode(value.encode("utf-8"))
-        if not data:
-            return ""
-        if len(data) % _BLOCK:
-            raise DecryptError("密文长度不是 AES 块大小的整数倍")
+        if not data or len(data) % _BLOCK:
+            raise DecryptError("密文为空，或长度不是 AES 块大小的整数倍")
         decryptor = Cipher(self._algorithm, modes.ECB()).decryptor()
         plain = decryptor.update(data) + decryptor.finalize()
         padding = plain[-1]

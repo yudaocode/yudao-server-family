@@ -4,11 +4,18 @@ go/internal/infra/db/jdbc_test.go）。能连上的情形由 HTTP E2E 用本轮�
 from __future__ import annotations
 
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any
 
 import pytest
 
+from app.framework.db.encryptor import DEFAULT_ENCRYPTOR_PASSWORD, DecryptError, Encryptor
+from app.infra.datasource import service as datasource_service
 from app.infra.datasource.jdbc import CONNECT_TIMEOUT, is_connection_ok, mysql_ssl_mode, parse_jdbc_url
-from app.infra.datasource.service import ID_MASTER, master_config
+from app.infra.datasource.schemas import DataSourceConfigSaveReqVO
+from app.infra.datasource.service import ID_MASTER, DataSourceConfigService, master_config
 
 
 @pytest.mark.parametrize(
@@ -100,3 +107,64 @@ async def test_unsupported_and_unreachable() -> None:
     for raw in ("jdbc:mysql://127.0.0.1:1/x", "jdbc:postgresql://127.0.0.1:1/x"):
         assert not await is_connection_ok(raw, "u", "p")
     assert time.monotonic() - start < 2 * CONNECT_TIMEOUT
+
+
+class _Database:
+    """只提供会话与时间，读写由替换后的仓储函数记录。"""
+
+    def now(self) -> datetime:
+        return datetime(2026, 12, 23)
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[_Database]:
+        yield self
+
+    @asynccontextmanager
+    async def begin(self) -> AsyncIterator[None]:
+        yield
+
+
+def _service(monkeypatch: pytest.MonkeyPatch, password: str | None) -> tuple[DataSourceConfigService, list[str]]:
+    """库里有一行 password 列为给定内容的配置；返回服务与按先后记下的动作。"""
+    actions: list[str] = []
+
+    async def select_by_id(_session: Any, config_id: int) -> dict[str, Any]:
+        return {"id": config_id, "name": "n", "url": "u", "username": "u", "password": password, "create_time": None}
+
+    def record(action: str) -> Any:
+        async def call(*_args: Any) -> bool:
+            actions.append(action)
+            return True
+
+        return call
+
+    monkeypatch.setattr(datasource_service.repository, "select_by_id", select_by_id)
+    monkeypatch.setattr(datasource_service.repository, "update_by_id", record("update"))
+    monkeypatch.setattr(datasource_service.repository, "delete_by_ids", record("delete"))
+    monkeypatch.setattr(datasource_service, "is_connection_ok", record("connect"))
+    database: Any = _Database()
+    return DataSourceConfigService(database, Encryptor(DEFAULT_ENCRYPTOR_PASSWORD), ""), actions
+
+
+_UPDATE = DataSourceConfigSaveReqVO(id=1, name="n", url="u", username="u", password="p")
+
+
+@pytest.mark.parametrize("password", ["not-a-cipher", "00", "0" * 32, ""])
+async def test_malformed_password_blocks_update_and_delete(monkeypatch: pytest.MonkeyPatch, password: str) -> None:
+    """Java 的真实 Service、Mapper 在 H2 上实跑：这些密文都在存在校验时抛异常，不校验连接也不写库。"""
+    service, actions = _service(monkeypatch, password)
+    with pytest.raises(DecryptError):
+        await service.update_data_source_config(1, _UPDATE)
+    with pytest.raises(DecryptError):
+        await service.delete_data_source_config(1, 1)
+    assert actions == []
+
+
+@pytest.mark.parametrize("plain", ["pw", None])
+async def test_readable_password_updates_and_deletes(monkeypatch: pytest.MonkeyPatch, plain: str | None) -> None:
+    """合法密文与 NULL 列照常更新、删除（同上实跑）。"""
+    password = Encryptor(DEFAULT_ENCRYPTOR_PASSWORD).encrypt_base64(plain) if plain else None
+    service, actions = _service(monkeypatch, password)
+    await service.update_data_source_config(1, _UPDATE)
+    await service.delete_data_source_config(1, 1)
+    assert actions == ["connect", "update", "delete"]

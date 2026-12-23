@@ -30,7 +30,6 @@ def test_matches_hutool(encryptor: Encryptor, plain: str, cipher: str) -> None:
 @pytest.mark.parametrize(
     ("value", "plain"),
     [
-        ("", ""),
         ("6SAQOExK582dHFVSfjvmMg", "secret"),
         (" 6SAQOExK582dHFVSfjvmMg==\n", "secret"),
         ("e92010384c4ae7cd9d1c55527e3be632", "secret"),
@@ -46,6 +45,9 @@ def test_lenient_decode(encryptor: Encryptor, value: str, plain: str) -> None:
 @pytest.mark.parametrize(
     "value",
     [
+        # 只用 hutool 时空密文解出空串；Java 应用带 BouncyCastle，用应用的依赖实跑时抛异常
+        "",
+        "=",
         "6SAQOExK582dHFVSfjvmMg=={",
         "zz6SAQOExK582dHFVSfjvmMg==",
         "92010384c4ae7cd9d1c55527e3be632",
