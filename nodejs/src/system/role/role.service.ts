@@ -12,6 +12,7 @@ import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
 import { longSetJson } from '../../framework/common/util/collection/hash-set-order.js';
+import { hasText } from '../../framework/common/util/string/string.js';
 import {
   dispatchOperateLogs,
   OperateLogDiff,
@@ -166,7 +167,7 @@ export class RoleService {
     if (byName !== null && (id === null || byName.id !== id)) {
       throw exception(ErrorCodes.ROLE_NAME_DUPLICATE, name);
     }
-    if (code.trim() === '') {
+    if (!hasText(code)) {
       return;
     }
     const byCode = await this.repository.selectOne(manager, ts, this.clock, 'code', code);

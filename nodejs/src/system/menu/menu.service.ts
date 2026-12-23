@@ -10,6 +10,7 @@ import { insertAudit, insertedId, putRequestedId, setIfNotNull, updateAudit } fr
 import { transaction } from '../../framework/db/database.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
+import { isBlank } from '../../framework/common/util/string/string.js';
 import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { LongList } from '../../framework/web/binding/request-params.js';
 import { MenuType, ROLE_CODE_SUPER_ADMIN } from '../enums/index.js';
@@ -110,7 +111,7 @@ export class MenuService {
     if (byName !== null && (id === null || byName.id !== id)) {
       throw exception(ErrorCodes.MENU_NAME_DUPLICATE);
     }
-    if (req.componentName === null || req.componentName.trim() === '') {
+    if (isBlank(req.componentName)) {
       return;
     }
     const byComponent = await this.repository.selectOne(this.dataSource.manager, this.clock, { component_name: req.componentName });

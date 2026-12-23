@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+
+import { SystemError } from '../../framework/common/exception/service-exception.js';
+import { DataPermissionScope } from '../../framework/datapermission/data-permission.js';
+import { ZoneClock } from '../../framework/db/zone-clock.js';
+import type { OperateLogRequest } from '../../framework/operatelog/operate-log.js';
+import { TenantScope } from '../../framework/tenant/tenant-scope.js';
+import { ErrorCodes } from '../enums/error-code.js';
+import { AdminUserService } from './admin-user.service.js';
+import { UserSaveReqVO } from './user.dto.js';
+
+const ts = TenantScope.of(1n);
+const ds = DataPermissionScope.ignore('单测：不过滤数据权限');
+const op = { userId: 1n } as OperateLogRequest;
+
+/** 只有查重会访问的库：taken 是已被占用的列值，queried 记下查过的列。 */
+function harness(taken: Record<string, string> = {}) {
+  const queried: string[] = [];
+  const dataSource = { transaction: (work: (manager: unknown) => Promise<unknown>) => work({}) };
+  const repository = {
+    selectOne: (_m: unknown, _ts: unknown, _ds: unknown, _clock: unknown, column: string, value: unknown) => {
+      queried.push(column);
+      return Promise.resolve(taken[column] === value ? { id: 5n } : null);
+    },
+  };
+  const posts = { validatePostList: () => Promise.resolve() };
+  const service = new (AdminUserService as unknown as new (...args: unknown[]) => AdminUserService)(
+    dataSource,
+    new ZoneClock('Asia/Shanghai'),
+    repository,
+    {},
+    {},
+    posts,
+  );
+  return { service, queried };
+}
+
+function request(values: Partial<UserSaveReqVO>): UserSaveReqVO {
+  return Object.assign(new UserSaveReqVO(), {
+    id: null, username: 'user0001', nickname: null, remark: null, deptId: null, postIds: null, email: null, mobile: null,
+    sex: null, avatar: null, password: 'pass1234', ...values,
+  });
+}
+
+describe('AdminUserServiceImpl#updateUser 不带编号', () => {
+  it('账号已被占用：用户账号已经存在', async () => {
+    const { service } = harness({ username: 'user0001' });
+    await expect(service.updateUser(op, ts, ds, request({ nickname: '昵称' }))).rejects.toMatchObject({
+      code: ErrorCodes.USER_USERNAME_EXISTS.code,
+    });
+  });
+
+  it('带昵称、头像或岗位：Java 比较修改前的昵称、头像或写岗位时出错，系统异常', async () => {
+    for (const values of [{ nickname: '昵称' }, { nickname: '' }, { avatar: 'a.png' }, { postIds: [1n] }]) {
+      await expect(harness().service.updateUser(op, ts, ds, request(values))).rejects.toBeInstanceOf(SystemError);
+    }
+  });
+
+  it('昵称、头像都是 null 且没有岗位：没有效果，返回成功', async () => {
+    await expect(harness().service.updateUser(op, ts, ds, request({ postIds: [] }))).resolves.toBeUndefined();
+  });
+});
+
+describe('AdminUserServiceImpl 的唯一性校验', () => {
+  it('手机、邮箱按 StrUtil.isBlank 跳过，包括全角空格与 U+2800', async () => {
+    const { service, queried } = harness();
+    await service.updateUser(op, ts, ds, request({ mobile: '\u3000', email: '\u2800' }));
+    expect(queried).toEqual(['username']);
+  });
+});

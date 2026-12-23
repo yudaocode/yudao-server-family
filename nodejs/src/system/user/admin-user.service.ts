@@ -16,7 +16,7 @@ import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { type ErrorCode, exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { hashSetOrder } from '../../framework/common/util/collection/hash-set-order.js';
-import { javaTrim } from '../../framework/common/util/string/string.js';
+import { isBlank } from '../../framework/common/util/string/string.js';
 import {
   dispatchOperateLogs,
   OperateLogDiff,
@@ -253,7 +253,7 @@ export class AdminUserService {
     value: string | null,
     code: ErrorCode,
   ): Promise<void> {
-    if (value === null || javaTrim(value) === '') {
+    if (value === null || isBlank(value)) {
       return;
     }
     const found = await this.repository.selectOne(manager, ts, ds, this.clock, column, value);
@@ -274,10 +274,13 @@ export class AdminUserService {
       const old = await this.validateUserForCreateOrUpdate(manager, ts, req.id, req);
       const postIds = postIdsOf(req);
       if (req.id === null || old === null) {
-        // MyBatis-Plus updateById 的 id 为 null 时不更新；之后按 user_id 为 null 插入用户岗位时违反 NOT NULL，没有岗位时
-        // 没有效果（取不到修改前的用户，mzt 不记录日志）
+        // MyBatis-Plus updateById 的 id 为 null 时不更新；之后按 user_id 为 null 插入用户岗位时违反 NOT NULL，昵称、头像
+        // 不为 null 时取修改前的用户比较（publishUserProfileUpdatedIfChanged）出错，其余没有效果（mzt 也不记录日志）
         if (postIds !== null && postIds.length > 0) {
           throw new SystemError('system_user_post.user_id 不能为 null');
+        }
+        if (req.nickname !== null || req.avatar !== null) {
+          throw new SystemError('修改用户没有编号，取不到修改前的用户');
         }
         return null;
       }
