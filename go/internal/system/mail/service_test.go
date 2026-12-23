@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
+	"yudao-server-family/go/internal/framework/db/dbtest"
 	"yudao-server-family/go/internal/framework/mq"
 	"yudao-server-family/go/internal/system/model"
 )
@@ -216,5 +219,21 @@ func TestWaitWhileSending(t *testing.T) {
 	senders.Wait()
 	if !s.Wait(expired) || sent.Load() != 8*200 || s.stopped.Err() != nil {
 		t.Fatalf("发送 %d 次，应为 %d；stopped = %v", sent.Load(), 8*200, s.stopped.Err())
+	}
+}
+
+// 启用的模板里有 params 畸形的行时，精简列表按系统异常（Java 实跑：output/opus56-go/bus-probe）。
+func TestMailTemplateListRejectsBadParams(t *testing.T) {
+	for params, ok := range map[string]bool{`["a"]`: true, `[{}]`: false} {
+		gdb := dbtest.WithIDs(t, 1)
+		if err := gdb.Callback().Query().After("gorm:query").Register("params", func(tx *gorm.DB) {
+			(*tx.Statement.Dest.(*[]model.MailTemplate))[0].Params = &params
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := (&Service{db: gdb}).GetMailTemplateListByStatus(context.Background(), 0)
+		if (err == nil) != ok || ok && len(rows) != 1 {
+			t.Errorf("params=%s 得到 %d 行，%v", params, len(rows), err)
+		}
 	}
 }

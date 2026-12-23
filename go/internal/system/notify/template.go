@@ -122,11 +122,19 @@ func (s *Service) GetNotifyTemplatePage(ctx context.Context, req *NotifyTemplate
 	return web.PageResult[NotifyTemplateRespVO]{List: list, Total: web.Long(total)}, nil
 }
 
-// GetNotifyTemplateListByStatus NotifyTemplateMapper#selectListByStatus（按主键顺序）。
+// GetNotifyTemplateListByStatus NotifyTemplateMapper#selectListByStatus（按主键顺序）。Java 读整行，任一行的 params 不是字符串数组
+// 时按系统异常（实跑：output/opus56-go/bus-probe）。
 func (s *Service) GetNotifyTemplateListByStatus(ctx context.Context, status int) ([]model.NotifyTemplate, error) {
 	var rows []model.NotifyTemplate
-	err := templateQuery(ctx, s.db).Where("status = ?", status).Order("id").Find(&rows).Error
-	return rows, err
+	if err := templateQuery(ctx, s.db).Where("status = ?", status).Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if _, err := DecodeParams(row.Params); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
 }
 
 func (s *Service) validateTemplateExists(ctx context.Context, id int64) error {

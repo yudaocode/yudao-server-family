@@ -351,11 +351,19 @@ func (s *Service) GetMailTemplatePage(ctx context.Context, req *MailTemplatePage
 	return web.PageResult[MailTemplateRespVO]{List: list, Total: web.Long(total)}, nil
 }
 
-// GetMailTemplateListByStatus MailTemplateMapper#selectListByStatus（按主键顺序）。
+// GetMailTemplateListByStatus MailTemplateMapper#selectListByStatus（按主键顺序）。Java 读整行，任一行的 params 不是字符串数组
+// 时按系统异常（实跑：output/opus56-go/bus-probe）。
 func (s *Service) GetMailTemplateListByStatus(ctx context.Context, status int) ([]model.MailTemplate, error) {
 	var rows []model.MailTemplate
-	err := templateQuery(ctx, s.db).Where("status = ?", status).Order("id").Find(&rows).Error
-	return rows, err
+	if err := templateQuery(ctx, s.db).Where("status = ?", status).Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if _, err := notify.DecodeParams(row.Params); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
 }
 
 // ========== 邮件日志 ==========

@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
+	"yudao-server-family/go/internal/framework/db/dbtest"
 	"yudao-server-family/go/internal/system/model"
 )
 
@@ -294,5 +297,21 @@ func TestWaitWhileSending(t *testing.T) {
 	defer s.sending.mu.Unlock()
 	if s.sending.count != 0 {
 		t.Fatalf("在途计数 %d", s.sending.count)
+	}
+}
+
+// 启用的模板里有 params 畸形的行时，精简列表按系统异常（Java 实跑：output/opus56-go/bus-probe）。
+func TestSmsTemplateListRejectsBadParams(t *testing.T) {
+	for params, ok := range map[string]bool{`["a"]`: true, `[{}]`: false} {
+		gdb := dbtest.WithIDs(t, 1)
+		if err := gdb.Callback().Query().After("gorm:query").Register("params", func(tx *gorm.DB) {
+			(*tx.Statement.Dest.(*[]model.SmsTemplate))[0].Params = &params
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := (&Service{db: gdb}).GetSmsTemplateListByStatus(context.Background(), 0)
+		if (err == nil) != ok || ok && len(rows) != 1 {
+			t.Errorf("params=%s 得到 %d 行，%v", params, len(rows), err)
+		}
 	}
 }

@@ -428,11 +428,19 @@ func (s *Service) GetSmsTemplatePage(ctx context.Context, req *SmsTemplatePageRe
 	return web.PageResult[SmsTemplateRespVO]{List: list, Total: web.Long(total)}, nil
 }
 
-// GetSmsTemplateListByStatus SmsTemplateMapper#selectListByStatus（按主键顺序）。
+// GetSmsTemplateListByStatus SmsTemplateMapper#selectListByStatus（按主键顺序）。Java 读整行，任一行的 params 不是字符串数组
+// 时按系统异常（实跑：output/opus56-go/bus-probe）。
 func (s *Service) GetSmsTemplateListByStatus(ctx context.Context, status int) ([]model.SmsTemplate, error) {
 	var rows []model.SmsTemplate
-	err := templateQuery(ctx, s.db).Where("status = ?", status).Order("id").Find(&rows).Error
-	return rows, err
+	if err := templateQuery(ctx, s.db).Where("status = ?", status).Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if _, err := notify.DecodeParams(row.Params); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
 }
 
 // validateTemplateChannel SmsTemplateServiceImpl#validateSmsChannel：渠道不存在、或状态为关闭（1）时报错。

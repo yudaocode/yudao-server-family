@@ -1,13 +1,19 @@
 package notify
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
 
+	"gorm.io/gorm"
+
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/common/util/json"
+	"yudao-server-family/go/internal/framework/db"
+	"yudao-server-family/go/internal/framework/db/dbtest"
 	"yudao-server-family/go/internal/framework/web"
+	"yudao-server-family/go/internal/system/model"
 )
 
 // probeCase NotifyProbe 的一条实跑结果（probe_test.go 由 output/go/notify-probe/gen_test.py 生成）：
@@ -120,6 +126,43 @@ func TestParamsColumn(t *testing.T) {
 		}
 		if got != item.want {
 			t.Errorf("DecodeParams(%q) = %s，期望 %s", item.column, got, item.want)
+		}
+	}
+}
+
+// 按编码查模板是 selectOne：多行时按系统异常，创建、修改查重与发送都一样。
+func TestTemplateCodeRejectsDuplicateRows(t *testing.T) {
+	ctx := context.Background()
+	many, one := NewService(dbtest.WithIDs(t, 1, 2)), NewService(dbtest.WithIDs(t, 1))
+	for _, id := range []*int64{nil, new(int64(1))} {
+		if err := many.validateCodeDuplicate(ctx, id, "c"); !errors.Is(err, db.ErrTooManyResults) {
+			t.Errorf("查重遇到多行应按系统异常，得到 %v", err)
+		}
+	}
+	if err := one.validateCodeDuplicate(ctx, new(int64(1)), "c"); err != nil {
+		t.Errorf("只有自己一行时应通过，得到 %v", err)
+	}
+	var business *exception.ServiceError
+	if err := one.validateCodeDuplicate(ctx, nil, "c"); !errors.As(err, &business) {
+		t.Errorf("编码已存在应报业务错误，得到 %v", err)
+	}
+	if found, err := many.templateByCode(ctx, "c"); err == nil || errors.As(err, &business) {
+		t.Errorf("发送遇到多行应按系统异常，得到 %v %v", found, err)
+	}
+}
+
+// 启用的模板里有 params 畸形的行时，精简列表按系统异常（Java 实跑：output/opus56-go/bus-probe）。
+func TestNotifyTemplateListRejectsBadParams(t *testing.T) {
+	for params, ok := range map[string]bool{`["a"]`: true, `[{}]`: false} {
+		gdb := dbtest.WithIDs(t, 1)
+		if err := gdb.Callback().Query().After("gorm:query").Register("params", func(tx *gorm.DB) {
+			(*tx.Statement.Dest.(*[]model.NotifyTemplate))[0].Params = &params
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := (&Service{db: gdb}).GetNotifyTemplateListByStatus(context.Background(), 0)
+		if (err == nil) != ok || ok && len(rows) != 1 {
+			t.Errorf("params=%s 得到 %d 行，%v", params, len(rows), err)
 		}
 	}
 }
