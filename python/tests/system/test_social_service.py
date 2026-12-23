@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.dialects import mysql
 
 from app.framework.common.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.framework.web.validation import first_violation
 from app.system.auth.schemas import AuthLoginReqVO
+from app.system.social import repository
 from app.system.social.provider import Credentials, SocialPlatform, Source
 from app.system.social.schemas import (
     AUTH_CODE_TOO_LONG,
@@ -185,3 +187,24 @@ def test_user_resp_of() -> None:
     brief = SocialUserRespVO.brief(row)  # type: ignore[arg-type]
     assert brief.raw_token_info is None and brief.raw_user_info is None and brief.create_time is None
     assert (brief.id, brief.type, brief.openid, brief.nickname) == (1, 20, "u1", "n")
+
+
+async def test_user_by_openid_takes_first_row() -> None:
+    """SocialUserMapper#selectByTypeAndOpenid 是 selectFirstOne：同一 openid 有多行时按编号取第一行，不报错。"""
+    statements: list[str] = []
+
+    class Rows(list[dict[str, int]]):
+        def mappings(self) -> Rows:
+            return self
+
+        def first(self) -> dict[str, int] | None:
+            return self[0] if self else None
+
+    class Session:
+        async def execute(self, stmt: Any) -> Rows:
+            statements.append(str(stmt.compile(dialect=mysql.dialect())))
+            return Rows([{"id": 3}, {"id": 5}])
+
+    found = await repository.select_user_by_type_and_openid(cast(Any, Session()), TenantScope.of(1), 20, "dup")
+    assert found == {"id": 3}
+    assert statements[0].partition("ORDER BY ")[2].split() == ["system_social_user.id", "LIMIT", "%s"]

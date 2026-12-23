@@ -4,7 +4,8 @@
 - RedisStateStore：24 小时 TTL、上下文不符不通过也不消耗、一次性、并发消费只通过一次；
 - 授权地址写 state → 社交登录未绑定时留 10 分钟接续记录 → 账号密码登录绑定取用接续记录（不再请求平台）→ 再次社交登录
   得到用户；凭据原地变更后接续记录作废；被禁用的用户不能绑定；解绑与绑定列表；保存的社交用户不含授权材料；
-- 社交客户端查重遇到多行（selectOne）按系统异常，不写入新行。
+- 社交客户端查重遇到多行（selectOne）按系统异常，不写入新行；同一 openid 的社交用户有多行时用编号最小的一行
+  （selectFirstOne），登录、绑定、解绑都成功。
 """
 
 from __future__ import annotations
@@ -172,6 +173,42 @@ async def test_social_login_bind_flow(env: Env) -> None:
     # 解绑
     await _expect(service.unbind_social_user(scope, user_id, ADMIN, DINGTALK, None), "社交授权失败，找不到对应的用户")
     await service.unbind_social_user(scope, user_id, ADMIN, DINGTALK, "u-c3")
+    assert await service.get_social_user_list(scope, user_id, ADMIN) == []
+
+
+async def test_social_user_duplicate_rows(env: Env) -> None:
+    redis = env.resources.redis
+    service = SocialService(
+        env.db, redis, SocialPlatform(RedisStateStore(redis), "http://127.0.0.1:9", httpx.MockTransport(DingTalk()))
+    )
+    tenant = await env.create_tenant()
+    scope = TenantScope.of(tenant)
+    user_id = await env.create_user(tenant, "itdup" + suffix(), "Pw123456")
+    req = SocialClientSaveReqVO(
+        name="钉钉", social_type=DINGTALK, user_type=ADMIN, client_id="cid", client_secret="sec", status=0
+    )
+    await service.create_social_client(scope, None, req)
+    sql = (
+        "INSERT INTO system_social_user (type, openid, raw_token_info, nickname, raw_user_info, code, tenant_id) "
+        "VALUES (20, 'u-dup', '{}', :n, '{}', 'x', :t)"
+    )
+    first = await env.insert(sql, n="甲", t=tenant)
+    second = await env.insert(sql, n="乙", t=tenant)
+
+    # 社交登录：没有绑定，更新第一行、不新增
+    state = await _authorize(service, scope)
+    assert await service.get_social_user_by_code(scope, ADMIN, DINGTALK, "dup", state) is None
+    rows = await env.sql("SELECT id, nickname FROM system_social_user WHERE tenant_id = :t ORDER BY id", t=tenant)
+    assert [(int(row[0]), row[1]) for row in rows] == [(first, "钉" * 32), (second, "乙")]
+
+    # 绑定到第一行，之后社交登录得到该用户
+    state = await _authorize(service, scope)
+    await service.bind_social_user(scope, user_id, ADMIN, DINGTALK, "dup", state, user_id, BindPurpose.PROFILE)
+    assert [int(row.id) for row in await service.get_social_user_list(scope, user_id, ADMIN)] == [first]
+    state = await _authorize(service, scope)
+    assert await service.get_social_user_by_code(scope, ADMIN, DINGTALK, "dup", state) == user_id
+
+    await service.unbind_social_user(scope, user_id, ADMIN, DINGTALK, "u-dup")
     assert await service.get_social_user_list(scope, user_id, ADMIN) == []
 
 

@@ -121,8 +121,10 @@ async def select_user(
 async def select_user_by_type_and_openid(
     session: AsyncSession, scope: TenantScope, social_type: int, openid: str
 ) -> RowMapping | None:
-    """SocialUserMapper#selectByTypeAndOpenid（selectOne）：多于一行按系统异常。"""
-    return await one_mapping(session, _users(scope, user_table.c.type == social_type, user_table.c.openid == openid))
+    """SocialUserMapper#selectByTypeAndOpenid（selectFirstOne）：多于一行时取编号最小的一行，不报错（Java 没有指定
+    排序）。"""
+    stmt = _users(scope, user_table.c.type == social_type, user_table.c.openid == openid).order_by(user_table.c.id)
+    return await first_mapping(session, stmt.limit(1))
 
 
 async def select_users_by_ids(session: AsyncSession, scope: TenantScope, ids: Sequence[int]) -> list[RowMapping]:

@@ -244,7 +244,7 @@ class SocialService:
     async def _save_social_user(
         self, session: AsyncSession, scope: TenantScope, social_type: int, user: AuthUser, operator: int | None
     ) -> RowMapping:
-        """Java authSocialUser 的保存部分：按 type + openid（selectOne）更新，否则插入。不保存可复用的授权材料：token
+        """Java authSocialUser 的保存部分：按 type + openid（多行取第一行）更新，否则插入。不保存可复用的授权材料：token
         为 NULL、code 为空串、state 为 NULL，原始数据去掉凭据字段；昵称、头像超过列宽时截断，昵称为空时插入空串
         （Java 写库失败）。"""
         raw_token = fit_column(user.token.raw_token_json())
@@ -377,8 +377,8 @@ class SocialService:
     async def unbind_social_user(
         self, scope: TenantScope, user_id: int, user_type: int, social_type: int | None, openid: str | None
     ) -> None:
-        """Java unbindSocialUser：按 type + openid 找社交用户（selectOne），找不到报 1_002_018_001；删除本人在该平台的
-        全部绑定（同 Java）。type 或 openid 为 null 时同样找不到。"""
+        """Java unbindSocialUser：按 type + openid 找社交用户（多行取第一行），找不到报 1_002_018_001；删除本人在该平台
+        的全部绑定（同 Java）。type 或 openid 为 null 时同样找不到。"""
         if social_type is None or openid is None:
             raise ServiceException.of(SOCIAL_USER_NOT_FOUND)
         async with self._db.session() as session, session.begin():
