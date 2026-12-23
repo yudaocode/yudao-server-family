@@ -60,12 +60,7 @@ async def select_by_id(session: AsyncSession, scope: TenantScope, user_id: int) 
 
 async def lock_for_token(session: AsyncSession, scope: TenantScope, user_id: int) -> RowMapping | None:
     """签发令牌前在调用方事务里对用户行加共享锁，与禁用、删除用户的写锁串行。"""
-    stmt = (
-        select(users)
-        .where(scope.where(users), not_deleted(users), users.c.id == user_id)
-        .limit(1)
-        .with_for_update(read=True)
-    )
+    stmt = select(users).where(scope.where(users), not_deleted(users), users.c.id == user_id).with_for_update(read=True)
     return (await session.execute(stmt)).mappings().first()
 
 
@@ -101,7 +96,8 @@ async def scoped_first(
 
 async def scoped_lock(session: AsyncSession, scope: TenantScope, data: DataScope, user_id: int) -> bool:
     """在事务里对数据权限、租户范围内的用户行加排他锁，返回是否匹配到行（Java updateById 的 matched rows）。"""
-    stmt = _scoped_select(scope, data, users.c.id == user_id).limit(1).with_for_update()
+    # 按主键最多一行；Oracle 的 FOR UPDATE 不能与行数限制同用
+    stmt = _scoped_select(scope, data, users.c.id == user_id).with_for_update()
     return await first_mapping(session, stmt) is not None
 
 

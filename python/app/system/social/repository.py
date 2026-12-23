@@ -112,7 +112,7 @@ async def delete_clients(
 async def select_user(
     session: AsyncSession, scope: TenantScope, social_user_id: int, *, lock: bool = False
 ) -> RowMapping | None:
-    stmt = _users(scope, user_table.c.id == social_user_id).limit(1)
+    stmt = _users(scope, user_table.c.id == social_user_id)
     if lock:
         stmt = stmt.with_for_update()
     return await first_mapping(session, stmt)
@@ -220,7 +220,6 @@ async def lock_user(session: AsyncSession, scope: TenantScope, user_id: int) -> 
     stmt = (
         select(users_table.c.id, users_table.c.nickname, users_table.c.status)
         .where(scope.where(users_table), not_deleted(users_table), users_table.c.id == user_id)
-        .limit(1)
         .with_for_update()
     )
     return await first_mapping(session, stmt)

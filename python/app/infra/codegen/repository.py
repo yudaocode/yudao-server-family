@@ -38,12 +38,8 @@ async def lock_table(session: AsyncSession, table_id: int | None) -> RowMapping 
     锁父表定义再动字段：同一表定义的这些写入按同一顺序串行，等到锁时按最新提交的版本重新判断是否已删除。"""
     if table_id is None:
         return None
-    stmt = (
-        select(codegen_table)
-        .where(not_deleted(codegen_table), codegen_table.c.id == table_id)
-        .limit(1)
-        .with_for_update()
-    )
+    # 按主键最多一行；Oracle 的 FOR UPDATE 不能与行数限制同用
+    stmt = select(codegen_table).where(not_deleted(codegen_table), codegen_table.c.id == table_id).with_for_update()
     return await first_mapping(session, stmt)
 
 

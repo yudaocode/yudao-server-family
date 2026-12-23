@@ -22,7 +22,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.config import load_config
-from app.framework.db import POSTGRESQL, Database, sequence_name
+from app.framework.db import ORACLE, POSTGRESQL, SQLSERVER, Database, sequence_name
 from app.lifecycle import Resources, open_resources
 from app.main import create_app
 
@@ -53,19 +53,26 @@ class Env:
             return list(result.fetchall()) if result.returns_rows else []
 
     async def insert(self, statement: str, **params: Any) -> int:
-        """执行一条 `INSERT INTO 表 (列…) VALUES (…)`，返回主键：MySQL 取自增值；PostgreSQL 的表没有默认值，先取该表
-        序列（`sequence_name`）的 nextval 补上 id 列（同 `framework.db.insert_returning_id`）。"""
+        """执行一条 `INSERT INTO 表 (列…) VALUES (…)`，返回主键：MySQL、SQL Server 取自增值；PostgreSQL、Oracle 的表没有
+        默认值，先取该表序列（`sequence_name`）的 nextval 补上 id 列（同 `framework.db.insert_returning_id`）。"""
         async with self.db.session() as session, session.begin():
-            if self.db.kind == POSTGRESQL:
+            if self.db.kind in (POSTGRESQL, ORACLE):
                 table = statement.split()[2]
-                new_id = int((await session.execute(text(f"SELECT nextval('{sequence_name(table)}')"))).scalar_one())
+                sequence = sequence_name(table)
+                next_sql = (
+                    f"SELECT nextval('{sequence}')"
+                    if self.db.kind == POSTGRESQL
+                    else f"SELECT {sequence}.nextval FROM dual"
+                )
+                new_id = int((await session.execute(text(next_sql))).scalar_one())
                 with_id = statement.replace(f"INSERT INTO {table} (", f"INSERT INTO {table} (id, ", 1)
                 with_id = with_id.replace(" VALUES (", " VALUES (:_id, ", 1)
                 assert with_id.count(":_id") == 1 and "(id, " in with_id, statement
                 await session.execute(text(with_id), {**params, "_id": new_id})
                 return new_id
             await session.execute(text(statement), params)
-            return int((await session.execute(text("SELECT LAST_INSERT_ID()"))).scalar_one())
+            generated = "SELECT @@IDENTITY" if self.db.kind == SQLSERVER else "SELECT LAST_INSERT_ID()"
+            return int((await session.execute(text(generated))).scalar_one())
 
     async def create_tenant(
         self, name: str | None = None, status: int = 0, expire: datetime | None = None, website: str = ""

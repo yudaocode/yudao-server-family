@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, tzinfo
 from sqlalchemy import bindparam, text
 
 from app.framework.db.database import Database
-from app.framework.db.db_type import POSTGRESQL
+from app.framework.db.db_type import ORACLE, POSTGRESQL, SQLSERVER
 from app.framework.db.types import LocalDateTime
 
 # Java 的循环上限：`for (int i = 0; i < Short.MAX_VALUE; i++)`
@@ -28,11 +28,15 @@ async def clean_before(database: Database, table: str, column: str, exceed_day: 
     """物理删除 `column` 早于 `exceed_day` 天前的行，每批 `delete_limit` 行（各批各自提交，同 Java 没有事务），一批不足
     `delete_limit` 行时结束，最多 `MAX_BATCHES` 批；返回删除的总行数。截止值在开始时算一次，各批相同。
 
-    表名、列名是调用方的常量，不接受外部输入。MySQL 用 `DELETE … LIMIT`，PostgreSQL 没有，改为按主键子查询（同
-    SqlDialectUtils）。不加租户条件：调用的处理器都是 @TenantIgnore。"""
+    表名、列名是调用方的常量，不接受外部输入。MySQL 用 `DELETE … LIMIT`，PostgreSQL 没有，改为按主键子查询，Oracle 用
+    ROWNUM（同 SqlDialectUtils），SQL Server 用 `DELETE TOP`。不加租户条件：调用的处理器都是 @TenantIgnore。"""
     cutoff = clean_cutoff(database.now(), database.time_zone, exceed_day)
     if database.kind == POSTGRESQL:
         sql = f"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE {column} < :before LIMIT :batch)"
+    elif database.kind == ORACLE:
+        sql = f"DELETE FROM {table} WHERE {column} < :before AND ROWNUM <= :batch"
+    elif database.kind == SQLSERVER:
+        sql = f"DELETE TOP (:batch) FROM {table} WHERE {column} < :before"
     else:
         sql = f"DELETE FROM {table} WHERE {column} < :before LIMIT :batch"
     statement = text(sql).bindparams(bindparam("before", type_=LocalDateTime()))

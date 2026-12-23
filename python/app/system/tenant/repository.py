@@ -39,7 +39,7 @@ async def select_by_name(session: AsyncSession, name: str) -> list[RowMapping]:
 
 async def select_by_id(session: AsyncSession, tenant_id: int, *, lock: Lock = None) -> RowMapping | None:
     """TenantMapper#selectById；lock 时在调用方事务里加行锁。"""
-    stmt = select(tenant).where(not_deleted(tenant), tenant.c.id == tenant_id).limit(1)
+    stmt = select(tenant).where(not_deleted(tenant), tenant.c.id == tenant_id)
     if lock is not None:
         stmt = stmt.with_for_update(read=lock == "share")
     return await first_mapping(session, stmt)
@@ -121,7 +121,7 @@ async def delete_tenants(session: AsyncSession, ids: Sequence[int], now: datetim
 
 async def select_package(session: AsyncSession, package_id: int, *, lock: Lock = None) -> RowMapping | None:
     """TenantPackageMapper#selectById；lock 时在调用方事务里加行锁。"""
-    stmt = select(tenant_package).where(not_deleted(tenant_package), tenant_package.c.id == package_id).limit(1)
+    stmt = select(tenant_package).where(not_deleted(tenant_package), tenant_package.c.id == package_id)
     if lock is not None:
         stmt = stmt.with_for_update(read=lock == "share")
     return await first_mapping(session, stmt)

@@ -11,13 +11,13 @@ import hashlib
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import datetime, tzinfo
+from typing import Any
 
-from sqlalchemy import Connection, text
+from sqlalchemy import URL, Integer, outparam, text
 from sqlalchemy.dialects import registry
-from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from app.framework.db.db_type import MYSQL, POSTGRESQL
+from app.framework.db.db_type import MYSQL, ORACLE, POSTGRESQL, SQLSERVER
 from app.framework.db.types import TIME_ZONE_ATTR
 from app.framework.db.url import parse_database_url, parse_mysql_url
 
@@ -37,6 +37,19 @@ class NamedLockBusyError(RuntimeError):
 # MySQL 的命名锁按服务器实例共享、不分库：锁名在服务端拼上当前库名再取 SHA-1（`yudao:<命名空间>:<SHA-1(库名:键)>`），
 # 共用一台 MySQL 的不同应用库互不影响，本库同一个键仍互斥。写法与 PHP、Node.js 的短信签发锁相同
 MYSQL_LOCK_NAME_SQL = "CONCAT('yudao:', :namespace, ':', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', :key)))"
+# Oracle 的 DBMS_LOCK 按实例共享：锁号由服务端取「当前模式:锁名」的哈希（0–2^30-1，DBMS_LOCK 允许的用户锁号范围），
+# 不等待，提交或回滚时释放。需要库管理员执行 GRANT EXECUTE ON DBMS_LOCK TO <应用用户>
+ORACLE_LOCK_SQL = (
+    "BEGIN :status := DBMS_LOCK.REQUEST(DBMS_UTILITY.GET_HASH_VALUE("
+    "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') || ':' || :key, 0, 1073741824), DBMS_LOCK.X_MODE, 0, TRUE); END;"
+)
+# SQL Server 的应用锁按库区分，随事务释放。驱动用隐式事务，EXEC 不会开启事务，先读一次系统表让事务开始；NOCOUNT 让
+# 最后的 SELECT 成为唯一的结果，用完还原，不影响同一连接之后的行数
+SQL_SERVER_LOCK_SQL = (
+    "SET NOCOUNT ON; DECLARE @status int; SELECT @status = MAX(schema_id) FROM sys.schemas; "
+    "EXEC @status = sp_getapplock @Resource = :key, @LockMode = 'Exclusive', @LockOwner = 'Transaction', "
+    "@LockTimeout = 0; SET NOCOUNT OFF; SELECT @status"
+)
 # GET_LOCK 的名称最长 64 个字符：'yudao:' 6 个、':' 1 个、SHA-1 40 个，命名空间最长 17 个
 _MAX_LOCK_NAMESPACE = 17
 _AFTER_COMMIT = "yudao.after_commit"
@@ -59,18 +72,27 @@ def _advisory_lock_key(name: str) -> int:
     return int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big", signed=True)
 
 
-class YudaoPostgresDialect(PGDialect_asyncpg):
-    """金仓 PG 模式的 version() 返回产品版本，按 server_version_num 读取 PostgreSQL 兼容版本。"""
-
-    supports_statement_cache = True
-
-    def _get_server_version_info(self, connection: Connection) -> tuple[int, ...]:
-        version = int(connection.exec_driver_sql("SHOW server_version_num").scalar_one())
-        major, minor = divmod(version, 10000)
-        return (major, minor) if major >= 10 else (major, *divmod(minor, 100))
+_DIALECTS = "app.framework.db.dialects"
+registry.register("postgresql.yudao_asyncpg", _DIALECTS, "YudaoPostgresDialect")
+registry.register("oracle.yudao_oracledb", _DIALECTS, "YudaoOracleDialect")
+registry.register("mssql.yudao_mssqlpython", _DIALECTS, "YudaoSqlServerDialect")
 
 
-registry.register("postgresql.yudao_asyncpg", __name__, "YudaoPostgresDialect")
+async def _try_transaction_lock(conn: AsyncConnection, kind: str, name: str) -> bool:
+    """在 PostgreSQL、Oracle、SQL Server 的当前事务里取命名锁（不等待），事务结束时由数据库释放。"""
+    if kind == POSTGRESQL:
+        key = _advisory_lock_key(name)
+        return bool((await conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": key})).scalar_one())
+    if kind == SQLSERVER:
+        status = int((await conn.execute(text(SQL_SERVER_LOCK_SQL), {"key": name})).scalar_one())
+        if status < -1:
+            raise RuntimeError(f"sp_getapplock 返回 {status}")
+        return status >= 0
+    result: Any = await conn.execute(text(ORACLE_LOCK_SQL).bindparams(outparam("status", Integer())), {"key": name})
+    status = int(result.out_parameters["status"])
+    if status not in (0, 1):
+        raise RuntimeError(f"DBMS_LOCK.REQUEST 返回 {status}")
+    return status == 0
 
 
 class Database:
@@ -84,14 +106,23 @@ class Database:
 
     @classmethod
     def connect(cls, raw_url: str, time_zone: tzinfo, max_open: int = DEFAULT_MAX_OPEN_CONNS) -> Database:
-        """按协议连接 MySQL（asyncmy）或 PostgreSQL（asyncpg）。"""
+        """按协议连接 MySQL（asyncmy）、PostgreSQL（asyncpg）、Oracle（python-oracledb 的 thin 模式）或 SQL Server
+        （mssql-python）。"""
         parsed = parse_database_url(raw_url)
+        url: str | URL
+        connect_args: dict[str, Any]
         if parsed.kind == MYSQL:
             # OceanBase 握手状态可能让 asyncmy 误以为已关闭自动提交，显式设置以保证事务可以回滚。
             url, connect_args = (
                 "mysql+asyncmy://",
                 {**parsed.params, "charset": "utf8mb4", "init_command": "SET autocommit=0"},
             )
+        elif parsed.kind == ORACLE:
+            url, connect_args = "oracle+yudao_oracledb://", parsed.params
+        elif parsed.kind == SQLSERVER:
+            params = dict(parsed.params)
+            url = URL.create("mssql+yudao_mssqlpython", username=params.pop("user"), **params)
+            connect_args = {}
         else:
             url, connect_args = "postgresql+yudao_asyncpg://", parsed.params
         engine = create_async_engine(
@@ -113,7 +144,7 @@ class Database:
 
     @property
     def kind(self) -> str:
-        """mysql 或 postgresql。"""
+        """数据库类型，取值见 db_type。"""
         return self.engine.dialect.name
 
     def now(self) -> datetime:
@@ -136,7 +167,8 @@ class Database:
         （`MYSQL_LOCK_NAME_SQL`），提交或回滚之后才 `RELEASE_LOCK`，释放失败或中途被取消时作废这条连接，不把仍持锁的
         连接还回连接池；PostgreSQL 用 `pg_try_advisory_xact_lock`（咨询锁本身按库区分），键取 `advisory_name`（默认
         `命名空间:键`）的哈希，事务结束时自动释放；沿用旧版本的咨询锁名称时传入 `advisory_name`，新旧版本交叉运行时仍
-        互斥。事务固定
+        互斥；Oracle 用随事务释放的 `DBMS_LOCK`（`ORACLE_LOCK_SQL`），SQL Server 用随事务释放的 `sp_getapplock`
+        （`SQL_SERVER_LOCK_SQL`），名称同 PostgreSQL。事务固定
         READ COMMITTED：拿到锁之后的查询能看到上一个持有者已提交的写入（MySQL 默认的 REPEATABLE READ、部署把 PostgreSQL
         默认级别调高时，快照可能早于上一个持有者的提交）。拿不到锁时抛 NamedLockBusyError；`after_commit` 登记的回调在
         确认提交后立即调用。"""
@@ -144,10 +176,9 @@ class Database:
             raise ValueError(f"命名锁的命名空间须为 1–{_MAX_LOCK_NAMESPACE} 个字符")
         async with self.engine.connect() as conn:
             await conn.execution_options(isolation_level="READ COMMITTED")
-            if self.kind == POSTGRESQL:
+            if self.kind != MYSQL:
                 async with conn.begin():
-                    lock_key = {"key": _advisory_lock_key(advisory_name or f"{namespace}:{key}")}
-                    if not (await conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), lock_key)).scalar_one():
+                    if not await _try_transaction_lock(conn, self.kind, advisory_name or f"{namespace}:{key}"):
                         raise NamedLockBusyError(namespace)
                     async with self._sessions(bind=conn) as session:
                         yield session

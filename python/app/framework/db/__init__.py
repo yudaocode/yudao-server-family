@@ -9,7 +9,7 @@ from app.framework.db.database import (
     TooManyResultsError,
     after_commit,
 )
-from app.framework.db.db_type import MYSQL, POSTGRESQL
+from app.framework.db.db_type import MYSQL, ORACLE, POSTGRESQL, SQLSERVER
 from app.framework.db.query import (
     SEQUENCE_OVERRIDES,
     audit_values,
@@ -35,8 +35,10 @@ __all__ = [
     "DEFAULT_MAX_OPEN_CONNS",
     "MYSQL",
     "MYSQL_LOCK_NAME_SQL",
+    "ORACLE",
     "POSTGRESQL",
     "SEQUENCE_OVERRIDES",
+    "SQLSERVER",
     "Bit",
     "Database",
     "DatabaseUrl",

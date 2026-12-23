@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import BigInteger, Column, MetaData, String, Table, insert, select
-from sqlalchemy.dialects import mysql, postgresql
+from sqlalchemy.dialects import mysql, oracle, postgresql
 from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -17,7 +17,9 @@ from app.framework.common.util.number import round_float32
 from app.framework.db import (
     MYSQL,
     MYSQL_LOCK_NAME_SQL,
+    ORACLE,
     POSTGRESQL,
+    SQLSERVER,
     Bit,
     Database,
     DatabaseUrlError,
@@ -32,11 +34,18 @@ from app.framework.db import (
     parse_mysql_url,
 )
 from app.framework.db.database import _advisory_lock_key
+from app.framework.db.dialects import YudaoSqlServerDialect
 from app.framework.db.query import GeneratedKeyOverflowError
+from app.system.oauth2 import token_repository
 from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE
+from app.system.social import repository as social_repository
+from app.system.tenant import repository as tenant_repository
+from app.system.user import repository as user_repository
 
 MY = mysql.dialect()
 PG = postgresql.dialect()
+ORA = oracle.dialect()
+MS = YudaoSqlServerDialect()
 
 table = Table(
     "t_demo",
@@ -89,9 +98,43 @@ def test_parse_url_port(url: str, port: int) -> None:
     assert parse_database_url(url).params["port"] == port
 
 
+def test_parse_oracle_url() -> None:
+    parsed = parse_database_url("oracle://root:p%40w@db.local/FREEPDB1")
+    assert parsed.kind == ORACLE
+    assert parsed.params == {
+        "host": "db.local",
+        "port": 1521,
+        "user": "root",
+        "password": "p@w",
+        "service_name": "FREEPDB1",
+    }
+    assert parse_database_url("oracle://u:p@h:1522/XEPDB1").params["port"] == 1522
+
+
+def test_parse_sql_server_url() -> None:
+    parsed = parse_database_url("sqlserver://sa:p%3Bw@db.local/ruoyi?encrypt=true&trustServerCertificate=true")
+    assert parsed.kind == SQLSERVER
+    assert parsed.params == {
+        "host": "db.local",
+        "port": 1433,
+        "user": "sa",
+        "password": "p;w",
+        "database": "ruoyi",
+        "query": {"Encrypt": "yes", "TrustServerCertificate": "yes"},
+    }
+    # 不写加密参数时不下发，由驱动按默认值加密并校验证书
+    assert parse_database_url("sqlserver://sa:p@h:1434/d").params["query"] == {}
+
+
 @pytest.mark.parametrize(
     "url",
     [
+        "sqlserver://u:secret@h:0/d",
+        "sqlserver://u:secret@h/d?encrypt=maybe",
+        "sqlserver://u:secret@h/d?Server=other",
+        "oracle://u:secret@h:0/d",
+        "oracle://u:secret@h/d?mode=sysdba",
+        "oracle://u:secret@h/",
         "postgres://u:secret@h:0/d",
         "postgresql://u:secret@h:00/d",
         "postgres://u:secret@h/d?sslmode=bogus",
@@ -115,7 +158,17 @@ def test_parse_mysql_url_rejects_postgres() -> None:
 
 @pytest.mark.parametrize(
     ("dialect", "value", "expected"),
-    [(MY, True, 1), (MY, False, 0), (PG, 1, True), (PG, 0, False), (PG, None, None)],
+    [
+        (MY, True, 1),
+        (MY, False, 0),
+        (ORA, True, 1),
+        (ORA, False, 0),
+        (MS, True, 1),
+        (MS, False, 0),
+        (PG, 1, True),
+        (PG, 0, False),
+        (PG, None, None),
+    ],
 )
 def test_bit_bind(dialect: Dialect, value: Any, expected: Any) -> None:
     assert Bit().process_bind_param(value, dialect) == expected
@@ -126,6 +179,11 @@ def test_bit_and_deleted_column_types() -> None:
     assert Bit().load_dialect_impl(MY).compile(dialect=MY) == "BIT(1)"
     assert Deleted().load_dialect_impl(PG).compile(dialect=PG) == "SMALLINT"
     assert Deleted().load_dialect_impl(MY).compile(dialect=MY) == "BIT(1)"
+    # SQLAlchemy 的 Oracle 方言把 SMALLINT 写成 INTEGER，两者在 Oracle 都是 number
+    assert Bit().load_dialect_impl(ORA).compile(dialect=ORA) == "INTEGER"
+    assert Deleted().load_dialect_impl(ORA).compile(dialect=ORA) == "INTEGER"
+    assert Bit().load_dialect_impl(MS).compile(dialect=MS) == "SMALLINT"
+    assert Deleted().load_dialect_impl(MS).compile(dialect=MS) == "SMALLINT"
     # deleted 在两种库上都按 0/1 写入与比较
     assert Deleted().process_bind_param(True, PG) == 1
     assert Deleted().process_bind_param(False, MY) == 0
@@ -190,9 +248,44 @@ def test_find_in_set_per_dialect() -> None:
     stmt = select(table.c.id).where(find_in_set("a.cn", table.c.websites))
     assert "FIND_IN_SET('a.cn', t_demo.websites) > 0" in _sql(MY, stmt)
     assert "POSITION(',' || CAST('a.cn' AS VARCHAR) || ',' IN ',' || t_demo.websites || ',') > 0" in _sql(PG, stmt)
+    # 到语句末尾为止：没有原生布尔的方言不能再补 `= 1`
+    assert _sql(ORA, stmt).endswith("WHERE INSTR(',' || t_demo.websites || ',', ',' || 'a.cn' || ',') > 0")
+    sql_server = _sql(MS, stmt)
+    assert "WHERE CHARINDEX(',' + CAST(" in sql_server
+    assert sql_server.endswith(" AS nvarchar(255)) + ',', ',' + t_demo.websites + ',') > 0")
     compiled = select(table.c.id).where(not_deleted(table)).compile(dialect=PG)
     assert "t_demo.deleted = %(deleted_1)s" in str(compiled)
     assert compiled.construct_params() == {"deleted_1": 0}
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_sql_server_row_lock_hint(read: bool) -> None:
+    """SQL Server 没有 FOR UPDATE、FOR SHARE，SQLAlchemy 会静默忽略：必须换成更新锁提示。"""
+    stmt = select(table.c.id).where(table.c.id == 1)
+    assert "UPDLOCK" not in _sql(MS, stmt)
+    assert "FROM t_demo WITH (UPDLOCK, ROWLOCK) \nWHERE t_demo.id = 1" in _sql(MS, stmt.with_for_update(read=read))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda session: user_repository.lock_for_token(session, token_repository.GLOBAL_LOOKUP, 1),
+        lambda session: social_repository.select_user(session, token_repository.GLOBAL_LOOKUP, 1, lock=True),
+        lambda session: social_repository.lock_user(session, token_repository.GLOBAL_LOOKUP, 1),
+        lambda session: token_repository.select_refresh_token(session, token_repository.GLOBAL_LOOKUP, "t", lock=True),
+        lambda session: tenant_repository.select_by_id(session, 1, lock="update"),
+        lambda session: tenant_repository.select_package(session, 1, lock="share"),
+    ],
+)
+async def test_row_lock_without_limit(call: Any) -> None:
+    """Oracle 的 FOR UPDATE 与行数限制同用报 ORA-02014：加锁查询不带 LIMIT。"""
+    session = Mock(spec=AsyncSession)
+    session.execute.return_value = Mock()
+    await call(session)
+    stmt = session.execute.await_args.args[0]
+    assert stmt._limit_clause is None
+    assert " FOR UPDATE" in str(stmt.compile(dialect=ORA))
+    assert "WITH (UPDLOCK, ROWLOCK)" in str(stmt.compile(dialect=MS))
 
 
 def test_java_double_and_float_bind() -> None:
@@ -232,6 +325,17 @@ def test_postgres_compatible_version(number: str, expected: tuple[int, ...]) -> 
     connection.exec_driver_sql.return_value.scalar_one.return_value = number
     assert db.engine.dialect._get_server_version_info(connection) == expected
     connection.exec_driver_sql.assert_called_once_with("SHOW server_version_num")
+
+
+async def test_oracle_insert_uses_sequence() -> None:
+    """Oracle 的表没有默认主键：请求里的编号不生效，取 `<表名>_seq` 的下一个值。"""
+    session = Mock(spec=AsyncSession)
+    session.get_bind.return_value.dialect = ORA
+    session.execute.return_value = Mock(scalar_one=Mock(return_value=31))
+    assert await insert_returning_id(session, insert(table).values(id=5, websites="a.cn")) == 31
+    sequence, statement = (call.args[0] for call in session.execute.await_args_list)
+    assert str(sequence) == "SELECT t_demo_seq.nextval FROM dual"
+    assert statement.compile(dialect=ORA).params == {"id": 31, "websites": "a.cn"}
 
 
 @pytest.mark.parametrize("lastrowid", [0, None, (1 << 64) - 5])

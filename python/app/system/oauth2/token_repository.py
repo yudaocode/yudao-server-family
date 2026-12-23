@@ -43,12 +43,11 @@ GLOBAL_LOOKUP = TenantScope.ignore("按令牌值全局识别：Java selectByAcce
 async def select_refresh_token(
     session: AsyncSession, scope: TenantScope, token: str, *, lock: bool = False
 ) -> RowMapping | None:
-    """按刷新令牌值查找；lock 时加排他锁。"""
+    """按刷新令牌值查找，取编号最小的一行；lock 时加排他锁。"""
     stmt = (
         select(refresh_table)
         .where(scope.where(refresh_table), not_deleted(refresh_table), refresh_table.c.refresh_token == token)
         .order_by(refresh_table.c.id)
-        .limit(1)
     )
     if lock:
         stmt = stmt.with_for_update()

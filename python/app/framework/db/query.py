@@ -18,7 +18,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from app.framework.common.pojo import PAGE_SIZE_NONE, PageParam, PageParamNullError, PageResult
 from app.framework.common.util.text import has_text
 from app.framework.db.database import TooManyResultsError
-from app.framework.db.db_type import MYSQL, POSTGRESQL
+from app.framework.db.db_type import MYSQL, ORACLE, POSTGRESQL, SQLSERVER
 
 
 def not_deleted(table: Table) -> ColumnElement[bool]:
@@ -146,7 +146,7 @@ SEQUENCE_OVERRIDES = {"system_oauth2_refresh_token": "system_oauth2_access_token
 
 
 def sequence_name(table: str) -> str:
-    """PostgreSQL 上表的主键序列：`SEQUENCE_OVERRIDES` 登记的取登记值，其余为 `<表名>_seq`。"""
+    """PostgreSQL、Oracle 上表的主键序列：`SEQUENCE_OVERRIDES` 登记的取登记值，其余为 `<表名>_seq`。"""
     return SEQUENCE_OVERRIDES.get(table, table + "_seq")
 
 
@@ -154,17 +154,20 @@ async def insert_returning_id(
     session: AsyncSession, stmt: Insert, *, pk: str = "id", rollback_on_key_overflow: bool = False
 ) -> int:
     """执行插入，返回主键。MySQL 取 OK 包的 insert id（显式写入非 0 主键时就是该值；写 0 时照常自增，与 MyBatis
-    useGeneratedKeys 回填一致）。PostgreSQL 的表没有默认值：先取 `sequence_name(表名)` 的 nextval 写入主键列再插入，
-    对应 Java 在 PostgreSQL 上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的
-    主键不生效）。主键列默认为 `id`，代码生成的表按 @TableId 所在的列传 pk。所有插入都经这里。
+    useGeneratedKeys 回填一致）。PostgreSQL、Oracle 的表没有默认值：先取 `sequence_name(表名)` 的 nextval 写入主键列再
+    插入，对应 Java 在这两种库上的 `IdType.INPUT` + `@KeySequence`（SelectKeyGenerator 插入前无条件覆盖主键，请求里带的
+    主键不生效）。SQL Server 是自增列，由 SQLAlchemy 用 OUTPUT 取回。主键列默认为 `id`，代码生成的表按 @TableId 所在的列
+    传 pk。所有插入都经这里。
 
     MySQL 写入负数主键时 OK 包的 insert id 是无符号的（大于 Long 上限），按 GeneratedKeyOverflowError 结束：Java 的创建
     方法没有事务时 insert 已自动提交、行保留，这里先提交再抛出；有 @Transactional / @DSTransactional 的（角色、用户、
     租户、定时任务）传 rollback_on_key_overflow=True，整体回滚（MyBatis-Plus 3.5.18.1 + MySQL 8.4 实跑，公共 E2E
     test_system_explicit_id、test_job_binding）。"""
-    if session.get_bind().dialect.name == POSTGRESQL:
-        table = cast(Table, stmt.table)
-        next_id = int((await session.execute(text(f"SELECT nextval('{sequence_name(table.name)}')"))).scalar_one())
+    kind = session.get_bind().dialect.name
+    if kind in (POSTGRESQL, ORACLE):
+        sequence = sequence_name(cast(Table, stmt.table).name)
+        sql = f"SELECT nextval('{sequence}')" if kind == POSTGRESQL else f"SELECT {sequence}.nextval FROM dual"
+        next_id = int((await session.execute(text(sql))).scalar_one())
         await session.execute(stmt.values({pk: next_id}))
         return next_id
     result = cast(CursorResult[Any], await session.execute(stmt))
@@ -187,17 +190,36 @@ async def insert_returning_id(
 
 class find_in_set(FunctionElement[bool]):
     """yudao SqlDialectUtils 的 FIND_IN_SET：值在逗号分隔的列里。MySQL `FIND_IN_SET(?, 列) > 0`，PostgreSQL
-    `POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || 列 || ',') > 0`（同 Go 参照 `db.FindInSet`）。"""
+    `POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || 列 || ',') > 0`（同 Go 参照 `db.FindInSet`），Oracle
+    `INSTR(',' || 列 || ',', ',' || ? || ',') > 0`（同 DbTypeEnum.ORACLE），SQL Server
+    `CHARINDEX(',' + CAST(? AS nvarchar(255)) + ',', ',' + 列 + ',') > 0`。"""
 
     type = Boolean()
     inherit_cache = True
     name = "find_in_set"
+    # 各方言生成的都是完整的条件：没有原生布尔的方言不再补 `= 1`（Oracle、SQL Server 会报语法错误）
+    _is_implicitly_boolean = True
 
 
 @compiles(find_in_set, MYSQL)
 def _find_in_set_mysql(element: find_in_set, compiler: SQLCompiler, **kw: Any) -> str:
     value, column = list(element.clauses)
     return f"FIND_IN_SET({compiler.process(value, **kw)}, {compiler.process(column, **kw)}) > 0"
+
+
+@compiles(find_in_set, ORACLE)
+def _find_in_set_oracle(element: find_in_set, compiler: SQLCompiler, **kw: Any) -> str:
+    value, column = list(element.clauses)
+    return f"INSTR(',' || {compiler.process(column, **kw)} || ',', ',' || {compiler.process(value, **kw)} || ',') > 0"
+
+
+@compiles(find_in_set, SQLSERVER)
+def _find_in_set_sqlserver(element: find_in_set, compiler: SQLCompiler, **kw: Any) -> str:
+    value, column = list(element.clauses)
+    return (
+        f"CHARINDEX(',' + CAST({compiler.process(value, **kw)} AS nvarchar(255)) + ',', "
+        f"',' + {compiler.process(column, **kw)} + ',') > 0"
+    )
 
 
 @compiles(find_in_set, POSTGRESQL)

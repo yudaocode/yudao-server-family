@@ -326,8 +326,9 @@ async def delete_user_roles_by_user(session: AsyncSession, scope: TenantScope, u
 
 
 async def select_tenant_package_id(session: AsyncSession, tenant_id: int, *, lock: bool) -> int | None:
-    """租户的套餐编号；lock 时加共享锁（FOR SHARE）。租户不存在时为 None。"""
-    stmt = select(tenant.c.package_id).where(not_deleted(tenant), tenant.c.id == tenant_id).limit(1)
+    """租户的套餐编号；lock 时加共享锁（FOR SHARE；Oracle 没有行级共享锁，为 FOR UPDATE，且不能与行数限制同用）。
+    租户不存在时为 None。"""
+    stmt = select(tenant.c.package_id).where(not_deleted(tenant), tenant.c.id == tenant_id)
     if lock:
         stmt = stmt.with_for_update(read=True)
     row = (await session.execute(stmt)).first()
@@ -341,7 +342,7 @@ async def select_package_menu_ids_text(
     stmt = select(tenant_package.c.menu_ids).where(not_deleted(tenant_package), tenant_package.c.id == package_id)
     if lock:
         stmt = stmt.with_for_update(read=True)
-    row = (await session.execute(stmt.limit(1))).first()
+    row = (await session.execute(stmt)).first()
     if row is None:
         return False, None
     text: str | None = row[0]

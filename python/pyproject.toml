@@ -22,6 +22,8 @@ dependencies = [
 
 [project.optional-dependencies]
 mq = ["aio-pika>=9", "aiokafka>=0.12", "rocketmq-client-remoting==0.0.1"]
+oracle = ["oracledb>=3"]
+sqlserver = ["mssql-python>=1.15", "sqlalchemy>=2.1"]
 
 [dependency-groups]
 dev = [

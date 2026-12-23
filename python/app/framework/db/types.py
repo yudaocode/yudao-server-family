@@ -15,13 +15,14 @@ from sqlalchemy.sql.operators import OperatorClass
 from sqlalchemy.types import DateTime, TypeEngine
 
 from app.framework.common.util.number import float32_text, round_float32
-from app.framework.db.db_type import POSTGRESQL
+from app.framework.db.db_type import ORACLE, POSTGRESQL, SQLSERVER
 
 TIME_ZONE_ATTR = "yudao_time_zone"
 
 
 class Bit(TypeDecorator[bool]):
-    """MySQL bit(1) 与 PostgreSQL bool：MySQL 驱动读出 b'\\x00' / b'\\x01'，写入用整数 0/1；PostgreSQL 读写布尔。"""
+    """MySQL bit(1)、PostgreSQL bool、Oracle number(1) 与 SQL Server bit：MySQL 驱动读出 b'\\x00' / b'\\x01'，写入用整数
+    0/1；PostgreSQL 读写布尔；Oracle、SQL Server 写入整数 0/1。"""
 
     impl = BIT(1)
     cache_ok = True
@@ -30,7 +31,7 @@ class Bit(TypeDecorator[bool]):
     def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
         if dialect.name == POSTGRESQL:
             return dialect.type_descriptor(Boolean())
-        return dialect.type_descriptor(BIT(1))
+        return dialect.type_descriptor(SmallInteger() if dialect.name in (ORACLE, SQLSERVER) else BIT(1))
 
     def process_bind_param(self, value: bool | int | None, dialect: Dialect) -> bool | int | None:
         if value is None:
@@ -48,12 +49,13 @@ class Bit(TypeDecorator[bool]):
 
 
 class Deleted(Bit):
-    """逻辑删除列 `deleted`：MySQL bit(1)，PostgreSQL int2（yudao 的 PostgreSQL 脚本），条件与写入都用 0/1。"""
+    """逻辑删除列 `deleted`：MySQL bit(1)，PostgreSQL int2、Oracle number(1)、SQL Server bit（yudao 的建表脚本），条件
+    与写入都用 0/1。"""
 
     cache_ok = True
 
     def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        if dialect.name == POSTGRESQL:
+        if dialect.name in (POSTGRESQL, ORACLE, SQLSERVER):
             return dialect.type_descriptor(SmallInteger())
         return dialect.type_descriptor(BIT(1))
 
