@@ -1,7 +1,8 @@
 """clickWord 与 pictureWord 两种验证码的 HTTP E2E（各自一个服务实例，与主实例共用库与 Redis）。
 
 断言来源：AJ-Captcha 2.0.0 ClickWordCaptchaServiceImpl（3 个点，容差 HAN_ZI_SIZE = 25；取出挑战即作废，按挑战的点依次
-比较：多交的点忽略，先遇到错点是 6111，前面都对但少交时越界，按系统异常）、yudao
+比较：多交的点忽略，先遇到错点是 6111；前面都对但只交 1、2 个点时下标越界，交 0 个点时 `[]` 解析成含一个 null 的列表、
+比较时空指针，都按系统异常）、yudao
 PictureWordCaptchaServiceImpl（4 位字母数字，Redis 值为「文字,密钥」，忽略大小写比较，票据用明文输入加密）、
 AbstractCaptchaService#verification（二级票据 RUNNING:CAPTCHA:second-{AES(token---明文)}）。
 关闭验证码（--server-env YUDAO_CAPTCHA_ENABLE=false）时验证码接口照常工作，登录不校验票据。
