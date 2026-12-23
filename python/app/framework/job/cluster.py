@@ -20,6 +20,8 @@ LEASE_MS = 30_000
 EARLY_SECONDS = 5
 # 落后计划时刻超过多久只补一次（Java application.yaml 的 org.quartz.jobStore.misfireThreshold）
 MISFIRE_SECONDS = 60
+# 「同步」的次数，不过期：实例暂停多久都能认出期间做过同步
+SYNC_KEY = "job:sync"
 # 单次租约命令的时限（秒）
 COMMAND_TIMEOUT = 5.0
 
@@ -37,6 +39,15 @@ class JobCluster:
         self.wake = asyncio.Event()
         self.claim_script = Path(__file__).with_name("claim.lua").read_text(encoding="utf-8")
         self.owner_script = Path(__file__).with_name("owner.lua").read_text(encoding="utf-8")
+
+    async def mark_synced(self) -> str:
+        """登记一次「同步」，返回新的序号；其它实例据此重建各自的调度。"""
+        return str(await self.redis.incr(SYNC_KEY))
+
+    async def sync_version(self) -> str | None:
+        """最近一次「同步」的序号，没有同步过时为 None。"""
+        value = await self.redis.get(SYNC_KEY)
+        return None if value is None else str(value)
 
     async def poll(self) -> None:
         while True:

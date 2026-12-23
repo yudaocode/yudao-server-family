@@ -317,6 +317,49 @@ async def test_sync_replans_paused_job(synced: int, total: int, monkeypatch: pyt
     await bench.scheduler.stop()
 
 
+@pytest.mark.parametrize("by_status", [False, True])
+async def test_sync_on_other_instance_replans_paused_job(monkeypatch: pytest.MonkeyPatch, by_status: bool) -> None:
+    """两个实例都留着暂停前的计划时刻，其中一个点「同步」：另一个经每秒的刷新或直接恢复任务时，都不再补同步之前错过
+    的触发；没有新的同步时留下的计划时刻不动。"""
+    versions: list[str] = []
+
+    class SyncRedis:
+        async def incr(self, _: str) -> int:
+            versions.append(str(len(versions) + 1))
+            return len(versions)
+
+        async def get(self, _: str) -> str | None:
+            return versions[-1] if versions else None
+
+    nodes = [Bench("0 0 12 1 1 ?", -30) for _ in range(2)]
+    row = nodes[0].row
+    monkeypatch.setattr("app.infra.job.service.repository.select_all", AsyncMock(return_value=[row]))
+    for node in nodes:
+        node.row = row
+        node.release.set()
+        node.scheduler.cluster = JobCluster(cast(Redis, SyncRedis()), unchanged, node.service.refresh)
+        node.status(1)
+        node.status(2)
+        node.at(10)
+    synced, other = nodes
+    await other.service.refresh()
+    assert other.scheduler._paused[1].planned == NOON
+    await synced.service.sync_job()
+    if by_status:
+        monkeypatch.setattr("app.infra.job.service.repository.select_by_id", AsyncMock(return_value=row))
+        monkeypatch.setattr("app.infra.job.service.repository.update_by_id", AsyncMock())
+        session = SimpleNamespace(begin=contextlib.nullcontext)
+        monkeypatch.setattr(other.service._db, "session", lambda: contextlib.nullcontext(session))
+        await other.service.update_job_status(None, 1, 1)
+    else:
+        row["status"] = 1
+        await other.service.refresh()
+    planned = [other.scheduler._entries[1].planned, synced.scheduler._paused[1].planned]
+    assert planned == [int(datetime(2031, 1, 1, 12, tzinfo=ZONE).timestamp() * 1000)] * 2
+    for node in nodes:
+        await node.scheduler.stop()
+
+
 async def test_retry_with_execute_index_and_interval() -> None:
     attempts = 0
     times: list[float] = []

@@ -1,18 +1,19 @@
 """集群调度在本轮 Redis 上认领、续租与释放。"""
 
 import asyncio
+import dataclasses
 import secrets
 from unittest.mock import AsyncMock
 
 import pytest
 
 from app.framework.common.exception import ServiceException
-from app.framework.job.cluster import JobCluster, Lease
+from app.framework.job.cluster import SYNC_KEY, JobCluster, Lease
 from app.framework.tasks import PostCommitTasks
-from app.infra.enums import JOB_HANDLER_EXISTS
+from app.infra.enums import JOB_HANDLER_EXISTS, JOB_STATUS_NORMAL, JOB_STATUS_STOP
 from app.infra.job.schemas import JobSaveReqVO
 from app.infra.job.service import JobService
-from tests.framework.job.test_scheduler import NEVER, FuncHandler, definition, make, ok, unchanged
+from tests.framework.job.test_scheduler import NEVER, FuncHandler, definition, make, now_ms, ok, unchanged
 
 from .conftest import Env
 
@@ -158,6 +159,35 @@ async def test_dense_fires_survive_long_busy_lock(env: Env) -> None:
         for scheduler, _ in nodes:
             await scheduler.stop()
         await redis.delete(lease.lock, lease.last)
+
+
+async def test_sync_replans_paused_job_on_every_instance(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """任务暂停期间错过一次触发，其中一个实例点「同步」：恢复后两个实例都不再补同步之前错过的，下一次照常。"""
+    redis = env.resources.redis
+    job = definition(handler=secrets.token_hex(10))
+    handler = FuncHandler(job.handler_name, ok)
+    row = {**dataclasses.asdict(job), "status": JOB_STATUS_STOP}
+    monkeypatch.setattr("app.infra.job.service.repository.select_all", AsyncMock(return_value=[row]))
+    nodes = []
+    for _ in range(2):
+        scheduler, _logs = make([handler])
+        service = JobService(env.db, scheduler, PostCommitTasks())
+        scheduler.cluster = JobCluster(redis, unchanged, service.refresh)
+        assert scheduler.schedule_first(job, now_ms() + 300)
+        scheduler.unschedule(job.id)
+        nodes.append((scheduler, service))
+    try:
+        await asyncio.sleep(1)
+        await nodes[0][1].sync_job()
+        assert await redis.ttl(SYNC_KEY) == -1
+        row["status"] = JOB_STATUS_NORMAL
+        for _, service in nodes:
+            await service.refresh()
+        await asyncio.sleep(0.5)
+        assert handler.calls == [] and all(scheduler.scheduled_ids() == [job.id] for scheduler, _ in nodes)
+    finally:
+        for scheduler, _ in nodes:
+            await scheduler.stop()
 
 
 async def test_lost_lock_stops_retry(env: Env) -> None:

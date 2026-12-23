@@ -121,12 +121,15 @@ class JobService:
         self._scheduler = scheduler
         self._post_commit = post_commit
         self._lock = asyncio.Lock()
+        self._sync_version: str | None = None  # 本实例已跟上的「同步」序号（集群）
 
     # ---- 启动与同步 ----
 
     async def start(self) -> int:
         """启动时加载开启的任务。处理器未登记的开启任务跳过并记警告：Java 启动只恢复 Quartz 存储（qrtz_*）里已有的任务，
         全新的库什么都不跑，而根 SQL 的 infra_job 有四个开启的其它模块任务（如每 5 秒的 ai2IndexJob）。"""
+        if self._scheduler.cluster:
+            self._sync_version = await self._scheduler.cluster.sync_version()
         count = await self._serialized(lambda _: self._reconcile_all(schedule_unknown=False))
         self._scheduler.start_refresh()
         logger.info("定时任务调度已启动", extra={"count": count})
@@ -134,8 +137,16 @@ class JobService:
 
     async def sync_job(self) -> None:
         """JobServiceImpl#syncJob：按库重建调度。开启的任务（含处理器未登记的，到点写失败日志）重新调度，暂停的与库里已
-        删除的停止调度。"""
-        count = await self._serialized(lambda _: self._reconcile_all(schedule_unknown=True))
+        删除的停止调度。Java 各实例共用一份触发器，集群模式下登记这次同步，其它实例随之重建，不再补同步之前错过的
+        触发。"""
+
+        async def section(_: _Guard) -> int:
+            count = await self._reconcile_all(schedule_unknown=True)
+            if self._scheduler.cluster:
+                self._sync_version = await self._scheduler.cluster.mark_synced()
+            return count
+
+        count = await self._serialized(section)
         logger.info("[syncJob][同步完成]", extra={"count": count})
 
     async def current(self, definition: JobDefinition, planned: int | None) -> JobDefinition | None:
@@ -159,7 +170,17 @@ class JobService:
     async def refresh(self) -> None:
         """在管理操作的同一把锁下同步其他实例提交的变更。"""
         async with self._lock:
-            await self._reconcile_all(schedule_unknown=False, refresh=True)
+            if not await self._follow_sync():
+                await self._reconcile_all(schedule_unknown=False, refresh=True)
+
+    async def _follow_sync(self) -> bool:
+        """别的实例点过「同步」时，本实例也从当前时刻重建调度（含暂停的），返回是否重建过。调用方持有锁。"""
+        version = await self._scheduler.cluster.sync_version() if self._scheduler.cluster else None
+        if version is None or version == self._sync_version:
+            return False
+        await self._reconcile_all(schedule_unknown=True)
+        self._sync_version = version
+        return True
 
     async def _reconcile_all(self, *, schedule_unknown: bool, refresh: bool = False) -> int:
         """按 infra_job 全量对齐调度：开启的重新调度，暂停的与库里已没有的停止调度。读库失败时不改动当前调度。"""
@@ -396,6 +417,7 @@ class JobService:
             current = await self._validate_exists(job_id)
             if current["status"] == status:
                 raise ServiceException.of(JOB_CHANGE_STATUS_EQUALS)
+            await self._follow_sync()  # 恢复之前先丢掉同步前留下的计划时刻
             guard.check()
             try:
                 async with self._db.session() as session, session.begin():
