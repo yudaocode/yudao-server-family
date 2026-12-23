@@ -39,8 +39,7 @@ public interface IFileService
 }
 
 /// <summary>
-/// <see cref="IFileService"/> 的实现。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 分开提交）；LOCAL 的磁盘内容与记录跨资源，
-/// 没有原子性（dotnet/AGENTS.md 第 13 节）。
+/// <see cref="IFileService"/> 的实现。存储器的内容与文件记录分两步写入、删除，没有事务（同 Java，dotnet/AGENTS.md 第 13 节）。
 /// </summary>
 internal sealed class FileService(DbFactory dbFactory, AppClock clock, FileConfigService configs) : IFileService
 {
@@ -108,9 +107,11 @@ internal sealed class FileService(DbFactory dbFactory, AppClock clock, FileConfi
         name = AppendExtension(name, type);
         var path = GenerateUploadPath(name, directory);
         var client = await configs.GetMasterFileClientAsync().ConfigureAwait(false);
-        var row = new FileDO { ConfigId = client.Id, Name = name, Path = path, Type = type, Size = size };
-        await SaveFileAsync(client, content, row, operatorId, cancellationToken).ConfigureAwait(false);
-        return row.Url;
+        // 先写内容再登记记录，登记失败时内容留在存储器里
+        var url = await client.UploadAsync(content, path, type, operatorId, cancellationToken).ConfigureAwait(false);
+        var row = new FileDO { ConfigId = client.Id, Name = name, Path = path, Url = url, Type = type, Size = size };
+        await dbFactory.Create().InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
+        return url;
     }
 
     /// <summary>读取头部至多 <see cref="FileTypeUtils.DetectLimit"/> 字节（FileTypeUtils#getMineType(InputStream, name)）。</summary>
@@ -128,32 +129,6 @@ internal sealed class FileService(DbFactory dbFactory, AppClock clock, FileConfi
             read += count;
         }
         return buffer[..read];
-    }
-
-    /// <summary>
-    /// 写入内容并登记文件记录（row.Url 取存储器返回的访问 URL）。
-    /// <list type="bullet">
-    /// <item>DB 存储器：先在事务外读完内容，再在同一事务里插入内容与记录，任一失败都不留下内容行（Java 分两次提交，登记失败时内容行留在库里）；</item>
-    /// <item>LOCAL：先把内容发布到存储目录，再登记记录。两者跨资源，没有原子性：登记失败时新内容留在磁盘上（同路径覆盖时旧内容已被替换），
-    /// 与 Java 相同。</item>
-    /// </list>
-    /// </summary>
-    private async Task SaveFileAsync(IFileClient client, Stream content, FileDO row, long? operatorId, CancellationToken cancellationToken)
-    {
-        if (client is DbFileClient store)
-        {
-            using var buffer = new MemoryStream();
-            await content.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-            var data = buffer.ToArray();
-            await dbFactory.InTransactionAsync(async tx =>
-            {
-                row.Url = await store.InsertAsync(tx, data, row.Path, operatorId).ConfigureAwait(false);
-                return await tx.InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
-            }).ConfigureAwait(false);
-            return;
-        }
-        row.Url = await client.UploadAsync(content, row.Path, row.Type!, operatorId, cancellationToken).ConfigureAwait(false);
-        await dbFactory.Create().InsertAsync(row, clock.Now(), operatorId).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -282,17 +257,17 @@ internal sealed class FileService(DbFactory dbFactory, AppClock clock, FileConfi
         return page.Map(FileRespVO.Of);
     }
 
-    /// <summary>FileServiceImpl#deleteFile：删除存储器里的文件与记录；路径不合法时拒绝，避免误删。</summary>
+    /// <summary>FileServiceImpl#deleteFile：校验路径后先删存储器里的内容，再删记录；删内容失败时记录保留。</summary>
     public async Task DeleteFileAsync(long? operatorId, long id, CancellationToken cancellationToken)
     {
         var file = await ValidateFileExistsAsync(dbFactory.Create(), id).ConfigureAwait(false);
-        var clients = await ContentClientsAsync([file]).ConfigureAwait(false);
-        await DeleteFilesAsync(operatorId, [file], clients, [id], cancellationToken).ConfigureAwait(false);
+        await DeleteContentAsync(file, cancellationToken).ConfigureAwait(false);
+        await DeleteRecordsAsync(operatorId, [id]).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// FileServiceImpl#deleteFileList：先 selectByIds（空集合按系统异常），删除存储器里的文件，再批量逻辑删除；不存在的编号与 null 成员忽略。
-    /// 先校验全部文件的路径与存储配置再删除，任一不通过时什么都不删（Java 逐个删到出错为止，已删的存储内容不恢复、记录全部保留）。
+    /// FileServiceImpl#deleteFileList：先 selectByIds（空集合按系统异常），按编号升序逐个校验路径并删除存储器里的内容，最后一次逻辑删除全部记录；
+    /// 不存在的编号与 null 成员忽略。中途出错即停：前面的内容已删、不恢复，记录全部保留。
     /// </summary>
     public async Task DeleteFileListAsync(long? operatorId, LongList ids, CancellationToken cancellationToken)
     {
@@ -301,67 +276,32 @@ internal sealed class FileService(DbFactory dbFactory, AppClock clock, FileConfi
             throw new InvalidOperationException("selectByIds 的编号为空，生成的 IN () 语法错误（Java 同样按系统异常）");
         }
         var list = ids.Values.ToList();
-        var files = list.Count == 0
-            ? []
-            : await dbFactory.Create().QueryableNoTenant<FileDO>().Where(it => list.Contains(it.Id)).OrderBy(it => it.Id)
-                .ToListAsync(CancellationToken.None).ConfigureAwait(false);
-        var clients = await ContentClientsAsync(files).ConfigureAwait(false);
-        await DeleteFilesAsync(operatorId, files, clients, list, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// 按顺序校验每个文件的路径与配置编号，取各自配置的存储器（同一配置只取一次）；错误与 Java 逐个删除时第一个出错的文件相同。
-    /// </summary>
-    private async Task<Dictionary<long, IFileClient>> ContentClientsAsync(List<FileDO> files)
-    {
-        var clients = new Dictionary<long, IFileClient>();
-        foreach (var file in files)
-        {
-            FilePaths.ValidatePath(file.Path);
-            // 文件记录没有配置编号：Java 以 null 取缓存的客户端时 NPE，按系统异常
-            var configId = file.ConfigId ?? throw new InvalidOperationException("文件记录没有配置编号");
-            if (!clients.ContainsKey(configId))
-            {
-                clients[configId] = await configs.GetFileClientAsync(configId).ConfigureAwait(false);
-            }
-        }
-        return clients;
-    }
-
-    /// <summary>
-    /// 在一个事务里逻辑删除编号为 ids 的记录并删除 files 的存储内容：DB 存储器的内容行同在事务里，一起提交或回滚；其它存储器（LOCAL）的
-    /// 内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚，已删的磁盘文件不恢复，提交失败时磁盘文件已删而记录保留
-    /// （跨资源，没有原子性）。删除的记录按 MyBatis-Plus deleteById 写 updater、update_time。
-    /// </summary>
-    private async Task DeleteFilesAsync(long? operatorId, List<FileDO> files, Dictionary<long, IFileClient> clients, List<long> ids,
-        CancellationToken cancellationToken)
-    {
-        if (ids.Count == 0)
+        if (list.Count == 0)
         {
             return;
         }
-        await dbFactory.InTransactionAsync(async tx =>
+        var files = await dbFactory.Create().QueryableNoTenant<FileDO>().Where(it => list.Contains(it.Id)).OrderBy(it => it.Id)
+            .ToListAsync(CancellationToken.None).ConfigureAwait(false);
+        foreach (var file in files)
         {
-            await tx.UpdateableNoTenant<FileDO>().Where(it => ids.Contains(it.Id)).MarkDeletedAsync(clock.Now(), operatorId).ConfigureAwait(false);
-            var external = new List<FileDO>();
-            foreach (var file in files)
-            {
-                if (clients[file.ConfigId!.Value] is DbFileClient store)
-                {
-                    await store.DeleteAsync(tx, file.Path).ConfigureAwait(false);
-                }
-                else
-                {
-                    external.Add(file);
-                }
-            }
-            foreach (var file in external)
-            {
-                await clients[file.ConfigId!.Value].DeleteAsync(file.Path, cancellationToken).ConfigureAwait(false);
-            }
-            return true;
-        }).ConfigureAwait(false);
+            await DeleteContentAsync(file, cancellationToken).ConfigureAwait(false);
+        }
+        await DeleteRecordsAsync(operatorId, list).ConfigureAwait(false);
     }
+
+    /// <summary>校验路径，避免误删存储器里的其它文件，再从所属配置的存储器删除内容。</summary>
+    private async Task DeleteContentAsync(FileDO file, CancellationToken cancellationToken)
+    {
+        FilePaths.ValidatePath(file.Path);
+        // 文件记录没有配置编号：Java 以 null 取缓存的客户端时 NPE，按系统异常
+        var configId = file.ConfigId ?? throw new InvalidOperationException("文件记录没有配置编号");
+        var client = await configs.GetFileClientAsync(configId).ConfigureAwait(false);
+        await client.DeleteAsync(file.Path, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>逻辑删除记录，写 updater、update_time（MyBatis-Plus deleteById 的填充）。</summary>
+    private Task<int> DeleteRecordsAsync(long? operatorId, List<long> ids) =>
+        dbFactory.Create().UpdateableNoTenant<FileDO>().Where(it => ids.Contains(it.Id)).MarkDeletedAsync(clock.Now(), operatorId);
 
     /// <summary>
     /// FileController#getFileContent 的服务部分：FileServiceImpl#getFileStream 校验路径后打开该配置下的文件（不存在时内容为 null）；

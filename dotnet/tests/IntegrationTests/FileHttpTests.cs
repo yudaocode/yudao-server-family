@@ -217,6 +217,115 @@ public sealed class FileHttpTests(ServerFixture fixture)
         }
     }
 
+    /// <summary>批量删除逐个校验路径、删内容：遇到不合法的路径即停，前面的内容已删、后面的不动，记录全部保留。</summary>
+    [Fact]
+    public async Task DeleteListStopsAtTheFirstInvalidPath()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        try
+        {
+            var configId = await CreateDbConfigAsync(token, "it-batch-" + AdminSeed.Tag());
+            Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, $"/update-master?id={configId}", token));
+            var tag = AdminSeed.Tag();
+            var ids = new List<long>();
+            foreach (var name in new[] { "a", "b", "c" })
+            {
+                Http.AssertSuccess(await UploadAsync(token, Jpeg, $"{tag}-{name}.jpg"));
+                ids.Add(await AdminSeed.ScalarAsync(fixture, "SELECT MAX(id) FROM infra_file WHERE config_id = @configId", new { configId }));
+            }
+            await AdminSeed.ExecuteAsync(fixture, "UPDATE infra_file SET path = '../b.jpg' WHERE id = @id", new { id = ids[1] });
+
+            Http.AssertError(await FileAsync(HttpMethod.Delete, "/delete-list?ids=" + string.Join(",", ids), token), 1_001_003_003, "文件路径不正确");
+            Assert.Equal((0L, 1L, 1L), (await ContentsAsync("a"), await ContentsAsync("b"), await ContentsAsync("c")));
+            Assert.Equal(3, await RecordsAsync());
+
+            // 内容已删的记录仍可删除
+            Http.AssertSuccess(await FileAsync(HttpMethod.Delete, $"/delete-list?ids={ids[0]},{ids[2]}", token));
+            Assert.Equal((0L, 1L, 0L), (await ContentsAsync("a"), await ContentsAsync("b"), await ContentsAsync("c")));
+            Assert.Equal(1, await RecordsAsync());
+
+            Task<long> ContentsAsync(string name) => AdminSeed.ScalarAsync(fixture,
+                "SELECT COUNT(*) FROM infra_file_content WHERE config_id = @configId AND path LIKE @path AND deleted = 0",
+                new { configId, path = $"%{tag}-{name}.jpg" });
+            Task<long> RecordsAsync() => AdminSeed.ScalarAsync(fixture,
+                "SELECT COUNT(*) FROM infra_file WHERE config_id = @configId AND deleted = 0", new { configId });
+        }
+        finally
+        {
+            await RestoreMasterAsync();
+        }
+    }
+
+    /// <summary>
+    /// 存储器报错时停在该文件，前面的内容已删，记录全部保留；单删同样保留记录。三张文件表不分租户，其它租户有权限的用户也能删除。
+    /// </summary>
+    [Fact]
+    public async Task DeleteKeepsRecordsWhenTheStorageFails()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        try
+        {
+            var configId = await CreateDbConfigAsync(token, "it-broken-" + AdminSeed.Tag());
+            Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, $"/update-master?id={configId}", token));
+            var ids = new List<long>();
+            foreach (var name in new[] { "a", "b", "c" })
+            {
+                Http.AssertSuccess(await UploadAsync(token, Jpeg, name + ".jpg"));
+                ids.Add(await AdminSeed.ScalarAsync(fixture, "SELECT MAX(id) FROM infra_file WHERE config_id = @configId", new { configId }));
+            }
+            // 第二个文件改到连不上的 FTP
+            using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            var ftpId = Http.AssertSuccess(await ConfigAsync(HttpMethod.Post, "/create", token, new
+            {
+                name = "it-ftp-down",
+                storage = 11,
+                config = new { basePath = "/it", domain = Domain, host = "127.0.0.1", port, username = "it", password = "it", mode = "Passive" },
+            })).GetInt64();
+            await AdminSeed.ExecuteAsync(fixture, "UPDATE infra_file SET config_id = @ftpId WHERE id = @id", new { ftpId, id = ids[1] });
+
+            AdminSeed.AssertSystemError(await FileAsync(HttpMethod.Delete, "/delete-list?ids=" + string.Join(",", ids), token));
+            Assert.Equal((0L, 1L), (await ContentsAsync("a"), await ContentsAsync("c")));
+            AdminSeed.AssertSystemError(await FileAsync(HttpMethod.Delete, $"/delete?id={ids[1]}", token));
+            Assert.Equal(3, await AdminSeed.ScalarAsync(fixture, $"SELECT COUNT(*) FROM infra_file WHERE id IN ({string.Join(",", ids)}) AND deleted = 0"));
+
+            var tenantId = await AdminSeed.CreateTenantAsync(fixture);
+            var (_, _, other) = await AdminSeed.GrantedUserAsync(fixture, tenantId, ["infra:file:delete"]);
+            Http.AssertSuccess(await AdminSeed.CallAsync(fixture, HttpMethod.Delete, $"/infra/file/delete?id={ids[2]}", other, null, tenantId));
+            Assert.Equal(0, await ContentsAsync("c"));
+
+            Task<long> ContentsAsync(string name) => AdminSeed.ScalarAsync(fixture,
+                "SELECT COUNT(*) FROM infra_file_content WHERE config_id = @configId AND path LIKE @path AND deleted = 0",
+                new { configId, path = $"%/{name}.jpg" });
+        }
+        finally
+        {
+            await RestoreMasterAsync();
+        }
+    }
+
+    /// <summary>先写内容再登记：文件名超过 infra_file.name 的 256 时登记失败，内容行留在库里，没有记录。</summary>
+    [Fact]
+    public async Task UploadKeepsContentWhenTheRecordFails()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        try
+        {
+            var configId = await CreateDbConfigAsync(token, "it-long-" + AdminSeed.Tag());
+            Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, $"/update-master?id={configId}", token));
+            AdminSeed.AssertSystemError(await UploadAsync(token, Jpeg, new string('a', 300) + ".jpg"));
+            Assert.Equal(1, await AdminSeed.ScalarAsync(fixture,
+                "SELECT COUNT(*) FROM infra_file_content WHERE config_id = @configId AND deleted = 0", new { configId }));
+            Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file WHERE config_id = @configId", new { configId }));
+        }
+        finally
+        {
+            await RestoreMasterAsync();
+        }
+    }
+
     [Fact]
     public async Task UploadValidation()
     {

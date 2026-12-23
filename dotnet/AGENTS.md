@@ -285,7 +285,7 @@ System 管理面的差异（由 `tests/IntegrationTests` 与 `e2e/tests/test_sys
 Infra 文件（DB、LOCAL）的差异（`tests/IntegrationTests/FileHttpTests.cs`、`e2e/tests/test_infra_file.py` 实跑覆盖，另注明的除外），与 Go 第 13 节「P1-B 文件」一致的取舍：
 
 - 主配置切换、配置单删与批删在 READ COMMITTED 事务里对全部有效配置行加写锁后再判断与写入，所以并发切换后只有一个主配置，删除不会删掉刚被设为主配置的行；Java 不加锁。批删先校验全部编号（含主配置保护）再删，任一不通过整批不删；不存在的编号忽略。
-- DB 存储器的内容行与文件记录在同一事务里写入、删除，登记失败不留内容行（Java 分两次提交）。LOCAL 的磁盘内容与记录跨资源，没有原子性：上传先落盘再登记，删除在事务提交前删磁盘文件，提交失败时磁盘文件已删而记录保留。批删先校验全部文件的路径与配置再删。
+- 存储器的内容与文件记录分两步提交，没有事务（同 Java）：上传先写内容再登记，删除先删内容再删记录。批删按编号升序逐个校验路径、取存储器、删内容，最后一次删全部记录；中途出错时前面的内容已删、不恢复，记录全部保留。Java 的 `selectByIds` 没有指定顺序。
 - 不实现 Java 的文件客户端缓存，每次查库建客户端：改配置、换主配置、删除配置后立即生效（删除配置后该配置下文件的下载、删除即为系统异常）；Java 在缓存刷新前沿用旧客户端，本进程用过的配置删除后仍能下载。
 - 主配置不是恰好一行（0 行或多行）时上传、预签名按系统异常（Java `selectOne` 多行时同样报错，0 行时 NPE）。
 - 库里的 `config` 为空白（按 `Character.isWhitespace`）时照 MyBatis-Plus `AbstractJsonTypeHandler` 读成 null：详情与分页照常返回 `"config": null`，修改、删除照常；用它取客户端（上传、测试上传、下载）按系统异常（Java 构造客户端时 NPE）。E2E `test_file_config_binding.test_blank_stored_config_reads_as_null` 覆盖。

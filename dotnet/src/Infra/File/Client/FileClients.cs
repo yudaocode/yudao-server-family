@@ -47,8 +47,7 @@ internal static class FileClientUrls
 }
 
 /// <summary>
-/// DBFileClient：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。读写可以在调用方的事务里执行，
-/// 让内容与文件记录一起提交或回滚。
+/// DBFileClient：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。
 /// </summary>
 internal sealed class DbFileClient(DbFactory dbFactory, AppClock clock, long configId, string? domain) : IFileClient
 {
@@ -58,22 +57,14 @@ internal sealed class DbFileClient(DbFactory dbFactory, AppClock clock, long con
     {
         using var buffer = new MemoryStream();
         await content.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-        return await InsertAsync(dbFactory.Create(), buffer.ToArray(), path, operatorId).ConfigureAwait(false);
-    }
-
-    /// <summary>插入一行内容，返回访问 URL。</summary>
-    public async Task<string> InsertAsync(ISqlSugarClient db, byte[] data, string path, long? operatorId)
-    {
-        await db.InsertAsync(new FileContentDO { ConfigId = configId, Path = path, Content = data }, clock.Now(), operatorId)
-            .ConfigureAwait(false);
+        await dbFactory.Create().InsertAsync(new FileContentDO { ConfigId = configId, Path = path, Content = buffer.ToArray() }, clock.Now(),
+            operatorId).ConfigureAwait(false);
         return FileClientUrls.FormatFileUrl(domain, configId, path);
     }
 
-    public Task DeleteAsync(string path, CancellationToken cancellationToken) => DeleteAsync(dbFactory.Create(), path);
-
     /// <summary>FileContentMapper#deleteByConfigIdAndPath：按条件逻辑删除该路径的所有行（delete(Wrapper) 不补 updater）。</summary>
-    public Task DeleteAsync(ISqlSugarClient db, string path) =>
-        db.UpdateableNoTenant<FileContentDO>().Where(it => it.ConfigId == configId && it.Path == path).MarkDeletedWithoutFillAsync();
+    public Task DeleteAsync(string path, CancellationToken cancellationToken) =>
+        dbFactory.Create().UpdateableNoTenant<FileContentDO>().Where(it => it.ConfigId == configId && it.Path == path).MarkDeletedWithoutFillAsync();
 
     /// <summary>DBFileClient#getContent：按编号取最后一行的内容。</summary>
     public async Task<Stream?> OpenAsync(string path, CancellationToken cancellationToken)
