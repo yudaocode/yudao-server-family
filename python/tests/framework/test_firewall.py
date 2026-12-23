@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from starlette.types import Message, Receive, Scope, Send
@@ -49,7 +50,7 @@ def test_accepted_paths(path: bytes) -> None:
     assert not rejects_path(path)
 
 
-async def _call(raw_path: bytes, query: bytes = b"") -> tuple[int, bytes]:
+async def _call(raw_path: bytes, query: bytes = b"", method: str = "GET") -> tuple[int, bytes]:
     reached: list[bool] = []
 
     async def inner(scope: Scope, receive: Receive, send: Send) -> None:
@@ -65,7 +66,7 @@ async def _call(raw_path: bytes, query: bytes = b"") -> tuple[int, bytes]:
     async def send(message: Message) -> None:
         sent.append(message)
 
-    scope: Scope = {"type": "http", "method": "GET", "path": "/", "raw_path": raw_path, "query_string": query}
+    scope: Scope = {"type": "http", "method": method, "path": "/", "raw_path": raw_path, "query_string": query}
     await HttpFirewallMiddleware(inner)(scope, receive, send)
     assert bool(reached) == (sent[0]["status"] == 200)
     return sent[0]["status"], b"".join(message.get("body", b"") for message in sent[1:])
@@ -75,3 +76,22 @@ def test_middleware_returns_empty_400_before_routing() -> None:
     assert asyncio.run(_call(b"/a/x/./y")) == (400, b"")
     # 查询串不检查
     assert asyncio.run(_call(b"/a/x", b"p=../%2e;")) == (200, b"ok")
+
+
+def test_matches_java_probe() -> None:
+    """`fixtures/http_firewall_probe.tsv` 是 `fixtures/FirewallProbe.java` 在 JDK 17.0.17 上用固定 Java 9be291b8 的依赖
+    （Tomcat 10.1.55、Spring Security 6.5.11 的默认防火墙）逐个发送原始请求得到的 HTTP 状态：类别、路径或方法的十六
+    进制、状态，200 表示放行。路径覆盖每个字节的编码写法与原始写法。"""
+    text = (Path(__file__).parent / "fixtures" / "http_firewall_probe.tsv").read_text(encoding="utf-8")
+    rows = [(kind, bytes.fromhex(value), int(status)) for kind, value, status in map(str.split, text.splitlines())]
+    assert [sum(row[0] == kind for row in rows) for kind in ("path", "method")] == [718, 16]
+
+    async def run() -> list[tuple[bytes, int, int]]:
+        different = []
+        for kind, value, status in rows:
+            got, _ = await (_call(value) if kind == "path" else _call(b"/p/ab", method=value.decode()))
+            if got != status:
+                different.append((value, status, got))
+        return different
+
+    assert asyncio.run(run()) == []

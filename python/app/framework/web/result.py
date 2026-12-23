@@ -1,4 +1,7 @@
-"""统一响应 CommonResult：`{code, data, msg}`，字段顺序与 Jackson 输出一致；成功 code 为 0、msg 为空串。"""
+"""统一响应 CommonResult：`{code, data, msg}`；成功 code 为 0、msg 为空串。
+
+Java 的字段顺序是 code、msg、data，JSON 对象不分先后，不对齐。
+"""
 
 from __future__ import annotations
 

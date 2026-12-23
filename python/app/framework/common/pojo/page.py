@@ -26,7 +26,7 @@ class PageParam:
 
 @dataclass(frozen=True, slots=True)
 class PageResult[T]:
-    """Java PageResult：Jackson 输出 `{list, total}`。"""
+    """Java PageResult，响应是 `{list, total}`（Java 先输出 total，JSON 对象不分先后，不对齐）。"""
 
     items: Sequence[T]
     total: int
