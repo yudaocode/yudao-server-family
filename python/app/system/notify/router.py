@@ -28,7 +28,9 @@ from app.system.notify.service import NotifyService, send_user_type
 
 def _current_user(request: Request) -> int:
     user = login_user(request)
-    return user.id if user is not None else 0
+    if user is None:
+        raise RuntimeError("我的站内信需要登录用户")
+    return user.id
 
 
 def register(routes: RouteGroup, service: NotifyService) -> None:

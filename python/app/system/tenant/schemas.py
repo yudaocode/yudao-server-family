@@ -130,4 +130,6 @@ class TenantPackageSimpleRespVO(RespModel):
 
     @classmethod
     def of(cls, row: RowMapping) -> TenantPackageSimpleRespVO:
+        # Java 查询整行时就解析 JSON 列，内容不合法时报错
+        parse_long_set_keep_null(row["menu_ids"])
         return cls(id=row["id"], name=row["name"])

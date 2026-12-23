@@ -136,6 +136,8 @@ class MailTemplateSimpleRespVO(RespModel):
 
     @classmethod
     def of(cls, row: RowMapping) -> MailTemplateSimpleRespVO:
+        # Java 查询整行时就解析 JSON 列，内容不合法时报错
+        decode_params(row["params"])
         return cls(id=row["id"], name=row["name"], code=row["code"])
 
 

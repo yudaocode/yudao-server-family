@@ -174,6 +174,8 @@ class UserSimpleRespVO(RespModel):
     @classmethod
     def of(cls, row: RowMapping, depts: Mapping[int, RowMapping]) -> UserSimpleRespVO:
         """UserConvert#convertSimpleList 的单个元素。"""
+        # Java 查询整行时就解析 JSON 列，内容不合法时报错
+        parse_long_set(row["post_ids"])
         return cls(
             id=row["id"],
             nickname=row["nickname"],
