@@ -1,7 +1,8 @@
 """文件配置，对应 Java FileConfigServiceImpl。
 
 Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端，修改、删除、切换主配置后清除对应的键；这里每次按库里的配置
-构造客户端，不缓存，改配置、换主配置后立即生效（python/AGENTS.md 第 13 节）。
+构造客户端，改配置、换主配置后立即生效（python/AGENTS.md 第 13 节）。本进程用过的客户端直到重启都保留（Java
+FileClientFactoryImpl 不移除客户端）：配置删除后仍然可用，改 storage 后存储器类型不变。
 """
 
 from __future__ import annotations
@@ -20,12 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
 from app.framework.db import Database, TooManyResultsError
-from app.infra.enums import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS
+from app.infra.enums import FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS, FILE_STORAGE_DB
 from app.infra.file import repository
 from app.infra.file.client import (
     DbClient,
     FileClientType,
     S3Client,
+    StorageMismatchError,
     StoredConfigError,
     new_file_client,
     parse_client_config,
@@ -53,10 +55,6 @@ class MasterConfigError(RuntimeError):
     """FileConfigMapper#selectByMaster 是 selectOne：没有主配置或有多个主配置。"""
 
 
-class StorageMismatchError(RuntimeError):
-    """库里的 storage 与配置 JSON 的 `@class` 不一致：Java 构造客户端失败。"""
-
-
 async def read_committed(session: AsyncSession) -> None:
     """当前事务用 READ COMMITTED（须是事务里的第一条语句之前调用），与 Go 参照的加锁事务一致。"""
     await session.connection(execution_options={"isolation_level": "READ COMMITTED"})
@@ -65,6 +63,9 @@ async def read_committed(session: AsyncSession) -> None:
 class FileConfigService:
     def __init__(self, database: Database) -> None:
         self._db = database
+        # 本进程用过的客户端（FileClientFactoryImpl#clients）：存储器类型（首次使用时的 storage）与按最近一次读到的配置
+        # 构造的客户端，配置换成该存储器用不了的类型时为 None
+        self._clients: dict[int, tuple[int, FileClientType | None]] = {}
 
     async def create_file_config(self, operator: int | None, req: FileConfigSaveReqVO) -> int:
         """config 按 storage 的配置类解析并校验，新建的不是主配置。请求里带 id 时照写（FileConfigConvert 同名映射；
@@ -166,17 +167,22 @@ class FileConfigService:
         image = await asyncio.to_thread(_test_image)
         if isinstance(client, DbClient):
             async with self._db.session() as session, session.begin():
-                return await client.insert(session, image, path, self._db.now(), operator)
+                await client.insert(session, image, path, self._db.now(), operator)
+            return client.file_url(path)
         if isinstance(client, S3Client):
             return await client.upload(io.BytesIO(image), path, "image/jpeg")
         return await asyncio.to_thread(client.upload, io.BytesIO(image), path)
 
     async def get_file_client(self, config_id: int) -> FileClientType:
-        """FileConfigServiceImpl#getFileClient：配置不存在时 Java 的缓存加载得到 null，按系统异常。"""
+        """FileConfigServiceImpl#getFileClient：配置不存在时用本进程最近一次构造的客户端；没有用过时 Java 的缓存加载
+        得到 null，按系统异常。"""
         row = await self.get_file_config(config_id)
-        if row is None:
+        if row is not None:
+            return self._create_or_update_client(row)
+        _, client = self._clients.get(config_id, (None, None))
+        if client is None:
             raise FileClientMissingError(f"文件配置 {config_id} 不存在，无法取得客户端")
-        return client_of(row)
+        return client
 
     async def get_master_file_client(self) -> FileClientType:
         """FileConfigServiceImpl#getMasterFileClient：没有主配置或有多个主配置时按系统异常。"""
@@ -188,7 +194,29 @@ class FileConfigService:
             raise MasterConfigError("没有主文件配置")
         if len(rows) > 1:
             raise TooManyResultsError("有多个主文件配置")
-        return client_of(rows[0])
+        return self._create_or_update_client(rows[0])
+
+    def _create_or_update_client(self, row: RowMapping) -> FileClientType:
+        """FileClientFactoryImpl#createOrUpdateFileClient：没用过的按库里的 storage 新建，与配置的类型不一致时失败；
+        用过的只换配置，存储器类型不变（修改接口可以改 storage，配置仍按原来的类型解析）。再次修改后配置也成了别的类型
+        时，DB 存储器只有拼 URL 用到配置，读取、删除照常；其它存储器都要读配置，不能再用。"""
+        config_id = row["id"]
+        config = parse_stored_config(row["config"])
+        if config is None:
+            # FileClientFactoryImpl 用 null 配置构造、更新客户端都失败（系统异常）
+            raise StoredConfigError(f"文件配置 {config_id} 的 config 为空，无法构造客户端")
+        used = self._clients.get(config_id)
+        storage = row["storage"] if used is None else used[0]
+        client: FileClientType | None = None
+        if config.storage == storage:
+            client = new_file_client(config_id, config)
+        elif used is not None and storage == FILE_STORAGE_DB:
+            client = DbClient(config_id, None)
+        if client is not None or used is not None:
+            self._clients[config_id] = storage, client
+        if client is None:
+            raise StorageMismatchError(f"文件配置 {config_id} 的存储器与配置类型不一致")
+        return client
 
     async def _validate_exists(self, session: AsyncSession, config_id: int | None) -> RowMapping:
         if config_id is None:
@@ -198,14 +226,3 @@ class FileConfigService:
             raise ServiceException.of(FILE_CONFIG_NOT_EXISTS)
         parse_stored_config(found["config"])
         return found
-
-
-def client_of(row: RowMapping) -> FileClientType:
-    """按库里的 storage 选客户端、按 `@class` 解析配置（Java FileClientFactoryImpl），两者不一致时构造失败。"""
-    config = parse_stored_config(row["config"])
-    if config is None:
-        # FileClientFactoryImpl 用 null 配置构造客户端，初始化时 NPE（系统异常）
-        raise StoredConfigError(f"文件配置 {row['id']} 的 config 为空，无法构造客户端")
-    if config.storage != row["storage"]:
-        raise StorageMismatchError(f"文件配置 {row['id']} 的存储器与配置类型不一致")
-    return new_file_client(row["id"], config)

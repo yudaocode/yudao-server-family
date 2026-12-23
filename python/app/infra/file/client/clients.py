@@ -2,7 +2,7 @@
 factory。
 
 - DbClient（DBFileClient）：内容存 infra_file_content，同一路径可以有多行（不去重），读取取编号最大的一行。读写都在
-  调用方传入的会话里，调用方决定事务边界（上传与登记在同一事务里，删除单独提交）。
+  调用方传入的会话里，调用方决定事务边界（上传、删除都单独提交，不与文件记录同一事务）。
 - LocalClient（LocalFileClient）：文件写在 basePath 下，同一路径直接覆盖。basePath 之下的每一级都经目录文件描述符
   逐级打开（openat 与 O_NOFOLLOW），符号链接一律不跟随，读写不会经符号链接走出 basePath；路径本身已由
   validate_path 限定为不含空段、`.`、`..` 的相对路径。上传先写同目录的临时文件再改名替换。这些是阻塞调用，
@@ -40,6 +40,10 @@ class PresignNotSupportedError(RuntimeError):
         super().__init__("不支持的操作")
 
 
+class StorageMismatchError(RuntimeError):
+    """存储器与配置的类型不一致：Java 构造客户端失败，或把配置转成该存储器的类型时失败。"""
+
+
 def format_file_url(domain: str, config_id: int, path: str) -> str:
     """AbstractFileClient#formatFileUrl：`{domain}/admin-api/infra/file/{配置编号}/get/{按段编码的 path}`。"""
     return f"{domain}/admin-api/infra/file/{config_id}/get/{encode_url_path(path)}"
@@ -48,12 +52,18 @@ def format_file_url(domain: str, config_id: int, path: str) -> str:
 @dataclass(frozen=True, slots=True)
 class DbClient:
     config_id: int
-    domain: str
+    # 配置换成别的存储器类型后为 None：只有拼 URL 用到配置，读取、删除不受影响
+    domain: str | None
 
-    async def insert(self, session: AsyncSession, data: bytes, path: str, now: datetime, operator: int | None) -> str:
-        """DBFileClient#upload：插入一行内容，返回访问 URL。"""
+    async def insert(self, session: AsyncSession, data: bytes, path: str, now: datetime, operator: int | None) -> None:
+        """DBFileClient#upload 的前一半：插入一行内容。访问 URL 在提交之后用 file_url 取。"""
         row = {"config_id": self.config_id, "path": path, "content": data, **audit_values(now, operator, insert=True)}
         await insert_returning_id(session, insert(file_content).values(row))
+
+    def file_url(self, path: str) -> str:
+        """DBFileClient#upload 的后一半：配置不是 DB 类型时转换失败，此时内容已经写入。"""
+        if self.domain is None:
+            raise StorageMismatchError(f"文件配置 {self.config_id} 的存储器是 DB，配置是别的类型")
         return format_file_url(self.domain, self.config_id, path)
 
     async def delete(self, session: AsyncSession, path: str) -> None:

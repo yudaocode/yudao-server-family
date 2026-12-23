@@ -1,10 +1,12 @@
-"""FileService 的删除顺序，对照 Java FileServiceImpl#deleteFile、#deleteFileList（9be291b8）：
-逐个校验路径并删除存储内容，全部成功后才删除记录，中途出错时已删的内容不恢复、记录全部保留。
+"""FileService 上传与删除的顺序，对照 Java FileServiceImpl#createFile、#deleteFile、#deleteFileList（9be291b8）：
+上传先提交内容再登记记录，登记失败时内容保留；删除逐个校验路径并删除存储内容，全部成功后才删除记录，中途出错时已删的
+内容不恢复、记录全部保留。
 本地存储用真实目录，数据库只记录语句的先后与提交。"""
 
 from __future__ import annotations
 
 import contextlib
+import io
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +48,35 @@ class FakeDatabase:
         return NOW
 
 
+async def test_upload_commits_content_before_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[Any] = []
+
+    class Configs:
+        async def get_master_file_client(self) -> DbClient:
+            return DbClient(DB, "http://it")
+
+    async def insert_content(_: DbClient, session: Any, data: bytes, path: str, now: datetime, operator: int) -> None:
+        events.append(("content", data, path))
+
+    async def insert_file(session: Any, values: dict[str, Any], now: datetime, operator: int) -> int:
+        events.append(("record", values["path"], values["url"]))
+        if values["name"] == "bad.txt":
+            raise OSError("登记失败")
+        return 1
+
+    monkeypatch.setattr(DbClient, "insert", insert_content)
+    monkeypatch.setattr(repository, "insert_file", insert_file)
+    service = FileService(cast(Database, FakeDatabase(events)), cast(FileConfigService, Configs()))
+    path = NOW.strftime("%Y%m%d") + "/a.txt"
+    url = f"http://it/admin-api/infra/file/{DB}/get/{path}"
+    assert await service.create_file(7, io.BytesIO(b"hello"), 5, "a.txt", None) == url
+    assert events == [("content", b"hello", path), "commit", ("record", path, url), "commit"]
+    events.clear()
+    with pytest.raises(OSError, match="登记失败"):
+        await service.create_file(7, io.BytesIO(b"hello"), 5, "bad.txt", None)
+    assert [event if isinstance(event, str) else event[0] for event in events] == ["content", "commit", "record"]
+
+
 class Files:
     """infra_file 的几行与两种存储器；events 依次记录 DB 内容的删除、记录的删除与提交。"""
 
@@ -53,7 +84,10 @@ class Files:
         self.base = base
         self.events: list[Any] = []
         self.rows = [{"id": number, "config_id": LOCAL, **row} for number, row in enumerate(rows, 1)]
-        clients = {LOCAL: LocalClient(LOCAL, str(base), "http://it"), DB: DbClient(DB, "http://it")}
+        clients: dict[int, LocalClient | DbClient] = {
+            LOCAL: LocalClient(LOCAL, str(base), "http://it"),
+            DB: DbClient(DB, "http://it"),
+        }
 
         class Configs:
             async def get_file_client(self, config_id: int) -> LocalClient | DbClient:

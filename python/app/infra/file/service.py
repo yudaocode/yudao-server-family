@@ -1,6 +1,4 @@
-"""文件，对应 Java FileServiceImpl。上传时 DB 存储器的内容与文件记录在同一事务里写入（Java 没有事务）；
-LOCAL、FTP、SFTP、S3 的内容与记录跨资源，没有原子性（python/AGENTS.md 第 13 节）。
-删除同 Java，先删内容再删记录，没有事务。"""
+"""文件，对应 Java FileServiceImpl。上传先写内容再登记记录，删除先删内容再删记录，两步分开提交，没有共同的事务。"""
 
 from __future__ import annotations
 
@@ -189,20 +187,16 @@ class FileService:
     ) -> str:
         """写入内容并登记文件记录。
 
-        - DB 存储器：先在事务外读完内容，再在同一事务里插入内容与记录，任一失败都不留下内容行（Java 分两次提交，登记
-          失败时内容行留在库里）；
-        - LOCAL、FTP、SFTP、S3：先把内容写进存储器，再登记记录。两者跨资源，没有原子性：登记失败时新内容留在存储器里
-          （同路径覆盖时旧内容已被替换），与 Java 相同。S3 按识别出的类型写 Content-Type（S3FileClient#upload）。
+        同 Java 先把内容写进存储器，再登记记录：登记失败时新内容留在存储器里（DB 存储器是内容行，其它存储器同路径
+        覆盖时旧内容已被替换）。S3 按识别出的类型写 Content-Type（S3FileClient#upload）。
         """
         path = str(values["path"])
         if isinstance(client, DbClient):
             data = await asyncio.to_thread(content.read)
             async with self._db.session() as session, session.begin():
-                now = self._db.now()
-                url = await client.insert(session, data, path, now, operator)
-                await repository.insert_file(session, {**values, "url": url}, now, operator)
-            return url
-        if isinstance(client, S3Client):
+                await client.insert(session, data, path, self._db.now(), operator)
+            url = client.file_url(path)
+        elif isinstance(client, S3Client):
             url = await client.upload(content, path, str(values["type"]))
         else:
             url = await asyncio.to_thread(client.upload, content, path)

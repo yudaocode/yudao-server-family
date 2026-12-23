@@ -5,6 +5,7 @@ from app.infra.file.client.clients import (
     DbClient,
     LocalClient,
     PresignNotSupportedError,
+    StorageMismatchError,
     format_file_url,
 )
 from app.infra.file.client.config import (
@@ -48,6 +49,7 @@ __all__ = [
     "S3Error",
     "SftpClient",
     "SftpOperationError",
+    "StorageMismatchError",
     "StoredConfigError",
     "UnknownStorageError",
     "big_decimal_string",
