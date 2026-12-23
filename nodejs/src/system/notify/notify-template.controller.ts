@@ -112,7 +112,8 @@ export class NotifyTemplateController {
   private async simpleList(ctx: WebContext): Promise<CommonResult<NotifyTemplateSimpleRespVO[]>> {
     await ctx.authorize();
     const templates = await this.templates.getNotifyTemplateListByStatus(CommonStatus.ENABLE);
-    return success(templates.map((template) => ({ id: template.id, name: template.name, code: template.code })));
+    // Java 读整行：任何一行的 params 解析不了都按系统异常
+    return success(templates.map(templateResp).map(({ id, name, code }) => ({ id, name, code })));
   }
 
   /** NotifyTemplateController#sendNotify：模板关闭时返回 null。 */

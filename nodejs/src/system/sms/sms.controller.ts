@@ -228,7 +228,8 @@ export class SmsTemplateController {
   private async simpleList(ctx: WebContext): Promise<CommonResult<SmsTemplateSimpleRespVO[]>> {
     await ctx.authorize();
     const templates = await this.sms.getSmsTemplateListByStatus(CommonStatus.ENABLE);
-    return success(templates.map((template) => ({ id: template.id, name: template.name, code: template.code })));
+    // Java 读整行：任何一行的 params 解析不了都按系统异常
+    return success(templates.map(templateResp).map(({ id, name, code }) => ({ id, name, code })));
   }
 
   /** SmsTemplateController#sendSms：按管理员发送，userId 为 null。 */
