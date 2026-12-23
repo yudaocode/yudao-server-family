@@ -87,7 +87,11 @@ func parseJDBCURL(raw string) (*jdbcURL, bool) {
 	return &parsed, true
 }
 
-// parseSQLServerURL mssql-jdbc 的 `主机[:端口][;属性=值]…`，端口默认 1433。实例名（`主机\实例`）不支持。
+// sqlServerSynonyms mssql-jdbc 的属性别名（SQLServerDriver.driverPropertiesSynonyms），与原名是同一个属性。
+var sqlServerSynonyms = map[string]string{"server": "servername", "port": "portnumber", "database": "databasename"}
+
+// parseSQLServerURL mssql-jdbc 的 `主机[:端口][;属性=值]…`，端口默认 1433。属性 serverName、portNumber 覆盖前面的
+// 主机与端口，同名属性以最后一个为准。实例名（`主机\实例`、instanceName）不支持。
 func parseSQLServerURL(rest string) (*jdbcURL, bool) {
 	authority, properties, _ := strings.Cut(rest, ";")
 	host, port, ok := splitHostPort(authority, 1433)
@@ -97,11 +101,20 @@ func parseSQLServerURL(rest string) (*jdbcURL, bool) {
 	params := url.Values{}
 	for _, property := range strings.Split(properties, ";") {
 		key, value, _ := strings.Cut(property, "=")
-		params.Set(strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value))
+		key = strings.ToLower(strings.TrimSpace(key))
+		params.Set(cmp.Or(sqlServerSynonyms[key], key), strings.TrimSpace(value))
+	}
+	if params.Get("instancename") != "" || strings.Contains(params.Get("servername"), `\`) {
+		return nil, false
+	}
+	if text := params.Get("portnumber"); text != "" {
+		if _, port, ok = splitHostPort(":"+text, 1433); !ok {
+			return nil, false
+		}
 	}
 	return &jdbcURL{
-		kind: "sqlserver", hosts: []jdbcHost{{host: host, port: port}}, params: params,
-		database: cmp.Or(params.Get("databasename"), params.Get("database")),
+		kind: "sqlserver", hosts: []jdbcHost{{host: cmp.Or(params.Get("servername"), host), port: port}}, params: params,
+		database: params.Get("databasename"),
 	}, true
 }
 

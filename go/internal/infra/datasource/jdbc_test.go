@@ -29,6 +29,8 @@ func TestParseJDBCURL(t *testing.T) {
 		{"jdbc:sqlserver://127.0.0.1:1434;DatabaseName=ruoyi-vue-pro;SelectMethod=cursor;encrypt=false", "sqlserver",
 			[]jdbcHost{{"127.0.0.1", 1434}}, "ruoyi-vue-pro"},
 		{"jdbc:sqlserver://h", "sqlserver", []jdbcHost{{"h", 1433}}, ""},
+		{"jdbc:sqlserver://;serverName=db.example;portNumber=1435;databaseName=x", "sqlserver", []jdbcHost{{"db.example", 1435}}, "x"},
+		{"jdbc:sqlserver://h:1434;server=h2;port=1436;databaseName=x;database=y", "sqlserver", []jdbcHost{{"h2", 1436}}, "y"},
 	}
 	for _, c := range cases {
 		parsed, ok := parseJDBCURL(c.raw)
@@ -38,6 +40,7 @@ func TestParseJDBCURL(t *testing.T) {
 	}
 	for _, raw := range []string{
 		"", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "mysql://h/x", "jdbc:mysql:h/x", "jdbc:dm://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe", `jdbc:sqlserver://h\sqlexpress;databaseName=x`, "jdbc:sqlserver://h:0;databaseName=x",
+		"jdbc:sqlserver://h;instanceName=sqlexpress", `jdbc:sqlserver://;serverName=h\sqlexpress`, "jdbc:sqlserver://h;portNumber=abc",
 		"jdbc:mysql://user:pw@h/x", "jdbc:mysql://address=(host=h)(port=3306)/x", "jdbc:mysql://h:0/x", "jdbc:mysql://h:70000/x",
 		"jdbc:mysql://h:abc/x", "jdbc:mysql://[::1/x", "jdbc:mysql://h/x?a=%zz",
 	} {
