@@ -81,8 +81,8 @@ export class OperateLogService implements OperateLogWriter {
   ) {}
 
   /**
-   * OperateLogServiceImpl#createOperateLog：trace_id 为空串（未接入链路追踪）；creator、updater 不写（Java 异步线程里
-   * 取不到登录用户，取列默认值）。
+   * OperateLogServiceImpl#createOperateLog：trace_id 为空串（未接入链路追踪）；creator、updater 写操作人（登录用户随
+   * TtlRunnable 传到 Java 的异步线程，由 DefaultDBFieldHandler 填充）。
    */
   async createOperateLogs(tenantId: bigint, request: OperateLogRequest, records: readonly OperateLogRecord[]): Promise<void> {
     const now = this.clock.format(new Date());
@@ -99,7 +99,7 @@ export class OperateLogService implements OperateLogWriter {
         request_url: truncateChars(request.url, 255),
         user_ip: truncateChars(request.userIp, 50),
         user_agent: truncateChars(request.userAgent, 512),
-        ...insertAudit(now, null),
+        ...insertAudit(now, request.userId),
         tenant_id: tenantId,
       });
     }

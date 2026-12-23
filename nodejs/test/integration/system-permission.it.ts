@@ -116,9 +116,10 @@ describe('角色', () => {
     expect(await roles.getRole(tenantB, idB)).not.toBeNull();
 
     const logged = await rows(
-      'SELECT sub_type, action, user_id, tenant_id FROM system_operate_log WHERE type = ? AND biz_id = ? ORDER BY id',
+      'SELECT sub_type, action, user_id, tenant_id, creator, updater FROM system_operate_log WHERE type = ? AND biz_id = ? ORDER BY id',
       ['SYSTEM 角色', String(idA)],
     );
+    expect(logged.map((log) => [log.creator, log.updater])).toEqual([['42', '42'], ['42', '42'], ['42', '42']]);
     expect(logged.map((log) => [log.sub_type, log.action, String(log.user_id), String(log.tenant_id)])).toEqual([
       ['创建角色', `创建了角色【r${tag}】`, '42', String(tenantA.id)],
       // 字段按属性名排序；sort 为 null 时不写库，但 mzt 的 _DIFF 比较的是请求对象，输出「删除了」
