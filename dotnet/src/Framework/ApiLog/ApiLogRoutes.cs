@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+
 namespace Yudao.Framework.ApiLog;
 
 /// <summary>
@@ -67,6 +70,16 @@ internal static class ApiLogRoutes
             route = route with { SanitizeKeys = [.. route.SanitizeKeys ?? [], .. extra] };
         }
         return route;
+    }
+
+    /// <summary>不在 Java 路由表里的端点：操作模块、操作名取标签与摘要，其余取 <see cref="ApiAccessLogAttribute"/>（方法上的优先于类上的）。</summary>
+    public static ApiLogRoute FromMetadata(EndpointMetadataCollection metadata)
+    {
+        var module = metadata.GetMetadata<ITagsMetadata>()?.Tags is { Count: > 0 } tags ? tags[0] : "";
+        var name = metadata.GetMetadata<IEndpointSummaryMetadata>()?.Summary ?? "";
+        return metadata.GetMetadata<ApiAccessLogAttribute>() is { } log
+            ? new ApiLogRoute(module, name, log.OperateType, !log.Enable, !log.RequestEnable, log.SanitizeKeys)
+            : new ApiLogRoute(module, name);
     }
 
     /// <summary>

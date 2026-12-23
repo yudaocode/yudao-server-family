@@ -270,15 +270,24 @@ public class CodegenTests
     {
         var (fixtures, golden) = Load();
         var raw = 0;
+        var jsonQueries = 0;
         foreach (var c in fixtures.Where(c => !golden[c.Name].Error))
         {
             foreach (var file in CodegenEngine.Execute(DbTypeOf(c), c.Table, c.Columns).Where(file => file.Path.EndsWith("Service.cs", StringComparison.Ordinal)))
             {
                 Assert.DoesNotContain("`", file.Code, StringComparison.Ordinal);
                 raw += file.Code.Contains("db.QuoteName(", StringComparison.Ordinal) ? 1 : 0;
+                if (file.Code.Contains("JsonArrayContains(string name", StringComparison.Ordinal))
+                {
+                    // SQL Server 的 LIKE 把 [ 当作字符组：等值比较可以带它，LIKE 模式不能。
+                    jsonQueries++;
+                    Assert.Contains("\"_\" + element + \",%\"", file.Code, StringComparison.Ordinal);
+                    Assert.DoesNotContain("\"[\" + element + \",%\"", file.Code, StringComparison.Ordinal);
+                }
             }
         }
         Assert.True(raw > 0, "夹具里没有原生 SQL 条件");
+        Assert.True(jsonQueries > 0, "夹具里没有 JSON 数组条件");
     }
 
     /// <summary>后端文件在前、按 C# 五个文件 + SQL + Vue 的顺序；路径按模块与业务名放在本仓库 dotnet/src 下。</summary>

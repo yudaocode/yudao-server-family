@@ -4,6 +4,7 @@ using System.Text.Json;
 <%end%>
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Excel;
 <%if Cs.AdminScene%>
@@ -107,6 +108,7 @@ public sealed class <%Cs.Class%>Controller(I<%Cs.Class%>Service <%Cs.ServiceVar%
 <%if Cs.AdminScene%>
     [PreAuthorize(<%Cs.PermissionExport%>)]
 <%end%>
+    [ApiAccessLog(OperateType = OperateType.Export)]
     public async Task<IActionResult> Export<%Cs.Class%>ExcelAsync([FromQueryObject] <%Cs.Class%><%if IsTree%>List<%else%>Page<%end%>ReqVO request)
     {
 <%if IsTree%>

@@ -442,6 +442,7 @@ internal sealed class <%Cs.Class%>Service(DbFactory dbFactory, AppClock clock) :
 
     /// <summary>
     /// 集合字段（JSON 数组文本）包含某个元素，同 Java jsonArrayContains：整体等于 <c>[元素]</c>，或 LIKE 匹配首、中、尾。
+    /// 首项的 <c>[</c> 写成 <c>_</c>（数组文本总以它开头）：SQL Server 的 LIKE 把 <c>[</c> 当作字符组，照写匹配不到。
     /// </summary>
     private static List<SugarParameter> JsonArrayContains(string name, object? value)
     {
@@ -454,7 +455,7 @@ internal sealed class <%Cs.Class%>Service(DbFactory dbFactory, AppClock clock) :
         return
         [
             new(name + "_0", "[" + element + "]"),
-            new(name + "_1", "[" + element + ",%"),
+            new(name + "_1", "_" + element + ",%"),
             new(name + "_2", "%," + element + ",%"),
             new(name + "_3", "%," + element + "]"),
         ];

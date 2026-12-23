@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
@@ -74,6 +75,7 @@ public sealed class ItDateController(IItDateService itDateService, ExcelExporter
     [EndpointSummary("导出日期查询演示 Excel")]
     [HttpGet("export-excel")]
     [PreAuthorize("infra:it-date:export")]
+    [ApiAccessLog(OperateType = OperateType.Export)]
     public async Task<IActionResult> ExportItDateExcelAsync([FromQueryObject] ItDatePageReqVO request)
     {
         request.PageSize = PageParam.PageSizeNone;

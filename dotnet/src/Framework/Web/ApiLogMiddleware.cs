@@ -47,7 +47,7 @@ internal sealed class ApiLogState
 
     /// <summary>
     /// 进入 DispatcherServlet：之后的异常由 GlobalExceptionHandler 处理、结果码记入访问日志。匹配到业务端点时带上路由元数据
-    /// （没有登记的路由按没有注解处理）；未匹配的路由（404、405）没有处理器。
+    /// （不在 Java 路由表里的按端点元数据）；未匹配的路由（404、405）没有处理器。
     /// </summary>
     public static void EnterDispatcher(HttpContext context, RouteEndpoint? endpoint)
     {
@@ -58,7 +58,7 @@ internal sealed class ApiLogState
         state.InDispatcher = true;
         if (endpoint is not null)
         {
-            state.Route = ApiLogRoutes.Lookup(context.Request.Method, RouteMatching.Pattern(endpoint)) ?? new ApiLogRoute("", "");
+            state.Route = ApiLogRoutes.Lookup(context.Request.Method, RouteMatching.Pattern(endpoint)) ?? ApiLogRoutes.FromMetadata(endpoint.Metadata);
         }
     }
 

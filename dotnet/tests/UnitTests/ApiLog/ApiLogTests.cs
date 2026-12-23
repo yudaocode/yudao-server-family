@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.AspNetCore.Http;
 using Xunit;
 using Yudao.Framework.ApiLog;
 
@@ -172,6 +173,22 @@ public class ApiLogTests
         Assert.Equal(333, ApiRoutes.All.Count);
         Assert.Equal(["value"], ApiLogRoutes.FamilySanitizeKeys("GET", null, "//admin-api/infra/config/./create/")!);
         Assert.Null(ApiLogRoutes.FamilySanitizeKeys("GET", "/admin-api/infra/config/page", "/admin-api/infra/config/page"));
+    }
+
+    /// <summary>不在 Java 路由表里的控制器：模块、操作名来自标签与摘要，方法上的 [ApiAccessLog] 优先于类上的。</summary>
+    [Fact]
+    public void RoutesFromMetadata()
+    {
+        var route = ApiLogRoutes.FromMetadata(new EndpointMetadataCollection(
+            new TagsAttribute("管理后台 - 演示"), new ApiAccessLogAttribute { Enable = false },
+            new EndpointSummaryAttribute("导出演示 Excel"), new ApiAccessLogAttribute { OperateType = OperateType.Export, SanitizeKeys = ["mobile"] }));
+        Assert.Equal(("管理后台 - 演示", "导出演示 Excel", false, false), (route.Module, route.Name, route.Disabled, route.RequestDisabled));
+        Assert.Equal(OperateType.Export, ApiLogRoutes.OperateTypeOf(route, "GET"));
+        Assert.Equal(["mobile"], route.SanitizeKeys!);
+        route = ApiLogRoutes.FromMetadata(new EndpointMetadataCollection(new ApiAccessLogAttribute { Enable = false, RequestEnable = false }));
+        Assert.Equal((true, true), (route.Disabled, route.RequestDisabled));
+        route = ApiLogRoutes.FromMetadata(EndpointMetadataCollection.Empty);
+        Assert.Equal(("", "", OperateType.Update), (route.Module, route.Name, ApiLogRoutes.OperateTypeOf(route, "PUT")));
     }
 
     [Fact]

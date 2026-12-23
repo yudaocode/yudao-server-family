@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Yudao.Framework.ApiLog;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
@@ -91,6 +92,7 @@ public sealed class ItNumController(IItNumService itNumService, ExcelExporter ex
     [EndpointSummary("导出数值查询演示 Excel")]
     [HttpGet("export-excel")]
     [PreAuthorize("infra:it-num:export")]
+    [ApiAccessLog(OperateType = OperateType.Export)]
     public async Task<IActionResult> ExportItNumExcelAsync([FromQueryObject] ItNumPageReqVO request)
     {
         request.PageSize = PageParam.PageSizeNone;
