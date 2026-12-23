@@ -345,11 +345,12 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
   - 导出的字典标签只在请求内缓存，没有 Java 的 1 分钟全局缓存；响应头总是写出（Java 大文件流提交后头可能丢失）。
   - 导入多条校验违规按属性声明顺序、再按特性顺序用 `, ` 连接（`BeanValidator`，「属性: 文案」），Hibernate 多条时顺序不定，单条一致；属性已有违规时仍执行 `IValidatableObject`，新增场景密码为空同时报 `password` 与 `passwordValid`。
   - 导入新用户 `status` 为空取开启（Java 取列默认值），`post_ids` 写 `[]`，不检查账号额度、不查岗位；`nickname` 为空时 NOT NULL 写库失败，整批回滚按系统异常（同 Java）。按账号查已有用户与更新受部门数据权限约束，范围外的已有用户走插入分支、可能撞唯一索引。
+  - 用户导入缺少 `file` 部件时返回 400「请求参数缺失:file」，并且排在权限判断之后。Java 没有处理 `MissingServletRequestPartException`，按系统异常返回，早于权限判断（实跑）。
   - 单测 `tests/UnitTests/Excel`（表头、列数、单元格类型、字典标签、模板与导入解析），导入的逐行结果由 E2E `test_excel.py` 覆盖。
 
 ### 请求参数、异常处理与 API 日志
 
-- API 日志（`tests/UnitTests/ApiLog/ApiLogTests.cs`、`tests/IntegrationTests/ApiLogHttpTests.cs`、`e2e/tests/test_infra_apilog.py` 覆盖）：两种日志都在请求之外由有界队列（10000 条、8 个写入任务）异步写入，队列满时丢弃并记警告，Java 为无界队列（与 Go 一致）。参数配置创建与修改不记 `value`，社交与 OAuth2 客户端不记密钥等家族约定多删的键与 Go 第 13 节相同。错误日志的异常列按 .NET 填写：`exception_name` 为类型全名，`exception_message` 与根因为安全摘要（见下面「API 日志的家族防御取舍」，根因取 InnerException 链最后一个），`exception_stack_trace` 为不含消息的异常链与调用栈，截到 3000 个码元，类、文件、方法、行取异常栈第一帧（async 状态机与 lambda 换成外层类型与方法名，没有 PDB 时文件为空、行号 0）。`trace_id` 为空串（Java 没有接 SkyWalking 时同样为空）。超出列宽的列入队前处理（请求方控制的列截断，其余按 MySQL 结果换成有界值，与 Go 一致）。请求体脱敏按 .NET UTF-8 解码（非法字节换成 U+FFFD，与 Java 的替换规则在个别非法序列上可能不同）；`Double#toString` 取最短十进制，JDK 17 个别值（如 1e23）不同，与 Go 相同。导出 Excel 见上一条。
+- API 日志（`tests/UnitTests/ApiLog/ApiLogTests.cs`、`tests/IntegrationTests/ApiLogHttpTests.cs`、`e2e/tests/test_infra_apilog.py` 覆盖）：两种日志都在请求之外由有界队列（10000 条、8 个写入任务）异步写入，队列满时丢弃并记警告，Java 为无界队列（与 Go 一致）。参数配置创建与修改不记 `value`，社交与 OAuth2 客户端不记密钥等家族约定多删的键与 Go 第 13 节相同。错误日志的异常列按 .NET 填写：`exception_name` 为类型全名，`exception_message` 与根因为安全摘要（见下面「API 日志的家族防御取舍」，根因取 InnerException 链最后一个），`exception_stack_trace` 为不含消息的异常链与调用栈，截到 3000 个码元，类、文件、方法、行取异常栈第一帧（async 状态机与 lambda 换成外层类型与方法名，没有 PDB 时文件为空、行号 0）。`trace_id` 为空串（Java 没有接 SkyWalking 时同样为空）。`request_params`、`result_msg` 照 Java 截到 8000、512 个码元。其余列超出列宽时不截断，入队前只换成写库结果相同的有界值，请求方控制的列超宽时整行写库失败（见下面「API 日志的家族防御取舍」，与 Go 一致）。请求体脱敏按 .NET UTF-8 解码（非法字节换成 U+FFFD，与 Java 的替换规则在个别非法序列上可能不同）；`Double#toString` 取最短十进制，JDK 17 个别值（如 1e23）不同，与 Go 相同。导出见上文「Excel」一节。
 - 异常处理补 Java `GlobalExceptionHandler` 的两处兜底：`ServiceException` 的码为成功码 0 时按 500「系统异常」返回；外层异常的直接原因是 `ServiceException` 时按该业务错误返回，不记错误日志。单测 `ExceptionMiddlewareTests` 覆盖。
 - API 日志分发器（单测 `ApiLogDispatcherTests` 覆盖）：队列满时的丢弃告警每 10 秒最多一条，带上这段时间丢弃的条数；停止后提交的日志直接丢弃，不算队列满、不告警。错误日志的 `exception_message` 与根因各按 64 KB 保留，队列满载时最坏占用较大内存，这是已知取舍。
 - API 日志的家族防御取舍（只会比 Java 少记敏感内容、多保留审计记录；`ApiLogDefenseTests`、`ApiLogHttpTests`、`e2e/tests/test_infra_apilog.py` 用合成值覆盖）：
@@ -373,7 +374,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 库里的 `config` 为空白（按 `Character.isWhitespace`）时照 MyBatis-Plus `AbstractJsonTypeHandler` 读成 null：详情与分页照常返回 `"config": null`，修改、删除照常；用它取客户端（上传、测试上传、下载）按系统异常（Java 构造客户端时 NPE）。E2E `test_file_config_binding.test_blank_stored_config_reads_as_null` 覆盖。
 - 删除文件配置、文件记录写 `updater`、`update_time`（MyBatis-Plus `deleteById` 的填充）；DB 内容行按 `delete(Wrapper)` 只写 `deleted`。
 - multipart 解析与 Go 第 4 节的已知差异：只对空请求体按没有部件处理，有内容却没有分隔符的请求体按系统异常（Go 与 Tomcat 视为没有部件）；部件头由 `MultipartReader` 解析，非 UTF-8 字节换成 U+FFFD，超过 8192 字节由读取器的硬上限判超限；只认 UTF-8、ISO-8859-1、US-ASCII 字符集，其它字符集的编码字保留原值（与 Go 相同）。
-- 请求 URI 防火墙（`Framework/Web/RequestFirewallMiddleware.cs`，同 Go `web.Firewall`）：原始请求目标在查询串之前的部分含 `%2f`（Tomcat encodedSolidusHandling=reject）或 StrictHttpFirewall 的默认拒绝项（分号与编码分号、编码的 `.`、反斜杠与编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029）、不是规范路径（`//`、`.` 与 `..` 段）、含控制字符时直接 400 空响应体，不进路由。排在 CORS 之后、API 访问日志之前，被拒绝的请求不写访问日志（Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的拒绝可能写一条）；`%2f` 的拒绝也带 CORS 头（Java 在 Tomcat 层拒绝，不带）。只查 URI，不查请求头与参数名。单测 `RequestFirewallTests`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。下面几种 Java 返回 400，这个中间件没有检查（按中间件源码得出，没有实跑）：
+- 请求 URI 防火墙（`Framework/Web/RequestFirewallMiddleware.cs`，同 Go `web.Firewall`）：原始请求目标在查询串之前的部分含 `%2f`（Tomcat encodedSolidusHandling=reject）或 StrictHttpFirewall 的默认拒绝项（分号与编码分号、编码的 `.`、反斜杠与编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029）、不是规范路径（`//`、`.` 与 `..` 段）、含控制字符时直接 400 空响应体，不进路由。排在 CORS 之后、API 访问日志之前，被拒绝的请求不写访问日志（Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的拒绝可能写一条）；`%2f` 的拒绝也带 CORS 头（Java 在 Tomcat 层拒绝，不带）。Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。只查 URI，不查请求头与参数名。单测 `RequestFirewallTests`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。下面几种 Java 返回 400，这个中间件没有检查（按中间件源码得出，没有实跑）：
   - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
   - 不能按 UTF-8 解码的百分号编码（如 `%zz`、`%80`）。
   - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
@@ -395,7 +396,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 
 ### 站内信
 
-- 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，这里立即生效。按编码命中多个未删除的模板时与 Java 一样按系统异常；管理侧查重同样按 `selectOne`（见上文「System 管理面」第一条）。
+- 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，这里立即生效。按编码命中多个未删除的模板时与 Java 一样按系统异常；管理侧查重同样按 `selectOne`（见上文「System 管理端」第一条）。
 - 模板参数里的 Double 按最短十进制输出（`1e23` 与 JDK 17 不同，同 API 日志一条）。JSON 请求体字符串里落单的代理项（`\ud800` 这类转义）System.Text.Json 拒绝读取，按系统异常（Java 留下落单的代理项、写库时成为 `?`；Go 读成 U+FFFD），单测 `LoneSurrogateIsRejected` 覆盖；其它字符串字段走同一个 `Utf8JsonReader`，按源码推断相同，没有逐个实测。
 - `update-read` 的 `ids=` 空集合在 Java 生成 `IN ()`、数据库报语法错误，这里同样按系统异常，但不发出这条 SQL。
 
