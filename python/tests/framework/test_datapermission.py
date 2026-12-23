@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import BigInteger, Column, MetaData, Table, select
 from sqlalchemy.dialects import mysql
 
@@ -38,3 +39,13 @@ def test_self_only_sees_no_dept_and_only_self_user() -> None:
 def test_nothing_is_never_true() -> None:
     scope = DataScope.of(7, DeptDataPermission())
     assert sql(users, scope.users(users)) == "false = 1"
+
+
+def test_null_dept_is_system_error_unless_all() -> None:
+    """自定义范围含 null 成员：Java 拼部门条件时拆箱失败，按系统异常；另有全部数据权限时不拼条件、不报错。"""
+    scope = DataScope.of(7, DeptDataPermission(include_self=True, dept_ids=(1, None)))
+    for condition, table in ((scope.users, users), (scope.dept, dept)):
+        with pytest.raises(RuntimeError, match="含 null"):
+            condition(table)
+    everything = DataScope.of(7, DeptDataPermission(all=True, dept_ids=(None,)))
+    assert sql(users, everything.users(users)) == "true = 1"

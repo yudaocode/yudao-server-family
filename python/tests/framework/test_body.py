@@ -71,9 +71,9 @@ def test_integer_text_is_parsed_with_bounded_work() -> None:
     assert parse_decimal_int("-", -(2**31), 2**31 - 1) is None
     assert parse_decimal_int(chr(0x1D7CE), -(2**31), 2**31 - 1) is None  # 增补平面的数字是代理对，Java 不认
     huge = "9" * 200_000
-    started = time.perf_counter()
+    started = time.thread_time()  # CPU 时间，不受主机负载影响
     assert parse_decimal_int(huge, -(2**63), 2**63 - 1) is None
-    assert time.perf_counter() - started < 0.5
+    assert time.thread_time() - started < 0.5
     # 超过 Python int 字符串转换上限（4300 位）的输入同样按业务异常，不变成系统异常
     assert service_error('{"count":"' + "9" * 5_000 + '"}') == "请求参数类型错误:" + "9" * 5_000
     assert decode('{"count":"' + "0" * 50_000 + "1" + '"}') == {"count": 1}
