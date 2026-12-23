@@ -31,6 +31,7 @@ from app.framework.common.exception import ServiceException
 from app.framework.common.util.text import utf16_length
 from app.framework.security import TOKEN_HEADER, TOKEN_PARAMETER, LoginUser, SecurityBackend, obtain_authorization
 from app.framework.web.body import FieldType, decode_object
+from app.framework.web.firewall import rejects_target
 from app.framework.web.security import authenticate
 from app.framework.websocket.session import CLOSE_GOING_AWAY, CLOSE_REPLACED, CLOSE_WAIT, Session, SessionManager
 
@@ -102,11 +103,12 @@ def handshake_rejection(method: str, headers: Headers) -> Rejection | None:
 
 
 class HandshakeH11Protocol(H11Protocol):
-    """只把通过 Spring 握手校验的升级请求交给 WebSocket 协议；其余（方法、Upgrade、Connection、版本不对）照常作为
-    HTTP 请求交给应用，由 `/infra/ws` 的 HTTP 路由回应（否则 wsproto 会先按自己的规则拒绝）。"""
+    """只把地址通过请求防火墙、且通过 Spring 握手校验的升级请求交给 WebSocket 协议；其余照常作为 HTTP 请求交给应用：地址
+    被拒绝的由 `HttpFirewallMiddleware` 回应，方法、Upgrade、Connection、版本不对的由 `/infra/ws` 的 HTTP 路由回应（否则
+    wsproto 会先按自己的规则拒绝）。"""
 
     def _should_upgrade(self) -> bool:
-        if not super()._should_upgrade():
+        if not super()._should_upgrade() or rejects_target(self.scope["raw_path"], self.scope["query_string"]):
             return False
         return handshake_rejection(self.scope["method"], self.headers) is None
 

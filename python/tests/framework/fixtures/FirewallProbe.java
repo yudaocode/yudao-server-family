@@ -21,7 +21,8 @@ import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 /**
  * 固定 Java 依赖里的 Tomcat 加 Spring Security 默认防火墙，逐个发原始请求，打印 HTTP 状态。错误页 /error 与安全过滤器的
  * 转发类型都取 Spring Boot 的默认值：转发到 /error 时防火墙会再检查一次请求方法，TRACE、CONNECT 的最终状态由此决定。
- * 不启动应用、不连库；到达 Servlet 的请求返回 200。输出：类别、请求行里的地址或方法（十六进制）、状态、响应体长度。
+ * 不启动应用、不连库；到达 Servlet 的请求返回 200。输出：类别、请求行里的路径、查询串或方法（十六进制）、状态、
+ * 响应体长度。
  *
  * @author HUIHUI
  */
@@ -52,6 +53,10 @@ public class FirewallProbe {
         try {
             for (byte[] target : targets()) {
                 send(server.getPort(), "path", "GET".getBytes(StandardCharsets.US_ASCII), target, target);
+            }
+            for (byte[] query : queries()) {
+                byte[] target = concat(ascii("/p/ab?"), query);
+                send(server.getPort(), "query", "GET".getBytes(StandardCharsets.US_ASCII), target, query);
             }
             for (String method : List.of("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "TRACE", "CONNECT",
                     "PROPFIND", "LOCK", "SEARCH", "PURGE", "FOO", "get", "trace")) {
@@ -85,6 +90,26 @@ public class FirewallProbe {
             all.add(ascii("/p/" + text + "/b"));
         }
         return all;
+    }
+
+    private static List<byte[]> queries() {
+        List<byte[]> all = new ArrayList<>();
+        // 每个可以出现在请求行里的原始字节，再加路径里会被拒绝的编码与写法
+        for (int value = 0x21; value < 256; value++) {
+            all.add(new byte[]{'q', '=', 'a', (byte) value, 'b'});
+        }
+        for (String text : List.of("", "q=%zz", "q=%4", "q=%", "q=%80", "q=%00", "q=%0A", "q=%25", "q=%2F", "q=%5C", "q=%5B0%5D",
+                "q=%7B%7D", "q=%22", "q=%E2%80%A8", "q=//x", "q=/./x", "q=/../x", "q=%2e;", "q=a?b")) {
+            all.add(ascii(text));
+        }
+        return all;
+    }
+
+    private static byte[] concat(byte[] left, byte[] right) {
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        all.writeBytes(left);
+        all.writeBytes(right);
+        return all.toByteArray();
     }
 
     private static byte[] ascii(String text) {

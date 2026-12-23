@@ -50,7 +50,7 @@ KEY_SEND_IP_HOUR_COUNT = "sms_code_send_ip_hour_count:{}:{}"
 
 # 同一手机号签发的数据库命名锁（Database.locked_transaction 的命名空间，键为手机号）：MySQL 锁名为
 # `yudao:sms_code_send:SHA-1(库名:手机号)`，与 PHP、Node.js、115d495 相同（与 b90cf6d 的原样短名不同，从 b90cf6d 切换先
-# 排空旧版签发，见 python/AGENTS.md 第 13 节的切换矩阵）
+# 排空旧版签发）
 SEND_LOCK_NAMESPACE = "sms_code_send"
 SEND_LOCK_ROW = LockRow("system_sms_code", ("mobile", "code", "create_ip", "scene", "today_index", "used"))
 # PostgreSQL 咨询锁沿用 b90cf6d 的名称（键为它的 SHA-256 前 8 字节），与 b90cf6d 交叉签发时仍互斥；115d495 的键取

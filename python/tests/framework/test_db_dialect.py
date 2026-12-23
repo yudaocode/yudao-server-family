@@ -222,7 +222,7 @@ P115D495_PG_KEY = 9019380467038286230  # SHA-256("sms_code_send:13900000000") �
 
 
 def test_sms_send_lock_against_previous_versions() -> None:
-    """当前签发锁与两个前代的对应关系（python/AGENTS.md 第 13 节的切换矩阵）：PostgreSQL 与 b90cf6d 同键、与 115d495
+    """当前签发锁与两个前代的对应关系：PostgreSQL 与 b90cf6d 同键、与 115d495
     不同；MySQL 与 b90cf6d 的原样短名不同，与 115d495 是同一个服务端表达式（MYSQL_LOCK_NAME_SQL 原文见上）。"""
     current_pg = _advisory_lock_key(SEND_ADVISORY_LOCK_NAME.format("13900000000"))
     assert current_pg == B90CF6D_PG_KEY

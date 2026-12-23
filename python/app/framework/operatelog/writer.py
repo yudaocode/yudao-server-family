@@ -1,8 +1,8 @@
 """操作日志的数据与写入，对应 Java `@LogRecord`（mzt-biz-log 3.0.6）与 yudao LogRecordServiceImpl。
 
 业务 service 在事务内只生成 `OperateRecord`，最外层 service 确认提交成功后再交给 `OperateLogWriter` 写入；回滚时
-不写。写入失败只记日志，不影响已提交的业务结果（Java 由 mzt-biz-log 在方法返回后异步写入）。应用装配时写入器包一层
-`PostCommitLogWriter`：提交后请求被取消也照常写一次，停机时排空。
+不写。写入失败（包括超出列宽）只记日志，不影响已提交的业务结果（Java 由 mzt-biz-log 在方法返回后异步写入）。应用装配时
+写入器包一层`PostCommitLogWriter`：提交后请求被取消也照常写一次，停机时排空。
 """
 
 from __future__ import annotations
@@ -57,7 +57,8 @@ async def _write_logged(
 
 class PostCommitLogWriter:
     """把操作日志写入交给 PostCommitTasks：业务事务已提交后，请求被取消（客户端断开）时写入照常执行一次，停机时由
-    PostCommitTasks#drain 有界地等待。写入失败在任务内只记日志，不会在请求已取消时成为无人取回的任务异常。"""
+    PostCommitTasks#drain 有界地等待。多条日志逐条写入、各自提交，一条失败不影响其它（Java 每条单独异步写入）。写入失败
+    在任务内只记日志，不会在请求已取消时成为无人取回的任务异常。"""
 
     def __init__(self, writer: OperateLogWriter, tasks: PostCommitTasks) -> None:
         self._writer = writer
@@ -66,7 +67,11 @@ class PostCommitLogWriter:
     async def create_operate_logs(
         self, tenant_id: int, request: OperateRequest, records: Sequence[OperateRecord]
     ) -> None:
-        await self._tasks.run(_write_logged(self._writer, tenant_id, request, records))
+        await self._tasks.run(self._write_each(tenant_id, request, records))
+
+    async def _write_each(self, tenant_id: int, request: OperateRequest, records: Sequence[OperateRecord]) -> None:
+        for record in records:
+            await _write_logged(self._writer, tenant_id, request, (record,))
 
 
 async def dispatch(

@@ -84,7 +84,7 @@ class OperateLogService:
         self, tenant_id: int, request: OperateRequest, records: Sequence[OperateRecord]
     ) -> None:
         """OperateLogServiceImpl#createOperateLog。trace_id 取列默认值空串（未接入链路追踪）；creator、
-        updater 写操作人（Java 的线程池经 TtlRunnable 装饰，异步线程里仍有登录用户）。超长的文本按列宽截断。"""
+        updater 写操作人（Java 的线程池经 TtlRunnable 装饰，异步线程里仍有登录用户）。超长文本不截断，由数据库拒绝。"""
         if request.user_id is None:
             return
         now = self._db.now()
@@ -95,12 +95,12 @@ class OperateLogService:
                 "type": record.type,
                 "sub_type": record.sub_type,
                 "biz_id": record.biz_id,
-                "action": record.action[:2000],
-                "extra": record.extra[:2000],
+                "action": record.action,
+                "extra": record.extra,
                 "request_method": request.method,
-                "request_url": request.url[:255],
-                "user_ip": request.user_ip[:50],
-                "user_agent": request.user_agent[:512],
+                "request_url": request.url,
+                "user_ip": request.user_ip,
+                "user_agent": request.user_agent,
                 "tenant_id": tenant_id,
                 **audit_values(now, request.user_id, insert=True),
             }

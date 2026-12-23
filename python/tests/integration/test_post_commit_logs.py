@@ -78,6 +78,20 @@ async def test_log_written_once_after_request_cancelled(env: Env, monkeypatch: p
     assert env.app.state.post_commit.pending_count == 0
 
 
+async def test_overlong_log_is_lost_without_affecting_business(env: Env) -> None:
+    """超出列宽的日志由数据库拒绝，只丢这一条，业务照常成功（Java 不截断，异步写入失败）。"""
+    admin = await super_admin(env)
+    for length, expected in ((512, 1), (513, 0)):
+        code = f"it_long_{length}_" + suffix()
+        body = {"name": "超长" + code, "code": code, "sort": 1, "status": 0}
+        headers = {**bearer(admin.token, admin.tenant_id), "User-Agent": "a" * length}
+        response = await env.client.post("/admin-api/system/role/create", json=body, headers=headers)
+        assert response.json()["code"] == 0
+        rows = await env.sql("SELECT id FROM system_role WHERE tenant_id = :t AND code = :c", t=admin.tenant_id, c=code)
+        assert len(rows) == 1
+        assert len(await role_logs(env, admin.tenant_id, code)) == expected
+
+
 async def test_shutdown_drains_inflight_log(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     admin = await super_admin(env)
     gate = Gate()

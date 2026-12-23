@@ -3,19 +3,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+import uvicorn
+from starlette.types import Receive, Scope, Send
+from uvicorn.server import ServerState
 
 from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.security import LoginUser
+from app.framework.web.firewall import HttpFirewallMiddleware
 from app.framework.websocket.handler import (
     CLOSE_MESSAGE_TOO_BIG,
     CLOSE_UNSUPPORTED_DATA,
     MAX_TEXT_CHARS,
+    HandshakeH11Protocol,
     Rejection,
+    TomcatWSProtocol,
     WebSocketHandler,
     handshake_rejection,
 )
@@ -61,6 +68,46 @@ def test_handshake_rejections_follow_spring_order() -> None:
     upgrade_required = Rejection(426, headers=((b"sec-websocket-version", b"13"),))
     assert handshake_rejection("GET", headers(sec_websocket_version="8")) == upgrade_required
     assert handshake_rejection("GET", headers(sec_websocket_version=None)) == upgrade_required
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        (b"/infra/ws?token=a//b", b"websocket"),
+        (b"/infra%2Fws", b"400"),
+        (b"//infra/ws", b"400"),
+        (b"/infra/./ws", b"400"),
+        (b"/infra/ws%ff", b"400"),
+        (b"/infra/ws?token=[a]", b"400"),
+    ],
+)
+async def test_upgrade_path_passes_firewall(target: bytes, expected: bytes) -> None:
+    """升级请求的地址同样先过请求防火墙（Java 带升级头实跑，与普通请求的结果逐条相同）。"""
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        assert scope["type"] == "websocket"
+        await receive()
+        await send({"type": "websocket.accept"})
+        await send({"type": "websocket.close", "code": 1000, "reason": "websocket"})
+
+    config = uvicorn.Config(
+        HttpFirewallMiddleware(app), http=HandshakeH11Protocol, ws=TomcatWSProtocol, lifespan="off", log_config=None
+    )
+    config.load()
+    state = ServerState()
+    server = await asyncio.get_running_loop().create_server(
+        lambda: HandshakeH11Protocol(config=config, server_state=state, app_state={}), "127.0.0.1", 0
+    )
+    async with server:
+        reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
+        lines = [b"GET " + target + b" HTTP/1.1", b"host: localhost", *(b": ".join(item) for item in GOOD), b"", b""]
+        writer.write(b"\r\n".join(lines))
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+        assert head[9:12] == (b"101" if expected == b"websocket" else expected)
+        if expected == b"websocket":
+            assert (await asyncio.wait_for(reader.readexactly(13), 10)).endswith(expected)
+        writer.close()
+        await writer.wait_closed()
 
 
 class FakeWebSocket:

@@ -99,3 +99,21 @@ async def test_post_commit_writer_failure_after_cancel_is_only_logged(caplog: py
     gate2 = asyncio.Event()
     gate2.set()
     await dispatch(PostCommitLogWriter(Recorder(fail=True, gate=gate2), tasks), 1, request(7), RECORD)
+
+
+async def test_post_commit_writer_isolates_records(caplog: pytest.LogCaptureFixture) -> None:
+    """创建租户一次写角色、用户两条日志：前一条写入失败（如超出列宽），后一条照常写入，同 Java。"""
+    other = OperateRecord("SYSTEM 用户", "创建用户", 2, "创建了用户【b】")
+
+    class FailFirst(Recorder):
+        async def create_operate_logs(
+            self, tenant_id: int, request: OperateRequest, records: Sequence[OperateRecord]
+        ) -> None:
+            if RECORD in records:
+                raise RuntimeError("超出列宽")
+            await super().create_operate_logs(tenant_id, request, records)
+
+    inner = FailFirst()
+    await dispatch(PostCommitLogWriter(inner, PostCommitTasks()), 1, request(7), RECORD, other)
+    assert inner.calls == [(1, request(7), (other,))]
+    assert caplog.text.count("写入操作日志失败") == 1
