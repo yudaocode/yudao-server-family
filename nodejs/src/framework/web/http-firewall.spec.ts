@@ -55,7 +55,7 @@ describe('StrictHttpFirewall 与 Tomcat 拒绝的请求路径', () => {
     }
   });
 
-  it('真实 HTTP：标准方法放行，其它方法与被拒绝的路径返回 400、空响应体，查询串不检查', async () => {
+  it('真实 HTTP：标准方法放行，其它方法与被拒绝的路径返回 400、空响应体，查询串只检查未编码的字符', async () => {
     const app = express();
     app.use(httpFirewallMiddleware());
     app.use((_request, response) => void response.status(200).send('ok'));
@@ -82,6 +82,11 @@ describe('StrictHttpFirewall 与 Tomcat 拒绝的请求路径', () => {
       expect(await send('GET', '/a%e2%80%a8')).toEqual([400, '']);
       expect(await send('GET', '/a%zz')).toEqual([400, '']);
       expect(await send('GET', '/a?q=%e2%80%a8;//')).toEqual([200, 'ok']);
+      for (const char of ['"', '#', '<', '>', '[', '\\', ']', '^', '`', '{', '|', '}']) {
+        expect(await send('GET', `/a${char}b`), char).toEqual([400, '']);
+        expect(await send('GET', `/a?q=${char}`), char).toEqual([400, '']);
+        expect(await send('GET', `/a?q=${encodeURIComponent(char)}`), char).toEqual([200, 'ok']);
+      }
     } finally {
       server.close();
     }
