@@ -46,8 +46,11 @@ async def test_monitor_info(env: Env) -> None:
     assert isinstance(data["dbSize"], int) and data["dbSize"] >= 1
     stats = {item["command"]: item for item in data["commandStats"]}
     assert all(list(item) == ["command", "calls", "usec"] for item in data["commandStats"])
-    assert stats["info"]["calls"] >= 2 and stats["dbsize"]["calls"] >= 1
     assert all(isinstance(item["usec"], int) for item in data["commandStats"])
+    # 每次请求执行 INFO、DBSIZE、INFO commandstats 各一次，最后一次要到下次请求才计入
+    again = {item["command"]: item for item in (await admin.call("GET", PATH))["data"]["commandStats"]}
+    assert again["info"]["calls"] >= stats["info"]["calls"] + 2
+    assert again["dbsize"]["calls"] >= stats["dbsize"]["calls"] + 1
 
 
 async def test_monitor_permission(env: Env) -> None:
