@@ -161,9 +161,10 @@ final class AdminUserManageService
         $record = Transactions::run($this->conn, function (ConnectionInterface $conn) use ($op, $scope, $data, $req): ?OperateLogRecord {
             $old = $this->validateUserForCreateOrUpdate($conn, $scope, $req->id, $req);
             if ($old === null || $req->id === null) {
-                // updateById 的 id 为 null 时不更新；之后插入 user_id 为 null 的岗位违反 NOT NULL，昵称、头像不为 null 时
-                // 要与旧用户比较，旧用户为 null，都按系统异常；三者都没有时没有效果
-                if ($req->postIdValues() !== [] || $req->nickname !== null || $req->avatar !== null) {
+                // updateById 的 id 为 null 时不更新；岗位按 null 查不到已有的，每次都全部插入，为 null 的 user_id 不写，取列
+                // 默认值 0；昵称、头像不为 null 时要与旧用户比较，旧用户为 null，按系统异常，岗位一起回滚
+                $this->postRepository->insertUserPosts($conn, $scope, 0, JsonLongSet::hashSetOrder($req->postIdValues()), $op->operator());
+                if ($req->nickname !== null || $req->avatar !== null) {
                     throw new \RuntimeException('修改用户没有编号');
                 }
 
