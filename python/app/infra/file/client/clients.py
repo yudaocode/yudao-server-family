@@ -208,11 +208,6 @@ class LocalClient:
 
 
 def _create_temp(directory: int) -> tuple[str, BinaryIO]:
-    for _ in range(10):
-        name = ".upload." + secrets.token_hex(8) + ".tmp"
-        try:
-            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=directory)
-        except FileExistsError:
-            continue
-        return name, os.fdopen(fd, "wb")
-    raise OSError(errno.EEXIST, "无法创建临时文件")
+    name = ".upload." + secrets.token_hex(8) + ".tmp"
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=directory)
+    return name, os.fdopen(fd, "wb")
