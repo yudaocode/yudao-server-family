@@ -66,6 +66,41 @@ def test_tenant_header_only_used_for_websocket() -> None:
         bus("kafka", False).decode('{"userId":true}', None)
 
 
+@pytest.mark.parametrize("sse", [False, True])
+@pytest.mark.parametrize("tenant", ["null", "7"])
+def test_invalid_tenant_header_is_not_delivered(sse: bool, tenant: str) -> None:
+    """租户头先于报文解析：不合法时两种协议都不投递，报文自带 tenantId 也一样。"""
+    body = '{"userType":2,"userId":1,"tenantId":' + tenant + "}"
+
+    def redis(headers: str) -> Message:
+        payload = '{"headers":' + headers + "," + ('"message":' + body + "}" if sse else body[1:])
+        return bus("redis", sse).decode(payload, None)
+
+    invalid = ['"oops"', '" 5"', '"5.0"', '"9223372036854775808"', "true", "{}"]
+    for headers in ["null", "[]", *('{"tenant-id":' + value + "}" for value in invalid)]:
+        with pytest.raises(ValueError):
+            redis(headers)
+    # Redis 的拦截器忽略空串和 null
+    expected = None if tenant == "null" else 7
+    for headers in ("{}", '{"tenant-id":""}', '{"tenant-id":null}'):
+        assert redis(headers).tenant_id == expected
+
+    for kind in ("kafka", "rabbitmq"):
+        for header in ("oops", b"oops", " 5", "", b"", b"\xff", "9223372036854775808"):
+            with pytest.raises(ValueError):
+                bus(kind, sse).decode(body, header)
+        assert bus(kind, sse).decode(body, None).tenant_id == expected
+        # 合法的头只在 WebSocket 报文没有 tenantId 时使用
+        used = 5 if not sse and tenant == "null" else expected
+        for header in ("5", "+5", b"5"):
+            assert bus(kind, sse).decode(body, header).tenant_id == used
+
+
+def test_numeric_zero_tenant_header_is_not_broadcast() -> None:
+    """租户头写成数字 0 时是 0 号租户，不能当成没有租户而发给所有租户。"""
+    assert bus("redis", False).decode('{"headers":{"tenant-id":0},"userType":2}', None).tenant_id == 0
+
+
 def test_sender_options() -> None:
     assert SenderConfig.read({}, "sse").kind == "local"
     assert SenderConfig.read({"YUDAO_SSE_SENDER_TYPE": "KaFkA"}, "sse").kind == "kafka"

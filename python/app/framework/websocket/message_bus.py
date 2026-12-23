@@ -64,8 +64,22 @@ class MessageBus:
         channel = "RedisSseMessage" if self.sse else "RedisWebSocketMessage"
         self.publish = await subscribe(stack, redis, channel, self.config, receive)
 
+    def _check_tenant_header(self, body: Any, tenant: str | bytes | None) -> None:
+        """Java 在消费之前解析租户头，不合法就不投递，报文自带 tenantId 也一样。Redis 的拦截器忽略空串；Kafka、RabbitMQ
+        走 Spring 的监听方法，空串同样报错。RocketMQ 客户端吞掉钩子的异常，不在这里检查。"""
+        if self.config.kind == "redis":
+            headers = body.get("headers", {}) if isinstance(body, dict) else None
+            if not isinstance(headers, dict):
+                raise ValueError("无效的消息头")
+            _number(headers.get("tenant-id"))
+        elif self.config.kind in ("kafka", "rabbitmq") and tenant is not None:
+            if not tenant:
+                raise ValueError("租户头是空串")
+            _number(tenant.decode() if isinstance(tenant, bytes) else tenant)
+
     def decode(self, payload: str | bytes, tenant: str | bytes | None) -> Message:
         body = json.loads(payload)
+        self._check_tenant_header(body, tenant)
         if self.sse and self.config.kind == "redis" and isinstance(body, dict):
             body = body.get("message")
         if not isinstance(body, dict):
@@ -75,7 +89,9 @@ class MessageBus:
             headers = body.get("headers")
             if headers is not None and not isinstance(headers, dict):
                 raise ValueError("无效的消息头")
-            header = (headers or {}).get("tenant-id") or tenant
+            header = (headers or {}).get("tenant-id")
+            if header is None or header == "":
+                header = tenant
             tenant_id = _number(header.decode() if isinstance(header, bytes) else header)
         return Message(
             _text(body.get(self.target)),
