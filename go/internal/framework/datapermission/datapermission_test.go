@@ -1,6 +1,7 @@
 package datapermission
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -58,5 +59,26 @@ func TestScopeConditions(t *testing.T) {
 	}
 	if !Ignore("x").AllowsDept(6) || !Of(1, DeptDataPermission{All: true}).AllowsDept(6) {
 		t.Error("忽略与全部应允许任意部门")
+	}
+}
+
+// 自定义数据范围含 null 成员：拼部门条件时按系统异常（Java LongValue::new 拆箱失败）；有全部数据权限时不拼条件，不受影响。
+func TestScopeNullDept(t *testing.T) {
+	custom := DeptDataPermission{Self: true, DeptIDs: []int64{1}, NullDept: true}
+	gdb := dryRun(t)
+	for name, apply := range map[string]func(*gorm.DB, string) *gorm.DB{
+		"用户表": Of(9, custom).Users, "部门表": Of(9, custom).Dept,
+	} {
+		var rows []map[string]any
+		if err := apply(gdb.Table("system_users"), "system_users").Find(&rows).Error; !errors.Is(err, errNullDept) {
+			t.Errorf("%s应按系统异常，得到 %v", name, err)
+		}
+	}
+	if gdb.Error != nil {
+		t.Errorf("错误不应留在根连接上：%v", gdb.Error)
+	}
+	custom.All = true
+	if got := sqlOf(t, Of(9, custom), true); got != "SELECT * FROM `system_users`" {
+		t.Errorf("全部数据权限不应加条件：%s", got)
 	}
 }
