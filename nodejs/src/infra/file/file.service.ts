@@ -1,6 +1,5 @@
 /**
- * 文件（FileServiceImpl）。DB 存储器上传时内容与文件记录在同一事务里写入（Java 没有事务）；LOCAL、FTP、SFTP、S3 的内容与
- * 记录跨资源，没有原子性。删除不在事务里，先删内容再删记录（同 Java）。
+ * 文件（FileServiceImpl）。同 Java，没有事务：上传先写内容再登记记录，删除先删内容再删记录。
  */
 import { createHash } from 'node:crypto';
 
@@ -8,13 +7,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit, updateAudit } from '../../framework/db/columns.js';
-import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
 import { ErrorCodes } from '../enums/error-code.js';
-import { type FileClient } from './client/file-client.js';
-import { DbFileClient } from './client/db-file-client.js';
 import { FileConfigService } from './file-config.service.js';
 import type { FileCreateReqVO, FilePresignedUrlRespVO } from './file.dto.js';
 import { FileRepository, type FilePageQuery, type FileRow } from './file.repository.js';
@@ -156,8 +152,11 @@ export class FileService {
   }
 
   /**
-   * FileServiceImpl#createFile(InputStream, ...)：不信任客户端的类型，按内容头部与文件名识别，校验后写入主配置的存储器并
+   * FileServiceImpl#createFile(InputStream, ...)：不信任客户端的类型，按内容头部与文件名识别，校验后写入主配置的存储器，再
    * 登记 infra_file，返回访问 URL。原文件名为空时按内容的 SHA-256 命名。
+   *
+   * 登记失败时内容留在存储器里（DB 存储器的内容行同样保留），不做删除或恢复的补偿：同一天同名上传写到同一路径，多条记录
+   * 可以指向同一个对象，盲删会删掉别的记录引用的内容。
    */
   async createFile(operator: bigint | null, upload: Upload, directory: string): Promise<string> {
     let name = upload.name;
@@ -174,35 +173,16 @@ export class FileService {
     name = appendExtension(name, fileType);
     const path = generateUploadPath(name, directory, this.clock);
     const client = await this.configs.getMasterFileClient();
-    const values: Record<string, unknown> = {
+    const url = await client.upload(content, path, fileType, operator);
+    await this.repository.insert(this.manager, {
       config_id: client.id,
       name,
       path,
+      url,
       type: fileType,
       size: BigInt(content.length),
-    };
-    return this.saveFile(client, content, values, operator);
-  }
-
-  /**
-   * 写入内容并登记文件记录，返回存储器给的访问 URL：
-   * - DB 存储器：在同一事务里插入内容与记录，任一失败都不留下内容行（Java 分两次提交）；
-   * - LOCAL、FTP、SFTP、S3：先写入存储器，再登记记录。两者跨资源，登记失败时新内容留在存储器里（同路径覆盖时旧内容已被
-   *   替换），与 Java 相同（共用用例 RegistrationFailureKeepsObjectTest 按这个语义断言）；不做删除或恢复的补偿：同一天同名
-   *   上传写到同一路径，多条记录可以指向同一个对象，盲删会删掉别的记录引用的内容。
-   */
-  private async saveFile(client: FileClient, content: Buffer, values: Record<string, unknown>, operator: bigint | null): Promise<string> {
-    const path = values.path as string;
-    const audit = insertAudit(this.clock.format(new Date()), operator);
-    if (client instanceof DbFileClient) {
-      return transaction(this.dataSource, async (manager) => {
-        const url = await client.inTransaction(manager).upload(content, path, values.type as string, operator);
-        await this.repository.insert(manager, { ...values, url, ...audit });
-        return url;
-      });
-    }
-    const url = await client.upload(content, path, values.type as string, operator);
-    await this.repository.insert(this.manager, { ...values, url, ...audit });
+      ...insertAudit(this.clock.format(new Date()), operator),
+    });
     return url;
   }
 

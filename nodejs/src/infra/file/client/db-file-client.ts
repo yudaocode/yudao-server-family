@@ -16,11 +16,6 @@ export class DbFileClient implements FileClient {
     private readonly clock: ZoneClock,
   ) {}
 
-  /** 用另一个 EntityManager（事务）读写内容表：内容与文件记录在同一个库，一起提交或回滚。 */
-  inTransaction(manager: EntityManager): DbFileClient {
-    return new DbFileClient(this.id, this.domain, manager, this.contents, this.clock);
-  }
-
   async upload(content: Buffer, path: string, _contentType: string, operator: bigint | null): Promise<string> {
     await this.contents.insert(this.manager, {
       config_id: this.id,
