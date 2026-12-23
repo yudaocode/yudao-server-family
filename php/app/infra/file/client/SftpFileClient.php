@@ -16,9 +16,8 @@ use League\Flysystem\PhpseclibV3\SftpConnectionProvider;
  * 键盘交互、以密码作答，同 JSch 的 UserInfo），不校验服务器的主机指纹（与 Java 一致：hutool JschUtil 把
  * StrictHostKeyChecking 设为 no，中间人可以冒充服务器）。连接失败不重试（Flysystem 默认重试 4 次）。
  *
- * 与 Java 的差异（php/AGENTS.md 第 13 节）：
- * - 超时：Java 连接 3 秒、每次读写 10 秒；phpseclib 连接与每次等待应答都是 10 秒。
- * - 删除幂等（php/AGENTS.md 第 9 节）：文件不存在时成功（Java 的 rm 抛异常）；路径是目录时报错，不递归删除。
+ * 与 Java 的差异（php/AGENTS.md 第 13 节）：Java 连接超时 3 秒、每次读写 10 秒；phpseclib 连接与每次等待应答都是
+ * 10 秒。
  */
 final readonly class SftpFileClient implements FileClient
 {
