@@ -424,10 +424,8 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 
 - 不实现 Java 的部门子树（`dept_children_ids`）、字典、用户角色与角色菜单缓存，每次查库；改角色、菜单、部门后立即生效，不存在缓存未失效的窗口。
 - 操作日志在事务提交成功后同步写入（响应返回之前），写入失败只记 ERROR 日志，不影响业务结果；回滚时不写。Java 由 mzt-biz-log 在方法返回后经 `createOperateLogAsync`（`@Async`）写入，外层事务随后回滚时日志可能已经写入。创建租户时的角色、用户日志在整个事务提交后记在新租户下。
-- 修改用户不带 `id`：`nickname` 或 `avatar` 非 null 时按系统异常，这两项和岗位都没有时返回成功、不写库，都同 Java。只带岗位时不同：这里按系统异常、不写库，Java 返回成功，并且每次请求都插入 `user_id` 为 0 的岗位关联（实跑）。
 - 用户昵称或头像变化时 Java 经 `AdminUserProducer` 发布的 `AdminUserProfileUpdateMessage` 应用事件在 mini 基线里没有监听者，不发布。
 - 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响；`user_agent` 超长已实跑）。
-- 操作日志的 `creator`、`updater` 不写操作人。Java 写操作人：线程池用 `TtlRunnable` 把登录用户带进异步线程，再由 `DefaultDBFieldHandler` 填充（实跑）。
 - 访问令牌、刷新令牌按令牌值查询时取第一行，Java `selectOne` 在同一令牌有多行时抛异常；令牌是随机值，正常不会重复。
 - 创建接口请求体里的 `id`：Java 经 `BeanUtils.toBean` 或 MapStruct 同名映射带进实体，MyBatis-Plus 自增主键非 null 时写入该列（主键冲突按系统异常）。Go 的各创建接口同样照写。部门、岗位、字典、菜单、角色、用户、租户、套餐的创建按 `db.AutoID` 照写正数编号，null 与 0 自增，主键冲突（含部门、岗位另一租户已占用的编号）按系统异常（`e2e/tests/test_system_explicit_id.py`）。部门、岗位、字典的负数编号同 Java 照写后按系统异常、行保留：基线的 MyBatis 3.5.19、MyBatis-Plus 3.5.18.1（AUTO）、Connector/J 9.7.0 与同样的 JDBC 参数在 MySQL 8.4 上实跑（自动提交，同基线四个创建方法没有事务），`-5` 写入后驱动按 `BIGINT UNSIGNED` 回填生成键 18446744073709551611，MyBatis 取 Long 越界抛 `ExecutorException`（根因 `SQLDataException`），行已提交；HTTP 响应按 `GlobalExceptionHandler` 的兜底为系统异常（由源码推断，未起完整 Java 服务）。Go 写入后由 `db.CheckGeneratedKey` 返回同样的系统异常。PostgreSQL 上 `id-type` 适配为 INPUT、DO 带 `@KeySequence`，插入前无条件取序列值覆盖主键：请求里的正数、负数、重复编号都不生效、照常创建（定时任务同样不再报负数编号），按 MyBatis-Plus 3.5.18.1 `TableInfoHelper#genKeyGenerator` 与 MyBatis 3.5.19 `SelectKeyGenerator` 源码推断（与 Rust 相同，未起 Java 服务实跑），Go 的行为由 `test_system_explicit_id.py` 等用例覆盖。
 - 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
@@ -455,7 +453,7 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - S3、SFTP 读取不存在的文件按系统异常、FTP 按 404，与 Java 各存储器的行为一致；DB、LOCAL 按 404。
 - 文件配置每次查库，改配置、换主配置后立即生效；Java 的 `LoadingCache` 每 10 秒刷新，多实例时刷新前可能沿用旧配置。建过的客户端同 Java `FileClientFactoryImpl` 不移除：本进程用过的配置删除后，其中的文件仍能下载、删除，直到重启；只改 `storage` 时沿用原来的存储器。用过的 DB 存储器，配置换成别的类型后仍能下载、删除，上传写入内容行后报错，同 Java `DBFileClient`。本进程没用过的，几种情况都按系统异常。
 - FTP、SFTP 用到时才连接，配置正确就算用过；Java 建客户端时就连接，连不上的不算用过，这时再删除配置，服务器恢复后也不能访问其中的文件。
-- 设为主配置、单删、批删在事务里先按编号顺序锁住全部未删除的配置行（`lockConfigs`，READ COMMITTED），在锁内判断目标是否存在、是否主配置，三者串行，始终恰好一条主配置。Java `updateFileConfigMaster` 带 `@Transactional`，存在校验在事务内但只是普通读取、不持行锁，随后整表置非主、按编号置主（目标已被并发逻辑删除时更新 0 行、不报错）；`deleteFileConfig`、`deleteFileConfigList` 不带事务，读取并判断主配置后再删除。所以切换时目标被并发删除会让所有配置都不是主配置，删除时目标被并发设为主配置会删掉主配置。事务外的存在性校验照旧先做，错误码与顺序不变；只在并发时结果不同（切换回滚并返回「文件配置不存在」，删除返回主配置不允许删除）。
+- 主配置切换、单删、批删照 Java 不加锁：切换在事务里先全部置为非主、再设目标，不看更新行数；单删、批删没有事务。所以切换与删除并发时，可能没有主配置，或删掉刚被设为主配置的行。
 - 上传先写内容再登记，不开事务，登记失败时内容留在存储器里，与 Java 相同。测试上传（`/file-config/test`）照 Java 只写内容、不登记。
 - 登记文件记录、删除每个文件的内容、删除记录各限时 60 秒，超时按系统异常；Java 不另设时限。
 - 上传写内容时随请求取消：客户端这时断开会中断写入，数据库或对象存储已经写成的，只留下内容、没有记录。Java 不因断开中断，会继续登记。写完内容之后断开，两边都照常登记。
