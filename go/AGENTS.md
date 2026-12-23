@@ -425,9 +425,10 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 操作日志在事务提交成功后同步写入（响应返回之前），写入失败只记 ERROR 日志，不影响业务结果；回滚时不写。Java 由 mzt-biz-log 在方法返回后经 `createOperateLogAsync`（`@Async`）写入，外层事务随后回滚时日志可能已经写入。创建租户时的角色、用户日志在整个事务提交后记在新租户下。
 - 修改用户不带 `id`：`nickname` 或 `avatar` 非 null 时按系统异常，这两项和岗位都没有时返回成功、不写库，都同 Java。只带岗位时不同：这里按系统异常、不写库，Java 返回成功，并且每次请求都插入 `user_id` 为 0 的岗位关联（实跑）。
 - 用户昵称或头像变化时 Java 经 `AdminUserProducer` 发布的 `AdminUserProfileUpdateMessage` 应用事件在 mini 基线里没有监听者，不发布。
-- 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响）。
+- 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响；`user_agent` 超长已实跑）。
+- 操作日志的 `creator`、`updater` 不写操作人。Java 写操作人：线程池用 `TtlRunnable` 把登录用户带进异步线程，再由 `DefaultDBFieldHandler` 填充（实跑）。
 - 访问令牌、刷新令牌按令牌值查询时取第一行，Java `selectOne` 在同一令牌有多行时抛异常；令牌是随机值，正常不会重复。
-- 创建接口请求体里的 `id`：Java 经 `BeanUtils.toBean` 或 MapStruct 同名映射带进实体，MyBatis-Plus 自增主键非 null 时写入该列（主键冲突按系统异常）。Go 的各创建接口同样照写。部门、岗位、字典、菜单、角色、用户、租户、套餐的创建按 `db.AutoID` 照写正数编号，null 与 0 自增，主键冲突（含部门、岗位另一租户已占用的编号）按系统异常（`e2e/tests/test_system_explicit_id.py`）。部门、岗位、字典的负数编号同 Java 照写后按系统异常、行保留：基线的 MyBatis 3.5.19、MyBatis-Plus 3.5.18.1（AUTO）、Connector/J 9.7.0 与同样的 JDBC 参数在 MySQL 8.4 上实跑（自动提交，同基线四个创建方法没有事务），`-5` 写入后驱动按 `BIGINT UNSIGNED` 回填生成键 18446744073709551611，MyBatis 取 Long 越界抛 `ExecutorException`（根因 `SQLDataException`），行已提交；HTTP 响应按 `GlobalExceptionHandler` 的兜底为系统异常（由源码推断，未起完整 Java 服务）。Go 写入后由 `db.CheckGeneratedKey` 返回同样的系统异常。PostgreSQL 上 `id-type` 适配为 INPUT、DO 带 `@KeySequence`，插入前无条件取序列值覆盖主键：请求里的正数、负数、重复编号都不生效、照常创建（定时任务同样不再报负数编号），按 MyBatis-Plus 3.5.18.1 `TableInfoHelper#genKeyGenerator` 与 MyBatis 3.5.19 `SelectKeyGenerator` 源码推断（与 Rust 相同，未起 Java 服务实跑），Go 在 PostgreSQL 17 上实跑（`test_system_explicit_id.py` 等）。
+- 创建接口请求体里的 `id`：Java 经 `BeanUtils.toBean` 或 MapStruct 同名映射带进实体，MyBatis-Plus 自增主键非 null 时写入该列（主键冲突按系统异常）。Go 的各创建接口同样照写。部门、岗位、字典、菜单、角色、用户、租户、套餐的创建按 `db.AutoID` 照写正数编号，null 与 0 自增，主键冲突（含部门、岗位另一租户已占用的编号）按系统异常（`e2e/tests/test_system_explicit_id.py`）。部门、岗位、字典的负数编号同 Java 照写后按系统异常、行保留：基线的 MyBatis 3.5.19、MyBatis-Plus 3.5.18.1（AUTO）、Connector/J 9.7.0 与同样的 JDBC 参数在 MySQL 8.4 上实跑（自动提交，同基线四个创建方法没有事务），`-5` 写入后驱动按 `BIGINT UNSIGNED` 回填生成键 18446744073709551611，MyBatis 取 Long 越界抛 `ExecutorException`（根因 `SQLDataException`），行已提交；HTTP 响应按 `GlobalExceptionHandler` 的兜底为系统异常（由源码推断，未起完整 Java 服务）。Go 写入后由 `db.CheckGeneratedKey` 返回同样的系统异常。PostgreSQL 上 `id-type` 适配为 INPUT、DO 带 `@KeySequence`，插入前无条件取序列值覆盖主键：请求里的正数、负数、重复编号都不生效、照常创建（定时任务同样不再报负数编号），按 MyBatis-Plus 3.5.18.1 `TableInfoHelper#genKeyGenerator` 与 MyBatis 3.5.19 `SelectKeyGenerator` 源码推断（与 Rust 相同，未起 Java 服务实跑），Go 的行为由 `test_system_explicit_id.py` 等用例覆盖。
 - 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
 - `Set<Long>` 输出与写入顺序不模拟 `HashMap` 同一个桶第 9 个元素时的提前扩容和树化（第 4 节），只有大量编号对容量同余时与 Java 不同，影响 JSON 数组顺序和套餐菜单是否「变化」的判断。
 
@@ -461,7 +462,10 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。
 - HEAD 的响应头细节没有对照 Tomcat：Go 由 net/http 丢弃响应体，处理器写出的内容不超过缓冲（2 KiB）时 `Content-Length` 与 GET 相同，更长的不带 `Content-Length`；Tomcat 的 HEAD（Servlet 6 `HttpServlet#doHead` 的无响应体包装）何时给出 `Content-Length` 没有实跑。HEAD 的状态码、权限、`Content-Type`、`Content-Disposition` 等由处理器决定的头与 GET 一致（单元测试与 E2E 覆盖）；文件下载的 HEAD 与 GET 一样会读取存储里的内容。
 - multipart 里有多个 `file` 部件时取第一个，Java 数据绑定按多文件处理；单个文件与 Java 相同。
-- 请求 URI 的防火墙（`web.Firewall`）：路径含编码斜杠、分号、编码的 `.`、反斜杠、编码的 `%`、NUL、换行、行分隔符，或含 `//`、`.`、`..` 段时，在路由前返回 HTTP 400、空响应体。Go 排在 API 日志之前，不写访问日志；Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的请求可能写一条。Go 只查 URI，不查请求头与参数名。
+- 请求 URI 的防火墙（`web.Firewall`）：路径含编码斜杠、分号、编码的 `.`、反斜杠、编码的 `%`、NUL、换行、行分隔符，或含 `//`、`.`、`..` 段时，在路由前返回 HTTP 400、空响应体。Go 排在 API 日志之前，不写访问日志；Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的请求可能写一条。Go 只查 URI，不查请求头与参数名。下面几种 Java 返回 400，Go 的防火墙没有检查（按 Go 源码得出，没有实跑）：
+  - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
+  - 解码后不是合法 UTF-8 的路径（如 `%80`）。
+  - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 - 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑对照）。小数沿用 `Double#toString` 的已知差异（`1e23` 写成 `1.0E+23`，Java 为 `9.999999999999999E+22`）。请求里的 `config` 是普通 Map，经 `encoding/json` 读取，不检查 Jackson `StreamReadConstraints` 的长度与深度上限，Java 超限时按系统异常。
@@ -492,14 +496,14 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 
 ### 数据源配置
 
-- 连接校验：Java 用 JDBC `DriverManager`，类路径上有哪些驱动就能校验哪些数据库；Go 只编入 MySQL、PostgreSQL、SQL Server 驱动，`jdbc:opengauss://`（MogDB 同样用它）、`jdbc:kingbase8://` 也经 PostgreSQL 驱动连接，其它地址（Oracle、达梦等）和 SQL Server 的实例名写法一律 1_001_007_001。openGauss 系账号的口令须按 MD5 保存（`password_encryption_type` 为 0 或 1），默认的 SHA256 认证 pgx 不支持，按连不上处理。SQL Server 地址里的 `serverName`、`portNumber` 属性覆盖前面的主机与端口。openGauss、金仓、SQL Server 的地址只有解析的单元测试。超时 5 秒（Connector/J 默认不限时，pgjdbc 默认 10 秒）。
-- JDBC 地址按 `jdbc:类型://主机[:端口][,主机…][/库名][?参数]` 解析，多个主机依次尝试；前缀区分大小写、不去空白，Connector/J 的 `address=(…)` 与带 `用户@` 的主机不支持（未对照 Connector/J 的解析）。MySQL 只转换 `sslMode`、`useSSL`（默认 PREFERRED），go-sql-driver 在明文连接上自动取服务端公钥完成 caching_sha2_password 认证，相当于 `allowPublicKeyRetrieval=true`；其余参数不转换。PostgreSQL 转换 `sslmode`（只写 `ssl=true` 时为 verify-full）、`currentSchema`、`ApplicationName`，库名为空时用用户名；能连上的 PostgreSQL 只实跑过 `sslmode=disable` 与 `currentSchema=public`（`run.sh --db postgresql`）。
+- 连接校验：Java 用 JDBC `DriverManager`，类路径上有哪些驱动就能校验哪些数据库；Go 只编入 MySQL、PostgreSQL、SQL Server 驱动，`jdbc:opengauss://`（MogDB 同样用它）、`jdbc:kingbase8://` 也经 PostgreSQL 驱动连接，其它地址（Oracle、达梦等）和 SQL Server 的实例名写法一律 1_001_007_001。openGauss 系账号的口令须按 MD5 保存（`password_encryption_type` 为 0 或 1），默认的 SHA256 认证 pgx 不支持，按连不上处理。SQL Server 地址里的 `serverName`、`portNumber` 属性覆盖前面的主机与端口。超时 5 秒（Connector/J 默认不限时，pgjdbc 默认 10 秒）。
+- JDBC 地址按 `jdbc:类型://主机[:端口][,主机…][/库名][?参数]` 解析，多个主机依次尝试；前缀区分大小写、不去空白，Connector/J 的 `address=(…)` 与带 `用户@` 的主机不支持（未对照 Connector/J 的解析）。MySQL 只转换 `sslMode`、`useSSL`（默认 PREFERRED），go-sql-driver 在明文连接上自动取服务端公钥完成 caching_sha2_password 认证，相当于 `allowPublicKeyRetrieval=true`；其余参数不转换。PostgreSQL 转换 `sslmode`（只写 `ssl=true` 时为 verify-full）、`currentSchema`、`ApplicationName`，库名为空时用用户名。
 - 主库（编号 0）取 `YUDAO_DATABASE_URL` 转写成 `jdbc:mysql://主机:端口/库名`（PostgreSQL 为 `jdbc:postgresql://…`），只保留 `ssl-mode`、`sslmode`、`charset`、`collation`、`timezone`、`application_name` 参数，密码与其它参数不展示；Java 展示主库的原始 JDBC 地址。
 - 加密密钥长度不对时 Go 启动失败；Java 在第一次读写加密字段时报错。
 
 ### 代码生成
 
-- 表结构读取 MySQL（`information_schema`，对应 MyBatis-Plus Generator 3.5.x 的查询与类型转换）与 PostgreSQL（`pg_catalog`，当前 schema 的普通表与分区表，JDBC 类型名按 pgjdbc 42.7.14 `getColumns`，与 Rust 相同）；PostgreSQL 的对照样本取自 Rust 侧的 Java 实测，Go 在 E2E 里逐项比对，数据源指定其它 `currentSchema` 只在 Rust 侧实跑过。其它数据库与 Java 一样连不上时为系统异常。
+- 表结构读取 MySQL（`information_schema`，对应 MyBatis-Plus Generator 3.5.x 的查询与类型转换）与 PostgreSQL（`pg_catalog`，当前 schema 的普通表与分区表，JDBC 类型名按 pgjdbc 42.7.14 `getColumns`，与 Rust 相同）；PostgreSQL 的对照样本取自 Rust 侧的 Java 实测，Go 在 E2E 里逐项比对。其它数据库与 Java 一样连不上时为系统异常。
 - 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出（与 Java 逐张读取时的第一个错误相同）；事务只写本库。连接池为 1 时不会因为在事务里再取主库连接而等待。
 - 生成的一对一子表更新时，请求里没有旧记录的编号，Go 替换旧记录；Java 的 `insertOrUpdate` 另插一行，之后读取该子表因多行报错（按源码推断，未实跑）。
 - 导入的 `tableNames` 与 Java 一样按正则匹配，用的是 Go 的 RE2：Java 支持而 RE2 不支持的写法（反向引用、环视、占有量词）按系统异常返回；没有闭合的 `{1` 在 Java 是系统异常，RE2 当普通字符，按表不存在返回（名称按逗号拆开，`a{1,2}` 就会这样）。
