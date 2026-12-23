@@ -25,6 +25,14 @@ func TestSMTPAccountOfDefaults(t *testing.T) {
 	if got := smtpAccountOf(account); got.Username != "u\u200b" || got.Host != "mail.example.com" {
 		t.Fatalf("%+v", got)
 	}
+	account.Port = -1
+	if got := smtpAccountOf(account).Port; got != 25 {
+		t.Errorf("端口 -1 应改用 25，得到 %d", got)
+	}
+	account.SslEnable = true
+	if got := smtpAccountOf(account).Port; got != 465 {
+		t.Errorf("开启 SSL 时端口 -1 应改用 465，得到 %d", got)
+	}
 }
 
 // TestWaitExpiredWithoutPending 停止时共用的预算已被 HTTP 排空用完（ctx 已结束）而没有在途的发送：Wait 返回 true，

@@ -149,7 +149,7 @@ func Send(ctx context.Context, opts SMTPOptions, account SMTPAccount, env Envelo
 		return "", fail("投递", err)
 	}
 	deadline()
-	if err := client.Mail(env.From); err != nil {
+	if err := mailFrom(client, env.From); err != nil {
 		return "", fail("投递", err)
 	}
 	for _, list := range [][]string{env.To, env.Cc, env.Bcc} {
@@ -175,6 +175,22 @@ func Send(ctx context.Context, opts SMTPOptions, account SMTPAccount, env Envelo
 	_ = raw.SetDeadline(time.Now().Add(min(step, quitTimeout)))
 	_ = client.Quit()
 	return messageID, nil
+}
+
+// mailFrom 发送 MAIL FROM，只带地址。client.Mail 在服务端声明扩展时会追加 BODY=8BITMIME、SMTPUTF8，Angus Mail 默认不带
+// （实跑：output/opus56-go/mail-probe）。
+func mailFrom(client *smtp.Client, from string) error {
+	if strings.ContainsAny(from, "\r\n") {
+		return errors.New("发件地址含换行")
+	}
+	id, err := client.Text.Cmd("MAIL FROM:<%s>", from)
+	if err != nil {
+		return err
+	}
+	client.Text.StartResponse(id)
+	defer client.Text.EndResponse(id)
+	_, _, err = client.Text.ReadResponse(250)
+	return err
 }
 
 func localName(opts SMTPOptions) string {

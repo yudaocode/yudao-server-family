@@ -582,6 +582,13 @@ func smtpAccountOf(account *model.MailAccount) SMTPAccount {
 	if str.IsBlank(result.Username) {
 		result.Username = account.Mail
 	}
+	if result.Port == -1 {
+		// Angus Mail 把 -1 当作没有配置，用默认端口（实跑：output/opus56-go/mail-probe）
+		result.Port = 25
+		if result.SSL {
+			result.Port = 465
+		}
+	}
 	return result
 }
 

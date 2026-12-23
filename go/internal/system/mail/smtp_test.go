@@ -287,6 +287,34 @@ func TestSendPlainWithLoginAuth(t *testing.T) {
 	}
 }
 
+// 服务端声明 8BITMIME、SMTPUTF8 时 MAIL FROM 也只带地址，与 Angus Mail 2.0.5 实跑一致；地址含换行时不发送。
+func TestSendMailFromWithoutParameters(t *testing.T) {
+	server := newFakeServer(t, func(s *fakeServer) {
+		s.ehlo = []string{"SIZE 1000000", "8BITMIME", "SMTPUTF8", "DSN", "AUTH LOGIN PLAIN"}
+	})
+	account := SMTPAccount{Host: "127.0.0.1", Port: server.port(), Username: "u", Password: "p", TimeoutMillis: 2000}
+	mailCommands := func() (list []string) {
+		commands, _, _, _, _ := server.snapshot()
+		for _, c := range commands {
+			if strings.HasPrefix(c, "MAIL") {
+				list = append(list, c)
+			}
+		}
+		return list
+	}
+	if _, err := Send(context.Background(), SMTPOptions{}, account, testEnvelope()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mailCommands(); len(got) != 1 || got[0] != "MAIL FROM:<from@example.com>" {
+		t.Errorf("MAIL FROM %q", got)
+	}
+	env := testEnvelope()
+	env.From = "from@example.com>\r\nRCPT TO:<evil@example.com"
+	if _, err := Send(context.Background(), SMTPOptions{}, account, env); err == nil || len(mailCommands()) != 1 {
+		t.Errorf("含换行的地址不应发送：%v，%q", err, mailCommands())
+	}
+}
+
 func TestSendAuthMechanisms(t *testing.T) {
 	for _, item := range []struct {
 		ehlo []string
@@ -479,6 +507,7 @@ func TestSendFailures(t *testing.T) {
 		want string
 	}{
 		{"拒绝连接", nil, closedPort, "SMTP 连接失败：服务器拒绝连接"},
+		{"端口超过上限", nil, 70000, "SMTP 连接失败：无法连接服务器"},
 		{"认证被拒", func(s *fakeServer) { s.reject["AUTH"] = "535 bad credentials" }, 0, "SMTP 认证失败：服务器永久拒绝，应答码 535"},
 		{"收件人被拒", func(s *fakeServer) { s.reject["RCPT"] = "550 no such user" }, 0, "SMTP 投递失败：服务器永久拒绝，应答码 550"},
 		{"暂时拒绝", func(s *fakeServer) { s.reject["MAIL"] = "451 try later" }, 0, "SMTP 投递失败：服务器暂时拒绝，应答码 451"},
