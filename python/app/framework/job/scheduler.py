@@ -6,7 +6,7 @@
 - 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则等它结束，手动
   触发同样排队。删除任务（`remove`）时取消它尚未开始的触发，含排队中的手动触发。
 - 错过的触发同 Quartz：从计划时刻（不是当前时刻）接着算下一次，等待期间错过的结束后逐次补上；落后超过
-  `MISFIRE_THRESHOLD_MS` 时只补一次，再从当前时刻起算。暂停时留下未触发的计划时刻，恢复后按同一规则补。
+  `MISFIRE_SECONDS` 时只补一次，再从当前时刻起算。暂停时留下未触发的计划时刻，恢复后按同一规则补。
 - 失败后按重试次数与间隔（毫秒）重试，每次尝试写一条执行日志，execute_index 从 1 递增；手动触发不重试。
 - 停止时不再触发、不再开始新的尝试（含已到点、尚未写日志的第一次），等计时与正在执行的处理器结束；到期后取消处理器，
   再至多等 `stop_grace` 让响应取消的处理器写完结果。执行日志的读写不与处理器同生共死：处理器被取消后结果照常写入，
@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.framework.job.cluster import LATE_SECONDS, JobCluster, Lease
+from app.framework.job.cluster import EARLY_SECONDS, MISFIRE_SECONDS, JobCluster, Lease
 from app.framework.job.cron import CronExpression
 from app.framework.job.errors import CronEvaluationError, CronParseError
 from app.framework.job.handler import (
@@ -47,8 +47,8 @@ LOG_WRITE_TIMEOUT = 10.0
 STOP_GRACE = 3.0
 # `stop` 等计时与执行中的处理器的默认时限（秒）
 STOP_WAIT = 10.0
-# 落后计划时刻超过多久只补一次（Java application.yaml 的 org.quartz.jobStore.misfireThreshold）
-MISFIRE_THRESHOLD_MS = 60_000
+# 集群中同一处理器仍在执行时，隔多久再认领（秒）
+CLAIM_INTERVAL = 0.2
 # 手动触发认领时 Redis 连续出错几次后记失败
 MANUAL_CLAIM_ATTEMPTS = 3
 
@@ -317,13 +317,14 @@ class Scheduler:
         停止时，计时协程随之取消，不再执行。"""
         definition = entry.definition
         if self.cluster:
-            self._spawn(self._run_cluster(self.cluster, definition, entry.planned))
-            return max(self._now(), entry.planned)
+            claimed: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+            self._spawn(self._run_cluster(self.cluster, definition, entry.planned, claimed))
+            return await claimed
         slot = self._slots[definition.handler_name]
         await slot.acquire()
         self._spawn(self._run_fired(definition, slot))
         now = self._now()
-        return now if now - entry.planned > MISFIRE_THRESHOLD_MS else entry.planned
+        return now if now - entry.planned > MISFIRE_SECONDS * 1000 else entry.planned
 
     async def _run_fired(self, definition: JobDefinition, slot: _Slot) -> None:
         try:
@@ -380,10 +381,27 @@ class Scheduler:
 
     # ---- 执行 ----
 
-    async def _run_cluster(self, cluster: JobCluster, definition: JobDefinition, planned: int | None) -> None:
+    async def _run_cluster(
+        self,
+        cluster: JobCluster,
+        definition: JobDefinition,
+        planned: int | None,
+        claimed: asyncio.Future[int] | None = None,
+    ) -> None:
+        """认领并执行。claimed 由计时协程等待，认领有结果后填入计算下一次触发的起点；它被取消（任务已替换、暂停或删除）
+        后不再认领。"""
         manual = planned is None
         lease = Lease(cluster, definition)
-        if not await (self._claim_manual(lease, definition) if planned is None else self._claim(lease, planned)):
+        base = planned or 0
+        try:
+            if planned is None:
+                won = await self._claim_manual(lease, definition)
+            else:
+                won, base = await self._claim(lease, planned, claimed)
+        finally:
+            if claimed is not None and not claimed.done():
+                claimed.set_result(base)
+        if not won:
             return
 
         renewal = asyncio.create_task(lease.keep_alive())
@@ -400,22 +418,22 @@ class Scheduler:
             if not lease.lost:
                 await lease.release()
 
-    async def _claim(self, lease: Lease, planned: int) -> bool:
-        """认领一次计划。本机时钟比 Redis 快时，等到 Redis 到点再认领，等待总长不超过迟到窗口；已过窗口的放弃。"""
-        deadline = time.monotonic() + LATE_SECONDS
-        while not self._stopping:
-            status, wait = await lease.claim(planned)
-            if status == "early" and time.monotonic() + wait / 1000 <= deadline:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._stopped.wait(), wait / 1000)
-                continue
-            if status in ("early", "late"):
+    async def _claim(self, lease: Lease, planned: int, claimed: asyncio.Future[int] | None) -> tuple[bool, int]:
+        """认领一次计划，返回是否取得与计算下一次触发的起点。同一处理器仍在执行时等它结束；本机时钟比 Redis 快时，等到
+        Redis 到点再认领，超过 `EARLY_SECONDS` 放弃。"""
+        deadline = time.monotonic() + EARLY_SECONDS
+        while not self._stopping and not (claimed and claimed.cancelled()):
+            status, offset = await lease.claim(planned)
+            if status in ("ok", "duplicate"):
+                return status == "ok", planned + offset
+            if status == "early" and time.monotonic() + offset / 1000 > deadline:
                 logger.warning(
-                    "本机与 Redis 的时钟相差过大或触发过迟，放弃本次触发",
-                    extra={"key": lease.lock, "planned": planned, "status": status},
+                    "本机与 Redis 的时钟相差过大，放弃本次触发", extra={"key": lease.lock, "planned": planned}
                 )
-            return status == "ok"
-        return False
+                break
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stopped.wait(), offset / 1000 if status == "early" else CLAIM_INTERVAL)
+        return False, planned
 
     async def _claim_manual(self, lease: Lease, definition: JobDefinition) -> bool:
         """手动触发排队到取得执行锁。接口已经返回成功，Redis 连续出错时写一条失败日志，不静默丢弃。"""

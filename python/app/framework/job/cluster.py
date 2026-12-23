@@ -16,7 +16,10 @@ from app.framework.job.handler import JobDefinition
 
 logger = logging.getLogger(__name__)
 LEASE_MS = 30_000
-LATE_SECONDS = 5
+# 本机时钟比 Redis 快时，最多等多久到计划时刻（秒）
+EARLY_SECONDS = 5
+# 落后计划时刻超过多久只补一次（Java application.yaml 的 org.quartz.jobStore.misfireThreshold）
+MISFIRE_SECONDS = 60
 # 单次租约命令的时限（秒）
 COMMAND_TIMEOUT = 5.0
 
@@ -62,13 +65,13 @@ class Lease:
         self.retry_wait: asyncio.Task[bool] | None = None
 
     async def claim(self, planned: int | None) -> tuple[str, int]:
-        """认领一次触发，返回状态与距计划时刻的毫秒数（只有 early 不为 0）。"""
+        """认领一次触发，返回状态与毫秒数（含义见 claim.lua）。"""
         at = "manual" if planned is None else str(planned // 1000)
         began = time.monotonic()
         try:
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 status, wait = await self.cluster.redis.eval(
-                    self.cluster.claim_script, 2, self.last, self.lock, at, self.token, LEASE_MS, LATE_SECONDS
+                    self.cluster.claim_script, 2, self.last, self.lock, at, self.token, LEASE_MS, MISFIRE_SECONDS
                 )
         except Exception:
             # 可能已经取得锁、只是应答丢失：尽力释放，否则同一处理器在一个租期内都不能执行

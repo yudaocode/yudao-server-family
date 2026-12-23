@@ -656,18 +656,53 @@ async def test_cluster_waits_for_redis_clock(slow: float) -> None:
     assert redis.actions == ["release"]
 
 
-@pytest.mark.parametrize("reply", [["early", 60_000], ["late", 0]])
-async def test_cluster_drops_trigger_outside_window(reply: list[object], caplog: pytest.LogCaptureFixture) -> None:
-    redis = FakeRedis(claims=[reply])
+async def test_cluster_drops_trigger_outside_window(caplog: pytest.LogCaptureFixture) -> None:
+    redis = FakeRedis(claims=[["early", 60_000]])
     scheduler, logs = make([FuncHandler("h", ok)])
     await asyncio.wait_for(scheduler._run_cluster(cluster_of(redis), definition(), 123000), 1)
     assert not logs.rows and len(redis.claimed) == 1 and not redis.actions
     assert "放弃本次触发" in caplog.text
 
 
-@pytest.mark.parametrize("status", ["busy", "duplicate"])
-async def test_cluster_skips_claimed_trigger(status: str) -> None:
-    redis = FakeRedis(claims=[[status, 0]])
+async def test_cluster_waits_for_busy_handler() -> None:
+    redis = FakeRedis(claims=[["busy", 0], ["busy", 0], ["ok", 0]])
+    scheduler, logs = make([FuncHandler("h", ok)])
+    await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
+    assert [row.status for row in logs.rows] == [1]
+    assert [at for at, _ in redis.claimed] == ["123"] * 3 and redis.actions == ["release"]
+
+
+async def test_cluster_stops_claiming_after_pause() -> None:
+    redis = FakeRedis(claims=[["busy", 0]] * 100)
+    scheduler, logs = make([FuncHandler("h", ok)])
+    scheduler.cluster = cluster_of(redis)
+    assert scheduler.schedule_first(definition(), now_ms() - 1)
+    await eventually(lambda: len(redis.claimed) == 2)
+    scheduler.unschedule(1)
+    await asyncio.sleep(0.5)
+    assert len(redis.claimed) <= 3 and not logs.rows
+    await scheduler.stop()
+
+
+@pytest.mark.parametrize(
+    ("status", "offset", "following"), [("duplicate", 40_000, 60), ("ok", 70_000, 80), ("ok", 0, 20)]
+)
+async def test_cluster_plans_next_from_claimed_time(status: str, offset: int, following: int) -> None:
+    """下一次触发从 Redis 给出的起点算：其他实例已执行到更晚的计划，或落后过多只补一次。"""
+    redis = FakeRedis(claims=[[status, offset]])
+    logs = FakeLogs()
+    scheduler = Scheduler([FuncHandler("h", ok)], logs, ZONE, now_millis=lambda: NOON)
+    scheduler.cluster = cluster_of(redis)
+    assert scheduler.schedule_first(definition(cron="0/20 * * * * ?"), NOON)
+    await eventually(lambda: scheduler._entries[1].planned != NOON)
+    assert scheduler._entries[1].planned == NOON + following * 1000
+    await asyncio.sleep(0.05)
+    assert len(logs.rows) == int(status == "ok")
+    await scheduler.stop()
+
+
+async def test_cluster_skips_claimed_trigger() -> None:
+    redis = FakeRedis(claims=[["duplicate", 0]])
     scheduler, logs = make([FuncHandler("h", ok)])
     await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
     assert not logs.rows and len(redis.claimed) == 1 and not redis.actions

@@ -26,23 +26,43 @@ async def test_claim_and_owner(env: Env) -> None:
     a, b = Lease(cluster, job), Lease(cluster, job)
     now = (await redis.time())[0] * 1000
     try:
-        assert await a.claim(now - 6000) == ("late", 0)
         status, wait = await a.claim(now + 60000)
         assert status == "early" and 50000 < wait <= 60000
-        assert await redis.exists(a.lock, a.last) == 0  # 未到点与过期的认领不留痕迹
+        assert await redis.exists(a.lock, a.last) == 0  # 未到点的认领不留痕迹
         assert await a.claim(now - 1000) == ("ok", 0)
         assert 0 < await redis.pttl(a.lock) <= 30000
         assert await b.claim(now) == ("busy", 0)
+        assert await redis.get(a.last) == str(now // 1000 - 1)  # 忙时不记下，之后仍可认领
         assert not await b.owner("release")
         assert not await b.renew()
         assert await a.renew()
         assert await a.owner("release")
+        assert await b.claim(now) == ("ok", 0)
+        assert await b.owner("release")
         assert await a.claim(now) == ("duplicate", 0)
         assert await a.claim(None) == ("ok", 0)
         assert await redis.get(a.last) == str(now // 1000)
         assert 0 < await redis.ttl(a.last) <= 86400
     finally:
         await redis.delete(a.lock, a.last)
+
+
+async def test_missed_claim_offsets(env: Env) -> None:
+    """错过的计划照常认领：60 秒内从计划时刻接着算，超过时从当前时刻算；更早的计划随之视为已执行。"""
+    redis = env.resources.redis
+    lease = Lease(JobCluster(redis, AsyncMock(), AsyncMock()), definition(handler=secrets.token_hex(10)))
+    now = (await redis.time())[0] * 1000
+    try:
+        assert await lease.claim(now - 30_000) == ("ok", 0)
+        assert await redis.get(lease.last) == str(now // 1000 - 30)
+        await redis.delete(lease.lock, lease.last)
+        status, offset = await lease.claim(now - 90_000)
+        assert status == "ok" and 90_000 <= offset < 120_000
+        assert await redis.get(lease.last) == str((now - 90_000 + offset) // 1000)
+        assert await redis.eval("return redis.call('TTL', KEYS[1])", 1, lease.last) > 0
+        assert await lease.claim(now - 80_000) == ("duplicate", offset - 10_000)
+    finally:
+        await redis.delete(lease.lock, lease.last)
 
 
 async def test_lost_claim_reply_frees_lock(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
