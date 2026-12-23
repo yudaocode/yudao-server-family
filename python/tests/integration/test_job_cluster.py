@@ -45,6 +45,32 @@ async def test_claim_and_owner(env: Env) -> None:
         await redis.delete(a.lock, a.last)
 
 
+async def test_lost_claim_reply_frees_lock(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """认领已在 Redis 执行、应答丢失：放弃这次触发并释放锁，下一次触发照常认领。"""
+    redis = env.resources.redis
+    lease = Lease(JobCluster(redis, AsyncMock(), AsyncMock()), definition(handler=secrets.token_hex(10)))
+    now = (await redis.time())[0] * 1000
+    evaluate = redis.eval
+
+    async def lose_reply(script: str, keys: int, *args: str) -> object:
+        reply = await evaluate(script, keys, *args)
+        if keys == 2:
+            raise ConnectionError
+        return reply
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(redis, "eval", lose_reply)
+            with pytest.raises(ConnectionError):
+                await lease.claim(now - 1000)
+        assert await redis.get(lease.last) == str(now // 1000 - 1)
+        assert await redis.exists(lease.lock) == 0
+        assert await lease.claim(now - 1000) == ("duplicate", 0)
+        assert await lease.claim(now) == ("ok", 0)
+    finally:
+        await redis.delete(lease.lock, lease.last)
+
+
 async def test_fast_clock_runs_once_when_redis_reaches_plan(env: Env) -> None:
     """两个实例的时钟都比 Redis 快：等到 Redis 到点后只执行一次。"""
     redis = env.resources.redis

@@ -65,10 +65,16 @@ class Lease:
         """认领一次触发，返回状态与距计划时刻的毫秒数（只有 early 不为 0）。"""
         at = "manual" if planned is None else str(planned // 1000)
         began = time.monotonic()
-        async with asyncio.timeout(COMMAND_TIMEOUT):
-            status, wait = await self.cluster.redis.eval(
-                self.cluster.claim_script, 2, self.last, self.lock, at, self.token, LEASE_MS, LATE_SECONDS
-            )
+        try:
+            async with asyncio.timeout(COMMAND_TIMEOUT):
+                status, wait = await self.cluster.redis.eval(
+                    self.cluster.claim_script, 2, self.last, self.lock, at, self.token, LEASE_MS, LATE_SECONDS
+                )
+        except Exception:
+            # 可能已经取得锁、只是应答丢失：尽力释放，否则同一处理器在一个租期内都不能执行
+            with suppress(Exception):
+                await self.owner("release")
+            raise
         self._confirm(began)
         return str(status), int(wait)
 

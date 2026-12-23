@@ -570,6 +570,7 @@ async def test_cluster_does_not_retry_redis_failure() -> None:
         await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
     assert len(redis.claimed) == 1
     assert not logs.rows
+    assert redis.actions == ["release"]  # 应答可能丢失，尽力释放
 
 
 async def test_cluster_manual_trigger_survives_redis_error() -> None:
@@ -590,7 +591,7 @@ async def test_cluster_manual_trigger_records_failure_when_redis_is_down() -> No
     scheduler.trigger(definition())
     await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 2)
     assert logs.rows[0].result == "RuntimeError: Redis 不可用，未取得集群执行锁"
-    assert not handler.calls and not redis.actions  # 没有取得锁：不执行、不释放
+    assert not handler.calls and redis.actions == ["release"] * 3  # 没有执行，每次出错后尽力释放
     await scheduler.stop()
 
 
