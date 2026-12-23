@@ -22,6 +22,7 @@ from app.framework.captcha.engine import (
     KEY_PREFIX,
     SECOND_KEY_PREFIX,
     CaptchaEngine,
+    CaptchaError,
     CaptchaType,
     Generated,
     RepError,
@@ -150,11 +151,40 @@ async def test_click_word_three_points_in_order() -> None:
     assert len(points) == 3 and [p["x"] for p in points] == sorted(p["x"] for p in points)
     answer = compact([{"x": p["x"] + 10, "y": p["y"] - 10} for p in points])
     assert await engine.check(generated.token, encrypt(answer, generated.secret_key)) is None
-    generated = await engine.get()
-    assert isinstance(generated, Generated)
-    points = json.loads(store.values[KEY_PREFIX + generated.token])
-    two = compact([{"x": p["x"], "y": p["y"]} for p in points[:2]])
-    assert await engine.check(generated.token, encrypt(two, generated.secret_key)) == RepError("6111", "验证失败")
+
+
+WRONG_POINT = RepError("6111", "验证失败")
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("[A,B,C,X]", None),  # 多交的点忽略，写得不对也不看
+        ("[A,B,C,{bad}]", None),
+        ("[X,A,B,C]", WRONG_POINT),
+        ("[A,B]", CaptchaError),  # 前面的点都对，比到缺少的点时越界
+        ("[A,X]", WRONG_POINT),  # 先遇到错的点
+        ("[X]", WRONG_POINT),
+        ("[]", CaptchaError),
+        ("[A,{bad},C]", CaptchaError),
+    ],
+)
+async def test_click_word_point_count(answer: str, expected: RepError | type[CaptchaError] | None) -> None:
+    """ClickWordCaptchaServiceImpl#check 按挑战的点数遍历，循环在 try 之外；挑战都已消费，不通过时不签发票据。"""
+    store = MemoryStore()
+    engine = CaptchaEngine(CaptchaType.CLICK_WORD, "", store)
+    key, token = generate_key(), "a" * 32
+    places = {"A": (40, 60), "B": (100, 90), "C": (200, 50)}
+    store.values[KEY_PREFIX + token] = "[" + ",".join(Point(key, *at).to_json() for at in places.values()) + "]"
+    for name, (x, y) in {**places, "X": (290, 140)}.items():
+        answer = answer.replace(name, f'{{"x":{x},"y":{y}}}')
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            await engine.check(token, encrypt(answer, key))
+    else:
+        assert await engine.check(token, encrypt(answer, key)) == expected
+    ticket = SECOND_KEY_PREFIX + encrypt(token + "---" + answer, key)
+    assert list(store.values) == ([ticket] if expected is None else [])
 
 
 async def test_click_word_accepts_points_left_of_image() -> None:

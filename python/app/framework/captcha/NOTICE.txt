@@ -2,7 +2,7 @@ engine.py、codec.py、draw.py 按 AJ-Captcha 2.0.0（com.anji-plus:captcha:2.0.
 的行为重写：滑块与文字点选的生成、校验流程，AES 编码、坐标解析、水印位置与 RepCodeEnum 文案；engine.py 中的
 HAN_ZI 字表原样取自 ClickWordCaptchaServiceImpl.HAN_ZI。AJ-Captcha 的 Maven POM 声明按 Apache License 2.0
 分发，许可全文见同目录 LICENSE-Apache-2.0.txt。本目录的代码不是 AJ-Captcha 的原样副本，修改内容见 engine.py
-模块说明（原子取出并删除、坐标与点数的防御性校验等）。验证码图片与字体的许可见 assets/LICENSE-images.txt 与
+模块说明（原子取出并删除、token 格式校验等）。验证码图片与字体的许可见 assets/LICENSE-images.txt 与
 assets/fonts/OFL-*.txt。
 
 engine.py, codec.py and draw.py reimplement the behaviour of AJ-Captcha 2.0.0 (com.anji-plus:captcha:2.0.0,

@@ -3,7 +3,7 @@ PictureWordCaptchaServiceImpl 自实现：挑战生成、距离或坐标判定�
 
 键格式与 Java 一致：一级 `RUNNING:CAPTCHA:{token}`（120 秒），二级 `RUNNING:CAPTCHA:second-{AES(token---明文)}`
 （180 秒，值为 token）。与 AJ 不同的防御性处理（响应格式不变）：一级挑战与二级票据都用原子的取出并删除，并发请求
-只有一个能通过；token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替；文字点选的点数必须与挑战一致。
+只有一个能通过；token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替。
 未实现 AJ 的请求频率限制（Java 基线 req-frequency-limit-enable: false）。
 
 引擎只依赖 `CaptchaStore`，Redis 适配在 framework.redis；HTTP 接口、配置和登录时的二次校验在 system。
@@ -269,14 +269,14 @@ class CaptchaEngine:
             if decrypted is None:
                 raise CaptchaError("验证码坐标为空")
             actual = [parse_point(decrypted)] if self.type is CaptchaType.BLOCK_PUZZLE else parse_points(decrypted)
-            if len(actual) != len(expected):
-                return REP_COORDINATE
             tolerance = SLIP_OFFSET if self.type is CaptchaType.BLOCK_PUZZLE else HAN_ZI_SIZE
-            for want, got in zip(expected, actual, strict=True):
+            # 按挑战的点数逐个比较：多交的点忽略；少交时，前面的点都对才会比到缺少的点，按系统异常
+            for index, want in enumerate(expected):
+                got = actual[index] if index < len(actual) else None
                 if want is None:
                     raise CaptchaError("验证码缓存格式不正确")
                 if got is None:
-                    raise CaptchaError("验证码坐标格式不正确")
+                    raise CaptchaError("验证码坐标缺少或格式不正确")
                 if not self._matches(got, want, tolerance):
                     return REP_COORDINATE
             plain = decrypted
