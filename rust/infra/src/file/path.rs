@@ -1,9 +1,16 @@
 //! 路径校验与 URL 编解码，对应 Java `FilePathUtils`、`HttpUtils` 的相关方法。
 
+use std::sync::LazyLock;
+
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use regex::Regex;
 use yudao_framework::{Error, Result};
 
 use crate::enums::error_code::FILE_PATH_INVALID;
+
+/// 盘符：首个 UTF-16 码元满足 `Character.isLetter`，后接冒号。`char::is_alphabetic` 还包含罗马数字等，不能用。
+static DRIVE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A[\p{L}&&[\x00-\x{FFFF}]]:").expect("合法的正则"));
 
 /// 不能是绝对路径、不能含反斜杠或空字符、不能是盘符路径、不能有空段、`.`、`..`。
 fn is_path_valid(path: &str) -> bool {
@@ -13,10 +20,7 @@ fn is_path_valid(path: &str) -> bool {
     if path.contains('\\') || path.contains('\0') {
         return false;
     }
-    let mut chars = path.chars();
-    if let (Some(first), Some(':')) = (chars.next(), chars.next())
-        && first.is_alphabetic()
-    {
+    if DRIVE.is_match(path) {
         return false;
     }
     path.split('/')
@@ -56,19 +60,19 @@ pub(super) fn validate_path(path: &str) -> Result<()> {
     }
 }
 
-/// Hutool `FileUtil.extName`：最后一个 `.` 之后；含路径分隔符时为空。
+/// Hutool `FileUtil.extName`：最后一个 `.` 之后，含路径分隔符时为空；`tar.gz` 等按两段取。
 pub(super) fn ext_name(name: &str) -> &str {
-    match name.rfind('.') {
-        Some(index) => {
-            let ext = &name[index + 1..];
-            if ext.contains('/') || ext.contains('\\') {
-                ""
-            } else {
-                ext
-            }
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return "";
+    };
+    if let Some(second) = stem.rfind('.') {
+        let compound = &name[second + 1..];
+        let special = ["tar.bz2", "tar.Z", "tar.gz", "tar.xz"];
+        if special.iter().any(|suffix| compound.contains(suffix)) {
+            return compound;
         }
-        None => "",
     }
+    if ext.contains(['/', '\\']) { "" } else { ext }
 }
 
 /// Hutool `FileUtil.getName`：最后一个 `/` 或 `\` 之后。
@@ -112,9 +116,11 @@ pub(super) fn encode_url_path(path: &str) -> String {
         .join("/")
 }
 
-/// `HttpUtils.decodeUrlPath`：`+` 保持原样（不当作空格），其余按 UTF-8 百分号解码。
-pub(super) fn decode_url_path(path: &str) -> String {
-    percent_decode_str(path).decode_utf8_lossy().into_owned()
+/// `HttpUtils.decodeUrlPath`：`+` 保持原样（不当作空格），其余按 UTF-8 百分号解码；`%` 转义不完整时报错
+/// （Java `URLDecoder` 抛 `IllegalArgumentException`）。
+pub(super) fn decode_url_path(path: &str) -> Result<String> {
+    check_escapes(path)?;
+    Ok(percent_decode_str(path).decode_utf8_lossy().into_owned())
 }
 
 /// 文件 URL 无法解析（按系统异常）：固定文案，不带原 URL。前端直传后登记的地址可能带预签名查询串或
@@ -254,6 +260,7 @@ fn normalize_joined(dir: &str, relative: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::filetype::tests::case_files;
     use super::*;
 
     #[test]
@@ -283,10 +290,39 @@ mod tests {
         let path = "dir/中文 a+b%.jpg";
         let encoded = encode_url_path(path);
         assert_eq!(encoded, "dir/%E4%B8%AD%E6%96%87%20a+b%25.jpg");
-        assert_eq!(decode_url_path(&encoded), path);
-        assert_eq!(ext_name("a.tar.gz"), "gz");
-        assert_eq!(ext_name("abc"), "");
-        assert_eq!(file_name("a/b/c.png"), "c.png");
+        assert_eq!(decode_url_path(&encoded).unwrap(), path);
+    }
+
+    /// 每行是 `[用例种类, 输入, Java 实跑结果]`。
+    #[test]
+    fn path_functions_match_java() {
+        let files = case_files();
+        let text = str::from_utf8(&files["java_probe.jsonl"]).unwrap();
+        let valid = |valid: bool| if valid { "OK" } else { "INVALID" }.to_owned();
+        let mut compared = 0;
+        for line in text.lines() {
+            let case: Vec<serde_json::Value> = serde_json::from_str(line).unwrap();
+            let [Some(kind), Some(input), Some(expected)] =
+                [0, 1, 2].map(|index| case.get(index).and_then(|value| value.as_str()))
+            else {
+                continue;
+            };
+            let actual = match kind {
+                "extName" => ext_name(input).to_owned(),
+                "getName" => file_name(input).to_owned(),
+                "encodeSegment" => encode_url_path_segment(input),
+                "encodePath" => encode_url_path(input),
+                "decodePath" => decode_url_path(input)
+                    .unwrap_or_else(|_| "ERR IllegalArgumentException".to_owned()),
+                "validPath" => valid(validate_path(input).is_ok()),
+                "validDir" => valid(is_directory_valid(Some(input))),
+                "validFileName" => valid(validate_file_name(Some(input.to_owned())).is_ok()),
+                _ => continue,
+            };
+            assert_eq!(actual, expected, "{kind} {input:?}");
+            compared += 1;
+        }
+        assert_eq!(compared, 336);
     }
 
     /// 期望取自 Java `HttpUtils.removeUrlQuery`（hutool 5.8.48）的实跑结果，

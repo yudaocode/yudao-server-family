@@ -7,9 +7,11 @@ mod client;
 mod disposition;
 mod dto;
 mod file_config;
+mod filetype;
 pub(crate) mod handler;
 mod mime;
 mod path;
 mod service;
 
+pub(crate) use client::FileClients;
 pub(crate) use handler::admin_router;

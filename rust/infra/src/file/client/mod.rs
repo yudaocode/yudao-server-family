@@ -11,3 +11,4 @@ mod sftp;
 
 pub(in crate::file) use config::{ClientConfig, Storage};
 pub(in crate::file) use dispatch::FileClient;
+pub(crate) use dispatch::FileClients;

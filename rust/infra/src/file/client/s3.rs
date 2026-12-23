@@ -230,7 +230,7 @@ impl S3Client {
         if !response.status().is_success() {
             return Err(Self::failed("上传", response).await);
         }
-        Ok(self.presign_get_url(path))
+        self.presign_get_url(path)
     }
 
     /// DeleteObject；对象不存在（404）视为成功。
@@ -273,28 +273,28 @@ impl S3Client {
 
     /// `presignGetUrl(url, null)`：公开访问拼 domain；私有访问 24 小时 GET 签名，
     /// 可执行脚本类型附加 `response-content-disposition=attachment`。
-    pub(super) fn presign_get_url(&self, url: &str) -> String {
-        let path = self.url_to_path(url);
+    pub(super) fn presign_get_url(&self, url: &str) -> Result<String> {
+        let path = self.url_to_path(url)?;
         if self.public {
-            return format!("{}/{}", self.domain, encode_url_path(&path));
+            return Ok(format!("{}/{}", self.domain, encode_url_path(&path)));
         }
         let mut action = self.presigner.get_object(Some(&self.credentials), &path);
-        if mime::is_scriptable(&mime::detect_by_name(Some(&path))) {
+        if mime::is_scriptable(mime::detect_by_name(&path)) {
             action
                 .query_mut()
                 .insert("response-content-disposition", "attachment");
         }
-        action.sign(EXPIRATION_DEFAULT).to_string()
+        Ok(action.sign(EXPIRATION_DEFAULT).to_string())
     }
 
     /// URL 还原为 path：以 domain 或 presignDomain 开头时去前缀、去查询串再解码，否则视为裸 path。
-    fn url_to_path(&self, url: &str) -> String {
+    fn url_to_path(&self, url: &str) -> Result<String> {
         for prefix in [&self.domain, &self.presign_domain] {
             if let Some(rest) = url.strip_prefix(&format!("{prefix}/")) {
                 return decode_url_path(cut_query(rest));
             }
         }
-        url.to_owned()
+        Ok(url.to_owned())
     }
 }
 
@@ -406,13 +406,20 @@ mod tests {
         }));
         assert_eq!(public.presign_domain, "http://127.0.0.1:9000/b");
         assert_eq!(
-            public.presign_get_url("a/中 b.png"),
+            public.presign_get_url("a/中 b.png").unwrap(),
             "http://127.0.0.1:9000/b/a/%E4%B8%AD%20b.png"
         );
         // 已是 domain 开头的 URL 先还原 path
         assert_eq!(
-            public.presign_get_url("http://127.0.0.1:9000/b/a/%E4%B8%AD.png?x=1"),
+            public
+                .presign_get_url("http://127.0.0.1:9000/b/a/%E4%B8%AD.png?x=1")
+                .unwrap(),
             "http://127.0.0.1:9000/b/a/%E4%B8%AD.png"
+        );
+        assert!(
+            public
+                .presign_get_url("http://127.0.0.1:9000/b/a%zz")
+                .is_err()
         );
         let put = public.presign_put_url("a/x.png");
         assert!(put.starts_with("http://127.0.0.1:9000/b/a/x.png?"), "{put}");
@@ -428,7 +435,9 @@ mod tests {
             private.presign_domain,
             "https://b.cos.ap-shanghai.myqcloud.com"
         );
-        let get = private.presign_get_url("https://b.cos.ap-shanghai.myqcloud.com/x/a.svg");
+        let get = private
+            .presign_get_url("https://b.cos.ap-shanghai.myqcloud.com/x/a.svg")
+            .unwrap();
         assert!(
             get.starts_with("https://b.cos.ap-shanghai.myqcloud.com/x/a.svg?"),
             "{get}"
@@ -439,7 +448,7 @@ mod tests {
             get.contains("response-content-disposition=attachment"),
             "{get}"
         );
-        let png = private.presign_get_url("x/a.png");
+        let png = private.presign_get_url("x/a.png").unwrap();
         assert!(!png.contains("response-content-disposition"), "{png}");
     }
 }

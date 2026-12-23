@@ -44,6 +44,8 @@ pub struct InfraCtx {
     pub(crate) websocket: WebSocketMessageSender,
     pub(crate) sse: SseMessageSender,
     pub(crate) scheduler: JobScheduler,
+    /// 本进程建过的文件存储器客户端。
+    pub(crate) file_clients: file::FileClients,
     pub(crate) datasource: datasource::DataSourceSettings,
     /// 代码生成配置（对应 Java `yudao.codegen.*`）。
     pub(crate) codegen: std::sync::Arc<CodegenSettings>,
@@ -85,6 +87,7 @@ impl InfraCtx {
             websocket,
             sse,
             scheduler,
+            file_clients: file::FileClients::default(),
             datasource: datasource::DataSourceSettings::default(),
             codegen: std::sync::Arc::new(CodegenSettings::default()),
             dicts: None,

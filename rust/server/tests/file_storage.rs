@@ -502,13 +502,13 @@ async fn storage_backends_and_metadata_consistency() {
         .format("%Y%m%d")
         .to_string();
 
-    // 1. DB 存储：元数据写入失败（url 超过 1024）时内容与元数据一起回滚
+    // 1. DB 存储：元数据写入失败（url 超过 1024）时内容行保留，没有对应的记录
     let long_domain = format!("{DOMAIN}/{}", "x".repeat(1100));
     let db_long = create_config(&app, &admin, "db-long", 1, &json!({"domain": long_domain})).await;
     set_master(&app, &admin, db_long).await;
     let failed = upload(&app, &admin, "回滚.png", PNG).await;
     assert_eq!(failed["code"], 500, "{failed}");
-    for table in ["infra_file_content", "infra_file"] {
+    for (table, expected) in [("infra_file_content", 1), ("infra_file", 0)] {
         assert_eq!(
             count(
                 db,
@@ -516,7 +516,7 @@ async fn storage_backends_and_metadata_consistency() {
                 vec![db_long.into()]
             )
             .await,
-            0,
+            expected,
             "{table}"
         );
     }

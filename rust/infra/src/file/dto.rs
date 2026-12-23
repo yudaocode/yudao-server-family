@@ -15,9 +15,11 @@ use crate::entity::file;
 #[serde(rename_all = "camelCase")]
 pub(super) struct FileConfigSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub storage: Option<i32>,
-    #[schema(value_type = Object)]
+    #[schema(required = true, value_type = Object)]
     #[serde(default, deserialize_with = "config_map")]
     pub config: Option<serde_json::Map<String, serde_json::Value>>,
     pub remark: Option<String>,
@@ -92,9 +94,13 @@ pub(super) struct FileConfigPageQuery {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct FileCreateReqVo {
+    #[schema(required = true)]
     pub config_id: Option<i64>,
+    #[schema(required = true)]
     pub path: Option<String>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub url: Option<String>,
     // `type` 由服务端按文件名重新识别，请求里的值不使用
     pub size: Option<i64>,

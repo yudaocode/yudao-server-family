@@ -1,6 +1,7 @@
 //! 文件配置，对应 Java `FileConfigServiceImpl`、`FileConfigMapper`。`infra_file_config` 忽略租户。
 //!
-//! Java 用 Guava 缓存客户端（10 秒异步刷新）；这里每次按库里的配置现建客户端，配置改动立即生效。
+//! 建过的客户端留在进程内（[`FileClients`]，同 Java `FileClientFactoryImpl`），配置删除后仍可用；每次使用前按
+//! 库里的配置更新，改动立即生效（Java 另有 Guava 缓存，10 秒异步刷新）。
 
 use sea_orm::DatabaseConnection;
 use sea_orm::sea_query::Expr;
@@ -13,7 +14,7 @@ use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::web::{paginate, validate};
 use yudao_framework::{Error, Result};
 
-use super::client::{ClientConfig, FileClient, Storage};
+use super::client::{ClientConfig, FileClient, FileClients, Storage};
 use super::dto::{FileConfigPageQuery, FileConfigSaveReqVo};
 use crate::entity::file_config::{ActiveModel, Column, Entity, Model};
 use crate::enums::error_code::{FILE_CONFIG_DELETE_FAIL_MASTER, FILE_CONFIG_NOT_EXISTS};
@@ -89,7 +90,7 @@ pub(super) async fn update_file_config<C: ConnectionTrait>(
         .col_expr(Column::Name, Expr::value(req.name.unwrap_or_default()))
         .col_expr(
             Column::Storage,
-            Expr::value(req.storage.unwrap_or_default() as i16),
+            Expr::value(i16::try_from(req.storage.unwrap_or_default()).map_err(Error::internal)?),
         )
         .col_expr(Column::Config, Expr::value(config.to_json()?))
         .col_expr(Column::Updater, Expr::value(operator))
@@ -233,47 +234,50 @@ fn check_model(model: &Model) -> Result<()> {
     ClientConfig::read_stored(&model.config).map(|_| ())
 }
 
-/// `FileClientFactory`：配置为 null（空白）或与 `storage` 对应的配置类不一致时，Java 构造客户端失败（系统异常）。
-fn client_of(config: &Model) -> Result<FileClient> {
+/// `createOrUpdateFileClient`：配置为 null（空白）时 Java 创建、更新都失败（系统异常）。
+fn client_of(clients: &FileClients, config: &Model) -> Result<FileClient> {
     let parsed = ClientConfig::read_stored(&config.config)?
         .ok_or_else(|| Error::internal("文件配置的 config 为空"))?;
-    if parsed.storage != Storage::of(config.storage.into()) {
-        return Err(Error::internal("文件配置的 config 与存储器不一致"));
-    }
-    Ok(FileClient::new(config.id, parsed))
+    clients.create_or_update(config.id, config.storage.into(), parsed)
 }
 
-/// `getFileClient(id)`：配置不存在时 Java 缓存加载出 null 而抛异常（500）。
+/// `getFileClient(id)`：配置不存在时取本进程建过的客户端，没有建过时 Java 缓存加载出 null 而抛异常（500）。
 pub(super) async fn get_file_client<C: ConnectionTrait>(
     db: &C,
+    clients: &FileClients,
     id: Option<i64>,
 ) -> Result<FileClient> {
-    let config = match id {
-        Some(id) => select_by_id(db, id).await?,
-        None => None,
-    };
-    let config = config.ok_or_else(|| Error::internal(format!("客户端({id:?}) 不能为空")))?;
-    client_of(&config)
+    let id = id.ok_or_else(|| Error::internal("客户端(null) 不能为空"))?;
+    match select_by_id(db, id).await? {
+        Some(config) => client_of(clients, &config),
+        None => clients
+            .get(id)
+            .ok_or_else(|| Error::internal(format!("客户端({id}) 不能为空"))),
+    }
 }
 
 /// `getMasterFileClient`。
-pub(super) async fn get_master_file_client<C: ConnectionTrait>(db: &C) -> Result<FileClient> {
+pub(super) async fn get_master_file_client<C: ConnectionTrait>(
+    db: &C,
+    clients: &FileClients,
+) -> Result<FileClient> {
     let config = select_one(alive().filter(Column::Master.eq(true)), db)
         .await?
         .ok_or_else(|| Error::internal("客户端(master) 不能为空"))?;
-    client_of(&config)
+    client_of(clients, &config)
 }
 
 /// `testFileConfig`：上传一张示例图到 `public/<uuid>.jpg`，返回访问地址（不写 `infra_file`）。
 pub(super) async fn test_file_config<C: ConnectionTrait>(
     db: &C,
+    clients: &FileClients,
     operator: Option<String>,
     id: i64,
 ) -> Result<String> {
     validate_exists(db, Some(id)).await?;
     let content = include_bytes!("../../resources/erweima.jpg").to_vec();
     let path = format!("public/{}.jpg", uuid::Uuid::new_v4().simple());
-    get_file_client(db, Some(id))
+    get_file_client(db, clients, Some(id))
         .await?
         .upload(db, content, &path, "image/jpeg", operator)
         .await

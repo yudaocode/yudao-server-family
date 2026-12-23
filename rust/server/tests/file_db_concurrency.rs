@@ -1,5 +1,6 @@
 //! DB 文件存储的删除：先删内容再删记录，不管是否还有其它记录指向同一路径；批量删除中途失败时，之前的内容
-//! 已删除、记录都保留。同路径的删除与上传、不同配置的删除并发执行都成功。只需要 `YUDAO_TEST_DATABASE_URL` / `YUDAO_TEST_REDIS_URL`。
+//! 已删除、记录都保留。同路径的删除与上传、不同配置的删除并发执行都成功。用过的配置
+//! 删除或只改存储器后，本进程仍能下载与删除。只需要 `YUDAO_TEST_DATABASE_URL` / `YUDAO_TEST_REDIS_URL`。
 
 mod common;
 
@@ -298,6 +299,52 @@ async fn db_storage_deletes_content_before_records() {
         assert_eq!(download(&app, &first_url).await, None);
         assert_eq!(download(&app, &second_url).await, None);
     }
+
+    // 5. 用过的配置只改 storage、删除之后，本进程仍能下载与删除。`app` 每个请求都新装配应用，等同重启后没有建过
+    //    客户端，为系统异常；`running` 的请求共用一份应用
+    let mut running = app.clone();
+    running.serve(common::options()).await;
+    let used = create_db_config(&running, &admin, "db-used").await;
+    set_master(&running, &admin, used).await;
+    let mut cached = Vec::new();
+    for name in ["缓存一.png", "缓存二.png", "缓存三.png"] {
+        ok(&upload(&running, &admin, name, &content(7, 0)).await);
+        cached.extend(alive_files(db, used, &format!("{date}/{name}")).await);
+    }
+    ok(&running
+        .send(
+            Method::PUT,
+            "/admin-api/infra/file-config/update",
+            &admin.headers(),
+            Some(&json!({"id": used, "name": format!("{TAG} db-used"), "storage": 10, "config": {"domain": DOMAIN}})),
+        )
+        .await);
+    let failed = delete_file(&app, &admin, cached[0].0).await;
+    assert_eq!(failed["code"], 500, "{failed}");
+    assert_eq!(download(&running, &cached[0].1).await, Some(content(7, 0)));
+    ok(&delete_file(&running, &admin, cached[0].0).await);
+    assert_eq!(download(&running, &cached[0].1).await, None);
+    set_master(&running, &admin, config).await;
+    ok(&running
+        .send(
+            Method::DELETE,
+            &format!("/admin-api/infra/file-config/delete?id={used}"),
+            &admin.headers(),
+            None,
+        )
+        .await);
+    let failed = delete_file(&app, &admin, cached[1].0).await;
+    assert_eq!(failed["code"], 500, "{failed}");
+    let path = cached[1].1.strip_prefix(DOMAIN).unwrap();
+    let (_, _, bytes) = app
+        .raw(Request::get(path).body(Body::empty()).unwrap())
+        .await;
+    let body: Json = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["code"], 500, "{body}");
+    assert_eq!(download(&running, &cached[1].1).await, Some(content(7, 0)));
+    ok(&delete_file(&running, &admin, cached[1].0).await);
+    assert_eq!(download(&running, &cached[1].1).await, None);
+    ok(&delete_file(&running, &admin, cached[2].0).await);
 
     if let Some(id) = original_master {
         set_master(&app, &admin, id).await;

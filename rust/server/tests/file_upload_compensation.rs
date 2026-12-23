@@ -356,6 +356,16 @@ async fn failed_registration_keeps_object_of_concurrent_upload() {
         Some(fail.as_slice()),
         "乙登记成功的文件应可读"
     );
+    // 路径里的 `%` 转义不完整：同 Tomcat，HTTP 400、空响应体
+    let broken = format!("/admin-api/infra/file/{config}/get/a%zz.png");
+    let (status, _, bytes) = app
+        .raw(Request::get(broken).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(
+        (status, bytes.is_empty()),
+        (StatusCode::BAD_REQUEST, true),
+        "{bytes:?}"
+    );
 
     // 3. 两方都登记失败，保留最后一次写入的内容
     let (_gate_db, gate, holder) = hold_gate().await;
@@ -372,6 +382,56 @@ async fn failed_registration_keeps_object_of_concurrent_upload() {
     assert_eq!(failed["code"], 500, "{failed}");
     assert_eq!(std::fs::read(object(BOTH_FAIL_NAME)).unwrap(), fail);
     assert_eq!(alive_count(db, config, &path(BOTH_FAIL_NAME)).await, 0);
+
+    // 4. 批量删除按编号升序逐个处理，与请求里的先后无关：不合法的路径排第几个，就只删掉它之前的内容，
+    // 记录全部保留
+    for bad in 0..3 {
+        let last_id = query(
+            db,
+            "SELECT COALESCE(MAX(id), 0) AS n FROM infra_file",
+            vec![],
+        )
+        .await;
+        let last_id = common::get_int(&last_id[0], "n").unwrap();
+        let ids = [last_id + 1, last_id + 2, last_id + 3];
+        std::fs::create_dir_all(base.join(format!("batch-{bad}"))).unwrap();
+        let object = |index: usize| base.join(format!("batch-{bad}/{index}.txt"));
+        for (index, id) in ids.into_iter().enumerate() {
+            let path = if index == bad {
+                "../bad.txt".to_owned()
+            } else {
+                std::fs::write(object(index), b"x").unwrap();
+                format!("batch-{bad}/{index}.txt")
+            };
+            execute(
+                db,
+                "INSERT INTO infra_file (id, config_id, name, path, url, type, size) \
+                 VALUES (?, ?, 'a.txt', ?, 'http://cdn.example/a.txt', 'text/plain', 1)",
+                vec![id.into(), config.into(), path.into()],
+            )
+            .await;
+        }
+        let uri = format!(
+            "/admin-api/infra/file/delete-list?ids={},{},{}",
+            ids[2], ids[0], ids[1]
+        );
+        let body = app.send(Method::DELETE, &uri, &admin.headers(), None).await;
+        assert_eq!(body["code"], 1_001_003_003, "{body}");
+        for index in (0..3).filter(|index| *index != bad) {
+            assert_eq!(
+                object(index).exists(),
+                index > bad,
+                "第 {bad} 个不合法：{index}"
+            );
+        }
+        let alive = query(
+            db,
+            "SELECT COUNT(*) AS n FROM infra_file WHERE id IN (?, ?, ?) AND deleted = 0",
+            ids.map(Into::into).to_vec(),
+        )
+        .await;
+        assert_eq!(common::get_int(&alive[0], "n"), Some(3));
+    }
 
     if let Some(id) = original_master {
         ok(&app
