@@ -55,6 +55,14 @@ class MultipartFailure(Exception):
         self.kind = kind
 
 
+class MissingPartError(Exception):
+    """`@RequestParam MultipartFile` 缺少文件部件（MissingServletRequestPartException；请求不是 multipart 时是
+    MultipartException）。固定 Java 的 GlobalExceptionHandler 没有单独处理，由兜底按系统异常处理。"""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"缺少文件部件 {name}")
+
+
 @dataclass
 class UploadedFile:
     """带 filename 的部件，对应 Spring MultipartFile：`filename` 是 getOriginalFilename()（按 Spring ContentDisposition

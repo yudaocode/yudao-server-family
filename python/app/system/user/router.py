@@ -8,14 +8,13 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
-from app.framework.common.exception import missing_param
 from app.framework.common.pojo import PageResult
 from app.framework.common.util.text import is_blank, trim_control
 from app.framework.dict import Dicts
 from app.framework.excel import Sheet, date_time, dict_cell, dict_int, export_page, long, text, write
 from app.framework.excel import read as excel_read
 from app.framework.security import AUTHENTICATED, LoginUser, require_permission
-from app.framework.web.multipart import UploadedFile, multipart_form
+from app.framework.web.multipart import MissingPartError, UploadedFile, multipart_form
 from app.framework.web.params import QueryBinder, optional_bool, optional_long, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
@@ -299,12 +298,12 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
     )
     async def import_excel(request: Request) -> Response:
         """UserController#importExcel：`@RequestParam("file") MultipartFile file`、`updateSupport`（查询串或 multipart
-        文本字段，缺省 false）先绑定，再判定权限，然后读取 Excel、导入。缺少文件部件时 Java 由默认异常处理返回 500，
-        这里按缺少参数报 400（同 Go 参照）。"""
+        文本字段，缺省 false）先绑定，再判定权限，然后读取 Excel、导入。缺少文件部件按系统异常，先于 updateSupport
+        的转换与权限判定。"""
         form = multipart_form(request.scope)
         uploaded = form.file("file") if form is not None else None
         if uploaded is None:
-            raise missing_param("file")
+            raise MissingPartError("file")
         update_support = optional_bool(await Params.of(request), "updateSupport")
         scope, data = await tenant_scope(request), await data_scope(request)
         content = await asyncio.to_thread(_read_upload, uploaded)
