@@ -1,4 +1,6 @@
 /** SFTP 存储器，对应 Java SftpFileClient（hutool Sftp + JSch），客户端库是 ssh2（纯 JS，不编译原生加速）。 */
+import { Socket } from 'node:net';
+
 import ssh2, { type ConnectConfig, type SFTPWrapper, type Stats } from 'ssh2';
 
 import { SystemError } from '../../../framework/common/exception/service-exception.js';
@@ -59,16 +61,19 @@ export class SftpFileClient implements FileClient {
     private readonly config: ClientConfig,
   ) {}
 
-  /** 连接并用密码认证（再试键盘交互，所有提问都回答密码，同 JSch 的 UserInfo），连接与握手共 3 秒。 */
+  /**
+   * 连接并用密码认证（再试键盘交互，所有提问都回答密码，同 JSch 的 UserInfo）。连接与握手期间，对端连续 3 秒没有应答才算
+   * 超时，不限总时长，同 JSch 的 connect(3000)。
+   */
   private connect(): Promise<Session> {
     const password = this.config.str('password');
+    const socket = new Socket();
     const options: ConnectConfig = {
-      host: this.config.str('host'),
-      port: this.config.int('port') ?? 0,
+      sock: socket,
       username: this.config.str('username'),
       password,
       tryKeyboard: true,
-      readyTimeout: REMOTE_CONNECT_TIMEOUT_MS,
+      readyTimeout: 0,
     };
     return new Promise<Session>((resolve, reject) => {
       const client = new ssh2.Client();
@@ -83,7 +88,12 @@ export class SftpFileClient implements FileClient {
       client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => finish(prompts.map(() => password)));
       client.on('error', fail);
       client.on('close', () => fail(new Error('SSH 连接已关闭')));
+      socket.setTimeout(REMOTE_CONNECT_TIMEOUT_MS, () => {
+        fail(new Error(`连接或握手超过 ${REMOTE_CONNECT_TIMEOUT_MS / 1000} 秒没有应答`));
+        socket.destroy();
+      });
       client.on('ready', () => {
+        socket.setTimeout(0);
         const timer = setTimeout(() => fail(new Error('初始化 SFTP 子系统超时')), REMOTE_IO_TIMEOUT_MS);
         client.sftp((error, sftp) => {
           clearTimeout(timer);
@@ -96,6 +106,7 @@ export class SftpFileClient implements FileClient {
         });
       });
       try {
+        socket.connect(this.config.int('port') ?? 0, this.config.str('host'));
         client.connect(options);
       } catch (error) {
         fail(error);
