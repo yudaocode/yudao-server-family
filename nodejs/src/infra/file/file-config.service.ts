@@ -12,7 +12,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
 import { insertAudit, setIfNotNull, updateAudit } from '../../framework/db/columns.js';
-import { readCommittedTransaction } from '../../framework/db/database.js';
+import { transaction } from '../../framework/db/database.js';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { exception, SystemError } from '../../framework/common/exception/service-exception.js';
@@ -122,65 +122,44 @@ export class FileConfigService {
   }
 
   /**
-   * 主配置的切换与删除共用的守卫：在 READ COMMITTED 事务里按编号顺序锁住全部未删除的配置行，返回编号到行的映射。三个入口
-   * 都先拿同一组锁，再在锁内判断目标是否存在、是否主配置，彼此串行，始终恰好留一条主配置（Java 在事务外判断，这里收紧，
-   * 校验顺序与错误码不变）。
+   * FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，再把该配置置为主配置。同 Java 不加锁，
+   * 也不看更新行数：校验之后目标被别的请求删除时照样成功。
    */
-  private async lockConfigs(manager: EntityManager): Promise<Map<bigint, FileConfigRow>> {
-    const rows = await this.repository.lockAll(manager, this.clock);
-    return new Map(rows.map((row) => [row.id, row]));
-  }
-
-  /** FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，再把该配置置为主配置。 */
   async updateFileConfigMaster(operator: bigint | null, id: bigint): Promise<void> {
-    await readCommittedTransaction(this.dataSource, async (manager) => {
-      const found = (await this.lockConfigs(manager)).get(id);
-      if (found === undefined) {
-        throw exception(ErrorCodes.FILE_CONFIG_NOT_EXISTS);
-      }
-      parsedOf(found); // Java selectById 读出该行时解析 config
+    await transaction(this.dataSource, async (manager) => {
+      await this.validateFileConfigExists(id, manager);
       await this.repository.update(manager, null, { master: 0, ...this.audit(operator) });
       await this.repository.update(manager, [id], { master: 1, ...this.audit(operator) });
     });
   }
 
-  /** FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。 */
+  /** FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。同 Java 没有事务与锁，校验之后才变成主配置的照样删除。 */
   async deleteFileConfig(operator: bigint | null, id: bigint): Promise<void> {
-    await readCommittedTransaction(this.dataSource, async (manager) => {
-      const found = (await this.lockConfigs(manager)).get(id);
-      if (found === undefined) {
-        throw exception(ErrorCodes.FILE_CONFIG_NOT_EXISTS);
-      }
-      parsedOf(found); // 同上，先于主配置的判断
-      if (found.master) {
-        throw exception(ErrorCodes.FILE_CONFIG_DELETE_FAIL_MASTER);
-      }
-      await this.repository.deleteByIds(manager, [id], this.audit(operator));
-    });
+    const found = await this.validateFileConfigExists(id);
+    if (found.master) {
+      throw exception(ErrorCodes.FILE_CONFIG_DELETE_FAIL_MASTER);
+    }
+    await this.repository.deleteByIds(this.manager, [id], this.audit(operator));
   }
 
   /**
    * FileConfigServiceImpl#deleteFileConfigList：先 selectByIds（空集合时 `IN ()`，按系统异常）；任一为主配置时整体拒绝；
-   * 不存在的编号忽略。Java 读出这些行时逐行解析 config（失败按系统异常），这里同样在锁内检查。
+   * 不存在的编号忽略。Java 读出这些行时逐行解析 config，失败按系统异常。
    */
   async deleteFileConfigList(operator: bigint | null, ids: readonly bigint[], empty: boolean): Promise<void> {
     if (empty) {
       throw new SystemError('FileConfigMapper#selectByIds 的编号集合为空（IN ()）');
     }
-    await readCommittedTransaction(this.dataSource, async (manager) => {
-      const locked = await this.lockConfigs(manager);
-      const rows = [...new Set(ids)].flatMap((id) => locked.get(id) ?? []).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      rows.forEach(parsedOf);
-      if (rows.some((row) => row.master)) {
-        throw exception(ErrorCodes.FILE_CONFIG_DELETE_FAIL_MASTER);
-      }
-      await this.repository.deleteByIds(manager, ids, this.audit(operator));
-    });
+    const found = (await this.repository.selectByIds(this.manager, this.clock, ids)).map(parsedOf);
+    if (found.some(({ row }) => row.master)) {
+      throw exception(ErrorCodes.FILE_CONFIG_DELETE_FAIL_MASTER);
+    }
+    await this.repository.deleteByIds(this.manager, ids, this.audit(operator));
   }
 
   /** FileConfigMapper#selectById，不存在为 null。 */
-  async getFileConfig(id: bigint): Promise<FileConfigWithClient | null> {
-    const row = await this.repository.selectById(this.manager, this.clock, id);
+  async getFileConfig(id: bigint, manager: EntityManager = this.manager): Promise<FileConfigWithClient | null> {
+    const row = await this.repository.selectById(manager, this.clock, id);
     return row === null ? null : parsedOf(row);
   }
 
@@ -265,11 +244,11 @@ export class FileConfigService {
     return newFileClient(id, config, this.manager, this.contents, this.clock);
   }
 
-  private async validateFileConfigExists(id: bigint | null): Promise<FileConfigRow> {
+  private async validateFileConfigExists(id: bigint | null, manager: EntityManager = this.manager): Promise<FileConfigRow> {
     if (id === null) {
       throw exception(ErrorCodes.FILE_CONFIG_NOT_EXISTS);
     }
-    const found = await this.getFileConfig(id);
+    const found = await this.getFileConfig(id, manager);
     if (found === null) {
       throw exception(ErrorCodes.FILE_CONFIG_NOT_EXISTS);
     }

@@ -121,6 +121,18 @@ export class FileConfigRepository {
     return row === undefined ? null : toFileConfig(row, clock);
   }
 
+  /** FileConfigMapper#selectByIds：不存在的编号没有对应的行。 */
+  async selectByIds(manager: EntityManager, clock: ZoneClock, ids: readonly bigint[]): Promise<FileConfigRow[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    const rows = await this.select(manager)
+      .andWhere('c.id IN (:...ids)', { ids: sqlValue(ids) })
+      .select(columnsOf('c', FILE_CONFIG_COLUMNS))
+      .getRawMany<Row>();
+    return rows.map((row) => toFileConfig(row, clock));
+  }
+
   /** FileConfigMapper#selectByMaster：主配置，最多取两行（调用方判断没有或多于一行）。 */
   async selectMasters(manager: EntityManager, clock: ZoneClock): Promise<FileConfigRow[]> {
     const rows = await this.select(manager)
@@ -129,16 +141,6 @@ export class FileConfigRepository {
       .select(columnsOf('c', FILE_CONFIG_COLUMNS))
       .orderBy('c.id')
       .limit(2)
-      .getRawMany<Row>();
-    return rows.map((row) => toFileConfig(row, clock));
-  }
-
-  /** 按编号顺序锁住全部未删除的配置行（SELECT … FOR UPDATE），主配置的切换与删除共用。 */
-  async lockAll(manager: EntityManager, clock: ZoneClock): Promise<FileConfigRow[]> {
-    const rows = await this.select(manager)
-      .select(columnsOf('c', FILE_CONFIG_COLUMNS))
-      .orderBy('c.id')
-      .setLock('pessimistic_write')
       .getRawMany<Row>();
     return rows.map((row) => toFileConfig(row, clock));
   }

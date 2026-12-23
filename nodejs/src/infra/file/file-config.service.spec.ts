@@ -47,17 +47,27 @@ const upload = async (service: FileConfigService, name: string): Promise<string>
   (await service.getFileClient(ID)).upload(Buffer.from('content'), name, 'text/plain', null);
 
 describe('切换与删除配置', () => {
-  /** 锁内读出的行就是 rows，记下写库的动作。 */
-  function locked(row: Partial<FileConfigRow>) {
-    const rows = [
+  /** 记下写库的动作。commit 是第一次读出之后才提交的并发事务，之后再读就是它改过的行。 */
+  function stored(row: Partial<FileConfigRow>, commit: (rows: FileConfigRow[]) => FileConfigRow[] = (rows) => rows) {
+    let rows: FileConfigRow[] = [
       { id: 1n, name: '主', storage: FileStorage.DB, remark: null, master: true, config: db('http://a'), createTime: new Date(0) },
       { id: ID, name: '本地', storage: FileStorage.LOCAL, remark: null, master: false, config: local('http://a'), createTime: new Date(0), ...row },
     ];
     const writes: string[] = [];
     const write = (name: string) => () => Promise.resolve(void writes.push(name));
+    const find = (ids: readonly bigint[]) => {
+      const found = rows.filter((item) => ids.includes(item.id));
+      rows = commit(rows);
+      return found;
+    };
     const service = new FileConfigService(
-      { manager: {}, transaction: (_level: string, work: (manager: unknown) => Promise<unknown>) => work({}) } as unknown as DataSource,
-      { lockAll: () => Promise.resolve(rows), update: write('update'), deleteByIds: write('delete') } as unknown as FileConfigRepository,
+      { manager: {}, transaction: (...args: unknown[]) => (args.at(-1) as (manager: unknown) => Promise<unknown>)({}) } as unknown as DataSource,
+      {
+        selectById: (_manager: unknown, _clock: unknown, id: bigint) => Promise.resolve(find([id])[0] ?? null),
+        selectByIds: (_manager: unknown, _clock: unknown, ids: readonly bigint[]) => Promise.resolve(find(ids)),
+        update: write('update'),
+        deleteByIds: write('delete'),
+      } as unknown as FileConfigRepository,
       {} as FileContentRepository,
       new ZoneClock('Asia/Shanghai'),
     );
@@ -71,14 +81,36 @@ describe('切换与删除配置', () => {
 
   it.each(Object.entries(actions))('%s：目标的 config 无法解析时按系统异常，不写库，先于主配置的判断', async (_name, act) => {
     for (const row of [{ config: '{' }, { config: '{"domain":"http://a"}' }, { config: '{', master: true }]) {
-      const { service, writes } = locked(row);
+      const { service, writes } = stored(row);
       await expect(act(service)).rejects.toBeInstanceOf(SystemError);
       expect(writes).toEqual([]);
     }
   });
 
+  it('目标不存在、是主配置时拒绝，不写库；批量删除忽略不存在的编号', async () => {
+    const { service, writes } = stored({});
+    await expect(service.updateFileConfigMaster(1n, 9n)).rejects.toMatchObject({ code: 1_001_006_000 });
+    await expect(service.deleteFileConfig(1n, 9n)).rejects.toMatchObject({ code: 1_001_006_000 });
+    await expect(service.deleteFileConfig(1n, 1n)).rejects.toMatchObject({ code: 1_001_006_001 });
+    await expect(service.deleteFileConfigList(1n, [ID, 1n], false)).rejects.toMatchObject({ code: 1_001_006_001 });
+    expect(writes).toEqual([]);
+    await service.deleteFileConfigList(1n, [ID, 9n], false);
+    expect(writes).toEqual(['delete']);
+  });
+
+  // 固定 Java 真实 HTTP：校验之后别的事务才提交，三个接口都返回成功，不复查
+  it.each([
+    ['切换主配置', '被删除', (rows: FileConfigRow[]) => rows.filter((row) => row.id !== ID), ['update', 'update']],
+    ['单个删除', '变成主配置', (rows: FileConfigRow[]) => rows.map((row) => ({ ...row, master: row.id === ID })), ['delete']],
+    ['批量删除', '变成主配置', (rows: FileConfigRow[]) => rows.map((row) => ({ ...row, master: row.id === ID })), ['delete']],
+  ] as const)('%s：校验之后目标%s，照样成功', async (name, _change, commit, want) => {
+    const { service, writes } = stored({}, commit);
+    await actions[name](service);
+    expect(writes).toEqual(want);
+  });
+
   it.each(Object.entries(actions))('%s：config 为空白时不解析，照常执行', async (_name, act) => {
-    const { service, writes } = locked({ config: ' ' });
+    const { service, writes } = stored({ config: ' ' });
     await act(service);
     expect(writes.length).toBeGreaterThan(0);
   });
