@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import Connection
-from sqlalchemy.dialects.mssql.base import MSSQLCompiler
+from sqlalchemy.dialects.mssql.base import MSExecutionContext, MSSQLCompiler
 from sqlalchemy.dialects.mssql.mssqlpython import MSDialect_mssqlpython
 from sqlalchemy.dialects.oracle.oracledb import OracleDialectAsync_oracledb
 from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
@@ -52,9 +52,23 @@ class YudaoSqlServerCompiler(MSSQLCompiler):
         return sql
 
 
+class YudaoSqlServerExecutionContext(MSExecutionContext):
+    """带编号插入自增列时，SQLAlchemy 会自动执行 SET IDENTITY_INSERT ON 把编号写进去。Java 直接插入，由 SQL Server
+    报错（544），这里不自动打开，同样按系统异常。"""
+
+    @property
+    def _enable_identity_insert(self) -> bool:
+        return False
+
+    @_enable_identity_insert.setter
+    def _enable_identity_insert(self, value: bool) -> None:
+        pass
+
+
 class YudaoSqlServerDialect(ThreadedDialect, MSDialect_mssqlpython):
     """微软 mssql-python 驱动（自带 ODBC 驱动，只有同步接口）经线程适配使用。"""
 
     driver_module = "mssql_python"
     supports_statement_cache = True
     statement_compiler = YudaoSqlServerCompiler
+    execution_ctx_cls = YudaoSqlServerExecutionContext

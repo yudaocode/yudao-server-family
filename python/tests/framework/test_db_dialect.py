@@ -10,7 +10,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import BigInteger, Column, MetaData, String, Table, insert, select
 from sqlalchemy.dialects import mysql, oracle, postgresql
+from sqlalchemy.dialects.mssql.base import MSExecutionContext
 from sqlalchemy.engine import Dialect
+from sqlalchemy.engine.interfaces import ExecuteStyle
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 
@@ -34,7 +36,7 @@ from app.framework.db import (
     parse_database_url,
     parse_mysql_url,
 )
-from app.framework.db.database import NamedLockBusyError, _advisory_lock_key, _lock_row
+from app.framework.db.database import NamedLockBusyError, _advisory_lock_key, _lock_row, _try_transaction_lock
 from app.framework.db.dialects import YudaoSqlServerDialect
 from app.framework.db.query import GeneratedKeyOverflowError
 from app.system.oauth2 import token_repository
@@ -241,6 +243,37 @@ async def test_named_lock_namespace_length() -> None:
     await db.dispose()
 
 
+@pytest.mark.parametrize(
+    ("kind", "dialect", "status", "expected"),
+    [
+        (SQLSERVER, MS, 0, True),
+        (SQLSERVER, MS, 1, True),
+        (SQLSERVER, MS, -1, False),
+        (SQLSERVER, MS, -999, None),
+        (ORACLE, ORA, 0, True),
+        (ORACLE, ORA, 1, False),
+        (ORACLE, ORA, 4, None),
+    ],
+)
+async def test_transaction_lock(kind: str, dialect: Dialect, status: int, expected: bool | None) -> None:
+    """sp_getapplock 返回 0、1 为取得，-1 为忙；DBMS_LOCK.REQUEST 返回 0 为取得，1 为忙；其它按失败，不当作锁忙。
+    都不等待，随事务释放。"""
+    conn = Mock(spec=AsyncConnection)
+    conn.execute.return_value = Mock(scalar_one=Mock(return_value=status), out_parameters={"status": status})
+    if expected is None:
+        with pytest.raises(RuntimeError, match=str(status)):
+            await _try_transaction_lock(conn, kind, "job:h")
+    else:
+        assert await _try_transaction_lock(conn, kind, "job:h") is expected
+    statement, params = conn.execute.await_args.args
+    assert params == {"key": "job:h"}
+    sql = str(statement.compile(dialect=dialect))
+    if kind == SQLSERVER:
+        assert "@LockOwner = 'Transaction', @LockTimeout = 0" in sql and sql.endswith("SELECT @status")
+    else:
+        assert sql.startswith("BEGIN :status := DBMS_LOCK.REQUEST(") and sql.endswith("X_MODE, 0, TRUE); END;")
+
+
 async def test_oceanbase_lock_row() -> None:
     """同名占用同一个负数主键、插入后删除；等锁超时按锁忙，其它数据库错误照常抛出。"""
     conn = Mock(spec=AsyncConnection)
@@ -281,6 +314,20 @@ def test_sql_server_row_lock_hint(read: bool) -> None:
     stmt = select(table.c.id).where(table.c.id == 1)
     assert "UPDLOCK" not in _sql(MS, stmt)
     assert "FROM t_demo WITH (UPDLOCK, ROWLOCK) \nWHERE t_demo.id = 1" in _sql(MS, stmt.with_for_update(read=read))
+
+
+@pytest.mark.parametrize(("context", "identity_insert"), [(MS.execution_ctx_cls, 0), (MSExecutionContext, 1)])
+def test_sql_server_explicit_id(context: Any, identity_insert: int) -> None:
+    """带编号插入自增列：不像 SQLAlchemy 默认那样打开 IDENTITY_INSERT，由数据库报错。"""
+    execution = context.__new__(context)
+    execution.dialect, execution.isinsert = MS, True
+    execution.execute_style = ExecuteStyle.EXECUTE
+    execution.compiled = insert(table).values(id=5).compile(dialect=MS)
+    execution.compiled_parameters, execution.parameters = [{"id": 5}], [(5,)]
+    execution.statement, execution.cursor, execution.root_connection = str(execution.compiled), Mock(), Mock()
+    execution.identifier_preparer = MS.identifier_preparer
+    execution.pre_exec()
+    assert execution.root_connection._cursor_execute.call_count == identity_insert
 
 
 @pytest.mark.parametrize(

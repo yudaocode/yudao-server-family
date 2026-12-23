@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from redis.asyncio import Redis
+from sqlalchemy.exc import DBAPIError
 
 from app.framework.db import Database
 from app.framework.job import (
@@ -28,7 +29,7 @@ from app.framework.job import (
 from app.framework.job.cluster import JobCluster
 from app.framework.job.scheduler import HandlerCancelledError
 from app.framework.tasks import PostCommitTasks
-from app.infra.job.service import JobScheduleError, JobService, _definition_of
+from app.infra.job.service import JobScheduleError, JobService, _definition_of, not_written
 
 ZONE = ZoneInfo("Asia/Shanghai")
 NEVER = "0 0 3 1 1 ? 2099"  # 远期的一次性表达式：只由 schedule_first 的首次触发或手动触发执行
@@ -703,6 +704,35 @@ async def test_job_recheck(changed: dict[str, object] | None, planned: str | Non
     want = {None: None, "same": job, "latest": row and _definition_of(row)}
     assert await service.current(job, at) == want[planned]
     assert await service.current(job, None) == want[manual]
+
+
+class _DriverError(Exception):
+    """数据库驱动的异常：PostgreSQL、SQL Server 的驱动带 sqlstate。"""
+
+    def __init__(self, *args: object, sqlstate: str | None = None) -> None:
+        super().__init__(*args)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("original", "expected"),
+    [
+        (_DriverError(1062, "Duplicate entry"), True),
+        (_DriverError(2013, "Lost connection"), False),
+        (_DriverError("Driver Error", sqlstate="23000"), True),
+        (_DriverError("Driver Error", sqlstate="08S01"), False),
+        (_DriverError("Driver Error"), False),
+        # python-oracledb：ORA-00001 唯一键冲突、ORA-03113 连接中断、DPY-4011 驱动报的断线
+        (_DriverError(SimpleNamespace(code=1, isrecoverable=False)), True),
+        (_DriverError(SimpleNamespace(code=3113, isrecoverable=True)), False),
+        (_DriverError(SimpleNamespace(code=0, isrecoverable=True)), False),
+        (_DriverError(), False),
+    ],
+)
+def test_not_written(original: Exception, expected: bool) -> None:
+    """数据库明确拒绝的写入不必重读对齐；断线等不能确定是否已提交。"""
+    assert not_written(DBAPIError("INSERT", {}, original)) is expected
+    assert not not_written(DBAPIError("INSERT", {}, original, connection_invalidated=True))
 
 
 @pytest.mark.parametrize("slow", [0.3, 1.5])

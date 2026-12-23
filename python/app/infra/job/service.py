@@ -101,7 +101,7 @@ class _Plan:
 
 
 def not_written(error: BaseException) -> bool:
-    """写库返回的是数据库服务端自己的错误（MySQL、PostgreSQL 服务端报的主键或唯一键冲突、锁等待超时等）：这条语句在
+    """写库返回的是数据库服务端自己的错误（主键或唯一键冲突、锁等待超时等）：这条语句在
     服务端失败、没有写入，事务随之回滚。连接中断、超时等其它错误不能确定是否已提交。"""
     if isinstance(error, GeneratedKeyOverflowError):
         return True
@@ -111,8 +111,11 @@ def not_written(error: BaseException) -> bool:
     state = getattr(original, "sqlstate", None)
     if isinstance(state, str):
         return not state.startswith(("08", "57P"))  # 连接异常、管理员终止：结果不确定
-    code = original.args[0] if original is not None and original.args else None
-    return isinstance(code, int) and 0 < code < 2000  # MySQL 服务端错误码；2000 以上是客户端（连接丢失等）
+    detail: Any = original.args[0] if original is not None and original.args else None
+    code = getattr(detail, "code", None)  # python-oracledb 的错误对象：驱动自己的错误没有 ORA 错误码
+    if isinstance(code, int):
+        return code > 0 and not detail.isrecoverable  # 可恢复的是连接、实例中断：结果不确定
+    return isinstance(detail, int) and 0 < detail < 2000  # MySQL 服务端错误码；2000 以上是客户端（连接丢失等）
 
 
 class JobService:
