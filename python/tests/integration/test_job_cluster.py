@@ -6,8 +6,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.framework.common.exception import ServiceException
 from app.framework.job.cluster import JobCluster, Lease
-from tests.framework.job.test_scheduler import FuncHandler, definition, make, ok
+from app.framework.tasks import PostCommitTasks
+from app.infra.enums import JOB_HANDLER_EXISTS
+from app.infra.job.schemas import JobSaveReqVO
+from app.infra.job.service import JobService
+from tests.framework.job.test_scheduler import NEVER, FuncHandler, definition, make, ok
 
 from .conftest import Env
 
@@ -21,19 +26,53 @@ async def test_claim_and_owner(env: Env) -> None:
     a, b = Lease(cluster, job), Lease(cluster, job)
     now = (await redis.time())[0] * 1000
     try:
-        assert await a.claim(now - 6000) == "outside"
-        assert await a.claim(now + 60000) == "outside"
-        assert await a.claim(now - 1000) == "ok"
-        assert await b.claim(now) == "busy"
+        assert await a.claim(now - 6000) == ("late", 0)
+        status, wait = await a.claim(now + 60000)
+        assert status == "early" and 50000 < wait <= 60000
+        assert await redis.exists(a.lock, a.last) == 0  # 未到点与过期的认领不留痕迹
+        assert await a.claim(now - 1000) == ("ok", 0)
+        assert 0 < await redis.pttl(a.lock) <= 30000
+        assert await b.claim(now) == ("busy", 0)
         assert not await b.owner("release")
         assert not await b.renew()
         assert await a.renew()
         assert await a.owner("release")
-        assert await a.claim(now) == "duplicate"
-        assert await a.claim(None) == "ok"
+        assert await a.claim(now) == ("duplicate", 0)
+        assert await a.claim(None) == ("ok", 0)
         assert await redis.get(a.last) == str(now // 1000)
+        assert 0 < await redis.ttl(a.last) <= 86400
     finally:
         await redis.delete(a.lock, a.last)
+
+
+async def test_fast_clock_runs_once_when_redis_reaches_plan(env: Env) -> None:
+    """两个实例的时钟都比 Redis 快：等到 Redis 到点后只执行一次。"""
+    redis = env.resources.redis
+    job = definition(handler=secrets.token_hex(10))
+    lease = Lease(JobCluster(redis, AsyncMock(), AsyncMock()), job)
+    seconds, micros = await redis.time()
+    planned = (seconds + 2) * 1000
+    handler = FuncHandler(job.handler_name, ok)
+    nodes = [make([handler]) for _ in range(2)]
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    scheduler._run_cluster(JobCluster(redis, AsyncMock(return_value=True), AsyncMock()), job, planned)
+                    for scheduler, _ in nodes
+                )
+            ),
+            10,
+        )
+        assert sum(len(logs.rows) for _, logs in nodes) == 1
+        assert len(handler.calls) == 1
+        assert await redis.get(lease.last) == str(planned // 1000)
+        after_seconds, after_micros = await redis.time()
+        assert after_seconds * 1000 + after_micros // 1000 >= planned > seconds * 1000 + micros // 1000
+    finally:
+        for scheduler, _ in nodes:
+            await scheduler.stop()
+        await redis.delete(lease.lock, lease.last)
 
 
 async def test_lost_lock_stops_retry(env: Env) -> None:
@@ -65,7 +104,7 @@ async def test_manual_waits_and_rechecks(env: Env) -> None:
     scheduler, logs = make([FuncHandler(job.handler_name, ok)])
     scheduler.cluster = cluster
     try:
-        assert await lease.claim(None) == "ok"
+        assert await lease.claim(None) == ("ok", 0)
         scheduler.trigger(job)
         await asyncio.sleep(0.3)
         current.assert_not_awaited()
@@ -100,3 +139,53 @@ async def test_lease_loss_cancels_handler_and_records_failure(env: Env, monkeypa
     finally:
         await scheduler.stop()
         await redis.delete(lease.lock, lease.last)
+
+
+def job_node(env: Env, *handlers: str) -> JobService:
+    """一个实例：进程内的锁与调度器各自独立，只共用数据库。"""
+    scheduler, _ = make([FuncHandler(name, ok) for name in handlers])
+    return JobService(env.db, scheduler, PostCommitTasks())
+
+
+def save_req(handler: str, job_id: int | None = None) -> JobSaveReqVO:
+    return JobSaveReqVO(
+        id=job_id, name=handler, handler_name=handler, cron_expression=NEVER, retry_count=0, retry_interval=0
+    )
+
+
+async def test_instances_create_same_handler_once(env: Env) -> None:
+    handler = "it" + secrets.token_hex(8)
+    nodes = [job_node(env, handler) for _ in range(4)]
+    try:
+        results = await asyncio.gather(
+            *(node.create_job(1, save_req(handler)) for node in nodes), return_exceptions=True
+        )
+        created = [result for result in results if isinstance(result, int)]
+        refused = [result for result in results if isinstance(result, ServiceException)]
+        assert len(created) == 1, results
+        assert [error.code for error in refused] == [JOB_HANDLER_EXISTS.code] * 3, results
+        rows = await env.sql("SELECT id FROM infra_job WHERE handler_name = :name", name=handler)
+        assert [row[0] for row in rows] == created
+    finally:
+        for node in nodes:
+            await node._scheduler.stop()
+        await env.sql("DELETE FROM infra_job WHERE handler_name = :name", name=handler)
+
+
+async def test_instances_rename_and_create_same_handler(env: Env) -> None:
+    """一个实例把任务改成某处理器，另一个实例同时用它创建：只有一个成功。"""
+    old, new = "it" + secrets.token_hex(8), "it" + secrets.token_hex(8)
+    a, b = job_node(env, old, new), job_node(env, old, new)
+    try:
+        job_id = await a.create_job(1, save_req(old))
+        results = await asyncio.gather(
+            a.update_job(1, save_req(new, job_id)), b.create_job(1, save_req(new)), return_exceptions=True
+        )
+        refused = [result for result in results if isinstance(result, ServiceException)]
+        assert [error.code for error in refused] == [JOB_HANDLER_EXISTS.code], results
+        rows = await env.sql("SELECT id FROM infra_job WHERE handler_name = :name", name=new)
+        assert len(rows) == 1
+    finally:
+        for node in (a, b):
+            await node._scheduler.stop()
+        await env.sql("DELETE FROM infra_job WHERE handler_name IN (:old, :new)", old=old, new=new)

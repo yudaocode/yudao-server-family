@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.framework.job.cluster import JobCluster, Lease
+from app.framework.job.cluster import LATE_SECONDS, JobCluster, Lease
 from app.framework.job.cron import CronExpression
 from app.framework.job.errors import CronEvaluationError, CronParseError
 from app.framework.job.handler import (
@@ -47,6 +47,8 @@ LOG_WRITE_TIMEOUT = 10.0
 STOP_GRACE = 3.0
 # `stop` 等计时与执行中的处理器的默认时限（秒）
 STOP_WAIT = 10.0
+# 手动触发认领时 Redis 连续出错几次后记失败
+MANUAL_CLAIM_ATTEMPTS = 3
 
 
 class HandlerCancelledError(Exception):
@@ -145,6 +147,7 @@ class Scheduler:
         self._entries: dict[int, _Entry] = {}
         self._slots: defaultdict[str, _Slot] = defaultdict(_Slot)
         self._pending: dict[int, set[_Pending]] = {}
+        self._rejected: dict[int, JobDefinition] = {}  # 表达式无效或不再触发、未能登记的定义
         self._stopping = False
         self._grace_started = False  # stop 到期、开始取消处理器之后为 True
         self._stopped = asyncio.Event()  # standby 时置位：重试等待随即结束
@@ -165,6 +168,10 @@ class Scheduler:
     def matches(self, definition: JobDefinition) -> bool:
         entry = self._entries.get(definition.id)
         return entry is not None and entry.definition == definition
+
+    def rejected(self, definition: JobDefinition) -> bool:
+        """同一定义已因表达式无效或不再触发被拒绝，集群刷新不必每秒重试和记日志。"""
+        return self._rejected.get(definition.id) == definition
 
     # ---- 登记与查询 ----
 
@@ -229,6 +236,8 @@ class Scheduler:
         if self._stopping:
             return False
         extra = {"jobId": definition.id}
+        if cron is None or error is not None or first is None:
+            self._rejected[definition.id] = definition
         if cron is None:
             logger.warning("定时任务的 CRON 表达式不正确，不调度", extra=extra)
             return False
@@ -255,6 +264,7 @@ class Scheduler:
             pending.cancelled = True
 
     def _unschedule(self, job_id: int) -> None:
+        self._rejected.pop(job_id, None)
         entry = self._entries.pop(job_id, None)
         if entry is not None and entry.task is not None:
             entry.task.cancel()
@@ -378,20 +388,7 @@ class Scheduler:
     async def _run_cluster(self, cluster: JobCluster, definition: JobDefinition, planned: int | None) -> None:
         manual = planned is None
         lease = Lease(cluster, definition)
-        while not self._stopping:
-            status = await lease.claim(planned)
-            if not manual and status == "outside":
-                # 到点时 Redis 时钟可能还没跨秒，稍后由同一脚本复核原计划一次。
-                await asyncio.sleep(0.1)
-                if self._stopping:
-                    return
-                status = await lease.claim(planned)
-            if status == "ok":
-                break
-            if not manual or status != "busy":
-                return
-            await asyncio.sleep(0.2)
-        else:
+        if not await (self._claim_manual(lease, definition) if planned is None else self._claim(lease, planned)):
             return
 
         renewal = asyncio.create_task(lease.keep_alive())
@@ -404,8 +401,47 @@ class Scheduler:
             renewal.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await renewal
-            if not await lease.owner("release"):
-                logger.warning("集群任务释放租约失败", extra={"jobId": definition.id})
+            if not lease.lost:
+                await lease.release()
+
+    async def _claim(self, lease: Lease, planned: int) -> bool:
+        """认领一次计划。本机时钟比 Redis 快时，等到 Redis 到点再认领，等待总长不超过迟到窗口；已过窗口的放弃。"""
+        deadline = time.monotonic() + LATE_SECONDS
+        while not self._stopping:
+            status, wait = await lease.claim(planned)
+            if status == "early" and time.monotonic() + wait / 1000 <= deadline:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopped.wait(), wait / 1000)
+                continue
+            if status in ("early", "late"):
+                logger.warning(
+                    "本机与 Redis 的时钟相差过大或触发过迟，放弃本次触发",
+                    extra={"key": lease.lock, "planned": planned, "status": status},
+                )
+            return status == "ok"
+        return False
+
+    async def _claim_manual(self, lease: Lease, definition: JobDefinition) -> bool:
+        """手动触发排队到取得执行锁。接口已经返回成功，Redis 连续出错时写一条失败日志，不静默丢弃。"""
+        failures = 0
+        while not self._stopping and failures < MANUAL_CLAIM_ATTEMPTS:
+            try:
+                status, _ = await lease.claim(None)
+            except Exception as error:
+                failures += 1
+                logger.warning(
+                    "集群任务认领手动触发出错", extra={"jobId": definition.id, "errorType": type(error).__name__}
+                )
+                if failures < MANUAL_CLAIM_ATTEMPTS:
+                    await asyncio.sleep(1)
+                continue
+            if status == "ok":
+                return True
+            failures = 0
+            await asyncio.sleep(0.2)
+        if failures == MANUAL_CLAIM_ATTEMPTS:
+            await self._attempt(definition, 1, None, RuntimeError("Redis 不可用，未取得集群执行锁"))
+        return False
 
     async def _execute(
         self, definition: JobDefinition, retry_count: int, retry_interval: int, lease: Lease | None = None
@@ -434,7 +470,10 @@ class Scheduler:
                     return  # 重试等待期间停止
             refire_count += 1
 
-    async def _attempt(self, definition: JobDefinition, execute_index: int, lease: Lease | None) -> bool:
+    async def _attempt(
+        self, definition: JobDefinition, execute_index: int, lease: Lease | None, refused: Exception | None = None
+    ) -> bool:
+        """写日志并执行一次。refused 不为 None 时不执行处理器，按这个原因记失败。"""
         begin = datetime.now(self._zone)
         log_id = 0
         result: str | None = None
@@ -450,6 +489,8 @@ class Scheduler:
             failure = error
         if failure is None:
             try:
+                if refused is not None:
+                    raise refused
                 result = await self._invoke(definition, lease)
             except Exception as error:
                 failure = error

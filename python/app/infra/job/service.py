@@ -5,8 +5,8 @@ infra_job 的 JobDO 标注 @TenantIgnore，表没有 tenant_id 列，所有租�
 
 调度以 infra_job 为准。本地模式只有一个调度实例，任务的改动与调度对齐在同一把进程内的锁里串行：创建、修改（处理器名查重
 → 写库 → 替换调度）、改状态、删除、「执行一次」（确认存在 → 排队）、启动与「同步」（读库 → 对齐调度）。因此同一处理器
-名的并发创建只有一个成功，修改的查重用同一约束；删除之后不会再有新的排队，已排队未开始的随删除取消。这把锁不是持久认领，
-不约束其它进程或直接写库。
+名的并发创建只有一个成功，修改的查重用同一约束；删除之后不会再有新的排队，已排队未开始的随删除取消。这把锁只管本进程，
+创建和修改另按处理器名持有数据库命名锁，多个实例并发创建同名任务也只有一个成功。直接写库不受约束。
 
 锁内的整段（校验、写库、对齐调度）放进不随请求取消的任务（`PostCommitTasks`，停机时有界等待）：等锁期间与写库之前请求
 取消时不做改动，写库开始后客户端断开不会留下已提交而未同步到调度的状态（例如已暂停、已删除的任务继续触发）。写库成功后按
@@ -17,8 +17,10 @@ infra_job 的 JobDO 标注 @TenantIgnore，表没有 tenant_id 列，所有租�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -26,10 +28,11 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, RowMapping
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
-from app.framework.db import Database, auto_id
+from app.framework.db import Database, NamedLockBusyError, auto_id
 from app.framework.db.query import GeneratedKeyOverflowError
 from app.framework.job import CronEvaluationError, CronExpression, CronParseError, JobDefinition, Scheduler
 from app.framework.job import is_valid_expression as is_valid_cron
@@ -55,6 +58,8 @@ logger = logging.getLogger(__name__)
 MAX_NEXT_TIMES = 10_000
 # 写库出错、提交与否不确定时，重读任务的时限（秒）
 REFRESH_TIMEOUT = 10.0
+# 等待其它实例释放同名处理器命名锁的时限（秒）
+HANDLER_LOCK_TIMEOUT = 5.0
 
 
 class SelectByIdsEmptyError(RuntimeError):
@@ -71,6 +76,10 @@ class JobNextTimesError(RuntimeError):
 
 class _Abandoned(Exception):
     """请求在开始写库之前已取消，不做改动。"""
+
+
+# 事务内主动抛出的错误，随之回滚，不必重读对齐
+_NOT_WRITTEN = (ServiceException, JobScheduleError, NamedLockBusyError, _Abandoned)
 
 
 @dataclass(slots=True)
@@ -151,8 +160,11 @@ class JobService:
         count = 0
         for row in rows:
             if refresh and row["status"] == JOB_STATUS_NORMAL:
-                if self._scheduler.matches(_definition_of(row)):
+                definition = _definition_of(row)
+                if self._scheduler.matches(definition):
                     count += 1
+                    continue
+                if self._scheduler.rejected(definition):
                     continue
                 if not self._scheduler.has_handler(row["handler_name"]):
                     self._scheduler.unschedule(row["id"])
@@ -241,6 +253,22 @@ class JobService:
 
     # ---- 创建、修改 ----
 
+    @contextlib.asynccontextmanager
+    async def _handler_transaction(self, handler_name: str) -> AsyncIterator[AsyncSession]:
+        """按处理器名持有数据库命名锁的事务，查重到提交之间与其它实例互斥（Java 靠 Quartz 的 JobKey 挡住同名）。
+        别的实例正在改同名任务时短暂等待，超过 HANDLER_LOCK_TIMEOUT 抛 NamedLockBusyError，按系统异常。"""
+        deadline = time.monotonic() + HANDLER_LOCK_TIMEOUT
+        async with contextlib.AsyncExitStack() as stack:
+            while True:
+                try:
+                    session = await stack.enter_async_context(self._db.locked_transaction("job", handler_name))
+                    break
+                except NamedLockBusyError:
+                    if time.monotonic() >= deadline:
+                        raise
+                await asyncio.sleep(0.05)
+            yield session
+
     async def create_job(self, operator: int | None, req: JobSaveReqVO) -> int:
         """JobServiceImpl#createJob：校验 CRON、处理器名唯一（selectOne：同名多行为系统异常）、处理器已登记；
         插入后加入调度，Java 加入 Quartz 时表达式不再触发（如过去的年份）或计算出错会抛异常、事务回滚，这里在同一事务
@@ -266,19 +294,18 @@ class JobService:
             values["handler_param"] = req.handler_param
 
         async def section(guard: _Guard) -> int:
-            async with self._db.session() as session:
-                found = await repository.select_by_handler_name(session, handler_name)
-            if found is not None:
-                raise ServiceException.of(JOB_HANDLER_EXISTS)
-            self._validate_handler_exists(handler_name)
-            guard.check()
             now = self._db.now()
             plan: _Plan | None = None
             try:
-                async with self._db.session() as session, session.begin():
+                async with self._handler_transaction(handler_name) as session:
+                    if await repository.select_by_handler_name(session, handler_name) is not None:
+                        raise ServiceException.of(JOB_HANDLER_EXISTS)
+                    self._validate_handler_exists(handler_name)
+                    guard.check()
+                    now = self._db.now()
                     new_id = await repository.insert_job(session, values, now, operator)
                     plan = self._plan_first(expression)  # 计算不出第一次触发时抛错，事务回滚
-            except JobScheduleError:
+            except _NOT_WRITTEN:
                 raise
             except Exception as error:
                 if not not_written(error):
@@ -310,26 +337,31 @@ class JobService:
             values["handler_param"] = req.handler_param
 
         async def section(guard: _Guard) -> None:
-            current = await self._validate_exists(req.id)
-            if current["status"] != JOB_STATUS_NORMAL:
-                raise ServiceException.of(JOB_UPDATE_ONLY_NORMAL_STATUS)
-            self._validate_handler_exists(handler_name)
-            if handler_name != current["handler_name"]:
-                async with self._db.session() as session:
-                    other = await repository.select_other_by_handler_name(session, handler_name, current["id"])
-                if other is not None:
-                    raise ServiceException.of(JOB_HANDLER_EXISTS)
-            guard.check()
+            if req.id is None:
+                raise ServiceException.of(JOB_NOT_EXISTS)  # selectById(null) 返回 null
             plan: _Plan | None = None
             try:
-                async with self._db.session() as session, session.begin():
-                    await repository.update_by_id(session, current["id"], values, self._db.now(), operator)
+                async with self._handler_transaction(handler_name) as session:
+                    # 持锁后再读：别的实例可能刚改名，锁外读到的旧名字不能用来跳过查重
+                    current = await repository.select_by_id(session, req.id)
+                    if current is None:
+                        raise ServiceException.of(JOB_NOT_EXISTS)
+                    if current["status"] != JOB_STATUS_NORMAL:
+                        raise ServiceException.of(JOB_UPDATE_ONLY_NORMAL_STATUS)
+                    self._validate_handler_exists(handler_name)
+                    if (
+                        handler_name != current["handler_name"]
+                        and await repository.select_other_by_handler_name(session, handler_name, req.id) is not None
+                    ):
+                        raise ServiceException.of(JOB_HANDLER_EXISTS)
+                    guard.check()
+                    await repository.update_by_id(session, req.id, values, self._db.now(), operator)
                     plan = self._plan_first(expression)
-            except JobScheduleError:
+            except _NOT_WRITTEN:
                 raise
             except Exception as error:
                 if not not_written(error):
-                    await self._realign([job.c.id == current["id"]], [current["id"]], None)
+                    await self._realign([job.c.id == req.id], [req.id], None)
                 raise
             assert plan is not None
             self._apply_planned({**current, **values}, plan)

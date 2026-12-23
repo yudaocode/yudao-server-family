@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import cast
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from redis.asyncio import Redis
 
 from app.framework.job import (
     JobDefinition,
@@ -438,37 +440,156 @@ def test_no_such_bean_message_is_exact_and_not_masked() -> None:
     assert root_cause_message(error) == "NoSuchBeanDefinitionException: No bean named 'e2eMissing1a2b' available"
 
 
-@pytest.mark.parametrize(
-    ("replies", "expected"),
-    [(["outside", "ok"], 1), (["outside", "outside"], 0), (["busy"], 0), (["duplicate"], 0)],
-)
-async def test_cluster_rechecks_only_outside_once(replies: list[str], expected: int) -> None:
-    redis = AsyncMock()
-    cluster = JobCluster(redis, AsyncMock(return_value=True), AsyncMock())
+class FakeRedis:
+    """按 Redis 时钟回答认领，时钟比本机慢 slow 秒；claims、owned 依次给出认领与续租的应答，用完后按时钟认领、续租
+    成功。"""
+
+    def __init__(
+        self, slow: float = 0, claims: Iterable[list[object] | Exception] = (), owned: Iterable[int | Exception] = ()
+    ) -> None:
+        self.slow = slow
+        self.claims = list(claims)
+        self.owned = list(owned)
+        self.claimed: list[tuple[str, float]] = []
+        self.actions: list[str] = []
+
+    async def eval(self, script: str, keys: int, *args: object) -> object:
+        reply: object
+        if keys == 1:
+            self.actions.append(str(args[2]))
+            reply = self.owned.pop(0) if self.owned and args[2] != "release" else 1
+        else:
+            now = time.time()
+            self.claimed.append((str(args[2]), now))
+            if self.claims:
+                reply = self.claims.pop(0)
+            else:
+                wait = int(str(args[2])) * 1000 - int((now - self.slow) * 1000)
+                reply = ["early", wait] if wait > 0 else ["ok", 0]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def cluster_of(redis: FakeRedis) -> JobCluster:
+    return JobCluster(cast(Redis, redis), AsyncMock(return_value=True), AsyncMock())
+
+
+@pytest.mark.parametrize("slow", [0.3, 1.5])
+async def test_cluster_waits_for_redis_clock(slow: float) -> None:
+    """本机比 Redis 快：等到 Redis 到点后执行一次，计划时刻不变。"""
+    redis = FakeRedis(slow)
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler])
+    planned = int(time.time()) + 1
+    await asyncio.sleep(planned - time.time())  # 本机刚到点
+    await scheduler._run_cluster(cluster_of(redis), definition(), planned * 1000)
+    assert [row.status for row in logs.rows] == [1] and handler.calls == ["p"]
+    assert {at for at, _ in redis.claimed} == {str(planned)}
+    assert redis.claimed[-1][1] - slow >= planned - 0.005
+    assert 2 <= len(redis.claimed) <= 4  # 按 Redis 给的时长等待，不忙等
+    assert redis.actions == ["release"]
+
+
+@pytest.mark.parametrize("reply", [["early", 60_000], ["late", 0]])
+async def test_cluster_drops_trigger_outside_window(reply: list[object], caplog: pytest.LogCaptureFixture) -> None:
+    redis = FakeRedis(claims=[reply])
     scheduler, logs = make([FuncHandler("h", ok)])
-    attempts = []
+    await asyncio.wait_for(scheduler._run_cluster(cluster_of(redis), definition(), 123000), 1)
+    assert not logs.rows and len(redis.claimed) == 1 and not redis.actions
+    assert "放弃本次触发" in caplog.text
 
-    async def evaluate(script: str, *args: object) -> str | int:
-        if script == cluster.owner_script:
-            return 1
-        attempts.append((time.monotonic(), args))
-        return replies[len(attempts) - 1]
 
-    redis.eval.side_effect = evaluate
-    await scheduler._run_cluster(cluster, definition(), 123000)
-    assert len(logs.rows) == expected
-    assert len(attempts) == len(replies)
-    if len(attempts) == 2:
-        assert attempts[1][0] - attempts[0][0] >= 0.095
-        assert attempts[1][1] == attempts[0][1]
-        assert attempts[0][1][3] == "123"
+@pytest.mark.parametrize("status", ["busy", "duplicate"])
+async def test_cluster_skips_claimed_trigger(status: str) -> None:
+    redis = FakeRedis(claims=[[status, 0]])
+    scheduler, logs = make([FuncHandler("h", ok)])
+    await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
+    assert not logs.rows and len(redis.claimed) == 1 and not redis.actions
+
+
+async def test_cluster_early_wait_ends_on_stop() -> None:
+    redis = FakeRedis(claims=[["early", 4_000]])
+    scheduler, logs = make([FuncHandler("h", ok)])
+    run = asyncio.create_task(scheduler._run_cluster(cluster_of(redis), definition(), 123000))
+    await eventually(lambda: bool(redis.claimed))
+    scheduler.standby()
+    await asyncio.wait_for(run, 1)
+    assert not logs.rows and len(redis.claimed) == 1
 
 
 async def test_cluster_does_not_retry_redis_failure() -> None:
-    redis = AsyncMock()
-    redis.eval.side_effect = ConnectionError
+    redis = FakeRedis(claims=[ConnectionError()])
     scheduler, logs = make([FuncHandler("h", ok)])
     with pytest.raises(ConnectionError):
-        await scheduler._run_cluster(JobCluster(redis, AsyncMock(), AsyncMock()), definition(), 123000)
-    redis.eval.assert_awaited_once()
+        await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
+    assert len(redis.claimed) == 1
     assert not logs.rows
+
+
+async def test_cluster_manual_trigger_survives_redis_error() -> None:
+    redis = FakeRedis(claims=[ConnectionError(), ["busy", 0], ["ok", 0]])
+    scheduler, logs = make([FuncHandler("h", ok)])
+    scheduler.cluster = cluster_of(redis)
+    scheduler.trigger(definition())
+    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 1)
+    assert [at for at, _ in redis.claimed] == ["manual"] * 3
+    await scheduler.stop()
+
+
+async def test_cluster_manual_trigger_records_failure_when_redis_is_down() -> None:
+    redis = FakeRedis(claims=[ConnectionError(), ConnectionError(), ConnectionError()])
+    handler = FuncHandler("h", ok)
+    scheduler, logs = make([handler])
+    scheduler.cluster = cluster_of(redis)
+    scheduler.trigger(definition())
+    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 2)
+    assert logs.rows[0].result == "RuntimeError: Redis 不可用，未取得集群执行锁"
+    assert not handler.calls and not redis.actions  # 没有取得锁：不执行、不释放
+    await scheduler.stop()
+
+
+async def run_with_lease(
+    monkeypatch: pytest.MonkeyPatch, owned: Iterable[int | Exception], seconds: float
+) -> tuple[LogRow, float, FakeRedis]:
+    """租期 1.5 秒（每 0.5 秒续租，确认后 1.25 秒内有效），执行一个 seconds 秒的处理器。"""
+    monkeypatch.setattr("app.framework.job.cluster.LEASE_MS", 1500)
+
+    async def work(_: str | None) -> str | None:
+        await asyncio.sleep(seconds)
+        return "done"
+
+    redis = FakeRedis(claims=[["ok", 0]], owned=owned)
+    scheduler, logs = make([FuncHandler("h", work)])
+    began = time.monotonic()
+    await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
+    return logs.rows[0], time.monotonic() - began, redis
+
+
+async def test_renew_error_within_lease_keeps_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    row, _, redis = await run_with_lease(monkeypatch, [ConnectionError()], 0.9)
+    assert (row.status, row.result) == (1, "done")
+    assert redis.actions[:2] == ["1500", "1500"] and redis.actions[-1] == "release"
+
+
+async def test_renew_errors_until_deadline_cancel_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    row, elapsed, redis = await run_with_lease(monkeypatch, [ConnectionError() for _ in range(100)], 30)
+    assert row.status == 2 and (row.result or "").startswith("RuntimeError: ")
+    assert 1.0 < elapsed < 10  # 租期内重试，到期前取消处理器
+    assert "release" not in redis.actions  # 不能假定仍持锁
+
+
+async def test_replaced_token_cancels_handler_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    row, _, redis = await run_with_lease(monkeypatch, [0], 30)
+    assert row.status == 2
+    assert redis.actions == ["1500"]
+
+
+async def test_rejected_definition_is_remembered_until_replaced() -> None:
+    scheduler, _ = make([FuncHandler("h", ok)])
+    bad = definition(cron="0 0 0 1 1 ? 2000")
+    assert scheduler.schedule(bad) is False
+    assert scheduler.rejected(bad) and not scheduler.rejected(definition())
+    assert scheduler.schedule(definition())
+    assert not scheduler.rejected(bad)
+    await scheduler.stop()
