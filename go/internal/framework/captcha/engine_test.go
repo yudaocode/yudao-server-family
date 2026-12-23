@@ -147,8 +147,11 @@ func TestBlockPuzzlePassesOnceAndTicketIsSingleUse(t *testing.T) {
 	if message, passed, _ := engine.Verification(context.Background(), ticket); passed || message != CaptchaInvalid {
 		t.Fatalf("二级票据只能用一次: %s", message)
 	}
-	if message, passed, _ := engine.Verification(context.Background(), "  "); passed || message != "captchaVerification不能为空" {
-		t.Fatalf("空白票据: %s", message)
+	if message, passed, _ := engine.Verification(context.Background(), "  "); passed || message != CaptchaInvalid {
+		t.Fatalf("空白票据按查不到处理: %s", message)
+	}
+	if message, passed, _ := engine.Verification(context.Background(), ""); passed || message != "captchaVerification不能为空" {
+		t.Fatalf("空票据: %s", message)
 	}
 }
 
@@ -215,10 +218,15 @@ func TestClickWordRequiresExactPointCount(t *testing.T) {
 			t.Errorf("%s: %v %v", answerPoints, rep, err)
 		}
 	}
-	store.data[keyPrefix+testToken] = stored
-	ok, _ := encrypt(`[{"x":22,"y":31},{"x":79,"y":45},{"x":150,"y":60}]`, key)
-	if rep, err := engine.Check(context.Background(), testToken, &ok); rep != nil || err != nil {
-		t.Fatalf("容差内应通过: %v %v", rep, err)
+	for _, answerPoints := range []string{
+		`[{"x":22,"y":31},{"x":79,"y":45},{"x":150,"y":60}]`,
+		`[{"x":-5,"y":31},{"x":79,"y":45},{"x":150,"y":60}]`, // 图片外但在容差内，AJ 只比较差值
+	} {
+		store.data[keyPrefix+testToken] = stored
+		encrypted, _ := encrypt(answerPoints, key)
+		if rep, err := engine.Check(context.Background(), testToken, &encrypted); rep != nil || err != nil {
+			t.Errorf("容差内应通过 %s: %v %v", answerPoints, rep, err)
+		}
 	}
 }
 

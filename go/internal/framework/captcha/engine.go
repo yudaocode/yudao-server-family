@@ -51,8 +51,6 @@ const (
 	// hanZiSize font-size 默认 25，水印字号为其一半。
 	hanZiSize     = 25
 	hanZiSizeHalf = hanZiSize / 2
-	imageWidth    = 310
-	imageHeight   = 155
 	wordCount     = 4
 	pictureChars  = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	// CaptchaInvalid RepCodeEnum.API_CAPTCHA_INVALID 的文案。
@@ -436,13 +434,10 @@ func (e *Engine) Check(ctx context.Context, token string, pointJSON *string) (*R
 	return nil, nil
 }
 
-// pointMatches 坐标在图片范围内，且与挑战的差值不超过容差（int64 计算，不会溢出）。
+// pointMatches 与挑战的差值不超过容差（int64 计算，不会溢出）。
 func pointMatches(kind Type, actual, expected point, tolerance int64) bool {
 	x, y := int64(actual.X), int64(actual.Y)
 	ex, ey := int64(expected.X), int64(expected.Y)
-	if x < 0 || x > imageWidth || y < 0 || y > imageHeight {
-		return false
-	}
 	if kind == BlockPuzzle {
 		return absInt64(x-ex) <= tolerance && y == ey
 	}
@@ -459,7 +454,7 @@ func absInt64(v int64) int64 {
 // Verification 二次校验（AbstractCaptchaService#verification）：二级票据存在即删除并通过。
 // 用删除结果判断，并发重放时只有一个请求能通过（Java 是 EXISTS + DEL 两步）。不通过时返回 repMsg。
 func (e *Engine) Verification(ctx context.Context, captchaVerification string) (message string, passed bool, err error) {
-	if strings.TrimSpace(captchaVerification) == "" {
+	if captchaVerification == "" {
 		return "captchaVerification不能为空", false, nil
 	}
 	deleted, err := e.store.Delete(ctx, secondKeyPrefix+captchaVerification)
