@@ -201,14 +201,14 @@ final class DictRepository
 
     private function firstType(BaseQuery $query): ?DictTypeDO
     {
-        $row = $query->order('id')->limit(1)->find();
+        $row = Db::one($query->limit(2)->select()->toArray());
 
         return $row === null ? null : DictTypeDO::fromRow($row, $this->config->zone());
     }
 
     private function firstData(BaseQuery $query): ?DictDataDO
     {
-        $row = $query->order('id')->limit(1)->find();
+        $row = Db::one($query->limit(2)->select()->toArray());
 
         return $row === null ? null : DictDataDO::fromRow($row, $this->config->zone());
     }

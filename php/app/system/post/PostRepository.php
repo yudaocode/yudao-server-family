@@ -159,7 +159,7 @@ final class PostRepository
 
     private function first(BaseQuery $query): ?PostDO
     {
-        $row = $query->order('id')->limit(1)->find();
+        $row = Db::one($query->limit(2)->select()->toArray());
 
         return $row === null ? null : PostDO::fromRow($row, $this->config->zone());
     }

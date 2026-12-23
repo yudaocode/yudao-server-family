@@ -150,7 +150,7 @@ final class NotifyTemplateService
 
     private function validateNotifyTemplateCodeDuplicate(?int $id, string $code): void
     {
-        $found = $this->repository->selectFirstByCode($this->conn, $code);
+        $found = $this->repository->selectByCode($this->conn, $code);
         if ($found !== null && ($id === null || $found->id !== $id)) {
             throw ServiceException::of(ErrorCode::notifyTemplateCodeDuplicate(), $code);
         }

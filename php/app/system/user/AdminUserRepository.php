@@ -90,11 +90,11 @@ final class AdminUserRepository
     }
 
     /**
-     * 按唯一列（username、mobile、email）取主键最小的一行（selectOne，同 Go）。
+     * 按 username、mobile、email 取一行（selectOne）。
      */
     public function selectScopedByColumn(ConnectionInterface $conn, TenantScope $scope, DataPermissionScope $data, string $column, string $value): ?AdminUserDO
     {
-        return $this->rows($this->scoped($conn, $scope, $data)->where(self::TABLE . '.' . $column, '=', $value)->order('id')->limit(1))[0] ?? null;
+        return Db::one($this->rows($this->scoped($conn, $scope, $data)->where(self::TABLE . '.' . $column, '=', $value)->limit(2)));
     }
 
     /**

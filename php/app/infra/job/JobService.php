@@ -48,7 +48,7 @@ final class JobService
         $this->validateCronExpression($req->cronExpression);
 
         return $this->saveWithHandlerLock($req->handlerName, function () use ($operator, $req): int {
-            if ($this->repository->selectFirstByHandlerName($this->conn, $req->handlerName) !== null) {
+            if ($this->repository->selectByHandlerName($this->conn, $req->handlerName) !== null) {
                 throw ServiceException::of(ErrorCode::jobHandlerExists());
             }
             $this->validateJobHandlerExists($req->handlerName);
@@ -93,7 +93,7 @@ final class JobService
         }
         $this->validateJobHandlerExists($req->handlerName);
         if ($req->handlerName !== $job->handlerName
-            && $this->repository->selectFirstByHandlerName($this->conn, $req->handlerName, $job->id) !== null) {
+            && $this->repository->existsOtherHandlerName($this->conn, $req->handlerName, $job->id)) {
             throw ServiceException::of(ErrorCode::jobHandlerExists());
         }
         $values = [

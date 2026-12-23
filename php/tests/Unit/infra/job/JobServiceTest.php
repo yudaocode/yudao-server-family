@@ -58,17 +58,17 @@ final class JobServiceTest extends TestCase
         $conn->method('startTrans')->willReturnCallback(static function () use (&$steps): void {
             $steps[] = 'begin';
         });
-        $conn->method('find')->willReturnCallback(static function () use (&$steps, $duplicate): array {
+        $conn->method('select')->willReturnCallback(static function () use (&$steps, $duplicate): array {
             $steps[] = 'check';
             if (!$duplicate) {
                 return [];
             }
 
-            return [
+            return [[
                 'id' => 9, 'name' => '已有任务', 'status' => 1, 'handler_name' => 'tokenCleanJob',
                 'handler_param' => null, 'cron_expression' => '0 0 3 * * ?', 'retry_count' => 0,
                 'retry_interval' => 0, 'monitor_timeout' => 0, 'create_time' => null,
-            ];
+            ]];
         });
         $conn->expects(self::exactly($duplicate ? 0 : 1))->method('insert')->willReturn(9);
         $conn->expects(self::exactly($duplicate ? 0 : 1))->method('commit');

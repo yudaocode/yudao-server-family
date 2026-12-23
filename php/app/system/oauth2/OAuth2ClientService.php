@@ -39,7 +39,7 @@ final class OAuth2ClientService
      */
     public function validOAuthClient(string $clientId): array
     {
-        $row = $this->query()->where('client_id', '=', $clientId)->order('id')->limit(1)->find();
+        $row = Db::one($this->query()->where('client_id', '=', $clientId)->limit(2)->select()->toArray());
         if ($row === null) {
             throw ServiceException::of(ErrorCode::oauth2ClientNotExists());
         }
@@ -149,11 +149,10 @@ final class OAuth2ClientService
 
     /**
      * OAuth2ClientServiceImpl#validateClientIdExists：selectByClientId 查到另一条（或新建时查到任何一条）即报编号已存在。
-     * 库里同一 client_id 有多行时取第一行（Java selectOne 报系统异常，同 Go）。
      */
     private function validateClientIdExists(?int $id, string $clientId): void
     {
-        $row = $this->query()->where('client_id', '=', $clientId)->order('id')->limit(1)->find();
+        $row = Db::one($this->query()->where('client_id', '=', $clientId)->limit(2)->select()->toArray());
         if ($row !== null && ($id === null || (int) $row['id'] !== $id)) {
             throw ServiceException::of(ErrorCode::oauth2ClientExists());
         }

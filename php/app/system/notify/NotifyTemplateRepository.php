@@ -32,16 +32,6 @@ final class NotifyTemplateRepository
     }
 
     /**
-     * 管理侧查重取第一行（同 Go）。
-     */
-    public function selectFirstByCode(ConnectionInterface $conn, string $code): ?NotifyTemplateDO
-    {
-        $rows = $this->rows($this->query($conn)->where('code', '=', $code)->order('id')->limit(1));
-
-        return $rows[0] ?? null;
-    }
-
-    /**
      * NotifyTemplateMapper#selectByCode（selectOne）：多于一行未删除的同编码模板时按系统异常（TooManyResultsException）。
      */
     public function selectByCode(ConnectionInterface $conn, string $code): ?NotifyTemplateDO

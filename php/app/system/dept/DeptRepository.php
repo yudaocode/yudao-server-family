@@ -56,7 +56,7 @@ final class DeptRepository
     }
 
     /**
-     * DeptMapper#selectByParentIdAndName（selectOne 多于一行时 Java 报错，这里取第一行）。
+     * DeptMapper#selectByParentIdAndName（selectOne）。
      */
     public function selectByParentIdAndName(ConnectionInterface $conn, TenantScope $tenant, DataPermissionScope $data, int $parentId, string $name): ?DeptDO
     {
@@ -113,7 +113,7 @@ final class DeptRepository
 
     private function first(BaseQuery $query): ?DeptDO
     {
-        $row = $query->order('id')->limit(1)->find();
+        $row = Db::one($query->limit(2)->select()->toArray());
 
         return $row === null ? null : DeptDO::fromRow($row, $this->config->zone());
     }

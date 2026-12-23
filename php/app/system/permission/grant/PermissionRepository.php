@@ -110,7 +110,7 @@ final class PermissionRepository
 
     public function selectRoleByColumn(ConnectionInterface $conn, TenantScope $scope, string $column, string $value): ?RoleDO
     {
-        return $this->roles($this->roleQuery($conn, $scope)->where($column, '=', $value)->order('id')->limit(1))[0] ?? null;
+        return Db::one($this->roles($this->roleQuery($conn, $scope)->where($column, '=', $value)->limit(2)));
     }
 
     /**
@@ -290,12 +290,12 @@ final class PermissionRepository
 
     public function selectMenuByParentIdAndName(ConnectionInterface $conn, int $parentId, string $name): ?MenuDO
     {
-        return $this->menus($this->menuQuery($conn)->where('parent_id', '=', $parentId)->where('name', '=', $name)->order('id')->limit(1))[0] ?? null;
+        return Db::one($this->menus($this->menuQuery($conn)->where('parent_id', '=', $parentId)->where('name', '=', $name)->limit(2)));
     }
 
     public function selectMenuByComponentName(ConnectionInterface $conn, string $componentName): ?MenuDO
     {
-        return $this->menus($this->menuQuery($conn)->where('component_name', '=', $componentName)->order('id')->limit(1))[0] ?? null;
+        return Db::one($this->menus($this->menuQuery($conn)->where('component_name', '=', $componentName)->limit(2)));
     }
 
     public function selectMenuCountByParentId(ConnectionInterface $conn, int $parentId): int

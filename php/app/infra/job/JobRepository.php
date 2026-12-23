@@ -87,18 +87,19 @@ final class JobRepository
     }
 
     /**
-     * 同处理器名的第一行（按主键升序）；excludeId 不为 null 时排除该任务。查重取第一行（同 Go；Java selectOne 在库里
-     * 已有多行同名时按系统异常）。
+     * JobMapper#selectByHandlerName（selectOne）。
      */
-    public function selectFirstByHandlerName(ConnectionInterface $conn, string $handlerName, ?int $excludeId = null): ?JobDO
+    public function selectByHandlerName(ConnectionInterface $conn, string $handlerName): ?JobDO
     {
-        $query = $this->query($conn)->where('handler_name', '=', $handlerName);
-        if ($excludeId !== null) {
-            $query = $query->where('id', '<>', $excludeId);
-        }
-        $row = $query->order('id')->limit(1)->find();
+        $row = Db::one($this->query($conn)->where('handler_name', '=', $handlerName)->limit(2)->select()->toArray());
 
         return $row === null ? null : JobDO::fromRow($row, $this->config->zone());
+    }
+
+    /** 除 id 之外是否还有任务用这个处理器名。 */
+    public function existsOtherHandlerName(ConnectionInterface $conn, string $handlerName, int $id): bool
+    {
+        return $this->query($conn)->where('handler_name', '=', $handlerName)->where('id', '<>', $id)->limit(1)->column('id') !== [];
     }
 
     /**

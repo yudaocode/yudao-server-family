@@ -63,6 +63,23 @@ final class Db
     }
 
     /**
+     * MyBatis-Plus selectOne：没有行返回 null，多于一行抛异常（Java TooManyResultsException），按系统异常返回。
+     * rows 由查询限制最多取两行。
+     *
+     * @template T
+     * @param array<T> $rows
+     * @return T|null
+     */
+    public static function one(array $rows): mixed
+    {
+        if (count($rows) > 1) {
+            throw new \RuntimeException('只应有一行，查到了多行');
+        }
+
+        return array_values($rows)[0] ?? null;
+    }
+
+    /**
      * 未删除的行：`表.deleted = 0`。
      */
     public static function notDeleted(BaseQuery $query, string $table): BaseQuery

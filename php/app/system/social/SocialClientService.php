@@ -6,6 +6,7 @@ namespace app\system\social;
 
 use app\framework\common\enums\CommonStatus;
 use app\framework\common\exception\ServiceException;
+use app\framework\db\Db;
 use app\framework\tenant\TenantScope;
 use app\framework\web\PageParam;
 use app\system\enums\ErrorCode;
@@ -112,12 +113,11 @@ final class SocialClientService
     }
 
     /**
-     * SocialClientServiceImpl#validateSocialClientUnique：同租户、同用户类型、同平台已有另一条即报错。库里已有多条时取第一行
-     * （Java selectOne 报系统异常，同 Go）。
+     * SocialClientServiceImpl#validateSocialClientUnique：同租户、同用户类型、同平台已有另一条即报错。
      */
     private function validateUnique(TenantScope $tenant, ?int $id, int $userType, int $socialType): void
     {
-        $found = $this->repository->selectByType($this->conn, $tenant, $socialType, $userType, 1)[0] ?? null;
+        $found = Db::one($this->repository->selectByType($this->conn, $tenant, $socialType, $userType, 2));
         if ($found !== null && ($id === null || $found->id !== $id)) {
             throw ServiceException::of(ErrorCode::socialClientUnique());
         }
