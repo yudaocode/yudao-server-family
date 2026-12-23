@@ -21,6 +21,7 @@ from app.framework.security import Access, ant_match
 from app.framework.web.openapi import (
     Schema,
     common_result,
+    json_response,
     nested_models,
     query_parameters,
     request_body,
@@ -64,6 +65,7 @@ class RouteGroup:
         query: dict[str, Any] | None = None,
         body: type[BaseModel] | None = None,
         result: type[Any] | None = None,
+        response: type[BaseModel] | None = None,
         upload: bool = False,
         raw_required: bool | None = None,
         optional_token: bool = False,
@@ -97,6 +99,8 @@ class RouteGroup:
                 extra["requestBody"] = request_body("*/*", {"type": "string"}, raw_required)
             if result:
                 extra["responses"] = common_result(self._schema(result))
+            elif response:  # 不包 CommonResult 的 JSON
+                extra["responses"] = json_response("返回结果", self._schema(response))
             self._add(method, path, access, endpoint, summary, extra, include_in_schema=True)
             if method == "GET":
                 head = Access(
@@ -139,7 +143,7 @@ class RouteGroup:
             dependencies=[Depends(Guard(access))],
             summary=summary,
             include_in_schema=include_in_schema,
-            # 处理器自己返回 Response，这里只影响接口文档：没有标 result 的（导出、下载、SSE、验证码）不写成 JSON
+            # 处理器自己返回 Response，这里只影响接口文档：没有标 result、response 的（导出、下载、SSE）不写成 JSON
             response_class=JSONResponse if "responses" in extra else Response,
             openapi_extra=extra or None,
             name=f"{endpoint.__module__}.{endpoint.__name__}:{method}",

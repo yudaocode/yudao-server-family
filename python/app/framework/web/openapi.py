@@ -36,10 +36,13 @@ def upload_body(directory: bool) -> Schema:
     return request_body("multipart/form-data", {"type": "object", "required": ["file"], "properties": properties})
 
 
+def json_response(description: str, schema: Schema) -> Schema:
+    return {"200": {"description": description, "content": {"application/json": {"schema": schema}}}}
+
+
 def common_result(data: Schema) -> Schema:
     properties = {"code": {"type": "integer"}, "msg": {"type": "string"}, "data": {"anyOf": [data, {"type": "null"}]}}
-    schema = {"type": "object", "properties": properties}
-    return {"200": {"description": "通用返回结果", "content": {"application/json": {"schema": schema}}}}
+    return json_response("通用返回结果", {"type": "object", "properties": properties})
 
 
 def nested_models(annotation: Any) -> Iterator[type[BaseModel]]:

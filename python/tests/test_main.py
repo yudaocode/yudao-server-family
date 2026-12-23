@@ -88,24 +88,32 @@ async def test_openapi_documents_custom_bindings_and_access() -> None:
                 assert all(len(item["tags"]) == 1 and item["tags"][0] for item in operations.values()), path
         download = paths["/admin-api/infra/file/{configId}/get/{path}"]["get"]
         assert (download["tags"], download["summary"]) == (["管理后台 - 文件存储"], "下载文件")
-        # 通用返回都写明 data 的结构；其余接口（文件、SSE、不包 CommonResult 的验证码）不写成 JSON
+        # 通用返回都写明 data 的结构；验证码不包 CommonResult，其余接口（文件、SSE）不写成 JSON
         others = set()
         for path, operations in paths.items():
             for operation in operations.values():
                 content = operation["responses"]["200"].get("content")
                 if content is None:
                     others.add(path)
+                elif path.startswith("/admin-api/system/captcha/"):
+                    assert content["application/json"]["schema"] == {"$ref": "#/components/schemas/ResponseModel"}
                 else:
                     assert "data" in content["application/json"]["schema"]["properties"], path
         assert {path for path in others if not path.endswith("/export-excel")} == {
-            "/admin-api/system/captcha/get",
-            "/admin-api/system/captcha/check",
             "/admin-api/system/user/get-import-template",
             "/admin-api/infra/codegen/download",
             "/admin-api/infra/file/{configId}/get",
             "/admin-api/infra/file/{configId}/get/{path}",
             "/infra/sse/connect",
         }
+        # 与实际输出同一个模型，字段顺序同 Java 的 ResponseModel、CaptchaVO
+        assert list(schemas["ResponseModel"]["properties"]) == ["repCode", "repMsg", "repData", "success"]
+        assert "#/components/schemas/CaptchaVO" in str(schemas["ResponseModel"]["properties"]["repData"])
+        assert " ".join(schemas["CaptchaVO"]["properties"]) == (
+            "captchaId projectCode captchaType captchaOriginalPath captchaFontType captchaFontSize secretKey "
+            "originalImageBase64 point jigsawImageBase64 wordList pointList pointJson token result "
+            "captchaVerification clientUid ts browserInfo"
+        )
         roles = paths["/admin-api/system/role/simple-list"]["get"]["responses"]["200"]["content"]["application/json"]
         assert roles["schema"]["properties"]["data"]["anyOf"][0]["items"]["$ref"].endswith("/RoleRespVO")
         for operations in paths.values():
