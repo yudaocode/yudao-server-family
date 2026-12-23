@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +13,22 @@ import (
 
 type authorizeBody struct {
 	Name *string `json:"name" validate:"notblank" msg:"notblank=名称不能为空"`
+}
+
+// 没有租户时，匿名请求不受数据权限约束，已登录的管理员按系统异常处理。
+func TestDataScopeWithoutTenant(t *testing.T) {
+	for name, user := range map[string]*security.LoginUser{
+		"匿名":  nil,
+		"管理员": {ID: 1, UserType: enums.UserTypeAdmin, TenantID: 1},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set(backendKey, &fakeBackend{})
+		c.Set(loginUserKey, user)
+		scope, err := DataScope(c)
+		if user == nil && (err != nil || !scope.IsIgnore()) || user != nil && err == nil {
+			t.Errorf("%s: 忽略 %v，错误 %v", name, scope.IsIgnore(), err)
+		}
+	}
 }
 
 // @PreAuthorize 在参数解析与校验之后判定：参数错误先返回 400，参数正确时没有权限返回 403。

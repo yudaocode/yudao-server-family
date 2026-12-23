@@ -1,6 +1,8 @@
 package web
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/common/enums"
@@ -8,6 +10,9 @@ import (
 )
 
 const dataScopeKey = "yudao.dataScope"
+
+// errDataScopeTenant 已登录却没有租户：Java 查用户角色时 TenantContextHolder#getRequiredTenantId 抛异常，不放开数据范围。
+var errDataScopeTenant = errors.New("查询数据权限时 TenantContextHolder 不存在租户编号")
 
 // DataScope 当前请求的部门数据范围，对应 Java DeptDataPermissionRule#getExpression：
 //   - 未登录、非管理员：规则不生效；
@@ -46,7 +51,7 @@ func resolveDataScope(c *gin.Context) (datapermission.Scope, error) {
 	backend := backendOf(c)
 	context := currentTenant(c)
 	if backend == nil || context.tenantID == nil {
-		return datapermission.Ignore("没有租户上下文"), nil
+		return datapermission.Scope{}, errDataScopeTenant
 	}
 	permission, err := backend.GetDeptDataPermission(c.Request.Context(), *context.tenantID, user.ID)
 	if err != nil {

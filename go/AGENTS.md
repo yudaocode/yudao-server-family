@@ -346,6 +346,7 @@ e2e/go/run.sh --keep-logs --file-storage --test-pattern 'test_infra_file*.py'   
 - 验证码的一级挑战与二级票据都用原子的取出并删除（第 8 节），并发校验只签发一张票据、并发登录只有一次通过；Java AJ-Captcha 先读后删，并发下可能多次通过。
 - 验证码 `check` 只接受本服务生成的 32 位小写十六进制 token，文字点选的点数必须与挑战一致（AJ 少点时数组越界、按系统异常返回，多出的点忽略）；不实现 AJ 的请求频率限制（Java 基线未开启）。一次部署只启用一种类型，请求里的 `captchaType` 不参与分发。
 - 未实现 mock 登录。
+- `tenant-id`、`visit-tenant-id` 不是十进制 Long 时一律按未传处理。Java 的 `NumberUtil.isNumber` 认 `0x1F`、`1.5`、`1e3` 和超出 Long 的数字，随后 `Long.valueOf` 抛异常；最终返回什么没有实跑，暂不对齐。
 - 非 API 路径带 `visit-tenant-id`、不带 `tenant-id` 且两者不同时按系统异常处理：Java 在没有租户的上下文里查用户角色，租户插件取不到租户编号而抛异常（按源码推断，未实跑；Java 的角色缓存命中时结果可能不同）。
 
 P1-A（System 管理端第一组）的差异：
