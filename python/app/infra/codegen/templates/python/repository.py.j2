@@ -253,12 +253,12 @@ async def select_<%= m %>_by_join(
     scope: TenantScope,
     join_id: int,
 ) -> RowMapping | None:
-    """按关联字段查一条（一对一；有多条时取编号最小的）。"""
+    """按关联字段查一条（一对一，同 Java selectOne：有多条时按系统异常）。"""
     stmt = _<%= m %>_select(
         scope,
         _<%= m %>_join == join_id,
-    ).order_by(_<%= m %>_pk)
-    return await first_mapping(session, stmt)
+    )
+    return await one_mapping(session, stmt)
 <% endif %>
 
 

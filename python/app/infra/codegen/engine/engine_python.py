@@ -569,7 +569,10 @@ class PyContext:
         if "json_array_contains_if_present" in helpers:
             sqlalchemy |= {"not_", "or_"}
         db = {"audit_values", "first_mapping", "insert_returning_id"}
-        db.add("one_mapping" if self.tree_errors else "paginate")
+        if not self.tree_errors:
+            db.add("paginate")
+        if self.tree_errors or not all(sub.many for sub in self.subs):
+            db.add("one_mapping")
         db |= {"not_deleted"} if any(py.has_deleted for py in self.contexts) else set()
         db |= {
             name

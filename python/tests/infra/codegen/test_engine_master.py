@@ -341,15 +341,68 @@ _SAVE = textwrap.dedent(
 )
 
 
-@pytest.mark.parametrize("name", ["master-normal", "master-inner"])
-def test_save_sub_list_like_java(name: str, tmp_path: Path) -> None:
-    """一对多子表的列表：更新时缺少或为 null、新增与更新时含 null 成员，同 Java 按系统异常，异常传出事务（主表的
-    写入回滚），子表不写不删；更新时空列表删除全部旧行，新增时没有列表照常成功；一对一子表没有传时不改动。"""
-    case = _BY_NAME[name]
+_ONE = textwrap.dedent(
+    """
+    import asyncio, importlib, json, sys
+    from sqlalchemy import true
+
+    item = json.loads(sys.stdin.read())
+    repository = importlib.import_module(item["package"] + ".repository")
+
+
+    class Rows(list):
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self[0] if self else None
+
+
+    class Session:
+        def __init__(self, count):
+            self.rows = Rows({"id": index} for index in range(count))
+
+        async def execute(self, stmt):
+            return self.rows
+
+
+    class Scope:
+        def where(self, table):
+            return true()
+
+
+    results = []
+    for count in range(3):
+        try:
+            select = getattr(repository, f"select_{item['sub']}_by_join")
+            results.append(asyncio.run(select(Session(count), Scope(), 1)))
+        except Exception as raised:
+            results.append(type(raised).__name__)
+    print(json.dumps(results))
+    """
+)
+
+
+@pytest.mark.parametrize("name", ["master-normal", "master-inner", "master-erp"])
+def test_one_to_one_sub_rejects_multiple_rows(name: str, tmp_path: Path) -> None:
+    """按关联字段读取一对一子表（ERP 新增时的查重也用它）：有多条时同 Java selectOne 按系统异常，不任取一条。"""
+    ctx = _install(_BY_NAME[name], tmp_path)
+    single = next(sub for sub in ctx.subs if not sub.many)
+    run = subprocess.run(
+        [sys.executable, "-c", _ONE],
+        input=json.dumps({"package": f"app.generated.{ctx.business_dir}", "sub": single.method}),
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == [None, {"id": 0}, "TooManyResultsError"]
+
+
+def _install(case: dict[str, Any], tmp_path: Path) -> Any:
+    """把一个夹具生成的 Python 后端放进临时的 app 包 `app.generated.<业务目录>`，返回它的 Python 上下文。"""
     ctx = engine.new_context("MYSQL", case["table"], case["columns"], case["sub_tables"], case["sub_columns_list"])
     assert ctx.py is not None
-    many, single = ctx.py.subs
-    assert many.many and not single.many
     app = tmp_path / "app"
     app.mkdir()
     for entry in (PYTHON / "app").iterdir():
@@ -362,7 +415,17 @@ def test_save_sub_list_like_java(name: str, tmp_path: Path) -> None:
         if file.path.startswith("python/"):
             code = file.code.replace(f"app.{ctx.py.module_dir}.{ctx.py.business_dir}", f"app.generated.{target.name}")
             (target / Path(file.path).name).write_text(code, encoding="utf-8")
-    item = {"package": f"app.generated.{target.name}", "klass": ctx.py.klass, "method": ctx.py.method}
+    return ctx.py
+
+
+@pytest.mark.parametrize("name", ["master-normal", "master-inner"])
+def test_save_sub_list_like_java(name: str, tmp_path: Path) -> None:
+    """一对多子表的列表：更新时缺少或为 null、新增与更新时含 null 成员，同 Java 按系统异常，异常传出事务（主表的
+    写入回滚），子表不写不删；更新时空列表删除全部旧行，新增时没有列表照常成功；一对一子表没有传时不改动。"""
+    ctx = _install(_BY_NAME[name], tmp_path)
+    many, single = ctx.subs
+    assert many.many and not single.many
+    item = {"package": f"app.generated.{ctx.business_dir}", "klass": ctx.klass, "method": ctx.method}
     requests = [
         ("update", "missing"),
         ("update", None),
@@ -376,7 +439,7 @@ def test_save_sub_list_like_java(name: str, tmp_path: Path) -> None:
     sub = {"sub": many.method, "sub_pk": many.pk_column, "json": many.field_name, "field": many.field_attr}
     run = subprocess.run(
         [sys.executable, "-c", _SAVE],
-        input=json.dumps({**item, **sub, "pk": ctx.py.pk_attr, "requests": requests}),
+        input=json.dumps({**item, **sub, "pk": ctx.pk_attr, "requests": requests}),
         capture_output=True,
         text=True,
         cwd=tmp_path,
