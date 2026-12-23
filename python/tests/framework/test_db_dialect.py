@@ -11,7 +11,8 @@ import pytest
 from sqlalchemy import BigInteger, Column, MetaData, String, Table, insert, select
 from sqlalchemy.dialects import mysql, oracle, postgresql
 from sqlalchemy.engine import Dialect
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 
 from app.framework.common.util.number import round_float32
 from app.framework.db import (
@@ -33,11 +34,11 @@ from app.framework.db import (
     parse_database_url,
     parse_mysql_url,
 )
-from app.framework.db.database import _advisory_lock_key
+from app.framework.db.database import NamedLockBusyError, _advisory_lock_key, _lock_row
 from app.framework.db.dialects import YudaoSqlServerDialect
 from app.framework.db.query import GeneratedKeyOverflowError
 from app.system.oauth2 import token_repository
-from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE
+from app.system.sms.code import SEND_ADVISORY_LOCK_NAME, SEND_LOCK_NAMESPACE, SEND_LOCK_ROW
 from app.system.social import repository as social_repository
 from app.system.tenant import repository as tenant_repository
 from app.system.user import repository as user_repository
@@ -235,9 +236,25 @@ async def test_named_lock_namespace_length() -> None:
     db = Database(create_async_engine("mysql+asyncmy://u:p@127.0.0.1:1/d"), ZoneInfo("Asia/Shanghai"))
     for namespace in ("", "x" * 18):
         with pytest.raises(ValueError, match="命名空间"):
-            async with db.locked_transaction(namespace, "13900000000"):
+            async with db.locked_transaction(namespace, "13900000000", row=SEND_LOCK_ROW):
                 pass
     await db.dispose()
+
+
+async def test_oceanbase_lock_row() -> None:
+    """同名占用同一个负数主键、插入后删除；等锁超时按锁忙，其它数据库错误照常抛出。"""
+    conn = Mock(spec=AsyncConnection)
+    for name in ("sms_code_send:13900000000", "sms_code_send:13900000000", "sms_code_send:13900000001"):
+        await _lock_row(conn, SEND_LOCK_ROW, name)
+    calls = [(str(call.args[0]), call.args[1]["id"]) for call in conn.execute.await_args_list]
+    assert calls[0][0].startswith("INSERT INTO system_sms_code (id, mobile, ")
+    assert calls[1][0] == "DELETE FROM system_sms_code WHERE id = :id"
+    ids = [row_id for _, row_id in calls]
+    assert ids[0] == ids[1] == ids[2] < 0 and ids[4] == ids[5] != ids[0]
+    for code, expected in ((1205, NamedLockBusyError), (1364, OperationalError)):
+        conn.execute.side_effect = OperationalError("INSERT", {}, Exception(code, "x"))
+        with pytest.raises(expected):
+            await _lock_row(conn, SEND_LOCK_ROW, "a")
 
 
 def _sql(dialect: Dialect, stmt: Any) -> str:

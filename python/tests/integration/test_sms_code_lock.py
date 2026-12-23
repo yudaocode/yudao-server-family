@@ -310,6 +310,25 @@ async def test_mysql_lock_name_scoped_to_database(env: Env, monkeypatch: pytest.
     assert await lock_free(env, mobile)
 
 
+async def test_oceanbase_row_lock_serializes_first_sends(env: Env) -> None:
+    """OceanBase 用占位行代替命名锁：从未用过的手机号并发首发只成功一次，不留占位行。"""
+    if not is_mysql(env) or "OceanBase" not in (await env.sql("SELECT VERSION()"))[0][0]:
+        pytest.skip("只有 OceanBase 用占位行")
+    scope = TenantScope.of(await env.create_tenant())
+    sms = RecordingSms()
+    codes_service = service(env, sms)
+    for _ in range(10):
+        mobile = new_mobile()
+        results = await asyncio.gather(
+            *(codes_service.send_sms_code(scope, None, mobile, SCENE_LOGIN, new_ip()) for _ in range(6)),
+            return_exceptions=True,
+        )
+        failed = [error for error in results if error is not None]
+        assert [getattr(error, "code", error) for error in failed] == [SMS_CODE_SEND_TOO_FAST.code] * 5
+        assert await codes(env, mobile) == [(SCENE_LOGIN, 1)] and sms.sent.count(mobile) == 1
+    assert (await env.sql("SELECT COUNT(*) FROM system_sms_code WHERE id < 0"))[0][0] == 0
+
+
 async def test_postgres_advisory_lock_shared_with_previous_version(env: Env) -> None:
     """b90cf6d 的 PostgreSQL 签发锁是 `pg_try_advisory_xact_lock(SHA-256("sms_code_send_lock:手机号") 前 8 字节)`：另一
     个事务按旧版本的写法持有该锁时，新版本同一手机号按发送过快拒绝、不写验证码；旧事务结束后照常签发。"""

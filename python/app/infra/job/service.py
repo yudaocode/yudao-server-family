@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
-from app.framework.db import Database, NamedLockBusyError, auto_id
+from app.framework.db import Database, LockRow, NamedLockBusyError, auto_id
 from app.framework.db.query import GeneratedKeyOverflowError
 from app.framework.job import CronEvaluationError, CronExpression, CronParseError, JobDefinition, Scheduler
 from app.framework.job import is_valid_expression as is_valid_cron
@@ -60,6 +60,7 @@ MAX_NEXT_TIMES = 10_000
 REFRESH_TIMEOUT = 10.0
 # 等待其它实例释放同名处理器命名锁的时限（秒）
 HANDLER_LOCK_TIMEOUT = 5.0
+HANDLER_LOCK_ROW = LockRow("infra_job", ("name", "status", "handler_name", "cron_expression"))
 
 
 class SelectByIdsEmptyError(RuntimeError):
@@ -278,7 +279,8 @@ class JobService:
         async with contextlib.AsyncExitStack() as stack:
             while True:
                 try:
-                    session = await stack.enter_async_context(self._db.locked_transaction("job", handler_name))
+                    lock = self._db.locked_transaction("job", handler_name, row=HANDLER_LOCK_ROW)
+                    session = await stack.enter_async_context(lock)
                     break
                 except NamedLockBusyError:
                     if time.monotonic() >= deadline:

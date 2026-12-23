@@ -10,11 +10,13 @@ import contextlib
 import hashlib
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any
 
 from sqlalchemy import URL, Integer, outparam, text
 from sqlalchemy.dialects import registry
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.framework.db.db_type import MYSQL, ORACLE, POSTGRESQL, SQLSERVER
@@ -32,6 +34,14 @@ class TooManyResultsError(RuntimeError):
 
 class NamedLockBusyError(RuntimeError):
     """`Database.locked_transaction` 的命名锁正被别的连接持有。"""
+
+
+@dataclass(frozen=True, slots=True)
+class LockRow:
+    """OceanBase 上代替命名锁的占位行所在的表，与它没有默认值的非空列（除 id 外）。"""
+
+    table: str
+    columns: tuple[str, ...]
 
 
 # MySQL 的命名锁按服务器实例共享、不分库：锁名在服务端拼上当前库名再取 SHA-1（`yudao:<命名空间>:<SHA-1(库名:键)>`），
@@ -52,6 +62,7 @@ SQL_SERVER_LOCK_SQL = (
 )
 # GET_LOCK 的名称最长 64 个字符：'yudao:' 6 个、':' 1 个、SHA-1 40 个，命名空间最长 17 个
 _MAX_LOCK_NAMESPACE = 17
+MYSQL_LOCK_WAIT_TIMEOUT = 1205
 _AFTER_COMMIT = "yudao.after_commit"
 
 
@@ -95,6 +106,22 @@ async def _try_transaction_lock(conn: AsyncConnection, kind: str, name: str) -> 
     return status == 0
 
 
+async def _lock_row(conn: AsyncConnection, row: LockRow, name: str) -> None:
+    """在当前事务里占用由 name 算出的负数主键：插入后马上删除，行锁保留到事务结束，不留行。同名的另一个事务在插入时
+    等待，超过数据库的锁等待时间按锁忙。不同名字算出同一主键时只会多等。只用于 OceanBase：InnoDB 上三个事务这样
+    争同一主键会死锁。"""
+    row_id = -int(hashlib.sha1(name.encode()).hexdigest()[:13], 16) - 1
+    names = ", ".join(("id", *row.columns))
+    values = ", ".join((":id", *("'0'" for _ in row.columns)))
+    try:
+        await conn.execute(text(f"INSERT INTO {row.table} ({names}) VALUES ({values})"), {"id": row_id})
+    except DBAPIError as error:
+        if error.orig is not None and error.orig.args[:1] == (MYSQL_LOCK_WAIT_TIMEOUT,):
+            raise NamedLockBusyError(row.table) from error
+        raise
+    await conn.execute(text(f"DELETE FROM {row.table} WHERE id = :id"), {"id": row_id})
+
+
 class Database:
     """连接池与会话工厂。`session()` 开启会话；需要事务时由最外层 service 用 `async with session.begin()`。"""
 
@@ -103,6 +130,7 @@ class Database:
         self.engine = engine
         self.time_zone = time_zone
         self._sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+        self._oceanbase: bool | None = None  # 首次取命名锁时按 VERSION() 判定
 
     @classmethod
     def connect(cls, raw_url: str, time_zone: tzinfo, max_open: int = DEFAULT_MAX_OPEN_CONNS) -> Database:
@@ -158,7 +186,7 @@ class Database:
 
     @contextlib.asynccontextmanager
     async def locked_transaction(
-        self, namespace: str, key: str, *, advisory_name: str | None = None
+        self, namespace: str, key: str, *, row: LockRow, advisory_name: str | None = None
     ) -> AsyncIterator[AsyncSession]:
         """在一个 READ COMMITTED 事务里持有数据库命名锁（不等待），产出这个事务的会话，正常结束时提交、异常时回滚。
 
@@ -168,7 +196,9 @@ class Database:
         连接还回连接池；PostgreSQL 用 `pg_try_advisory_xact_lock`（咨询锁本身按库区分），键取 `advisory_name`（默认
         `命名空间:键`）的哈希，事务结束时自动释放；沿用旧版本的咨询锁名称时传入 `advisory_name`，新旧版本交叉运行时仍
         互斥；Oracle 用随事务释放的 `DBMS_LOCK`（`ORACLE_LOCK_SQL`），SQL Server 用随事务释放的 `sp_getapplock`
-        （`SQL_SERVER_LOCK_SQL`），名称同 PostgreSQL。事务固定
+        （`SQL_SERVER_LOCK_SQL`），名称同 PostgreSQL。OceanBase 首次并发 `GET_LOCK` 同一名字时各会话可能各分配一个
+        锁编号、都返回成功（4.4.2 的 ObGetLockExecutor 先查后写），改用 row 表里的占位行（`_lock_row`），这时会等待
+        上一个持有者结束。事务固定
         READ COMMITTED：拿到锁之后的查询能看到上一个持有者已提交的写入（MySQL 默认的 REPEATABLE READ、部署把 PostgreSQL
         默认级别调高时，快照可能早于上一个持有者的提交）。拿不到锁时抛 NamedLockBusyError；`after_commit` 登记的回调在
         确认提交后立即调用。"""
@@ -176,9 +206,11 @@ class Database:
             raise ValueError(f"命名锁的命名空间须为 1–{_MAX_LOCK_NAMESPACE} 个字符")
         async with self.engine.connect() as conn:
             await conn.execution_options(isolation_level="READ COMMITTED")
-            if self.kind != MYSQL:
+            if self.kind != MYSQL or await self._is_oceanbase(conn):
                 async with conn.begin():
-                    if not await _try_transaction_lock(conn, self.kind, advisory_name or f"{namespace}:{key}"):
+                    if self.kind == MYSQL:
+                        await _lock_row(conn, row, f"{namespace}:{key}")
+                    elif not await _try_transaction_lock(conn, self.kind, advisory_name or f"{namespace}:{key}"):
                         raise NamedLockBusyError(namespace)
                     async with self._sessions(bind=conn) as session:
                         yield session
@@ -202,6 +234,13 @@ class Database:
                 _run_after_commit(session)
             finally:
                 await self._release_mysql_lock(conn, lock)
+
+    async def _is_oceanbase(self, conn: AsyncConnection) -> bool:
+        if self._oceanbase is None:
+            version = str((await conn.execute(text("SELECT VERSION()"))).scalar_one())
+            await conn.commit()
+            self._oceanbase = "OceanBase" in version
+        return self._oceanbase
 
     @staticmethod
     async def _release_mysql_lock(conn: AsyncConnection, lock: Mapping[str, str]) -> None:

@@ -22,7 +22,7 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.common.exception import ServiceException
-from app.framework.db import Database, NamedLockBusyError, after_commit
+from app.framework.db import Database, LockRow, NamedLockBusyError, after_commit
 from app.framework.tasks import PostCommitTasks
 from app.framework.tenant import TenantScope
 from app.system.enums import (
@@ -52,6 +52,7 @@ KEY_SEND_IP_HOUR_COUNT = "sms_code_send_ip_hour_count:{}:{}"
 # `yudao:sms_code_send:SHA-1(库名:手机号)`，与 PHP、Node.js、115d495 相同（与 b90cf6d 的原样短名不同，从 b90cf6d 切换先
 # 排空旧版签发，见 python/AGENTS.md 第 13 节的切换矩阵）
 SEND_LOCK_NAMESPACE = "sms_code_send"
+SEND_LOCK_ROW = LockRow("system_sms_code", ("mobile", "code", "create_ip", "scene", "today_index", "used"))
 # PostgreSQL 咨询锁沿用 b90cf6d 的名称（键为它的 SHA-256 前 8 字节），与 b90cf6d 交叉签发时仍互斥；115d495 的键取
 # `sms_code_send:手机号`，与本版不同，从 115d495 切换先排空旧版签发
 SEND_ADVISORY_LOCK_NAME = "sms_code_send_lock:{}"
@@ -183,7 +184,7 @@ class SmsCodeService:
         也不会让两次签发都通过），没拿到锁按发送过快处理。事务确认提交后立即以新验证码调用 dispatch。"""
         try:
             async with self._db.locked_transaction(
-                SEND_LOCK_NAMESPACE, mobile, advisory_name=SEND_ADVISORY_LOCK_NAME.format(mobile)
+                SEND_LOCK_NAMESPACE, mobile, row=SEND_LOCK_ROW, advisory_name=SEND_ADVISORY_LOCK_NAME.format(mobile)
             ) as session:
                 code = await self._create_locked(session, operator, tenant_id, mobile, scene, ip)
                 after_commit(session, lambda: dispatch(code))
