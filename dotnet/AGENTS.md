@@ -327,11 +327,13 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 
 - 管理侧按名称、编码查重（部门、岗位、字典、菜单、角色、参数配置、租户名称、套餐名称、用户的账号、手机、邮箱、OAuth2 客户端、通知模板编码、社交客户端与社交用户）照 Java `BaseMapperX#selectOne`：库里已有多行时按系统异常（`System/Dal/SelectOneQueries.cs`）。
 - 操作日志在事务提交后同步写入（失败只记应用日志，不影响业务结果）；Java 由 mzt-biz-log 在方法返回后异步写入。差异文案按 mzt-biz-log 默认模板与 Java 属性名字母序。Java 的 `updateRole` 没有事务，这里校验与更新在一个事务里。
+- 操作日志的 `creator`、`updater` 不写操作人。Java 写操作人：线程池用 `TtlRunnable` 把登录用户带进异步线程，再由 `DefaultDBFieldHandler` 填充（实跑）。
+- 操作日志写库前按列宽截断：`type`、`sub_type` 50 个字符，`action`、`extra` 2000，`request_method` 16，`request_url` 255，`user_ip` 50，`user_agent` 512。Java 不截断，超长时写库失败，只丢这条日志，业务结果不受影响（`user_agent` 超长已实跑）。
 - 角色菜单授权在 READ COMMITTED 事务里对租户行、套餐行加共享锁后再过滤与写入（与 Go 一致），Java 在事务外过滤。
 - 不实现角色、菜单、权限、用户角色的缓存，每次查库，所以授权和数据范围修改立即生效；Java 依赖 `@CacheEvict`。
 - 用户：吊销令牌时删除的访问令牌、刷新令牌、授权码补更新人（Java `deleteById(id)` 不补）；`@InDict` 每次查库，没有 Java 的 1 分钟本地缓存；个人资料修改不发 `AdminUserProfileUpdateMessage`（没有订阅方）。`update` 请求不带 `id` 时，`nickname` 或 `avatar` 不为 null 按系统异常，这两项和 `postIds` 都没有时不改库、照常成功，都同 Java；只带 `postIds` 时不同，这里按系统异常、不写库，Java 返回成功，并且每次请求都插入 `user_id` 为 0 的岗位关联（实跑）。`delete-list` 含 `null` 成员时在删除前按系统异常返回，不写库（Java 删除后在 `@CacheEvict` 键为 null 时失败并回滚，结果相同）。
 - 租户与套餐：套餐改菜单（套餐行写锁）、租户修改（租户行写锁，原、新套餐行按编号升序共享锁）、创建租户（套餐行共享锁）都在事务里加锁，前两者用 READ COMMITTED（与 Go 一致）；Java 默认隔离级别且不加锁。套餐 `menuIds` 的 `null` 成员照 Java 存进 JSON 列（见上文 null 成员一条）。创建租户时角色、用户的「创建」操作日志在整个事务提交后写在新租户下，回滚时都不写。
-- `@Email` 的域名正则把 Java 的占有量词改写成等价的原子组（.NET 不支持占有量词），单测 `ValidationAttributesTests` 覆盖。
+- `@Email` 的域名正则把 Java 的占有量词改写成等价的原子组（.NET 不支持占有量词），单测 `ValidationAttributesTests` 覆盖。国际化域名用 `IdnMapping` 转成 ASCII 再判断长度，Java 用 `IDN.toASCII`；未分配字符、从右到左文字混排等边界写法的取舍可能不同，没有逐条对照。
 - 用户 `update` 的目标在数据范围外时照 Java：带范围的 UPDATE 不改用户行，岗位关联照常改、记操作日志，接口返回成功。保留一处安全收紧：`delete-list` 只对实际删除到的用户清理角色与岗位关联（令牌本来就只吊销删到的用户），范围外的用户不受影响（Java 对请求里的全部编号清理角色与岗位；E2E 没有范围外批删的用例）。`UserHttpTests.DataScopeTenantsAndAccountCount` 覆盖。
 - 套餐删除（单个与批量）在 READ COMMITTED 事务里先对套餐行加写锁（批量按编号升序），再查是否有租户在用、只删锁住的行；建租户、改租户对套餐行加共享锁，所以并发建租户或换套餐不会留下指向已删除套餐的租户。Java 不加锁（同源竞态）。等锁时请求占着一个连接，最长到 MySQL `innodb_lock_wait_timeout`（默认 50 秒）后按系统异常返回，只有管理员能触发。`ReviewRegressionHttpTests.PackageDeleteWaitsForInFlightTenantAndRechecksUsage`、`PackageDeleteListWaitsForInFlightTenantAndRejectsWholeBatch` 与单连接池用例覆盖。
 - 库里 JSON 集合列（套餐 `menu_ids`、角色 `data_scope_dept_ids`、用户 `post_ids`）的 null 成员（历史数据或照 Java 新写入的）：响应照 Java HashSet 输出 `null`（排在 0 号桶）；授权、岗位查询用去掉 null 的投影；自定义数据范围的部门含 null 且不是「全部」时照 Java 的拆箱失败按系统异常。套餐改菜单时旧值含 null 与新值不相等，照 Java 重新同步各租户角色。`ReviewRegressionHttpTests.HistoricalNullMembersAreKeptInResponses` 覆盖。
@@ -371,7 +373,10 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 库里的 `config` 为空白（按 `Character.isWhitespace`）时照 MyBatis-Plus `AbstractJsonTypeHandler` 读成 null：详情与分页照常返回 `"config": null`，修改、删除照常；用它取客户端（上传、测试上传、下载）按系统异常（Java 构造客户端时 NPE）。E2E `test_file_config_binding.test_blank_stored_config_reads_as_null` 覆盖。
 - 删除文件配置、文件记录写 `updater`、`update_time`（MyBatis-Plus `deleteById` 的填充）；DB 内容行按 `delete(Wrapper)` 只写 `deleted`。
 - multipart 解析与 Go 第 4 节的已知差异：只对空请求体按没有部件处理，有内容却没有分隔符的请求体按系统异常（Go 与 Tomcat 视为没有部件）；部件头由 `MultipartReader` 解析，非 UTF-8 字节换成 U+FFFD，超过 8192 字节由读取器的硬上限判超限；只认 UTF-8、ISO-8859-1、US-ASCII 字符集，其它字符集的编码字保留原值（与 Go 相同）。
-- 请求 URI 防火墙（`Framework/Web/RequestFirewallMiddleware.cs`，同 Go `web.Firewall`）：原始请求目标在查询串之前的部分含 `%2f`（Tomcat encodedSolidusHandling=reject）或 StrictHttpFirewall 的默认拒绝项（分号与编码分号、编码的 `.`、反斜杠与编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029）、不是规范路径（`//`、`.` 与 `..` 段）、含控制字符时直接 400 空响应体，不进路由。排在 CORS 之后、API 访问日志之前，被拒绝的请求不写访问日志（Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的拒绝可能写一条）；`%2f` 的拒绝也带 CORS 头（Java 在 Tomcat 层拒绝，不带）。只查 URI，不查请求头与参数名。单测 `RequestFirewallTests`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。
+- 请求 URI 防火墙（`Framework/Web/RequestFirewallMiddleware.cs`，同 Go `web.Firewall`）：原始请求目标在查询串之前的部分含 `%2f`（Tomcat encodedSolidusHandling=reject）或 StrictHttpFirewall 的默认拒绝项（分号与编码分号、编码的 `.`、反斜杠与编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029）、不是规范路径（`//`、`.` 与 `..` 段）、含控制字符时直接 400 空响应体，不进路由。排在 CORS 之后、API 访问日志之前，被拒绝的请求不写访问日志（Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的拒绝可能写一条）；`%2f` 的拒绝也带 CORS 头（Java 在 Tomcat 层拒绝，不带）。只查 URI，不查请求头与参数名。单测 `RequestFirewallTests`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。下面几种 Java 返回 400，这个中间件没有检查（按中间件源码得出，没有实跑）：
+  - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
+  - 不能按 UTF-8 解码的百分号编码（如 `%zz`、`%80`）。
+  - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
 - LOCAL 读取时不存在或是目录返回 404；命名管道等特殊文件没有单独处理，打开时会阻塞（Go 按打开后的句柄判断，只读普通文件）。
 - 上传路径的日期按服务时区（`YUDAO_TIME_ZONE`），Java 按 JVM 默认时区。下载的 `Content-Type` 不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - `removeUrlQuery` 照 Go：控制字符、主机不合法（`[` 开头没有 `]`、括号内不是 IPv6、括号后不是 `:端口`）与端口不是数字按系统异常「文件 URL 无法解析」（文案不带原地址；hutool `URLUtil#url` 会改按文件路径解析，E2E `test_unparsable_file_url_error_hides_url` 按家族规则要求系统异常），其余写法按 `java.net.URL` 的宽松规则去掉查询串、片段与用户信息；没有 scheme 的值照 Java 退回 `file:` 加工作目录。只对照了 Java 探针里的样本。
