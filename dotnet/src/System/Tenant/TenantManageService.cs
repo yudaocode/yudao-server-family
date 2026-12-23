@@ -69,7 +69,7 @@ public interface ITenantPackageService
 }
 
 /// <summary>
-/// <see cref="ITenantManageService"/> 与 <see cref="ITenantPackageService"/> 的实现。查重取第一行（见差异记录）。
+/// <see cref="ITenantManageService"/> 与 <see cref="ITenantPackageService"/> 的实现。查重时库里已有多行按系统异常（Java selectOne）。
 /// 一致性（.NET 增强，与 Go 参照一致；Java 默认隔离级别且不加锁）：
 /// <list type="bullet">
 /// <item>套餐改菜单：READ COMMITTED，先锁套餐行（FOR UPDATE），再按 package_id 枚举租户并传播。</item>
@@ -471,7 +471,7 @@ internal sealed class TenantManageService(
         return rows.Select(TenantPackageSimpleRespVO.Of).ToList();
     }
 
-    /// <summary>TenantPackageServiceImpl#validateTenantPackageNameUnique：StrUtil.isBlank 时跳过；取第一行比较编号。</summary>
+    /// <summary>TenantPackageServiceImpl#validateTenantPackageNameUnique：StrUtil.isBlank 时跳过；多于一行按系统异常。</summary>
     private static async Task ValidatePackageNameUniqueAsync(ISqlSugarClient db, long? id, string? name)
     {
         if (StringUtils.IsBlank(name))

@@ -258,6 +258,7 @@ System 管理面的差异（由 `tests/IntegrationTests` 与 `e2e/tests/test_sys
 - 管理侧按名称、编码查重（部门、岗位、字典、菜单、角色、参数配置、租户名称、套餐名称、用户的账号、手机、邮箱、OAuth2 客户端、通知模板编码、社交客户端与社交用户）照 Java `BaseMapperX#selectOne`：库里已有多行时按系统异常（`System/Dal/SelectOneQueries.cs`，33144e8 根因复核收回原先的「取第一行」）。
 - 操作日志在事务提交后同步写入（失败只记应用日志，不影响业务结果）；Java 由 mzt-biz-log 在方法返回后异步写入。差异文案按 mzt-biz-log 默认模板与 Java 属性名字母序。Java 的 `updateRole` 没有事务，这里校验与更新在一个事务里。
 - 角色菜单授权在 READ COMMITTED 事务里对租户行、套餐行加共享锁后再过滤与写入（与 Go 一致），Java 在事务外过滤。
+- `tenant-id`、`visit-tenant-id` 不是十进制整数或超出 long 时按未传处理。Java 的 `NumberUtil.isNumber` 认 `0x1F`、`1.5`、`1e3` 等写法，随后 `Long.valueOf` 抛异常；这是按源码判断，没有对 Java 实跑。
 - 不实现角色、菜单、权限、用户角色的缓存，每次查库，所以授权和数据范围修改立即生效；Java 依赖 `@CacheEvict`。
 - Excel（FN-3，`Framework/Excel` 手写 OOXML，各模块 `*Excel.cs` 定义列）：15 个 `export-excel`（System 的 user、tenant、login-log、operate-log、sms-template、sms-log、post、role、dict-data、dict-type，Infra 的 config、job、job-log、api-access-log、api-error-log）与用户 `get-import-template`（不要权限）、`import`（`system:user:import`）照 Java Controller 的权限与校验；查询条件照分页校验后把 `pageSize` 改成 -1 全量导出（Role 导出要校验，Config 导出 `Validate = false` 同 Java 不带 `@Valid`），`dict-type/export-excel` 的权限照 Java 用 `system:dict:query`。与 Java 的差异：
   - 只读写 xlsx，非 xlsx 内容按系统异常；导入前按 zip 中央目录预检与解压上限（见第 12 节 FN-3）。

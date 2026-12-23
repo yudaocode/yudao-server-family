@@ -76,8 +76,7 @@ internal sealed class PermissionAssignService(DbFactory dbFactory, RoleService r
         }, IsolationLevel.ReadCommitted);
 
     /// <summary>
-    /// 数据权限部门含 null 成员：Java 会把 null 存进 JSON 列，这里不保存 null 成员，按系统异常拒绝（与 Go 参照一致，见差异记录）；
-    /// 拒绝放在角色存在、非内置的校验之后（RoleServiceImpl#updateRoleDataScope 先 validateRoleForUpdate）。
+    /// PermissionServiceImpl#assignRoleDataScope：先校验角色存在、非内置，数据权限部门含 null 成员时照 Java 原样存进 JSON 列。
     /// </summary>
     public Task AssignRoleDataScopeAsync(TenantScope tenant, long? operatorId, PermissionAssignRoleDataScopeReqVO request) =>
         roleService.UpdateRoleDataScopeAsync(tenant, operatorId, request.RoleId!.Value, request.DataScope!.Value, request.DataScopeDeptIds);

@@ -107,12 +107,10 @@ public static class HttpContextExtensions
         {
             scope = DataPermission.DataPermissionScope.Ignore("跨租户访问 skipPermissionCheck");
         }
-        else if (state.TenantId is not { } tenantId)
-        {
-            scope = DataPermission.DataPermissionScope.Ignore("没有租户上下文");
-        }
         else
         {
+            // 租户守卫已按登录用户补齐租户；仍没有时不放开数据范围（Java 按空租户取数据权限时空指针）
+            var tenantId = state.TenantId ?? throw new InvalidOperationException("已登录但没有租户上下文，无法计算数据范围");
             var backend = context.RequestServices.GetService(typeof(ISecurityBackend)) as ISecurityBackend
                 ?? throw new InvalidOperationException("没有注册 ISecurityBackend");
             var permission = await backend.GetDeptDataPermissionAsync(tenantId, user.Id, context.RequestAborted).ConfigureAwait(false);

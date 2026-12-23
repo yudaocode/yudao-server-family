@@ -1,5 +1,9 @@
+using Microsoft.AspNetCore.Http;
 using Xunit;
+using Yudao.Framework.Common.Enums;
 using Yudao.Framework.DataPermission;
+using Yudao.Framework.Security;
+using Yudao.Framework.Web;
 
 namespace Yudao.UnitTests.DataPermission;
 
@@ -17,6 +21,25 @@ public class DataPermissionScopeTests
         Assert.True(ignore.IsIgnore);
         Assert.True(ignore.AllowsNullDept);
         Assert.True(ignore.AllowsDept(99));
+    }
+
+    /// <summary>管理员已登录却没有租户上下文时按系统异常，不放开数据范围；未登录、非管理员时规则不生效。</summary>
+    [Fact]
+    public async Task MissingTenantDoesNotOpenTheScope()
+    {
+        static DefaultHttpContext Context(int? userType)
+        {
+            var context = new DefaultHttpContext();
+            if (userType is { } type)
+            {
+                RequestSecurityState.Of(context).User = new LoginUser { Id = 7, UserType = type, TenantId = 1, ExpiresTime = DateTime.UnixEpoch };
+            }
+            return context;
+        }
+        Assert.True((await Context(null).GetDataScopeAsync()).IsIgnore);
+        Assert.True((await Context(UserType.Member).GetDataScopeAsync()).IsIgnore);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Context(UserType.Admin).GetDataScopeAsync());
+        Assert.Contains("没有租户上下文", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
