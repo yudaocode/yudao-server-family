@@ -46,13 +46,13 @@ func postgresISODate(column, rest string) string {
 
 // LikeDateTimeIfPresent DATETIME 列的 likeIfPresent（同 LikeDateIfPresent，Java 同样编译不过）：对列显式格式化到
 // 微秒的 `yyyy-MM-dd HH:mm:ss.ffffff` 做包含匹配——MySQL `DATE_FORMAT(列, '%Y-%m-%d %H:%i:%s.%f')`，PostgreSQL
-// `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`，SQL Server `CONVERT` 样式 121。小数固定 6 位，与列的小数位数和会话设置无关，两库对同一值命中相同：
+// `to_char(列, 'YYYY-MM-DD HH24:MI:SS.US')`，SQL Server `CONVERT` 样式 121（第 7 位小数截去，不能先转 datetime2(6)，那样会进位）。小数固定 6 位，与列的小数位数和会话设置无关，两库对同一值命中相同：
 // `.1`、`.100000` 都命中 `.100000`（r18 之前 PostgreSQL 的文本去掉小数尾零，`.100000` 只在 MySQL 命中），
 // `12:00:00` 命中这一秒内任意小数，带 `T` 的写法不命中。
 func LikeDateTimeIfPresent(query *gorm.DB, column string, value *string) *gorm.DB {
 	return likeFormatted(query, "DATE_FORMAT("+column+", '%Y-%m-%d %H:%i:%s.%f')",
 		postgresISODate(column, "-MM-DD HH24:MI:SS.US"),
-		"CONVERT(varchar(26), CAST("+column+" AS datetime2(6)), 121)", value)
+		"CONVERT(varchar(26), CAST("+column+" AS datetime2(7)), 121)", value)
 }
 
 func likeFormatted(query *gorm.DB, mysqlExpr, postgresExpr, sqlServerExpr string, value *string) *gorm.DB {
