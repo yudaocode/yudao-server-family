@@ -190,7 +190,8 @@ internal sealed class CodegenMetaReader(DbConnection connection, string kind)
 
     /// <summary>
     /// SQL Server 列的 Java 类型：Java 在 SQL Server 上改用 Generator 的 SQLQuery，按类型名依次匹配（<c>SqlServerTypeConvert</c>，
-    /// DateType.TIME_PACK），与其它库按 JDBC 类型换算不同，如 smallint、tinyint 都是 Integer。
+    /// DateType.TIME_PACK），与其它库按 JDBC 类型换算不同：smallint、tinyint 都是 Integer，decimal、numeric 是 Double，float、real 是 Float，
+    /// 行版本 timestamp 因名称含 time 是 LocalDateTime。生成的 C# 属性对 BigDecimal、Double、Float 一律用 decimal，存取不丢精度。
     /// </summary>
     internal static string SqlServerJavaType(string typeName)
     {
@@ -198,13 +199,12 @@ internal sealed class CodegenMetaReader(DbConnection connection, string kind)
         return Has("char") || Has("xml") || Has("text") ? "String"
             : Has("bigint") ? "Long"
             : Has("int") ? "Integer"
-            : Has("timestamp") ? "byte[]"
             : Has("date") || Has("time") ? typeName switch { "date" => "LocalDate", "time" => "LocalTime", _ => "LocalDateTime" }
             : Has("bit") ? "Boolean"
-            : Has("decimal") || Has("numeric") || Has("money") ? "BigDecimal"
+            : Has("decimal") || Has("numeric") ? "Double"
+            : Has("money") ? "BigDecimal"
             : Has("binary") || Has("image") ? "byte[]"
-            : Has("float") ? "Double"
-            : Has("real") ? "Float"
+            : Has("float") || Has("real") ? "Float"
             : "String";
     }
 

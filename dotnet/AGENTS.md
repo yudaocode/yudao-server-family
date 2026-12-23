@@ -410,6 +410,7 @@ SQL Server 主库的差异（真库集成测试的全部类在 SQL Server 2019 �
 
 - 原样导入根 SQL 后首次建租户失败，原因与 PostgreSQL 相同：`system_tenant` 的自增值停在 166，种子角色已用到 172。部署方在导入后、首次建租户前显式执行一次 `sqlcmd -b -h -1 -W -d <库名> -i dotnet/scripts/sqlserver-after-import.sql`，只前移、可重复执行；`scripts/testdb.sh` 导入后执行同一文件两次，核对结果不变。
 - 请求体带非 0 `id` 的创建按系统异常失败、不写库（第 6 节）。
+- 代码生成的列类型：照 Java 在 SQL Server 上使用的 Generator `SqlServerTypeConvert`，decimal、numeric 导入为 Double，float、real 导入为 Float，行版本 `timestamp` 导入为 LocalDateTime（需要时在管理端改字段类型）。生成的 C# 属性对 BigDecimal、Double、Float 一律用 decimal，只有分页条件的参数类型不同。
 - 代码生成的数值条件：SQL Server 的 decimal 字面量最多 38 位，指数过大或小数位过多的条件由数据库报错，按系统异常（MySQL 照常比较）；单精度列与单精度条件按单精度比较。逐项结果见 `CodegenNumHttpTests` 的 `sqlServerWants`。
 - 普通读会等待其它事务未提交的写入（第 6 节），没有单独的等锁时限，由语句超时（SqlSugar 默认 300 秒）结束。
 - 错误日志与应用日志里的 SQL Server 驱动异常只记错误号与状态（`SqlException: SQL Server 2628 State 1`），不记消息，同「API 日志的家族防御取舍」。

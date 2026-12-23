@@ -559,15 +559,15 @@ public class CodegenTests
         {
             Assert.Equal(want, CodegenMetaReader.JavaTypeOf(jdbc, length, scale));
         }
-        // SQL Server 按类型名换算（Generator SqlServerTypeConvert），smallint、tinyint 都是 Integer，decimal 不看精度
+        // SQL Server 按类型名换算（Generator SqlServerTypeConvert），smallint、tinyint 都是 Integer，decimal 是 Double、不看精度
         foreach (var (typeName, jdbc, java) in new[]
                  {
                      ("bigint", "BIGINT", "Long"), ("int", "INTEGER", "Integer"), ("smallint", "SMALLINT", "Integer"), ("tinyint", "TINYINT", "Integer"),
-                     ("bit", "BIT", "Boolean"), ("decimal", "DECIMAL", "BigDecimal"), ("numeric", "NUMERIC", "BigDecimal"), ("money", "DECIMAL", "BigDecimal"),
-                     ("float", "DOUBLE", "Double"), ("real", "REAL", "Float"), ("date", "DATE", "LocalDate"), ("time", "TIME", "LocalTime"),
+                     ("bit", "BIT", "Boolean"), ("decimal", "DECIMAL", "Double"), ("numeric", "NUMERIC", "Double"), ("money", "DECIMAL", "BigDecimal"),
+                     ("smallmoney", "DECIMAL", "BigDecimal"), ("float", "DOUBLE", "Float"), ("real", "REAL", "Float"), ("date", "DATE", "LocalDate"), ("time", "TIME", "LocalTime"),
                      ("datetime", "TIMESTAMP", "LocalDateTime"), ("datetime2", "TIMESTAMP", "LocalDateTime"), ("nvarchar", "NVARCHAR", "String"),
                      ("varchar", "VARCHAR", "String"), ("ntext", "LONGNVARCHAR", "String"), ("varbinary", "VARBINARY", "byte[]"),
-                     ("timestamp", "BINARY", "byte[]"), ("uniqueidentifier", "CHAR", "String"), ("sql_variant", "OTHER", "String"),
+                     ("timestamp", "BINARY", "LocalDateTime"), ("uniqueidentifier", "CHAR", "String"), ("sql_variant", "OTHER", "String"),
                  })
         {
             Assert.Equal((jdbc, java), (CodegenMetaReader.SqlServerJdbcType(typeName), CodegenMetaReader.SqlServerJavaType(typeName)));

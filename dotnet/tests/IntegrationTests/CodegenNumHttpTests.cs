@@ -184,10 +184,10 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
             {
                 column["javaType"] = javaType;
             }
-            else if (fixture.IsSqlServer && name is "ratio" or "rate")
+            else if (fixture.IsSqlServer && column["javaType"]!.GetValue<string>() is "Double" or "Float")
             {
-                // SQL Server 的 real 导入为 Float，改成与其它库相同的 Double，生成同一份代码
-                column["javaType"] = "Double";
+                // SQL Server 的 decimal 导入为 Double，float、real 导入为 Float，改成与其它库相同的 BigDecimal、Double，生成同一份代码
+                column["javaType"] = column["javaType"]!.GetValue<string>() == "Double" ? "BigDecimal" : "Double";
             }
         }
         Http.AssertSuccess(await CallAsync(HttpMethod.Put, "/infra/codegen/update", token,
