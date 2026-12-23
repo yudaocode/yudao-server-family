@@ -12,10 +12,15 @@ use crate::entity::config;
 #[serde(rename_all = "camelCase")]
 pub(super) struct ConfigSaveReqVo {
     pub id: Option<i64>,
+    #[schema(required = true)]
     pub category: Option<String>,
+    #[schema(required = true)]
     pub name: Option<String>,
+    #[schema(required = true)]
     pub key: Option<String>,
+    #[schema(required = true)]
     pub value: Option<String>,
+    #[schema(required = true)]
     pub visible: Option<bool>,
     pub remark: Option<String>,
 }

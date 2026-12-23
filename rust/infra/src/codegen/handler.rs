@@ -164,8 +164,10 @@ struct CodegenPreviewRespVo {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 struct CodegenCreateListReqVo {
+    #[schema(required = true)]
     data_source_config_id: Option<i64>,
-    table_names: Option<Vec<String>>,
+    #[schema(required = true)]
+    table_names: Option<Vec<Option<String>>>,
 }
 
 impl Validate for CodegenCreateListReqVo {
@@ -186,16 +188,26 @@ impl Validate for CodegenCreateListReqVo {
 #[serde(rename_all = "camelCase")]
 struct CodegenTableSaveReqVo {
     id: Option<i64>,
+    #[schema(required = true)]
     scene: Option<i32>,
+    #[schema(required = true)]
     table_name: Option<String>,
+    #[schema(required = true)]
     table_comment: Option<String>,
     remark: Option<String>,
+    #[schema(required = true)]
     module_name: Option<String>,
+    #[schema(required = true)]
     business_name: Option<String>,
+    #[schema(required = true)]
     class_name: Option<String>,
+    #[schema(required = true)]
     class_comment: Option<String>,
+    #[schema(required = true)]
     author: Option<String>,
+    #[schema(required = true)]
     template_type: Option<i32>,
+    #[schema(required = true)]
     front_type: Option<i32>,
     parent_menu_id: Option<i64>,
     master_table_id: Option<i64>,
@@ -210,29 +222,46 @@ struct CodegenTableSaveReqVo {
 #[serde(rename_all = "camelCase")]
 struct CodegenColumnSaveReqVo {
     id: Option<i64>,
+    #[schema(required = true)]
     table_id: Option<i64>,
+    #[schema(required = true)]
     column_name: Option<String>,
+    #[schema(required = true)]
     data_type: Option<String>,
+    #[schema(required = true)]
     column_comment: Option<String>,
+    #[schema(required = true)]
     nullable: Option<bool>,
+    #[schema(required = true)]
     primary_key: Option<bool>,
+    #[schema(required = true)]
     ordinal_position: Option<i32>,
+    #[schema(required = true)]
     java_type: Option<String>,
+    #[schema(required = true)]
     java_field: Option<String>,
     dict_type: Option<String>,
     example: Option<String>,
+    #[schema(required = true)]
     create_operation: Option<bool>,
+    #[schema(required = true)]
     update_operation: Option<bool>,
+    #[schema(required = true)]
     list_operation: Option<bool>,
+    #[schema(required = true)]
     list_operation_condition: Option<String>,
+    #[schema(required = true)]
     list_operation_result: Option<bool>,
+    #[schema(required = true)]
     html_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 struct CodegenUpdateReqVo {
+    #[schema(required = true)]
     table: Option<CodegenTableSaveReqVo>,
     /// null 成员：`@Valid` 跳过，service 过了表存在性校验后滤掉
+    #[schema(required = true)]
     columns: Option<Vec<Option<CodegenColumnSaveReqVo>>>,
 }
 
@@ -475,7 +504,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
     )
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/codegen/db/table/list", tag = "管理后台 - 代码生成器", summary = "获得数据库自带的表定义列表", params(("dataSourceConfigId" = i64, Query), ("name" = Option<String>, Query), ("comment" = Option<String>, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/codegen/db/table/list", tag = "管理后台 - 代码生成器", summary = "获得数据库自带的表定义列表", params(("dataSourceConfigId" = i64, Query), ("name" = Option<String>, Query), ("comment" = Option<String>, Query)), responses((status = 200, body = CommonResult<Vec<DatabaseTableRespVo>>)))]
 async fn get_database_table_list(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -492,7 +521,7 @@ async fn get_database_table_list(
     )))
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/codegen/table/list", tag = "管理后台 - 代码生成器", summary = "获得表定义列表", params(("dataSourceConfigId" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/codegen/table/list", tag = "管理后台 - 代码生成器", summary = "获得表定义列表", params(("dataSourceConfigId" = i64, Query)), responses((status = 200, body = CommonResult<Vec<CodegenTableRespVo>>)))]
 async fn get_codegen_table_list(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -518,7 +547,8 @@ async fn get_codegen_table_list(
         ("tableComment" = Option<String>, Query),
         ("className" = Option<String>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<CodegenTableRespVo>>))
 )]
 async fn get_codegen_table_page(
     auth: Authorize,
@@ -538,7 +568,7 @@ async fn get_codegen_table_page(
 }
 
 /// 表不存在时返回 `{table: null, columns: []}`，不报错。
-#[utoipa::path(get, path = "/admin-api/infra/codegen/detail", tag = "管理后台 - 代码生成器", summary = "获得表和字段的明细", params(("tableId" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/codegen/detail", tag = "管理后台 - 代码生成器", summary = "获得表和字段的明细", params(("tableId" = i64, Query)), responses((status = 200, body = CommonResult<CodegenDetailRespVo>)))]
 async fn get_codegen_detail(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -555,7 +585,7 @@ async fn get_codegen_detail(
 }
 
 /// 作者取登录用户昵称（Java `getLoginUserNickname`）。
-#[utoipa::path(post, path = "/admin-api/infra/codegen/create-list", tag = "管理后台 - 代码生成器", summary = "基于数据库的表结构，创建代码生成器的表和字段定义", request_body = CodegenCreateListReqVo)]
+#[utoipa::path(post, path = "/admin-api/infra/codegen/create-list", tag = "管理后台 - 代码生成器", summary = "基于数据库的表结构，创建代码生成器的表和字段定义", request_body = CodegenCreateListReqVo, responses((status = 200, body = CommonResult<Vec<i64>>)))]
 async fn create_codegen_list(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -583,7 +613,7 @@ async fn create_codegen_list(
     )))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/codegen/update", tag = "管理后台 - 代码生成器", summary = "更新数据库的表和字段定义", request_body = CodegenUpdateReqVo)]
+#[utoipa::path(put, path = "/admin-api/infra/codegen/update", tag = "管理后台 - 代码生成器", summary = "更新数据库的表和字段定义", request_body = CodegenUpdateReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_codegen(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -600,7 +630,7 @@ async fn update_codegen(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/codegen/sync-from-db", tag = "管理后台 - 代码生成器", summary = "基于数据库的表结构，同步数据库的表和字段定义", params(("tableId" = i64, Query)))]
+#[utoipa::path(put, path = "/admin-api/infra/codegen/sync-from-db", tag = "管理后台 - 代码生成器", summary = "基于数据库的表结构，同步数据库的表和字段定义", params(("tableId" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn sync_codegen_from_db(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -613,7 +643,7 @@ async fn sync_codegen_from_db(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/codegen/delete", tag = "管理后台 - 代码生成器", summary = "删除数据库的表和字段定义", params(("tableId" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/codegen/delete", tag = "管理后台 - 代码生成器", summary = "删除数据库的表和字段定义", params(("tableId" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_codegen(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -625,7 +655,7 @@ async fn delete_codegen(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/codegen/delete-list", tag = "管理后台 - 代码生成器", summary = "批量删除数据库的表和字段定义", params(("tableIds" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/codegen/delete-list", tag = "管理后台 - 代码生成器", summary = "批量删除数据库的表和字段定义", params(("tableIds" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_codegen_list(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -639,7 +669,7 @@ async fn delete_codegen_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/codegen/preview", tag = "管理后台 - 代码生成器", summary = "预览生成代码", params(("tableId" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/codegen/preview", tag = "管理后台 - 代码生成器", summary = "预览生成代码", params(("tableId" = i64, Query)), responses((status = 200, body = CommonResult<Vec<CodegenPreviewRespVo>>)))]
 async fn preview_codegen(
     auth: Authorize,
     State(ctx): State<InfraCtx>,

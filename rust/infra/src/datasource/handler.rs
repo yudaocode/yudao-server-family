@@ -18,7 +18,7 @@ use crate::InfraCtx;
 use crate::entity::data_source_config::Column;
 use crate::enums::error_code::DATA_SOURCE_CONFIG_NOT_EXISTS;
 
-#[utoipa::path(post, path = "/admin-api/infra/data-source-config/create", tag = "管理后台 - 数据源配置", summary = "创建数据源配置", request_body = DataSourceConfigSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/infra/data-source-config/create", tag = "管理后台 - 数据源配置", summary = "创建数据源配置", request_body = DataSourceConfigSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 pub(super) async fn create(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -28,7 +28,7 @@ pub(super) async fn create(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/data-source-config/update", tag = "管理后台 - 数据源配置", summary = "更新数据源配置", request_body = DataSourceConfigSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/infra/data-source-config/update", tag = "管理后台 - 数据源配置", summary = "更新数据源配置", request_body = DataSourceConfigSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 pub(super) async fn update(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -38,7 +38,7 @@ pub(super) async fn update(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete", tag = "管理后台 - 数据源配置", summary = "删除数据源配置", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete", tag = "管理后台 - 数据源配置", summary = "删除数据源配置", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 pub(super) async fn delete_one(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -54,7 +54,7 @@ pub(super) async fn delete_one(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete-list", tag = "管理后台 - 数据源配置", summary = "批量删除数据源配置", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/data-source-config/delete-list", tag = "管理后台 - 数据源配置", summary = "批量删除数据源配置", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 pub(super) async fn delete_list(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -67,7 +67,7 @@ pub(super) async fn delete_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/data-source-config/get", tag = "管理后台 - 数据源配置", summary = "获得数据源配置", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/data-source-config/get", tag = "管理后台 - 数据源配置", summary = "获得数据源配置", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<DataSourceConfigRespVo>)))]
 pub(super) async fn get_one(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -90,7 +90,8 @@ pub(super) async fn get_one(
     get,
     path = "/admin-api/infra/data-source-config/list",
     tag = "管理后台 - 数据源配置",
-    summary = "获得数据源配置列表"
+    summary = "获得数据源配置列表",
+    responses((status = 200, body = CommonResult<Vec<DataSourceConfigRespVo>>))
 )]
 pub(super) async fn list(
     State(ctx): State<InfraCtx>,

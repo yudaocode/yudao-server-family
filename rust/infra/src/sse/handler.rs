@@ -34,7 +34,8 @@ pub(super) struct SseConfigRespVo {
     get,
     path = "/admin-api/infra/sse/get-config",
     tag = "管理后台 - SSE",
-    summary = "获得 SSE 配置"
+    summary = "获得 SSE 配置",
+    responses((status = 200, body = CommonResult<SseConfigRespVo>))
 )]
 pub(super) async fn get_sse_config(
     State(ctx): State<InfraCtx>,
@@ -56,6 +57,7 @@ pub(super) async fn get_sse_config(
 #[serde(rename_all = "camelCase")]
 pub(super) struct SseDemoSendReqVo {
     to_user_id: Option<i64>,
+    #[schema(required = true)]
     text: Option<String>,
 }
 
@@ -72,7 +74,7 @@ impl Validate for SseDemoSendReqVo {
     }
 }
 
-#[utoipa::path(post, path = "/admin-api/infra/sse/send-demo", tag = "管理后台 - SSE", summary = "发送 SSE 演示消息", request_body = SseDemoSendReqVo)]
+#[utoipa::path(post, path = "/admin-api/infra/sse/send-demo", tag = "管理后台 - SSE", summary = "发送 SSE 演示消息", request_body = SseDemoSendReqVo, responses((status = 200, body = CommonResult<String>)))]
 pub(super) async fn send_demo_message(
     State(ctx): State<InfraCtx>,
     caller: Caller,

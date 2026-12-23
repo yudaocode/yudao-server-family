@@ -57,7 +57,7 @@ where
     )
 }
 
-#[utoipa::path(post, path = "/admin-api${rust.routeBase}/create", tag = ${rust.tag}, summary = ${rust.summaryCreate}, request_body = ${rust.name}SaveReqVo)]
+#[utoipa::path(post, path = "/admin-api${rust.routeBase}/create", tag = ${rust.tag}, summary = ${rust.summaryCreate}, request_body = ${rust.name}SaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_${rust.snake}(
     State(db): State<DatabaseConnection>,
 #if ($rust.caller)
@@ -71,7 +71,7 @@ async fn create_${rust.snake}(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api${rust.routeBase}/update", tag = ${rust.tag}, summary = ${rust.summaryUpdate}, request_body = ${rust.name}SaveReqVo)]
+#[utoipa::path(put, path = "/admin-api${rust.routeBase}/update", tag = ${rust.tag}, summary = ${rust.summaryUpdate}, request_body = ${rust.name}SaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_${rust.snake}(
     State(db): State<DatabaseConnection>,
 #if ($rust.tenant || $rust.updateOperator)
@@ -85,7 +85,7 @@ async fn update_${rust.snake}(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api${rust.routeBase}/delete", tag = ${rust.tag}, summary = ${rust.summaryDelete}, params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api${rust.routeBase}/delete", tag = ${rust.tag}, summary = ${rust.summaryDelete}, params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_${rust.snake}(
     State(db): State<DatabaseConnection>,
 #if ($rust.tenant)
@@ -101,7 +101,7 @@ async fn delete_${rust.snake}(
 }
 #if ($rust.deleteBatch)
 
-#[utoipa::path(delete, path = "/admin-api${rust.routeBase}/delete-list", tag = ${rust.tag}, summary = ${rust.summaryDeleteList}, params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api${rust.routeBase}/delete-list", tag = ${rust.tag}, summary = ${rust.summaryDeleteList}, params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_${rust.snake}_list(
     State(db): State<DatabaseConnection>,
 #if ($rust.tenant)
@@ -117,7 +117,7 @@ async fn delete_${rust.snake}_list(
 }
 #end
 
-#[utoipa::path(get, path = "/admin-api${rust.routeBase}/get", tag = ${rust.tag}, summary = ${rust.summaryGet}, params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api${rust.routeBase}/get", tag = ${rust.tag}, summary = ${rust.summaryGet}, params(("id" = i64, Query)), responses((status = 200, body = CommonResult<${rust.name}RespVo>)))]
 async fn get_${rust.snake}(
     State(db): State<DatabaseConnection>,
 #if ($rust.tenant)
@@ -132,7 +132,20 @@ async fn get_${rust.snake}(
     Ok(CommonResult::success(model.map(Into::into)))
 }
 
-#[utoipa::path(get, path = "/admin-api${rust.routeBase}/page", tag = ${rust.tag}, summary = ${rust.summaryPage})]
+#[utoipa::path(
+    get,
+    path = "/admin-api${rust.routeBase}/page",
+    tag = ${rust.tag},
+    summary = ${rust.summaryPage},
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+#foreach ($column in $rust.queryColumns)
+        ${column.queryParam},
+#end
+    ),
+    responses((status = 200, body = CommonResult<PageResult<${rust.name}RespVo>>))
+)]
 async fn get_${rust.snake}_page(
     State(db): State<DatabaseConnection>,
 #if ($rust.tenant)
@@ -147,7 +160,19 @@ async fn get_${rust.snake}_page(
     Ok(CommonResult::success(Some(result.map(Into::into))))
 }
 
-#[utoipa::path(get, path = "/admin-api${rust.routeBase}/export-excel", tag = ${rust.tag}, summary = ${rust.summaryExport})]
+#[utoipa::path(
+    get,
+    path = "/admin-api${rust.routeBase}/export-excel",
+    tag = ${rust.tag},
+    summary = ${rust.summaryExport},
+    params(
+        ("pageNo" = Option<i32>, Query),
+        ("pageSize" = Option<i32>, Query),
+#foreach ($column in $rust.queryColumns)
+        ${column.queryParam},
+#end
+    )
+)]
 async fn export_${rust.snake}_excel(
     State(db): State<DatabaseConnection>,
 #if ($rust.exportDict)

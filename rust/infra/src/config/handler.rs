@@ -40,7 +40,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
     )
 }
 
-#[utoipa::path(post, path = "/admin-api/infra/config/create", tag = "管理后台 - 参数配置", summary = "创建参数配置", request_body = ConfigSaveReqVo)]
+#[utoipa::path(post, path = "/admin-api/infra/config/create", tag = "管理后台 - 参数配置", summary = "创建参数配置", request_body = ConfigSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]
 async fn create_config(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -50,7 +50,7 @@ async fn create_config(
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
-#[utoipa::path(put, path = "/admin-api/infra/config/update", tag = "管理后台 - 参数配置", summary = "修改参数配置", request_body = ConfigSaveReqVo)]
+#[utoipa::path(put, path = "/admin-api/infra/config/update", tag = "管理后台 - 参数配置", summary = "修改参数配置", request_body = ConfigSaveReqVo, responses((status = 200, body = CommonResult<bool>)))]
 async fn update_config(
     State(ctx): State<InfraCtx>,
     caller: Caller,
@@ -60,7 +60,7 @@ async fn update_config(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/config/delete", tag = "管理后台 - 参数配置", summary = "删除参数配置", params(("id" = i64, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/config/delete", tag = "管理后台 - 参数配置", summary = "删除参数配置", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_config(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -72,7 +72,7 @@ async fn delete_config(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(delete, path = "/admin-api/infra/config/delete-list", tag = "管理后台 - 参数配置", summary = "批量删除参数配置", params(("ids" = Vec<i64>, Query)))]
+#[utoipa::path(delete, path = "/admin-api/infra/config/delete-list", tag = "管理后台 - 参数配置", summary = "批量删除参数配置", params(("ids" = Vec<i64>, Query)), responses((status = 200, body = CommonResult<bool>)))]
 async fn delete_config_list(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -86,7 +86,7 @@ async fn delete_config_list(
     Ok(CommonResult::success(Some(true)))
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/config/get", tag = "管理后台 - 参数配置", summary = "获得参数配置", params(("id" = i64, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/config/get", tag = "管理后台 - 参数配置", summary = "获得参数配置", params(("id" = i64, Query)), responses((status = 200, body = CommonResult<ConfigRespVo>)))]
 async fn get_config(
     auth: Authorize,
     State(ctx): State<InfraCtx>,
@@ -99,7 +99,7 @@ async fn get_config(
 }
 
 /// 无权限码，只需登录。
-#[utoipa::path(get, path = "/admin-api/infra/config/get-value-by-key", tag = "管理后台 - 参数配置", summary = "根据参数键名查询参数值", params(("key" = String, Query)))]
+#[utoipa::path(get, path = "/admin-api/infra/config/get-value-by-key", tag = "管理后台 - 参数配置", summary = "根据参数键名查询参数值", params(("key" = String, Query)), responses((status = 200, body = CommonResult<String>)))]
 async fn get_config_key(
     State(ctx): State<InfraCtx>,
     params: RequestParams,
@@ -122,7 +122,8 @@ async fn get_config_key(
         ("key" = Option<String>, Query),
         ("type" = Option<i32>, Query),
         ("createTime" = Option<Vec<String>>, Query)
-    )
+    ),
+    responses((status = 200, body = CommonResult<PageResult<ConfigRespVo>>))
 )]
 async fn get_config_page(
     auth: Authorize,

@@ -18,6 +18,7 @@
 
 use regex::Regex;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use yudao_framework::common::util::str::split_without_trailing_empty;
 use yudao_framework::{Error, Result};
 
 /// 列表时排除的表名（Java `StrategyConfig.addExclude`）。
@@ -246,35 +247,41 @@ async fn all_tables<C: ConnectionTrait>(db: &C) -> Result<Vec<DbTable>> {
 
 /// 表列表，对应 `getTableList0(id, null)`：排除系统表后按表名排序（不读取字段）。
 pub(crate) async fn list_tables<C: ConnectionTrait>(db: &C) -> Result<Vec<DbTable>> {
-    let mut tables = Vec::new();
-    for table in all_tables(db).await? {
-        let mut excluded = false;
-        for pattern in EXCLUDES {
+    filter_tables(all_tables(db).await?, "")
+}
+
+/// `getTableList0` 的筛选与排序。名称为空时排除系统表；否则同 MyBatis Plus `addInclude(String)` 按逗号
+/// 拆成多个匹配项，一项都拆不出（如 `","`）时不筛选。
+fn filter_tables(tables: Vec<DbTable>, name: &str) -> Result<Vec<DbTable>> {
+    let includes = split_without_trailing_empty(name, ',');
+    let mut kept = Vec::new();
+    for table in tables {
+        let patterns: &[&str] = if name.is_empty() {
+            &EXCLUDES
+        } else {
+            &includes
+        };
+        let mut matched = false;
+        for pattern in patterns {
             if table_name_matches(pattern, &table.name)? {
-                excluded = true;
+                matched = true;
                 break;
             }
         }
-        if !excluded {
-            tables.push(table);
+        if matched != name.is_empty() || includes.is_empty() {
+            kept.push(table);
         }
     }
-    tables.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(tables)
+    kept.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(kept)
 }
 
-/// 单表结构，对应 `getTable(id, name)`：按名匹配后排序取第一张。
+/// 单表结构，对应 `getTable(id, name)`：取 [`filter_tables`] 结果的第一张，名称为空时是首张非系统表。
 pub(crate) async fn get_table<C: ConnectionTrait>(
     db: &C,
     name: &str,
 ) -> Result<Option<DbTableInfo>> {
-    let mut matched = Vec::new();
-    for table in all_tables(db).await? {
-        if table_name_matches(name, &table.name)? {
-            matched.push(table);
-        }
-    }
-    matched.sort_by(|a, b| a.name.cmp(&b.name));
+    let matched = filter_tables(all_tables(db).await?, name)?;
     let Some(table) = matched.into_iter().next() else {
         return Ok(None);
     };
@@ -550,6 +557,32 @@ pub(crate) fn db_type_of_url(url: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 导入时表名的边界：null 与空串取首张非系统表，`,` 不筛选，逗号拆成多个匹配项。
+    #[test]
+    fn filters_tables_like_generator() {
+        let names = |name: &str| -> Vec<String> {
+            let tables = ["system_users", "ACT_task", "infra_job", "a$b", "Demo"];
+            let tables = tables.map(|name| DbTable {
+                name: name.to_owned(),
+                comment: String::new(),
+            });
+            let kept = filter_tables(tables.to_vec(), name).unwrap();
+            kept.into_iter().map(|table| table.name).collect()
+        };
+        assert_eq!(names(""), ["Demo", "infra_job", "system_users"]);
+        assert_eq!(
+            names(","),
+            ["ACT_task", "Demo", "a$b", "infra_job", "system_users"]
+        );
+        assert_eq!(
+            names("system_users,INFRA_JOB"),
+            ["infra_job", "system_users"]
+        );
+        assert_eq!(names(",demo"), ["Demo"]);
+        assert_eq!(names("infra_.*"), ["infra_job"]);
+        assert!(names("missing").is_empty());
+    }
 
     #[test]
     fn naming_and_types() {

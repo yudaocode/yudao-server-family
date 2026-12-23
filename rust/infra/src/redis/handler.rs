@@ -32,7 +32,8 @@ pub(super) struct CommandStat {
     get,
     path = "/admin-api/infra/redis/get-monitor-info",
     tag = "管理后台 - Redis 监控",
-    summary = "获得 Redis 监控信息"
+    summary = "获得 Redis 监控信息",
+    responses((status = 200, body = CommonResult<RedisMonitorRespVo>))
 )]
 pub(super) async fn get_redis_monitor_info(
     State(ctx): State<InfraCtx>,

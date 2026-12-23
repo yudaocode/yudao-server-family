@@ -299,12 +299,14 @@ pub(crate) async fn create_codegen_list(
     operator: Option<String>,
     author: String,
     data_source_config_id: i64,
-    table_names: Vec<String>,
+    table_names: Vec<Option<String>>,
 ) -> Result<Vec<i64>> {
     let txn = ctx.db.begin().await?;
     let ids = with_source_db(ctx, data_source_config_id, async |source| {
         let mut ids = Vec::with_capacity(table_names.len());
         for table_name in &table_names {
+            // null 与空串在 Java 里都走「不按名筛选」的分支
+            let table_name = table_name.as_deref().unwrap_or_default();
             let info = validate_table_info(meta::get_table(source, table_name).await?)?;
             let exists = tables()
                 .filter(TableCol::TableName.eq(info.name.as_str()))

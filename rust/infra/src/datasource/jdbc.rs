@@ -62,15 +62,18 @@ pub(super) fn master_config(url: &str) -> Option<DataSourceConfigRespVo> {
 }
 
 /// JDBC 地址转成驱动可用的连接串，只支持编入了驱动的 MySQL（`jdbc:mysql://host:port/db?参数`）与
-/// PostgreSQL（`jdbc:postgresql://host:port/db?参数`）；其它地址返回 `None`。
+/// PostgreSQL（`jdbc:postgresql://host:port/db?参数`，以及同协议的 `jdbc:opengauss://`、
+/// `jdbc:kingbase8://`，后者默认端口 54321）；其它地址返回 `None`。
 ///
 /// JDBC 参数驱动大多不识别：MySQL 的参数（`useSSL` 等）全部丢弃；PostgreSQL 保留 `sslmode`，`currentSchema`
 /// 换成 `options=-c search_path=…`（pgjdbc 同样以它作为连接的当前 schema），其余丢弃。
 fn jdbc_to_driver_url(jdbc: &str, username: &str, password: &str) -> Option<String> {
     let jdbc = jdbc.trim();
-    let (scheme, rest) = match jdbc.strip_prefix("jdbc:mysql://") {
-        Some(rest) => ("mysql", rest),
-        None => ("postgres", jdbc.strip_prefix("jdbc:postgresql://")?),
+    let (kind, rest) = jdbc.strip_prefix("jdbc:")?.split_once("://")?;
+    let scheme = match kind {
+        "mysql" => "mysql",
+        "postgresql" | "opengauss" | "kingbase8" => "postgres",
+        _ => return None,
     };
     let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
     if address.is_empty() {
@@ -79,6 +82,13 @@ fn jdbc_to_driver_url(jdbc: &str, username: &str, password: &str) -> Option<Stri
     let user = utf8_percent_encode(username, NON_ALPHANUMERIC);
     let password = utf8_percent_encode(password, NON_ALPHANUMERIC);
     let mut url = format!("{scheme}://{user}:{password}@{address}");
+    if kind == "kingbase8" {
+        let mut parsed = url::Url::parse(&url).ok()?;
+        if parsed.port().is_none() {
+            parsed.set_port(Some(54321)).ok()?;
+        }
+        url = parsed.into();
+    }
     if scheme == "postgres" {
         let params: Vec<String> = url::form_urlencoded::parse(query.as_bytes())
             .filter_map(|(key, value)| match key.as_ref() {
@@ -195,6 +205,26 @@ mod tests {
                 "postgres://a:b@[::1]:5432/yudao?sslmode=require&options=%2Dc%20search%5Fpath%3Dmy%5C%20schema"
             )
         );
+        for (jdbc, expected) in [
+            (
+                "jdbc:opengauss://h:15400/yudao",
+                "postgres://a:p%40b@h:15400/yudao",
+            ),
+            (
+                "jdbc:kingbase8://h/yudao",
+                "postgres://a:p%40b@h:54321/yudao",
+            ),
+            (
+                "jdbc:kingbase8://[::1]:5432/yudao",
+                "postgres://a:p%40b@[::1]:5432/yudao",
+            ),
+        ] {
+            assert_eq!(
+                jdbc_to_driver_url(jdbc, "a", "p@b").as_deref(),
+                Some(expected)
+            );
+        }
+        assert_eq!(jdbc_to_driver_url("jdbc:dm://h/x", "a", "b"), None);
         assert_eq!(
             jdbc_to_driver_url("jdbc:oracle:thin:@127.0.0.1:1521/x", "a", "b"),
             None

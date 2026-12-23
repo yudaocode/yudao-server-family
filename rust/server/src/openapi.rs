@@ -71,6 +71,7 @@ fn document(options: &AppOptions) -> utoipa::openapi::OpenApi {
             path,
             vec![HttpMethod::Get],
             OperationBuilder::new()
+                .tag("管理后台 - 文件存储")
                 .summary(Some("下载文件（未指定文件路径）"))
                 .parameter(
                     ParameterBuilder::new()
@@ -212,7 +213,49 @@ mod tests {
         let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         check_refs(&doc, &doc);
         let paths = &doc["paths"];
-        assert_eq!(paths.as_object().unwrap().len(), 277);
+        // 业务接口的路径和方法都要在 Java 路由表里，长连接端点不在控制器里
+        let unknown: Vec<_> = paths
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.starts_with("/admin-api") || path.starts_with("/app-api"))
+            .flat_map(|(path, item)| item.as_object().unwrap().keys().map(move |m| (m, path)))
+            .filter(|(method, path)| {
+                let method = method.to_uppercase().parse().unwrap();
+                // 下载路由的多段通配在 OpenAPI 里只能写成单个参数
+                let pattern = path
+                    .trim_end_matches('/')
+                    .replace("/get/{path}", "/get/{*path}");
+                yudao_framework::apilog::routes::lookup(&method, &pattern).is_none()
+            })
+            .collect();
+        assert!(unknown.is_empty(), "不在 Java 路由表里的接口：{unknown:?}");
+        // 业务接口都有分组、摘要与响应模型；直接写文件流的接口没有 JSON 响应
+        let is_file = |path: &str| {
+            path.ends_with("/export-excel")
+                || path.ends_with("/get-import-template")
+                || path.starts_with("/admin-api/infra/codegen/download")
+                || path.starts_with("/admin-api/infra/file/{configId}/get")
+        };
+        let incomplete: Vec<_> = paths
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.starts_with("/admin-api") || path.starts_with("/app-api"))
+            .flat_map(|(path, item)| item.as_object().unwrap().iter().map(move |o| (path, o)))
+            .filter(|(path, (_, operation))| {
+                operation["tags"][0].is_null()
+                    || operation["summary"].is_null()
+                    || (!is_file(path)
+                        && operation["responses"]["200"]["content"]["application/json"]["schema"]
+                            .is_null())
+            })
+            .map(|(path, (method, _))| format!("{method} {path}"))
+            .collect();
+        assert!(
+            incomplete.is_empty(),
+            "缺分组、摘要或响应模型：{incomplete:#?}"
+        );
         let login = &paths["/admin-api/system/auth/login"]["post"];
         assert_eq!(login["security"], serde_json::json!([]));
         assert_eq!(login["parameters"][0]["in"], "header");

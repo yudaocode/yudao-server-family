@@ -14,6 +14,9 @@ pub(super) struct ${rust.name}SaveReqVo {
 #if ($column.comment)
     /// ${column.comment}
 #end
+#if ($column.required)
+    #[schema(required = true)]
+#end
 #if ($column.requestAttr)
     ${column.requestAttr}
 #end

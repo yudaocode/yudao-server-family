@@ -16,9 +16,13 @@ use crate::entity::data_source_config::Model;
 #[serde(rename_all = "camelCase")]
 pub(super) struct DataSourceConfigSaveReqVo {
     pub(super) id: Option<i64>,
+    #[schema(required = true)]
     pub(super) name: Option<String>,
+    #[schema(required = true)]
     pub(super) url: Option<String>,
+    #[schema(required = true)]
     pub(super) username: Option<String>,
+    #[schema(required = true)]
     pub(super) password: Option<String>,
 }
 

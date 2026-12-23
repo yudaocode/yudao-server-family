@@ -257,10 +257,14 @@ struct RustColumn {
     rename: Option<String>,
     request_type: String,
     request_attr: Option<String>,
+    /// 接口文档里的必填标记，与 [`check`] 的非空校验一致。
+    required: bool,
     response_type: String,
     response_value: String,
     query_type: Option<String>,
     query_parse: Option<String>,
+    /// 接口文档里的查询参数。
+    query_param: Option<String>,
     condition: Option<String>,
     /// 导出 Excel 的表头（`@ExcelProperty` 取列注释）与单元格表达式（`m` 为 entity，字典列经 `dict` 转 label）。
     excel_header: String,
@@ -279,10 +283,12 @@ impl Object for RustColumn {
             "rename" => opt(&self.rename),
             "requestType" => Value::str(&self.request_type),
             "requestAttr" => opt(&self.request_attr),
+            "required" => Value::Bool(self.required),
             "responseType" => Value::str(&self.response_type),
             "responseValue" => Value::str(&self.response_value),
             "queryType" => opt(&self.query_type),
             "queryParse" => opt(&self.query_parse),
+            "queryParam" => opt(&self.query_param),
             "condition" => opt(&self.condition),
             "excelHeader" => Value::str(&self.excel_header),
             "excelValue" => Value::str(&self.excel_value),
@@ -591,6 +597,17 @@ fn field(c: &ColumnData, kind: Kind, var: &str, variant: String) -> Result<Field
     } else {
         (None, None, None)
     };
+    // 日期与日期时间在查询串里是文本，区间传两个值
+    let query_param = query_type.as_deref().map(|ty| {
+        let ty = if ty.starts_with('[') {
+            "Option<Vec<String>>"
+        } else if ty.contains("Naive") {
+            "Option<String>"
+        } else {
+            ty
+        };
+        format!("({} = {ty}, Query)", literal(&json))
+    });
     // 导出：RespVO 的 `@ExcelProperty`；设了字典类型的走 `DictConvert`（按 `String.valueOf` 找 label）
     let dict_type = c.dict_type.as_deref().filter(|d| !d.is_empty());
     let excel_value = match dict_type {
@@ -629,10 +646,12 @@ fn field(c: &ColumnData, kind: Kind, var: &str, variant: String) -> Result<Field
             ),
             _ => None,
         },
+        required: c.nullable != Some(true) && !primary,
         response_type,
         response_value,
         query_type,
         query_parse,
+        query_param,
         condition,
         excel_header: literal(c.column_comment.as_deref().unwrap_or_default()),
         excel_value,
@@ -1298,6 +1317,8 @@ mod tests {
             "ship_date: m.ship_date.map(JsonDate),",
             "status: i32::from(m.status),",
             "use chrono::{NaiveDate, NaiveDateTime};",
+            "    #[schema(required = true)]\n    pub title: Option<String>,",
+            "    /// paid说明\n    pub paid: Option<bool>,",
         ] {
             assert!(dto.contains(snippet), "{snippet}:\n{dto}");
         }
@@ -1307,7 +1328,12 @@ mod tests {
         for snippet in [
             ".route(\"/infra/demo-order/delete-list\", delete(delete_demo_order_list))",
             "auth.has_permission(\"infra:demo-order:create\").await?;",
-            "path = \"/admin-api/infra/demo-order/page\", tag = \"管理后台 - 演示订单\"",
+            "path = \"/admin-api/infra/demo-order/page\",\n    tag = \"管理后台 - 演示订单\",",
+            // 接口文档：查询参数与响应模型
+            "        (\"pageSize\" = Option<i32>, Query),\n        (\"title\" = Option<String>, Query),\n        (\"status\" = Option<i32>, Query),\n        (\"shipDate\" = Option<Vec<String>>, Query),\n        (\"amount\" = Option<f64>, Query),",
+            "responses((status = 200, body = CommonResult<PageResult<DemoOrderRespVo>>))",
+            "responses((status = 200, body = CommonResult<DemoOrderRespVo>)))]",
+            "request_body = DemoOrderSaveReqVo, responses((status = 200, body = CommonResult<JsonLong>)))]",
             "ship_date: params.prop_date_range(\"shipDate\")?,",
             "title: params.prop_string(\"title\"),",
             "amount: params.prop_f64(\"amount\")?,",
