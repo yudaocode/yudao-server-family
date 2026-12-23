@@ -403,7 +403,6 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 不实现 Java 的权限、角色、菜单缓存与 OAuth2 客户端缓存，每次查库（`get-permission-info`、带权限码的路由、登录与刷新）。
 - `validTenant` 每次查库，不实现 Java `TenantFrameworkServiceImpl` 的 1 分钟缓存：租户停用或过期后立即生效。
 - 令牌按 Rust 第 9 节：跨租户刷新返回 400「无效的刷新令牌」（Java 为系统异常），跨租户登出什么都不做；访问令牌以数据库为准，Redis 的 `oauth2_access_token:{token}` 只按 Java 格式写入与删除。
-- 登录日志的 `username`、`user_ip` 截到 50 个字符，`user_agent` 截到 512 个字符，`system_users.login_ip` 截到 50 个字符（列宽）；Java 不截断，超长值（例如伪造的超长 `X-Forwarded-For`）交给数据库，MySQL 严格模式下写库失败、登录返回系统异常。合法 IP 不受影响。
 - 刷新令牌时用户已停用或删除：返回 400「无效的刷新令牌」，不签发，刷新令牌和已签发的访问令牌保留。Java `refreshAccessToken` 不看用户状态：停用用户照常签发，用户已删除时构建用户信息 NPE、返回系统异常。刷新令牌已过期时与 Java 一致，先删除该组令牌并返回 401（不论用户状态）。
 - JSON 请求体上限 32 MiB，超出返回 400「请求体过大，请调整后重试」，在解析之前判断；Java（Spring + Tomcat）对 JSON 体没有同值的限制（`maxPostSize` 只管表单）。
 - multipart 解析失败（第 4 节）：Java 在文本字段合计超过 `maxPostSize` 时保留已经加入的字段，过滤器能读到排在前面的 `token`，受保护接口随后返回 400「上传文件过大」；Go 不复刻这种半解析状态，失败时一律没有请求体参数，令牌只放在这种请求体里时返回 401。顶层 Content-Type 是其它 `multipart/*`（如 `multipart/mixed`）时 Java 在 `DispatcherServlet` 阶段仍按部件解析，Go 不解析。Go 过滤器阶段与 `checkMultipart` 用同一个判断（不区分大小写的 `multipart/form-data` 前缀）；Java 过滤器阶段的 Tomcat 参数要求媒体类型去空白、转小写后恰好是 `multipart/form-data`，所以前导空白或 `multipart/form-dataX` 这类变体两边看到的参数不同。编码字的字符集名合法但 JVM 不支持（如 `=?x-unknown?B?YQ==?=`）时 Spring 报错，Go 接受。顶层 Content-Type 的参数用 Go 标准库 `mime.ParseMediaType` 严格解析后取 boundary，不合法即按格式错误；Tomcat `FileUploadBase#getBoundary` 用 `ParameterParser` 宽松解析（`;` 与 `,` 都当分隔符、重复参数取后一个、不校验 token 字符），所以逗号分隔、值冲突的重复 `boundary` 等边角写法 Java 能解析、Go 报格式错误。保留标准库的校验，不模拟 Tomcat 的宽松语法。带 `name` 且 Content-Type 为 `multipart/mixed` 的嵌套部件，Tomcat 展开为同名的多个文件，Go 整个跳过。
@@ -411,7 +410,9 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 请求头整体读取上限 10 秒；Tomcat 的 `connectionTimeout`（60 秒）按单次读取的空闲时间计算，请求头发送很慢但不停顿的客户端在 Java 上能等更久。请求体与空闲长连接都按 60 秒，与 Tomcat 默认一致（第 4 节）。
 - 字符串转整数时认的 Unicode 十进制数字按 Go 内置的 Unicode 版本，Java 17 的 `Character.digit` 用较早的 Unicode 版本；只有新版 Unicode 增加的数字写法可能不同，没有逐个对照。
 - 多个字段同时校验失败时按 DTO 字段声明顺序取第一个，同一字段按标签顺序取第一条规则（第 4 节），Java 不保证顺序。
-- 邮箱校验（`@Email`，`web/bind.go` 的 `validateEmail`）不把国际化域名转成 ASCII，长度按原文算。Hibernate Validator 用 `IDN.toASCII` 转换后再检查，转换后过长或含禁用字符的域名 Java 拒绝，本端通过。对齐要带整套字符表，保留差异；结论来自两边源码，没有实跑。
+- 邮箱校验（`@Email`，`web/bind.go` 的 `validateEmail`）有两处不同，本端的结论都来自源码，没有实跑：
+  - 不把国际化域名转成 ASCII，长度按原文算。Hibernate Validator 用 `IDN.toASCII` 转换后再检查，转换后过长或含禁用字符的域名 Java 拒绝，本端通过。
+  - 方括号里的 IP 域名只检查字符是否为数字、`a` 到 `f`、`.`、`:`，所以接受 `[::1]`、`[1.2.3]`，拒绝 `[IPv6:::1]`。Java 只接受四段的 IPv4 和带 `IPv6:` 前缀的 IPv6：`[::1]` 报邮箱格式不正确，`[IPv6:::1]`、`[127.0.0.1]` 通过（实跑）。
 - 验证码的一级挑战与二级票据都用原子的取出并删除（第 8 节），并发校验只签发一张票据、并发登录只有一次通过；Java AJ-Captcha 先读后删，并发下可能多次通过。
 - 验证码 `check` 只接受本服务生成的 32 位小写十六进制 token，坐标只比较容差，不限制在图片范围内；文字点选同 AJ 按挑战的点逐个比较，多出的点忽略，比到缺少的点时按系统异常、挑战同样作废；不实现 AJ 的请求频率限制（Java 基线未开启）。一次部署只启用一种类型，请求里的 `captchaType` 不参与分发。
 - 未实现 mock 登录。
@@ -462,7 +463,7 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。
 - HEAD 的响应头细节没有对照 Tomcat：Go 由 net/http 丢弃响应体，处理器写出的内容不超过缓冲（2 KiB）时 `Content-Length` 与 GET 相同，更长的不带 `Content-Length`；Tomcat 的 HEAD（Servlet 6 `HttpServlet#doHead` 的无响应体包装）何时给出 `Content-Length` 没有实跑。HEAD 的状态码、权限、`Content-Type`、`Content-Disposition` 等由处理器决定的头与 GET 一致（单元测试与 E2E 覆盖）；文件下载的 HEAD 与 GET 一样会读取存储里的内容。
 - multipart 里有多个 `file` 部件时取第一个，Java 数据绑定按多文件处理；单个文件与 Java 相同。
-- 请求 URI 的防火墙（`web.Firewall`）：路径含编码斜杠、分号、编码的 `.`、反斜杠、编码的 `%`、NUL、换行、行分隔符，或含 `//`、`.`、`..` 段时，在路由前返回 HTTP 400、空响应体。Go 排在 API 日志之前，不写访问日志；Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的请求可能写一条。Go 只查 URI，不查请求头与参数名。下面几种 Java 返回 400，Go 的防火墙没有检查（按 Go 源码得出，没有实跑）：
+- 请求 URI 的防火墙（`web.Firewall`）：路径含编码斜杠、分号、编码的 `.`、反斜杠、编码的 `%`、NUL、换行、行分隔符，或含 `//`、`.`、`..` 段时，在路由前返回 HTTP 400、空响应体。Go 排在 API 日志之前，不写访问日志；Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的请求可能写一条。Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。Go 只查 URI，不查请求头与参数名。下面几种 Java 返回 400，Go 的防火墙没有检查（按 Go 源码得出，没有实跑）：
   - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
   - 解码后不是合法 UTF-8 的路径（如 `%80`）。
   - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
