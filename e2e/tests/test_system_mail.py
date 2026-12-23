@@ -283,8 +283,8 @@ class MailSendTest(unittest.TestCase):
         self.assertEqual((got["sendStatus"], got["sendException"]), (10, None))
         self.assertEqual(got["toMails"], [admin_mail, "to@example.com"])
         self.assertEqual(got["bccMails"], ["bcc@example.com"])
-        # 与 JavaMail 一样取本机名（EHLO 用的同一个），不超过 send_message_id 列宽
-        self.assertRegex(got["sendMessageId"], r"^<[0-9a-f]{32}@[A-Za-z0-9.-]+>$")
+        # 形如 <唯一串@域>（JavaMail 是 <哈希.序号.毫秒@本机名>），与邮件头里的一致，不超过 send_message_id 列宽
+        self.assertRegex(got["sendMessageId"], r"\A<[^<>@\s]+@[^<>@\s]+>\Z")
         self.assertLessEqual(len(got["sendMessageId"]), 255)
         self.assertIsInstance(got["sendTime"], int)
         html = ('<div><code>1234</code></div><p title="张三">&nbsp;张三<script>var a = "1234";</script></p>')
@@ -344,13 +344,18 @@ class MailSendTest(unittest.TestCase):
         closed.bind(("127.0.0.1", 0))
         port = closed.getsockname()[1]
         closed.close()
-        account_id = create("/system/mail-account/create", account_body(port=port))
+        account = account_body(port=port, username="user" + tag(), password="pw" + tag())
+        account_id = create("/system/mail-account/create", account)
         body = template_body(account_id)
         create("/system/mail-template/create", body)
         log_id = self.send(body["code"])["data"]
         got = wait_log(log_id)
-        self.assertEqual((got["sendStatus"], got["sendException"], got["sendMessageId"]),
-                         (20, "SMTP 连接失败：服务器拒绝连接", None))
+        self.assertEqual((got["sendStatus"], got["sendMessageId"]), (20, None))
+        # Java 记根因的类名与原文（getRootCauseMessage：ConnectException: Connection refused）。文案可以不同，
+        # 但要写明是连接被拒绝，并且只有一行，不带账号、口令和服务器地址
+        self.assertRegex(got["sendException"], r"\A.*(Connection refused|拒绝连接).*\Z")
+        for value in (account["mail"], account["username"], account["password"], account["host"], str(port)):
+            self.assertNotIn(value, got["sendException"])
         self.assertIsInstance(got["sendTime"], int)
         self.assertEqual(api("GET", "/system/mail-log/page", query={"pageNo": 1, "pageSize": 1, "sendStatus": 20,
                                                                     "templateId": got["templateId"]})["data"]["total"], 1)
