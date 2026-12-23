@@ -262,6 +262,11 @@ class CronExpression:
                 f"计算 CRON 表达式 {self.expression!r} 的下一次触发时间失败：{exc.name}"
             ) from None
 
+    def first_fire(self, start_millis: int, zone: ZoneInfo) -> int | None:
+        """`CronTriggerImpl#computeFirstFireTime`：在 start_millis 加入调度时的第一次触发。开始时间去掉毫秒，当前这一秒
+        也算，因此可能已过不到一秒。"""
+        return self.next_after(start_millis // 1000 * 1000 - 1000, zone)
+
     def next_times(self, after_millis: int, count: int, zone: ZoneInfo) -> list[int]:
         """`CronUtils#getNextTimes`：从 after_millis 起连续 count 个触发时刻，没有更多时提前结束。"""
         times: list[int] = []

@@ -121,6 +121,37 @@ async def test_fast_clock_runs_once_when_redis_reaches_plan(env: Env) -> None:
         await redis.delete(lease.lock, lease.last)
 
 
+async def test_dense_fires_survive_long_busy_lock(env: Env) -> None:
+    """每秒触发、执行锁被占 7 秒：两个实例等到锁后逐个补上，每个计划时刻恰好执行一次，不受认领时钟窗口（5 秒）限制。"""
+    redis = env.resources.redis
+    job = definition(handler=secrets.token_hex(10), cron="* * * * * ?")
+    lease = Lease(JobCluster(redis, AsyncMock(), AsyncMock()), job)
+    handler = FuncHandler(job.handler_name, ok)
+    nodes = [make([handler]) for _ in range(2)]
+    first = (await redis.time())[0] + 1
+    await redis.set(lease.lock, "other", px=8000)
+    try:
+        for scheduler, _ in nodes:
+            scheduler.cluster = JobCluster(redis, unchanged, AsyncMock())
+            assert scheduler.schedule_first(job, first * 1000)
+        async with asyncio.timeout(40):
+            while True:
+                await asyncio.sleep(0.05)
+                if int(await redis.get(lease.last) or 0) >= first + 10:
+                    break
+            for scheduler, _ in nodes:
+                scheduler.unschedule(job.id)
+            while True:
+                await asyncio.sleep(0.5)
+                if not await redis.exists(lease.lock):
+                    break
+        assert len(handler.calls) == int(await redis.get(lease.last)) - first + 1
+    finally:
+        for scheduler, _ in nodes:
+            await scheduler.stop()
+        await redis.delete(lease.lock, lease.last)
+
+
 async def test_lost_lock_stops_retry(env: Env) -> None:
     redis = env.resources.redis
     cluster = JobCluster(redis, unchanged, AsyncMock())

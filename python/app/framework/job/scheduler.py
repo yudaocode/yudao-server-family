@@ -229,7 +229,7 @@ class Scheduler:
         except CronParseError:
             return None, None, None
         try:
-            return cron, cron.next_after(self._now(), self._zone), None
+            return cron, cron.first_fire(self._now(), self._zone), None
         except CronEvaluationError as error:
             return cron, None, error
 

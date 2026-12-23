@@ -504,7 +504,7 @@ class JobService:
         按 Cron 触发器默认的 misfire 策略立即触发一次）。"""
         try:
             cron = CronExpression.parse(expression)
-            first = cron.next_after(int(self._db.now().timestamp() * 1000), self._scheduler.zone)
+            first = cron.first_fire(int(self._db.now().timestamp() * 1000), self._scheduler.zone)
         except (CronParseError, CronEvaluationError) as error:
             raise JobScheduleError(f"计算 CRON 表达式的第一次触发时间失败：{type(error).__name__}") from error
         if first is None:

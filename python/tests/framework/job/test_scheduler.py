@@ -28,7 +28,7 @@ from app.framework.job import (
 from app.framework.job.cluster import JobCluster
 from app.framework.job.scheduler import HandlerCancelledError
 from app.framework.tasks import PostCommitTasks
-from app.infra.job.service import JobService, _definition_of
+from app.infra.job.service import JobScheduleError, JobService, _definition_of
 
 ZONE = ZoneInfo("Asia/Shanghai")
 NEVER = "0 0 3 1 1 ? 2099"  # 远期的一次性表达式：只由 schedule_first 的首次触发或手动触发执行
@@ -188,7 +188,8 @@ class Bench:
         self.running = self.peak = 0
         self.logs = FakeLogs()
         self.scheduler = Scheduler([FuncHandler("h", self.work)], self.logs, ZONE, now_millis=lambda: self.now)
-        database = SimpleNamespace(session=contextlib.nullcontext)
+        clock = lambda: datetime.fromtimestamp(self.now / 1000, ZONE)  # noqa: E731
+        database = SimpleNamespace(session=contextlib.nullcontext, now=clock)
         self.service = JobService(cast(Database, database), self.scheduler, PostCommitTasks())
         self.row: dict[Any, Any] = {**dataclasses.asdict(definition(cron=cron)), "status": 1}
 
@@ -206,12 +207,17 @@ class Bench:
         self.row["status"] = status
         self.service._apply(self.row, schedule_unknown=True)
 
+    async def turns(self) -> None:
+        """让出足够多轮事件循环。时钟由用例拨动，没有真实的等待，按轮次而不是时长等，不受主机负载影响。"""
+        for _ in range(200):
+            await asyncio.sleep(0)
+
     async def settle(self) -> int:
         """处理器放行后不再有新的执行时，已执行的次数。"""
         count = -1
         while count != len(self.logs.rows):
             count = len(self.logs.rows)
-            await asyncio.sleep(0.1)
+            await self.turns()
         return count
 
 
@@ -228,7 +234,7 @@ async def test_busy_handler_catches_up_missed_fires(behind: int, total: int, fol
     bench = Bench("0/20 * * * * ?", 25)
     assert bench.scheduler.schedule_first(definition(cron="0/20 * * * * ?"), NOON)
     await eventually(lambda: bench.running == 1)
-    await asyncio.sleep(0.05)
+    await bench.turns()
     bench.at(behind)
     assert len(bench.logs.rows) == 1
     bench.release.set()
@@ -237,11 +243,27 @@ async def test_busy_handler_catches_up_missed_fires(behind: int, total: int, fol
     await bench.scheduler.stop()
 
 
+async def test_first_fire_includes_current_second() -> None:
+    """Quartz 的开始时间去掉毫秒：加入调度时所在的这一秒也触发、立即执行，上一秒的不再触发。"""
+    once = "20 0 12 1 1 ? 2030"
+    bench = Bench(once, 20)
+    bench.now += 433
+    bench.release.set()
+    assert bench.service._plan_first(once).first == NOON + 20_000
+    assert bench.scheduler.schedule(definition(cron=once))
+    assert await bench.settle() == 1 and not bench.scheduler.scheduled_ids()
+    bench.at(21)
+    with pytest.raises(JobScheduleError):
+        bench.service._plan_first(once)
+    assert not bench.scheduler.schedule(definition(cron=once))
+    await bench.scheduler.stop()
+
+
 async def test_pause_while_busy_keeps_missed_fire_until_resume() -> None:
     bench = Bench("0/20 * * * * ?", 25)
     assert bench.scheduler.schedule_first(definition(cron="0/20 * * * * ?"), NOON)
     await eventually(lambda: bench.running == 1)
-    await asyncio.sleep(0.05)
+    await bench.turns()
     bench.status(2)
     bench.release.set()
     assert await bench.settle() == 1  # 暂停：执行中的跑完，不再触发
@@ -254,7 +276,7 @@ async def test_remove_while_busy_drops_missed_fire() -> None:
     bench = Bench("0/20 * * * * ?", 25)
     assert bench.scheduler.schedule_first(definition(cron="0/20 * * * * ?"), NOON)
     await eventually(lambda: bench.running == 1)
-    await asyncio.sleep(0.05)
+    await bench.turns()
     bench.scheduler.remove(1)
     bench.release.set()
     assert await bench.settle() == 1
