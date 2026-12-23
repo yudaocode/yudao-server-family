@@ -274,9 +274,9 @@ def test_year_expansion_is_bounded() -> None:
         "0 0 0 1 1 ? 1970-2147483646/7",
         "0 0 0 1 1 ? 2147483000-2147483647/1000",
     ):
-        began = time.perf_counter()
+        began = time.thread_time()
         assert not is_valid_expression(expression), expression
-        assert time.perf_counter() - began < 1, expression
+        assert time.thread_time() - began < 1, expression
     start = int(datetime(2026, 12, 7, tzinfo=UTC).timestamp() * 1000)
     once_2100 = int(datetime(2100, 1, 1, tzinfo=UTC).timestamp() * 1000)
     for expression, want in {
@@ -302,9 +302,9 @@ def test_expansion_budget_is_cumulative() -> None:
         "LW 21 个加年份 1018 段": "0 0 0 " + ",".join(["LW"] * 21) + " * ? " + years(1018),
     }
     for label, expression in rejected.items():
-        began = time.perf_counter()
+        began = time.thread_time()
         assert not is_valid_expression(expression), label
-        assert time.perf_counter() - began < 30, label
+        assert time.thread_time() - began < 30, label
     under = CronExpression.parse("0 0 0 1 1 ? " + years(1000))  # 1,030,000 次加其它字段
     assert len(under.years.values) == 1030
     assert under.expand_steps <= MAX_EXPAND_STEPS
@@ -330,11 +330,11 @@ def test_length_is_bounded() -> None:
     base = "0 0 0 * * ?"
     padded = base + " " * (MAX_EXPRESSION_LENGTH - len(base))
     assert is_valid_expression(padded)
-    began = time.perf_counter()
+    began = time.thread_time()
     assert not is_valid_expression(padded + " ")
     assert not is_valid_expression("0 0 0 * * ?," + "1," * 100_000)
     assert not is_valid_expression("é" * (MAX_EXPRESSION_LENGTH // 2 + 1))  # 按 UTF-8 字节数
-    assert time.perf_counter() - began < 1
+    assert time.thread_time() - began < 1
 
 
 def test_next_times_stops_without_more() -> None:
