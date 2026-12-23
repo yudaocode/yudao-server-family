@@ -1,8 +1,8 @@
 /**
  * 文件配置（FileConfigServiceImpl）。
  *
- * Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端；这里每次按库里的配置构造客户端，不缓存，没有多实例下最长 10 秒
- * 的延迟（nodejs/AGENTS.md 第 13 节）。
+ * Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端；这里每次读库里的配置，没有多实例下最长 10 秒的延迟。配置删除后
+ * 沿用本进程用过的客户端（同 Java，nodejs/AGENTS.md 第 13 节）。
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -40,6 +40,12 @@ export interface FileConfigWithClient {
   config: ClientConfig | null;
 }
 
+/** 本进程用过的客户端：第一次构造时的存储器，与最近一次用到的配置。 */
+interface UsedClient {
+  readonly storage: number;
+  config: ClientConfig;
+}
+
 /**
  * 解析库里的 config：Java 读出每一行时由 FileClientConfigTypeHandler 解析，失败时整个查询按系统异常。MyBatis-Plus
  * AbstractJsonTypeHandler 先判断 `StringUtils.isBlank(json)`（逐字符 Character#isWhitespace，不换行空格不算），空白时为 null、
@@ -58,6 +64,9 @@ function parsedOf(row: FileConfigRow): FileConfigWithClient {
 
 @Injectable()
 export class FileConfigService {
+  /** FileClientFactoryImpl#clients：按配置编号保存，只增不删，进程重启后清空。 */
+  private readonly usedClients = new Map<bigint, UsedClient>();
+
   constructor(
     @Inject(DataSource) private readonly dataSource: DataSource,
     @Inject(FileConfigRepository) private readonly repository: FileConfigRepository,
@@ -190,13 +199,20 @@ export class FileConfigService {
     return client.upload(loadTestImage(), path, 'image/jpeg', operator);
   }
 
-  /** FileConfigServiceImpl#getFileClient：配置不存在时 Java 的缓存加载得到 null（InvalidCacheLoadException），按系统异常。 */
+  /**
+   * FileConfigServiceImpl#getFileClient：配置已删除时沿用本进程用过的客户端，它的文件仍能下载、删除；没有用过时 Java 的缓存
+   * 加载得到 null（InvalidCacheLoadException），按系统异常。
+   */
   async getFileClient(id: bigint): Promise<FileClient> {
     const found = await this.getFileConfig(id);
-    if (found === null) {
+    if (found !== null) {
+      return this.clientOf(found);
+    }
+    const used = this.usedClients.get(id);
+    if (used === undefined) {
       throw new SystemError(`文件配置 ${id} 不存在，无法取得客户端`);
     }
-    return this.clientOf(found);
+    return this.newClient(id, used);
   }
 
   /** FileConfigServiceImpl#getMasterFileClient：selectByMaster 是 selectOne，没有或有多个主配置时按系统异常。 */
@@ -211,15 +227,31 @@ export class FileConfigService {
     return this.clientOf(rows[0]!);
   }
 
-  /** Java 按库里的 storage 选客户端、按 @class 解析配置，两者不一致或配置为 null（NPE）时构造客户端失败。 */
+  /**
+   * FileClientFactoryImpl#createOrUpdateFileClient：第一次按库里的 storage 选客户端，之后只换配置、不换客户端类型。配置为 null
+   * 时 Java 空指针，按系统异常。
+   */
   private clientOf({ row, config }: FileConfigWithClient): FileClient {
     if (config === null) {
       throw new SystemError(`文件配置 ${row.id} 的存储配置为空`);
     }
-    if (config.storage !== row.storage) {
-      throw new SystemError(`文件配置 ${row.id} 的存储器 ${row.storage} 与配置类型不一致`);
+    const used = this.usedClients.get(row.id);
+    if (used !== undefined) {
+      used.config = config;
+      return this.newClient(row.id, used);
     }
-    return newFileClient(row.id, config, this.manager, this.contents, this.clock);
+    const created = { storage: row.storage, config };
+    const client = this.newClient(row.id, created);
+    this.usedClients.set(row.id, created);
+    return client;
+  }
+
+  /** 客户端类型与配置类型（@class）不一致时，Java 构造失败或在使用时 ClassCastException，按系统异常。 */
+  private newClient(id: bigint, { storage, config }: UsedClient): FileClient {
+    if (config.storage !== storage) {
+      throw new SystemError(`文件配置 ${id} 的存储器 ${storage} 与配置类型不一致`);
+    }
+    return newFileClient(id, config, this.manager, this.contents, this.clock);
   }
 
   private async validateFileConfigExists(id: bigint | null): Promise<FileConfigRow> {
