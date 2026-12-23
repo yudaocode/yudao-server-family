@@ -10,13 +10,11 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/framework/db"
@@ -100,96 +98,47 @@ func (s *ConfigService) UpdateFileConfig(ctx context.Context, operator *int64, r
 	return err
 }
 
-// lockConfigs 主配置的切换与删除共用的守卫：在事务里按编号顺序锁住全部未删除的配置行（SELECT … FOR UPDATE），
-// 返回编号到行的映射。三个入口都先拿同一组锁，再在锁内判断目标是否存在、是否主配置，彼此串行，始终恰好留一条主配置。
-// Java 在事务外判断（切换主配置时目标被并发删除会让所有配置都不是主配置，删除时目标被并发设为主配置会删掉主配置），
-// 这里收紧（go/AGENTS.md 第 13 节）；校验的顺序与错误码不变。锁内只用 tx，单连接池下不会再等第二个连接。
-func lockConfigs(ctx context.Context, tx *gorm.DB) (map[int64]model.FileConfig, error) {
-	var rows []model.FileConfig
-	if err := configQuery(ctx, tx).Select("id", "master", "config").Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).
-		Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	locked := make(map[int64]model.FileConfig, len(rows))
-	for _, row := range rows {
-		locked[row.ID] = row
-	}
-	return locked, nil
-}
-
-// UpdateFileConfigMaster FileConfigServiceImpl#updateFileConfigMaster（事务）：先把所有未删除的配置置为非主配置，
-// 再把该配置置为主配置。目标在锁内判断存在（lockConfigs），不存在时整体回滚。
+// UpdateFileConfigMaster FileConfigServiceImpl#updateFileConfigMaster（事务）：判断目标存在后，先把所有未删除的配置置为
+// 非主配置，再把该配置置为主配置。与 Java 一样不加锁、不看更新的行数：判断之后目标被并发删除时，仍返回成功。
 func (s *ConfigService) UpdateFileConfigMaster(ctx context.Context, operator *int64, id int64) error {
 	if _, err := s.validateFileConfigExists(ctx, &id); err != nil {
 		return err
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		locked, err := lockConfigs(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if _, ok := locked[id]; !ok {
-			return exception.New(enums.FileConfigNotExists)
-		}
 		if _, err := db.Updates(configQuery(ctx, tx), map[string]any{"master": db.Bit(false)}, operator); err != nil {
 			return err
 		}
-		_, err = db.Updates(configQuery(ctx, tx).Where("id = ?", id), map[string]any{"master": db.Bit(true)}, operator)
+		_, err := db.Updates(configQuery(ctx, tx).Where("id = ?", id), map[string]any{"master": db.Bit(true)}, operator)
 		return err
-	}, db.ReadCommitted)
+	})
 }
 
-// DeleteFileConfig FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。是否存在、是否主配置在锁内判断（lockConfigs）。
+// DeleteFileConfig FileConfigServiceImpl#deleteFileConfig：主配置不允许删除。与 Java 一样先读后删，不开事务、不加锁。
 func (s *ConfigService) DeleteFileConfig(ctx context.Context, id int64, operator *int64) error {
-	if _, err := s.validateFileConfigExists(ctx, &id); err != nil {
+	found, err := s.validateFileConfigExists(ctx, &id)
+	if err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		locked, err := lockConfigs(ctx, tx)
-		if err != nil {
-			return err
-		}
-		found, ok := locked[id]
-		if !ok {
-			return exception.New(enums.FileConfigNotExists)
-		}
-		if found.Master {
-			return exception.New(enums.FileConfigDeleteFailMaster)
-		}
-		_, err = db.MarkDeletedBy(configQuery(ctx, tx).Where("id = ?", id), model.TableFileConfig, operator)
-		return err
-	}, db.ReadCommitted)
+	if found.Master {
+		return exception.New(enums.FileConfigDeleteFailMaster)
+	}
+	_, err = db.MarkDeletedBy(configQuery(ctx, s.db).Where("id = ?", id), model.TableFileConfig, operator)
+	return err
 }
 
-// DeleteFileConfigList FileConfigServiceImpl#deleteFileConfigList：任一为主配置时整体拒绝；不存在的编号忽略。
-// Java 读出这些行时逐行解析 config（解析失败按系统异常），这里同样在锁内检查。
+// DeleteFileConfigList FileConfigServiceImpl#deleteFileConfigList：任一为主配置时整体拒绝；不存在的编号忽略。不开事务、不加锁。
 func (s *ConfigService) DeleteFileConfigList(ctx context.Context, ids []int64, operator *int64) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		locked, err := lockConfigs(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var rows []model.FileConfig
-		for _, id := range ids {
-			if row, ok := locked[id]; ok {
-				rows = append(rows, row)
-				delete(locked, id)
-			}
-		}
-		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-		for _, row := range rows {
-			if _, err := readStoredConfig(row.Config); err != nil {
-				return fmt.Errorf("文件配置 %d: %w", row.ID, err)
-			}
-		}
-		for _, row := range rows {
-			if row.Master {
-				return exception.New(enums.FileConfigDeleteFailMaster)
-			}
-		}
-		_, err = db.MarkDeletedBy(configQuery(ctx, tx).Where("id IN ?", ids), model.TableFileConfig, operator)
+	var rows []model.FileConfig
+	if err := findConfigs(configQuery(ctx, s.db).Where("id IN ?", ids), &rows); err != nil {
 		return err
-	}, db.ReadCommitted)
+	}
+	for _, row := range rows {
+		if row.Master {
+			return exception.New(enums.FileConfigDeleteFailMaster)
+		}
+	}
+	_, err := db.MarkDeletedBy(configQuery(ctx, s.db).Where("id IN ?", ids), model.TableFileConfig, operator)
+	return err
 }
 
 // GetFileConfig FileConfigMapper#selectById，不存在返回 nil。
