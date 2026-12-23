@@ -17,14 +17,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import secrets
+import time
 from typing import Any
 
 import pytest
 from sqlalchemy import text
 
 from app.framework.common.exception import ServiceException
-from app.framework.db import MYSQL_LOCK_NAME_SQL, Database
-from app.framework.db.database import _advisory_lock_key
+from app.framework.db import MYSQL_LOCK_NAME_SQL, Database, LockRow, NamedLockBusyError
+from app.framework.db.database import _advisory_lock_key, _lock_row
 from app.framework.tenant import TenantScope
 from app.system.enums import SMS_CODE_SEND_TOO_FAST
 from app.system.sms import repository
@@ -327,6 +328,30 @@ async def test_oceanbase_row_lock_serializes_first_sends(env: Env) -> None:
         assert [getattr(error, "code", error) for error in failed] == [SMS_CODE_SEND_TOO_FAST.code] * 5
         assert await codes(env, mobile) == [(SCENE_LOGIN, 1)] and sms.sent.count(mobile) == 1
     assert (await env.sql("SELECT COUNT(*) FROM system_sms_code WHERE id < 0"))[0][0] == 0
+
+
+async def test_oceanbase_row_lock_wait_times_out_as_busy(env: Env) -> None:
+    """占位行被占着时，另一个事务等到数据库的等锁时限后按锁忙返回，不当作系统异常；持有者提交后马上能取得。"""
+    if not is_mysql(env) or "OceanBase" not in (await env.sql("SELECT VERSION()"))[0][0]:
+        pytest.skip("只有 OceanBase 用占位行")
+    row = LockRow("infra_job", ("name", "status", "handler_name", "cron_expression"))
+    name = "it:" + secrets.token_hex(8)
+    async with env.db.engine.connect() as holder, env.db.engine.connect() as waiter:
+        for conn in (holder, waiter):
+            await conn.execution_options(isolation_level="READ COMMITTED")
+        try:
+            await waiter.exec_driver_sql("SET SESSION ob_query_timeout = 3000000")  # 微秒；夹具全局设为 90 秒
+            await _lock_row(holder, row, name)
+            began = time.monotonic()
+            with pytest.raises(NamedLockBusyError):
+                await _lock_row(waiter, row, name)
+            assert 2 < time.monotonic() - began < 30  # 确实等到了时限
+            await waiter.rollback()
+            await holder.commit()
+            await _lock_row(waiter, row, name)
+            await waiter.commit()
+        finally:
+            await waiter.invalidate()  # 改过会话变量的连接不还回连接池
 
 
 async def test_postgres_advisory_lock_shared_with_previous_version(env: Env) -> None:
