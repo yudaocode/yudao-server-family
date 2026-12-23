@@ -157,6 +157,17 @@ async def test_click_word_three_points_in_order() -> None:
     assert await engine.check(generated.token, encrypt(two, generated.secret_key)) == RepError("6111", "验证失败")
 
 
+async def test_click_word_accepts_points_left_of_image() -> None:
+    """AJ 只比较容差：首字靠左时，容差内的负坐标同样通过。"""
+    store = MemoryStore()
+    engine = CaptchaEngine(CaptchaType.CLICK_WORD, "", store)
+    key = generate_key()
+    token = "a" * 32
+    for x, expected in ((-12, None), (-13, RepError("6111", "验证失败"))):
+        store.values[KEY_PREFIX + token] = f"[{Point(key, 13, 60).to_json()}]"
+        assert await engine.check(token, encrypt(compact([{"x": x, "y": 60}]), key)) == expected
+
+
 async def test_picture_word_case_insensitive() -> None:
     store = MemoryStore()
     engine = CaptchaEngine(CaptchaType.PICTURE_WORD, "芋道源码", store)
