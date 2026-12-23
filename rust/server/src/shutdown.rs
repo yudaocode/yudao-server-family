@@ -19,13 +19,13 @@ pub(crate) fn shutdown_runtime(runtime: tokio::runtime::Runtime, deadline: Optio
 }
 
 /// 监听并处理请求，`signal` 完成即开始优雅停机：立刻定下截止时间（信号后 `SHUTDOWN_GRACE_PERIOD`）
-/// 写入 `deadline`，执行 `on_stop`，再让 Axum 开始排空，最多等到截止时间。收到停机信号前不设期限；
+/// 写入 `deadline`，以截止时间执行 `on_stop`，再让 Axum 开始排空，最多等到截止时间。收到停机信号前不设期限；
 /// 没有收到信号就结束（如监听出错）时 `deadline` 保持 `None`。
 pub(crate) async fn serve(
     listener: TcpListener,
     router: axum::Router,
     signal: impl Future<Output = ()> + Send + 'static,
-    on_stop: impl FnOnce() + Send + 'static,
+    on_stop: impl FnOnce(Instant) + Send + 'static,
     deadline: &mut Option<Instant>,
 ) -> std::io::Result<()> {
     let (stopping, mut stopped) = tokio::sync::oneshot::channel();
@@ -36,7 +36,7 @@ pub(crate) async fn serve(
     .with_graceful_shutdown(async move {
         signal.await;
         let stop_at = Instant::now() + SHUTDOWN_GRACE_PERIOD;
-        on_stop();
+        on_stop(stop_at);
         // 截止时间先于 Axum 排空发出：这个回调返回后 Axum 才开始排空
         let _ = stopping.send(stop_at);
     })
@@ -159,7 +159,7 @@ mod tests {
                 listener,
                 axum::Router::new(),
                 std::future::ready(()),
-                move || stopped_tx.send(()).unwrap(),
+                move |_| stopped_tx.send(()).unwrap(),
                 &mut deadline,
             )
             .await

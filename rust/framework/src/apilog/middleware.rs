@@ -1,5 +1,6 @@
 //! 日志中间件：请求体旁路复制、参数脱敏，按响应写访问日志与错误日志，对应 Java `ApiAccessLogFilter`。
 
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -9,9 +10,11 @@ use axum::extract::{Request, State};
 use axum::http::header::CONTENT_TYPE;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use tracing::Instrument;
 
 use super::access::{
@@ -68,6 +71,8 @@ pub struct ApiLog {
     /// `yudao.access-log.enable`。错误日志不受它控制。
     access_enable: bool,
     application_name: Arc<str>,
+    /// 每个独立执行的写请求与日志写入持有一个接收端。
+    active: Arc<watch::Sender<()>>,
 }
 
 impl ApiLog {
@@ -76,7 +81,24 @@ impl ApiLog {
             writer: Arc::new(writer),
             access_enable,
             application_name: application_name.into(),
+            active: Arc::new(watch::Sender::new(())),
         }
+    }
+
+    /// HTTP 排空后等待客户端已断开的写请求与日志写入结束。
+    pub async fn wait(&self) {
+        self.active.closed().await;
+    }
+
+    fn spawn<T: Send + 'static>(
+        &self,
+        task: impl Future<Output = T> + Send + 'static,
+    ) -> JoinHandle<T> {
+        let active = self.active.subscribe();
+        tokio::spawn(async move {
+            let _active = active;
+            task.await
+        })
     }
 }
 
@@ -288,7 +310,8 @@ pub async fn api_log(State(state): State<ApiLog>, request: Request, next: Next) 
     if request.method().is_safe() {
         return handle_and_log(state, request, next, path).await;
     }
-    match tokio::spawn(handle_and_log(state, request, next, path).in_current_span()).await {
+    let running = state.spawn(handle_and_log(state.clone(), request, next, path).in_current_span());
+    match running.await {
         Ok(response) => response,
         Err(error) => crate::Error::internal(error).into_response(),
     }
@@ -330,7 +353,18 @@ async fn handle_and_log(state: ApiLog, request: Request, next: Next, path: Strin
     } else {
         (Request::from_parts(parts, body), None)
     };
-    let response = next.run(request).await;
+    // 处理器 panic 同 Java 未捕获的异常：返回系统异常并写错误日志
+    let response = AssertUnwindSafe(next.run(request))
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|panic| {
+            let reason = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("未知原因");
+            crate::Error::internal(format!("处理请求时 panic：{reason}")).into_response()
+        });
     let captured = captured_bytes(capture);
     let (form, json) = match kind {
         Some(BodyKind::Form) => (captured, None),
@@ -423,7 +457,7 @@ async fn handle_and_log(state: ApiLog, request: Request, next: Next, path: Strin
             exception_line_number: site.line_number,
         };
         let writer = state.writer.clone();
-        tokio::spawn(async move {
+        state.spawn(async move {
             if let Err(error) = writer.write_error(log).await {
                 tracing::error!(%error, "写入 API 错误日志失败");
             }
@@ -467,7 +501,7 @@ async fn handle_and_log(state: ApiLog, request: Request, next: Next, path: Strin
             result_msg: max_length(result_msg, RESULT_MSG_MAX),
         };
         let writer = state.writer.clone();
-        tokio::spawn(async move {
+        state.spawn(async move {
             if let Err(error) = writer.write_access(log).await {
                 tracing::error!(%error, "写入 API 访问日志失败");
             }
@@ -820,12 +854,10 @@ mod tests {
                 crate::Error::bad_request("套餐使用中".to_owned())
             }
         };
+        let state = ApiLog::new(rows.clone(), true, "test");
         let app = Router::new()
             .route("/admin-api/package", axum::routing::delete(handler))
-            .layer(axum::middleware::from_fn_with_state(
-                ApiLog::new(rows.clone(), true, "test"),
-                api_log,
-            ));
+            .layer(axum::middleware::from_fn_with_state(state.clone(), api_log));
         let request = Request::delete("/admin-api/package")
             .body(Body::empty())
             .unwrap();
@@ -834,18 +866,52 @@ mod tests {
         client.abort();
         assert!(client.await.unwrap_err().is_cancelled());
         assert!(rows.0.lock().unwrap().is_empty());
+        assert!(
+            state.wait().now_or_never().is_none(),
+            "停机应等待客户端已断开的写请求"
+        );
         release.notify_one();
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            while rows.0.lock().unwrap().is_empty() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("客户端断开后仍应记真实结果");
+        tokio::time::timeout(std::time::Duration::from_secs(1), state.wait())
+            .await
+            .expect("写请求与日志写入都结束后不再等待");
         let stored = rows.0.lock().unwrap();
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].result_code, 400);
         assert_eq!(stored[0].result_msg, "套餐使用中");
+    }
+
+    /// 处理器 panic 时返回系统异常，访问日志与错误日志照常写入。
+    #[tokio::test]
+    async fn handler_panic_is_logged() {
+        use axum::routing::get;
+        use tower::ServiceExt;
+
+        async fn boom() -> &'static str {
+            panic!("fixture panic")
+        }
+        let collected = Collected::default();
+        let state = ApiLog::new(collected.clone(), true, "test");
+        let app = Router::new()
+            .route("/admin-api/panic", get(boom).post(boom))
+            .layer(axum::middleware::from_fn_with_state(state.clone(), api_log));
+        for request in [
+            Request::get("/admin-api/panic"),
+            Request::post("/admin-api/panic"),
+        ] {
+            let request = request.body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["code"], 500);
+        }
+        state.wait().await;
+        let stored = collected.0.lock().unwrap().clone();
+        for kind in ["access ", "error "] {
+            let count = stored.iter().filter(|log| log.starts_with(kind)).count();
+            assert_eq!(count, 2, "{stored:?}");
+        }
     }
 
     /// 匹配到处理器的请求取 Java 路由表的模块、操作名、操作分类与开关；过滤器阶段结束、没有匹配到路由的

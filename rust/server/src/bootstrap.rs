@@ -46,23 +46,38 @@ pub(crate) async fn run(deadline: &mut Option<Instant>) -> Result<(), Box<dyn st
     let listener = TcpListener::bind(config.server_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "开始监听");
     let sse = app.sse.clone();
-    serve(
+    let (stopping, stopped) = tokio::sync::oneshot::channel::<Instant>();
+    let served = serve(
         listener,
         app.router,
         shutdown_signal(),
-        // 先结束 SSE 长连接再等进行中的请求（Java `SseHeartbeatScheduler#stop` 先于 Web 服务器停机）
-        move || {
+        // 先停止触发定时任务、结束 SSE 长连接，再等进行中的请求（Java `SchedulerFactoryBean` 与
+        // `SseHeartbeatScheduler#stop` 都先于 Web 服务器停机）
+        move |stop_at| {
+            let _ = stopping.send(stop_at);
             sse.shutdown();
         },
         deadline,
-    )
-    .await?;
+    );
+    // 与 HTTP 排空同时等执行中的任务，排空用满期限时任务也来得及写完执行日志、释放租约
+    let jobs = async {
+        if let Ok(stop_at) = stopped.await {
+            app.scheduler.stop(stop_at.into()).await;
+        }
+    };
+    let (served, ()) = tokio::join!(served, jobs);
+    served?;
+    // 客户端已断开的写请求不在 HTTP 排空之内；它们可能发布本地事件，先等它们
+    let background = async {
+        app.api_log.wait().await;
+        ctx.wait_events().await;
+    };
     if let Some(stop_at) = *deadline
-        && tokio::time::timeout_at(stop_at.into(), ctx.wait_events())
+        && tokio::time::timeout_at(stop_at.into(), background)
             .await
             .is_err()
     {
-        tracing::warn!("[shutdown] 停机期限已到，仍有本地事件未处理完");
+        tracing::warn!("[shutdown] 停机期限已到，仍有写请求或本地事件未处理完");
     }
     Ok(())
 }

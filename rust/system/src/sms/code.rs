@@ -148,25 +148,9 @@ pub(crate) fn code_tenant_id(tenant: &TenantCtx) -> Result<i64> {
 /// Java `SmsCodeServiceImpl#sendSmsCode`：创建验证码并按场景的模板发送（`userId`、`userType` 为空）。
 /// 短信日志遮蔽 `code` 参数（Java 原样记录，持有日志查询权限即可读到有效验证码）。验证码绑定 `tenant`。
 ///
-/// 签发与发送在独立任务里完成：客户端中途断开时 axum 丢弃处理器的 future，验证码已写入就必须照常发送（Java 的
-/// 事务与异步发送也不随连接断开回滚）。同一手机号的签发串行，见 [`SendLock`]。
+/// 客户端中途断开时，日志中间件仍让写请求执行完：验证码已写入就照常发送。同一手机号的签发串行，见
+/// [`SendLock`]。
 pub(crate) async fn send_sms_code(
-    ctx: &Ctx,
-    tenant: &TenantCtx,
-    mobile: &str,
-    scene: i32,
-    create_ip: &str,
-) -> Result<()> {
-    let ctx = ctx.clone();
-    let tenant = *tenant;
-    let mobile = mobile.to_string();
-    let create_ip = create_ip.to_string();
-    tokio::spawn(async move { send_sms_code_task(&ctx, &tenant, &mobile, scene, &create_ip).await })
-        .await
-        .map_err(Error::internal)?
-}
-
-async fn send_sms_code_task(
     ctx: &Ctx,
     tenant: &TenantCtx,
     mobile: &str,

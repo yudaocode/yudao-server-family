@@ -4,8 +4,8 @@ use chrono::NaiveDateTime;
 use croner::Cron;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::db::{mark_deleted_by, not_deleted};
@@ -15,22 +15,44 @@ use yudao_framework::{Error, Result};
 use super::cron;
 use super::dto::JobSaveReqVo;
 use super::scheduler::JobScheduler;
-use crate::entity::{job, job_log};
+use crate::entity::{config, job, job_log};
 use crate::enums::error_code::{
     JOB_CHANGE_STATUS_EQUALS, JOB_CHANGE_STATUS_INVALID, JOB_CRON_EXPRESSION_VALID,
     JOB_HANDLER_BEAN_NOT_EXISTS, JOB_HANDLER_EXISTS, JOB_NOT_EXISTS, JOB_UPDATE_ONLY_NORMAL_STATUS,
 };
-use crate::enums::job_status;
+use crate::enums::{config_type, job_status};
 
 fn jobs() -> sea_orm::Select<job::Entity> {
     job::Entity::find().filter(not_deleted(job::Entity))
 }
 
-pub(super) async fn get_job(db: &DatabaseConnection, id: i64) -> Result<Option<job::Model>> {
+/// 开启创建、修改任务的事务。集群模式锁定系统内置配置的首行（系统配置不能删除或改类型），使处理器名的查重到
+/// 提交在实例间串行，空任务表同样有效；查重在 READ COMMITTED 下读到前一事务已提交的结果。单实例只靠
+/// [`JobScheduler::write_guard`]。
+async fn begin_write(
+    db: &DatabaseConnection,
+    scheduler: &JobScheduler,
+) -> Result<DatabaseTransaction> {
+    let txn = db
+        .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+        .await?;
+    if scheduler.is_cluster() {
+        config::Entity::find()
+            .filter(config::Column::Type.eq(config_type::SYSTEM))
+            .order_by_asc(config::Column::Id)
+            .lock_exclusive()
+            .one(&txn)
+            .await?
+            .ok_or_else(|| Error::internal("缺少用于定时任务加锁的系统内置配置"))?;
+    }
+    Ok(txn)
+}
+
+pub(super) async fn get_job<C: ConnectionTrait>(db: &C, id: i64) -> Result<Option<job::Model>> {
     Ok(jobs().filter(job::Column::Id.eq(id)).one(db).await?)
 }
 
-async fn validate_job_exists(db: &DatabaseConnection, id: Option<i64>) -> Result<job::Model> {
+async fn validate_job_exists<C: ConnectionTrait>(db: &C, id: Option<i64>) -> Result<job::Model> {
     let Some(id) = id else {
         return Err(Error::service(JOB_NOT_EXISTS));
     };
@@ -72,10 +94,11 @@ pub(super) async fn create_job(
     // 处理器名的查重与写入在同一把写锁内（Java 以 Quartz 的 JobKey 即处理器名保证唯一），
     // 其间等待写锁或行锁的时间也算在「最后一次触发已过」的判断里
     let _write = scheduler.write_guard().await;
+    let txn = begin_write(db, scheduler).await?;
     let handler_name = req.handler_name.unwrap_or_default();
     if jobs()
         .filter(job::Column::HandlerName.eq(handler_name.as_str()))
-        .one(db)
+        .one(&txn)
         .await?
         .is_some()
     {
@@ -100,7 +123,6 @@ pub(super) async fn create_job(
         create_time: Set(now),
         update_time: Set(now),
     };
-    let txn = db.begin().await?;
     let id = yudao_framework::db::insert_get_id(&txn, model).await?;
     validate_cron_fires(&cron)?;
     txn.commit().await?;
@@ -122,7 +144,8 @@ pub(super) async fn update_job(
     let cron_expression = req.cron_expression.unwrap_or_default();
     let cron = validate_cron_expression(&cron_expression)?;
     let _write = scheduler.write_guard().await;
-    let job = validate_job_exists(db, req.id).await?;
+    let txn = begin_write(db, scheduler).await?;
+    let job = validate_job_exists(&txn, req.id).await?;
     if job.status != job_status::NORMAL {
         return Err(Error::service(JOB_UPDATE_ONLY_NORMAL_STATUS));
     }
@@ -132,7 +155,7 @@ pub(super) async fn update_job(
         && jobs()
             .filter(job::Column::HandlerName.eq(handler_name.as_str()))
             .filter(job::Column::Id.ne(job.id))
-            .one(db)
+            .one(&txn)
             .await?
             .is_some()
     {
@@ -165,7 +188,6 @@ pub(super) async fn update_job(
     if let Some(param) = req.handler_param {
         update = update.col_expr(Column::HandlerParam, Expr::value(param));
     }
-    let txn = db.begin().await?;
     update
         .filter(Column::Id.eq(job.id))
         .filter(not_deleted(job::Entity))

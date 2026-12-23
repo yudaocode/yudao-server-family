@@ -10,8 +10,9 @@
 //!   对应的调度，因此并发的修改、暂停、删除按读库先后收敛到最后一次读到的状态，旧调度不会复活。
 //!   读库失败时不改动当前调度、返回错误，可再次操作或调用「同步」修复。
 //! - 任务写操作（创建、修改、状态、删除）在同一把写锁内串行，处理器名查重与写入、提交、调度更新不交错；
-//!   handler 把写操作放到独立任务执行，客户端断开不取消已开始的写库。手动触发在协调锁内确认任务存在后排队，
+//!   日志中间件让写请求独立执行，客户端断开不取消已开始的写库。手动触发在协调锁内确认任务存在后排队，
 //!   任务随后被删除（含「同步」发现库里已删）时，尚未开始执行的排队取消，已开始的不打断。
+//! - 停机先停止触发，再等执行中的处理器结束，期限将至时取消，见 [`JobScheduler::stop`]。
 //! - 处理器未在本服务注册的开启任务：「同步」和单个任务的修改、开启与 Java 一样照常调度，到点写失败日志
 //!   并按配置重试；**启动时**跳过并记警告。Java 启动时只恢复 Quartz 存储（`qrtz_*`）里已有的任务，全新的
 //!   种子库没有 Quartz 数据，什么都不跑；而根 SQL 的 `infra_job` 里有四个开启的其它模块任务（如每 5 秒的
@@ -25,11 +26,12 @@ use std::time::Duration;
 use chrono::{TimeZone, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use yudao_framework::db::not_deleted;
 use yudao_framework::job::{JobHandler, JobHandlers};
 
-use super::cluster::Lease;
+use super::cluster::{Claim, GRACE, Lease};
 use super::cron;
 use crate::entity::{job, job_log};
 use crate::enums::error_code::JOB_NOT_EXISTS;
@@ -71,7 +73,23 @@ struct Inner {
     write: tokio::sync::Mutex<()>,
     /// 手动触发中尚未开始执行的排队（按任务编号），任务被删除时取消。
     triggers: Mutex<HashMap<i64, Vec<Arc<Trigger>>>>,
+    /// 停机阶段，只前进不后退。
+    phase: watch::Sender<Phase>,
+    /// 每个排队或执行中的触发持有一个接收端，全部释放即没有在途执行。
+    active: watch::Sender<()>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Running,
+    /// 不再触发、不再开始新的尝试，执行中的处理器继续。
+    Standby,
+    /// 停机期限将至，取消执行中的处理器。
+    Cancel,
+}
+
+/// 停机时取消处理器后，留给它退出与写执行日志的时间。
+const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
 const QUEUED: u8 = 0;
 const STARTED: u8 = 1;
@@ -94,13 +112,39 @@ impl Trigger {
     }
 }
 
-fn matches_definition(old: &job::Model, current: &job::Model, manual: bool) -> bool {
-    (manual || current.status == job_status::NORMAL)
+/// 现有计时器是否仍与库里的任务一致。
+fn matches_definition(old: &job::Model, current: &job::Model) -> bool {
+    current.status == job_status::NORMAL
         && old.handler_name == current.handler_name
         && old.handler_param == current.handler_param
         && old.cron_expression == current.cron_expression
         && old.retry_count == current.retry_count
         && old.retry_interval == current.retry_interval
+}
+
+/// 集群模式认领之后要执行的定义，`None` 表示跳过。此时水位已经记下，其它实例不会再执行这一次，因此
+/// 自动触发只在任务已停用、换了处理器（执行锁不同）或改了 CRON（计划时刻作废）时跳过，其余改动取库里的
+/// 最新值。手动触发沿用触发时读到的定义。
+fn confirmed<'a>(
+    planned: &'a job::Model,
+    current: &'a job::Model,
+    manual: bool,
+) -> Option<&'a job::Model> {
+    if manual {
+        return Some(planned);
+    }
+    (current.status == job_status::NORMAL
+        && current.handler_name == planned.handler_name
+        && current.cron_expression == planned.cron_expression)
+        .then_some(current)
+}
+
+/// 等到失去租约；本地模式没有租约，一直等待。
+async fn lease_lost(lease: Option<&Lease>) {
+    match lease {
+        Some(lease) => lease.lost().await,
+        None => std::future::pending().await,
+    }
 }
 
 impl JobScheduler {
@@ -123,8 +167,64 @@ impl JobScheduler {
                 reconcile: tokio::sync::Mutex::new(()),
                 write: tokio::sync::Mutex::new(()),
                 triggers: Mutex::new(HashMap::new()),
+                phase: watch::Sender::new(Phase::Running),
+                active: watch::Sender::new(()),
             }),
         }
+    }
+
+    /// 是否启用 Redis 集群调度。
+    pub(crate) fn is_cluster(&self) -> bool {
+        self.inner.cluster.is_some()
+    }
+
+    fn stopping(&self) -> bool {
+        *self.inner.phase.borrow() >= Phase::Standby
+    }
+
+    /// 等到停机进入 `phase`。
+    async fn reached(&self, phase: Phase) {
+        // 发送端由自身持有，不会先关闭
+        let _ = self
+            .inner
+            .phase
+            .subscribe()
+            .wait_for(|current| *current >= phase)
+            .await;
+    }
+
+    /// 停机：立即停止触发，不再开始新的尝试（含排队的手动触发与失败重试），等执行中的处理器结束。
+    /// 到 `deadline` 前 [`CANCEL_GRACE`] 仍未结束的取消，执行日志记失败并释放集群租约。对应 Java
+    /// `wait-for-jobs-to-complete-on-shutdown: true`，等待时间受停机期限约束。
+    pub async fn stop(&self, deadline: tokio::time::Instant) {
+        self.inner.phase.send_replace(Phase::Standby);
+        for (_, task) in self.tasks().drain() {
+            task.handle.abort();
+        }
+        let cancel_at = deadline - CANCEL_GRACE;
+        if tokio::time::timeout_at(cancel_at, self.inner.active.closed())
+            .await
+            .is_ok()
+        {
+            return;
+        }
+        tracing::warn!("[shutdown] 停机期限将至，取消执行中的定时任务");
+        self.inner.phase.send_replace(Phase::Cancel);
+        if tokio::time::timeout_at(deadline, self.inner.active.closed())
+            .await
+            .is_err()
+        {
+            tracing::warn!("[shutdown] 仍有定时任务未退出，不再等待");
+        }
+    }
+
+    /// 在独立任务里执行一次触发，停机时由 [`Self::stop`] 等待。
+    fn track(&self, run: impl Future<Output = ()> + Send + 'static) -> tokio::task::JoinHandle<()> {
+        let active = self.inner.active.subscribe();
+        tokio::spawn(async move {
+            let _active = active;
+            run.await;
+        })
     }
 
     /// 任务写操作的串行锁，持有到写库提交与调度更新完成。
@@ -161,7 +261,11 @@ impl JobScheduler {
                 loop {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     let Some(inner) = weak.upgrade() else { break };
-                    let _ = Self { inner }.reconcile_all(Unknown::Refresh).await;
+                    let this = Self { inner };
+                    if this.stopping() {
+                        break;
+                    }
+                    let _ = this.reconcile_all(Unknown::Refresh).await;
                 }
             });
         }
@@ -204,7 +308,7 @@ impl JobScheduler {
                 && self
                     .tasks()
                     .get(&model.id)
-                    .is_some_and(|task| task.model == model)
+                    .is_some_and(|task| matches_definition(&task.model, &model))
             {
                 count += 1;
                 continue;
@@ -238,6 +342,9 @@ impl JobScheduler {
         let Some(model) = model.filter(|model| model.status == job_status::NORMAL) else {
             return false;
         };
+        if self.stopping() {
+            return false;
+        }
         if !self.has_handler(&model.handler_name) {
             if unknown == Unknown::Refresh {
                 return false;
@@ -248,7 +355,15 @@ impl JobScheduler {
             }
             tracing::warn!(id, handler = %model.handler_name, "定时任务的处理器未注册，到点将写失败日志");
         }
-        self.schedule(model)
+        let Some(expression) = cron::parse(&model.cron_expression) else {
+            // 管理接口不接受这样的表达式，只会来自直接写库；每秒一次的刷新不重复告警
+            if unknown != Unknown::Refresh {
+                tracing::warn!(id, cron = %model.cron_expression, "CRON 表达式不正确，跳过调度");
+            }
+            return false;
+        };
+        self.schedule(model, expression);
+        true
     }
 
     fn tasks(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Scheduled>> {
@@ -272,11 +387,7 @@ impl JobScheduler {
         }
     }
 
-    fn schedule(&self, model: job::Model) -> bool {
-        let Some(expression) = cron::parse(&model.cron_expression) else {
-            tracing::warn!(id = model.id, cron = %model.cron_expression, "CRON 表达式不正确，跳过调度");
-            return false;
-        };
+    fn schedule(&self, model: job::Model, expression: croner::Cron) {
         let id = model.id;
         let snapshot = model.clone();
         let this = self.clone();
@@ -305,15 +416,16 @@ impl JobScheduler {
                 if this.inner.cluster.is_some() {
                     // 集群模式不能等待上次执行结束，忙锁也要记录本次计划水位。
                     if let Some(at) = at {
-                        tokio::spawn(async move {
+                        this.track(async move {
                             runner.dispatch(model, Some(at.timestamp()), None).await;
                         });
                     }
                 } else {
-                    let _ = tokio::spawn(async move {
-                        runner.dispatch(model, None, None).await;
-                    })
-                    .await;
+                    let _ = this
+                        .track(async move {
+                            runner.dispatch(model, None, None).await;
+                        })
+                        .await;
                 }
             }
         });
@@ -326,7 +438,6 @@ impl JobScheduler {
         ) {
             old.handle.abort();
         }
-        true
     }
 
     /// 立即执行一次，不重试，对应 Java `SchedulerManager#triggerJob`。异步执行，调用方不等待结果。
@@ -344,7 +455,7 @@ impl JobScheduler {
         let trigger = Arc::new(Trigger(AtomicU8::new(QUEUED)));
         self.triggers().entry(id).or_default().push(trigger.clone());
         let runner = self.clone();
-        tokio::spawn(async move {
+        self.track(async move {
             runner.dispatch(model, None, Some(trigger.clone())).await;
             let mut queues = runner.triggers();
             if let Some(queue) = queues.get_mut(&id) {
@@ -367,7 +478,8 @@ impl JobScheduler {
             .clone()
     }
 
-    async fn dispatch(
+    /// 执行一次触发：`planned` 是集群模式下自动触发的计划时刻（UTC 秒），`trigger` 是手动触发的排队。
+    pub(super) async fn dispatch(
         &self,
         model: job::Model,
         planned: Option<i64>,
@@ -380,38 +492,59 @@ impl JobScheduler {
             return;
         };
         let lease = Lease::new(redis.clone(), &model);
-        loop {
-            if trigger
-                .as_ref()
-                .is_some_and(|t| t.0.load(Ordering::SeqCst) == CANCELLED)
+        let mut waited = false;
+        let claimed = loop {
+            if self.stopping()
+                || trigger
+                    .as_ref()
+                    .is_some_and(|t| t.0.load(Ordering::SeqCst) == CANCELLED)
             {
                 return;
             }
+            let sent = tokio::time::Instant::now();
             match lease.claim(planned).await {
-                Ok(status) if status == "ok" => break,
-                Ok(status) if status == "busy" && trigger.is_some() => {
+                Ok(Claim::Held) => break sent,
+                Ok(Claim::Busy) if trigger.is_some() => {
                     tokio::time::sleep(Duration::from_millis(200)).await
                 }
-                Ok(_) => return,
+                // 本机时钟比 Redis 快：等 Redis 到点后只再认领一次，等待期间不持锁
+                Ok(Claim::Early(wait)) if !waited && wait <= GRACE => {
+                    waited = true;
+                    tokio::time::sleep(wait).await;
+                }
+                Ok(claim @ (Claim::Early(_) | Claim::Expired)) => {
+                    tracing::warn!(
+                        id = model.id,
+                        planned,
+                        ?claim,
+                        "本机与 Redis 的时间相差过大或触发过迟，跳过本次计划"
+                    );
+                    return;
+                }
+                Ok(Claim::Busy | Claim::Duplicate) => return,
                 Err(error) => {
                     tracing::error!(id=model.id,%error,"集群任务认领失败");
                     return;
                 }
             }
-        }
+        };
         lease
-            .run(async {
+            .run(claimed, async {
                 // 取得租约后再普通读库，管理接口的事务不参与认领。
                 let current = job::Entity::find_by_id(model.id)
                     .filter(not_deleted(job::Entity))
                     .one(&self.inner.db)
                     .await;
                 match current {
-                    Ok(Some(row)) if matches_definition(&model, &row, trigger.is_some()) => {
-                        self.execute(&model, trigger.as_deref(), Some(&lease)).await
-                    }
-                    Ok(_) => {
-                        let _ = self.reconcile_all(Unknown::Refresh).await;
+                    Ok(current) => {
+                        let model = current
+                            .as_ref()
+                            .and_then(|current| confirmed(&model, current, trigger.is_some()));
+                        if let Some(model) = model {
+                            self.execute(model, trigger.as_deref(), Some(&lease)).await;
+                        } else {
+                            let _ = self.reconcile_all(Unknown::Refresh).await;
+                        }
                     }
                     Err(error) => tracing::error!(id=model.id,%error,"复核集群任务失败"),
                 }
@@ -435,6 +568,9 @@ impl JobScheduler {
         let retry_interval = model.retry_interval;
         let mut refire_count = 0;
         loop {
+            if self.stopping() {
+                return;
+            }
             if refire_count > 0
                 && let Some(lease) = lease
                 && !lease.renew().await
@@ -454,7 +590,7 @@ impl JobScheduler {
                 }
             };
             let result = if log_id.is_some() || lease.is_none() {
-                self.invoke(handler_name, param).await
+                self.invoke(handler_name, param, lease).await
             } else {
                 Err("创建定时任务日志失败".to_owned())
             };
@@ -477,28 +613,50 @@ impl JobScheduler {
                 return;
             }
             if retry_interval > 0 {
-                tokio::time::sleep(Duration::from_millis(retry_interval as u64)).await;
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_millis(retry_interval as u64)) => {}
+                    () = self.reached(Phase::Standby) => return,
+                    () = lease_lost(lease) => {
+                        tracing::warn!(job_id, "失去租约，停止重试");
+                        return;
+                    }
+                }
             }
             refire_count += 1;
         }
     }
 
-    /// 执行处理器，panic 也记为失败。
-    async fn invoke(&self, handler_name: &str, param: Option<&str>) -> Result<String, String> {
+    /// 执行处理器，panic 也记为失败。失去租约或停机期限将至时取消处理器，按失败返回原因。
+    async fn invoke(
+        &self,
+        handler_name: &str,
+        param: Option<&str>,
+        lease: Option<&Lease>,
+    ) -> Result<String, String> {
         let Some(handler) = self.inner.handlers.get(handler_name).cloned() else {
             return Err(format!(
                 "NoSuchBeanDefinitionException: No bean named '{handler_name}' available"
             ));
         };
         let param = param.map(str::to_string);
-        // 租约丢失时丢弃 JoinSet，不能让已分离的处理器继续运行。
         let mut running = tokio::task::JoinSet::new();
-        running.spawn(async move { handler.execute(param.as_deref()).await });
-        match running.join_next().await.expect("已启动一个处理器") {
-            Ok(Ok(data)) => Ok(data),
-            Ok(Err(error)) => Err(error.to_string()),
-            Err(error) => Err(format!("执行异常：{error}")),
-        }
+        let result = tokio::select! {
+            // 先看取消：写日志期间已失去租约或到期的，不再启动处理器
+            biased;
+            () = lease_lost(lease) => Err("集群任务失去租约，取消执行".to_owned()),
+            () = self.reached(Phase::Cancel) => Err("服务停止，取消执行".to_owned()),
+            joined = async {
+                running.spawn(async move { handler.execute(param.as_deref()).await });
+                running.join_next().await.expect("已启动一个处理器")
+            } => match joined {
+                Ok(Ok(data)) => Ok(data),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(format!("执行异常：{error}")),
+            },
+        };
+        // 取消后等处理器真正退出，再写日志、释放锁
+        running.shutdown().await;
+        result
     }
 
     async fn create_log(
@@ -526,11 +684,7 @@ impl JobScheduler {
             update_time: Set(now),
             ..Default::default()
         };
-        Ok(yudao_framework::db::insert(&self.inner.db, model)
-            .await?
-            .exec_with_returning(&self.inner.db)
-            .await?
-            .id)
+        yudao_framework::db::insert_get_id(&self.inner.db, model).await
     }
 
     async fn finish_log(
@@ -605,19 +759,25 @@ mod tests {
     #[test]
     fn cluster_rechecks_status_and_execution_parameters() {
         let planned = model(1, "noopJob");
-        let mut current = planned.clone();
-        assert!(matches_definition(&planned, &current, false));
-        current.status = job_status::STOP;
-        assert!(!matches_definition(&planned, &current, false));
-        assert!(matches_definition(&planned, &current, true));
-        current.handler_param = Some("changed".into());
-        assert!(!matches_definition(&planned, &current, true));
-        current = planned.clone();
-        current.retry_count += 1;
-        assert!(!matches_definition(&planned, &current, false));
-        current = planned.clone();
-        current.cron_expression = "0 0 4 * * ?".into();
-        assert!(!matches_definition(&planned, &current, false));
+        assert!(matches_definition(&planned, &planned.clone()));
+        let changed = |change: fn(&mut job::Model)| {
+            let mut current = planned.clone();
+            change(&mut current);
+            assert!(!matches_definition(&planned, &current), "计时器要重建");
+            assert_eq!(confirmed(&planned, &current, true), Some(&planned));
+            confirmed(&planned, &current, false).cloned()
+        };
+        // 参数与重试次数的改动不丢本次触发，按最新值执行
+        let current = changed(|job| job.handler_param = Some("changed".into()));
+        assert_eq!(current.unwrap().handler_param.as_deref(), Some("changed"));
+        assert_eq!(changed(|job| job.retry_count = 3).unwrap().retry_count, 3);
+        // 停用、换处理器或改 CRON 后，这一次不再执行
+        assert_eq!(changed(|job| job.status = job_status::STOP), None);
+        assert_eq!(changed(|job| job.handler_name = "otherJob".into()), None);
+        assert_eq!(
+            changed(|job| job.cron_expression = "0 0 4 * * ?".into()),
+            None
+        );
     }
 
     /// 指向本机关闭端口的惰性连接池：建池不连库，每次查询都以连接错误失败。

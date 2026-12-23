@@ -1,6 +1,7 @@
 use axum::Router;
 use axum::extract::State;
 use axum::routing::{delete, get, post, put};
+use yudao_framework::Result;
 use yudao_framework::apilog::{operate_type, with_operate_type};
 use yudao_framework::common::pojo::{CommonResult, PageResult};
 use yudao_framework::common::util::json::JsonLong;
@@ -10,7 +11,6 @@ use yudao_framework::excel_row;
 use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
 use yudao_framework::web::{RequestParams, ValidatedJson};
-use yudao_framework::{Error, Result};
 
 use super::dto::{JobLogRespVo, JobRespVo, JobSaveReqVo};
 use super::service::{self, JobLogPageQuery};
@@ -60,9 +60,7 @@ async fn create_job(
     ValidatedJson(req): ValidatedJson<JobSaveReqVo>,
 ) -> Result<CommonResult<JsonLong>> {
     let operator = caller.operator();
-    let id =
-        detached(async move { service::create_job(&ctx.db, &ctx.scheduler, operator, req).await })
-            .await?;
+    let id = service::create_job(&ctx.db, &ctx.scheduler, operator, req).await?;
     Ok(CommonResult::success(Some(JsonLong(id))))
 }
 
@@ -73,8 +71,7 @@ async fn update_job(
     ValidatedJson(req): ValidatedJson<JobSaveReqVo>,
 ) -> Result<CommonResult<bool>> {
     let operator = caller.operator();
-    detached(async move { service::update_job(&ctx.db, &ctx.scheduler, operator, req).await })
-        .await?;
+    service::update_job(&ctx.db, &ctx.scheduler, operator, req).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -89,10 +86,7 @@ async fn update_job_status(
     let status = i32::try_from(params.required_long("status")?).unwrap_or(i32::MIN);
     auth.has_permission("infra:job:update").await?;
     let operator = caller.operator();
-    detached(async move {
-        service::update_job_status(&ctx.db, &ctx.scheduler, operator, id, status).await
-    })
-    .await?;
+    service::update_job_status(&ctx.db, &ctx.scheduler, operator, id, status).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -105,8 +99,7 @@ async fn delete_job(
     let id = params.required_long("id")?;
     auth.has_permission("infra:job:delete").await?;
     let operator = auth.operator();
-    detached(async move { service::delete_job(&ctx.db, &ctx.scheduler, operator, id).await })
-        .await?;
+    service::delete_job(&ctx.db, &ctx.scheduler, operator, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -119,10 +112,7 @@ async fn delete_job_list(
     let ids = yudao_framework::db::select_ids(&params.required_long_list("ids")?)?;
     auth.has_permission("infra:job:delete").await?;
     let operator = auth.operator();
-    detached(
-        async move { service::delete_job_list(&ctx.db, &ctx.scheduler, operator, &ids).await },
-    )
-    .await?;
+    service::delete_job_list(&ctx.db, &ctx.scheduler, operator, &ids).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -134,7 +124,7 @@ async fn trigger_job(
 ) -> Result<CommonResult<bool>> {
     let id = params.required_long("id")?;
     auth.has_permission("infra:job:trigger").await?;
-    detached(async move { service::trigger_job(&ctx.scheduler, id).await }).await?;
+    service::trigger_job(&ctx.scheduler, id).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -145,7 +135,7 @@ async fn trigger_job(
     summary = "同步定时任务"
 )]
 async fn sync_job(State(ctx): State<InfraCtx>) -> Result<CommonResult<bool>> {
-    detached(async move { service::sync_job(&ctx.scheduler).await }).await?;
+    service::sync_job(&ctx.scheduler).await?;
     Ok(CommonResult::success(Some(true)))
 }
 
@@ -278,17 +268,6 @@ async fn get_job_log(
     auth.has_permission("infra:job:query").await?;
     let log = service::get_job_log(&ctx.db, id).await?;
     Ok(CommonResult::success(log.map(Into::into)))
-}
-
-/// 写操作交给独立任务执行：客户端断开时请求任务被取消，已开始的写库与调度更新仍要完成（Tomcat 不因断开而中止）。
-async fn detached<T, F>(task: F) -> Result<T>
-where
-    T: Send + 'static,
-    F: std::future::Future<Output = Result<T>> + Send + 'static,
-{
-    tokio::spawn(task)
-        .await
-        .map_err(|error| Error::internal(format!("任务执行异常：{error}")))?
 }
 
 #[utoipa::path(

@@ -73,6 +73,8 @@ pub struct App {
     pub scheduler: JobScheduler,
     pub websocket: WebSocketMessageSender,
     pub sse: SseMessageSender,
+    /// 停机时经 [`ApiLog::wait`] 等待独立执行的写请求与日志写入。
+    pub api_log: ApiLog,
 }
 
 /// 组装 HTTP 路由，不启动定时任务调度。
@@ -124,14 +126,14 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         .merge(sse.router())
         .method_not_allowed_fallback(security::method_not_allowed)
         .fallback(security::fallback);
-    let api_log_state = ApiLog::new(
+    let api_logger = ApiLog::new(
         DbApiLogWriter(db),
         options.access_log_enable,
         APPLICATION_NAME,
     );
     let router = security::authenticate_layer(router, security)
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
-        .layer(from_fn_with_state(api_log_state, api_log))
+        .layer(from_fn_with_state(api_logger.clone(), api_log))
         .layer(cors())
         .layer(TraceLayer::new_for_http().make_span_with(request_span));
     App {
@@ -139,6 +141,7 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         scheduler,
         websocket,
         sse,
+        api_log: api_logger,
     }
 }
 

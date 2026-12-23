@@ -5,6 +5,8 @@
 
 pub(crate) mod clean;
 mod cluster;
+#[cfg(test)]
+mod cluster_tests;
 mod cron;
 mod dto;
 pub(crate) mod handler;
