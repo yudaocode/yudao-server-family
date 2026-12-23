@@ -478,6 +478,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 租户 `websites` 的 null 成员查重时跳过，写库时成为文本 `null`，读回是普通的一段 `"null"`。
 - 修改用户不带 `id`：带了岗位时按系统异常，否则返回成功，都不写库。Java 不同：`nickname` 或 `avatar` 非 null 时按系统异常；只带岗位时返回成功，并且每次请求都插入 `user_id` 为 0 的岗位关联（实跑）。
 - 更新用户：范围外的用户主行不变，但岗位关联照请求改变、「更新用户」日志照写，与 Java 相同，不声称关联已随主行隔离。
+- 用户导入缺少 `file` 部件时返回 400「请求参数缺失:file」；Java 没有处理 `MissingServletRequestPartException`，按系统异常返回（实跑）。
 - 多数 datetime 按秒截断写入；租户过期时间、API 日志的时间列带小数秒写入。
 
 ### 参数配置与 API 日志
@@ -502,6 +503,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
   - 原始路径含 `//`、`.`/`..` 段、分号、`%3b`、`%2e`、`%2f`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029，或百分号编码不完整、解码后不是合法 UTF-8。
   - 路径或查询串里有未编码的双引号、`#`、尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，或非可打印 ASCII。编码后的写法放行，如 `ids%5B%5D=`。
   - 请求方法不是 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT；`TRACE` 在 nginx 就返回 405。
+  - Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON，拒绝 `TRACE`、`PROPFIND` 时为空（实跑）。其它被拒绝的写法没有逐个对照响应体。
 
 ### 外置文件存储
 
