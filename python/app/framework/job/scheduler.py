@@ -49,9 +49,11 @@ STOP_GRACE = 3.0
 STOP_WAIT = 10.0
 # 集群中同一处理器仍在执行时，隔多久再认领（秒）
 CLAIM_INTERVAL = 0.2
-# 集群认领连续出错时的尝试次数与间隔（秒）
-CLAIM_ATTEMPTS = 3
+# 集群认领出错后隔多久再试（秒）。自动触发每次多等一份，最多 CLAIM_RETRY_MAX（Quartz 的 dbRetryInterval）；手动触发
+# 最多试 CLAIM_ATTEMPTS 次
 CLAIM_RETRY_SECONDS = 1
+CLAIM_RETRY_MAX = 15
+CLAIM_ATTEMPTS = 3
 
 
 class HandlerCancelledError(Exception):
@@ -423,7 +425,8 @@ class Scheduler:
 
     async def _claim(self, lease: Lease, planned: int, claimed: asyncio.Future[int] | None) -> tuple[bool, int]:
         """认领一次计划，返回是否取得与计算下一次触发的起点。同一处理器仍在执行时等它结束；本机时钟比 Redis 快时，等到
-        Redis 到点再认领，超过 `EARLY_SECONDS` 放弃。Redis 连续出错 `CLAIM_ATTEMPTS` 次时放弃本次触发。"""
+        Redis 到点再认领，超过 `EARLY_SECONDS` 放弃。Redis 出错时同 Quartz 连不上库：留着本次计划，隔一会用同一令牌
+        再认领，恢复后按错过的触发补上；任务暂停、删除或停机时结束。"""
         deadline = time.monotonic() + EARLY_SECONDS
         failures = 0
         while not self._stopping and not (claimed and claimed.cancelled()):
@@ -431,13 +434,12 @@ class Scheduler:
                 status, offset = await lease.claim(planned)
             except Exception as error:
                 failures += 1
-                extra = {"key": lease.lock, "planned": planned, "errorType": type(error).__name__}
-                if failures == CLAIM_ATTEMPTS:
-                    logger.error("集群任务认领连续出错，放弃本次触发", extra=extra)
-                    break
-                logger.warning("集群任务认领出错，稍后重试", extra=extra)
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self._stopped.wait(), CLAIM_RETRY_SECONDS)
+                logger.warning(
+                    "集群任务认领出错，稍后重试",
+                    extra={"key": lease.lock, "planned": planned, "errorType": type(error).__name__},
+                )
+                await self._wait_claim(min(CLAIM_RETRY_SECONDS * failures, CLAIM_RETRY_MAX), claimed)
+                deadline = time.monotonic() + EARLY_SECONDS
                 continue
             failures = 0
             if status in ("ok", "duplicate"):
@@ -450,6 +452,15 @@ class Scheduler:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stopped.wait(), offset / 1000 if status == "early" else CLAIM_INTERVAL)
         return False, planned
+
+    async def _wait_claim(self, seconds: float, claimed: asyncio.Future[int] | None) -> None:
+        """等到下次认领，停机或计时协程被取消（任务已替换、暂停或删除）时提前结束。"""
+        stopped = asyncio.ensure_future(self._stopped.wait())
+        waits: list[asyncio.Future[Any]] = [stopped] if claimed is None else [stopped, claimed]
+        try:
+            await asyncio.wait(waits, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopped.cancel()
 
     async def _claim_manual(self, lease: Lease, definition: JobDefinition) -> bool:
         """手动触发排队到取得执行锁。接口已经返回成功，Redis 连续出错时写一条失败日志，不静默丢弃。"""

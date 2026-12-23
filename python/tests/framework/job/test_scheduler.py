@@ -650,11 +650,12 @@ class FakeRedis:
             reply = self.owned.pop(0) if self.owned and args[2] != "release" else 1
         else:
             now = time.time()
-            self.claimed.append((str(args[2]), now))
+            at = str(args[keys])
+            self.claimed.append((at, now))
             if self.claims:
                 reply = self.claims.pop(0)
             else:
-                wait = int(str(args[2])) * 1000 - int((now - self.slow) * 1000)
+                wait = int(at) * 1000 - int((now - self.slow) * 1000)
                 reply = ["early", wait] if wait > 0 else ["ok", 0]
         if isinstance(reply, Exception):
             raise reply
@@ -822,17 +823,38 @@ async def test_cluster_retries_claim_after_redis_error(monkeypatch: pytest.Monke
     assert [at for at, _ in redis.claimed] == ["123"] * 3 and redis.actions == ["release"]
 
 
-async def test_cluster_gives_up_when_redis_is_down(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """连续出错后放弃本次触发，不无限重试；应答可能丢失，放弃时尽力释放一次，下一次触发照常计划。"""
-    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_SECONDS", 0.01)
-    redis = FakeRedis(claims=[ConnectionError()] * 3)
+async def test_cluster_keeps_plan_until_redis_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redis 中断再久也留着本次计划，恢复后补上一次；间隔逐次拉长到上限，不忙等。"""
+    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_SECONDS", 0.02)
+    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_MAX", 0.05)
+    redis = FakeRedis(claims=[ConnectionError()] * 8 + [["ok", 70_000]])
     scheduler, logs = make([FuncHandler("h", ok)])
     claimed: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     await scheduler._run_cluster(cluster_of(redis), definition(), 123000, claimed)
-    assert len(redis.claimed) == 3 and not logs.rows and redis.actions == ["release"]
-    assert claimed.result() == 123000 and "放弃本次触发" in caplog.text
+    assert [row.status for row in logs.rows] == [1] and claimed.result() == 193000
+    assert [at for at, _ in redis.claimed] == ["123"] * 9 and redis.actions == ["release"]
+    assert redis.claimed[-1][1] - redis.claimed[0][1] >= 0.3  # 0.02 + 0.04 + 0.05 × 6
+
+
+@pytest.mark.parametrize("stop", [False, True])
+async def test_cluster_outage_wait_ends_on_pause_or_stop(stop: bool) -> None:
+    """中断期间暂停任务或停机：立即结束等待，应答可能丢失，尽力释放一次；暂停时计划时刻留给恢复之后。"""
+    redis = FakeRedis(claims=[ConnectionError()] * 100)
+    scheduler, logs = make([FuncHandler("h", ok)])
+    scheduler.cluster = cluster_of(redis)
+    planned = now_ms() - 1
+    assert scheduler.schedule_first(definition(), planned)
+    await eventually(lambda: len(redis.claimed) == 2)  # 接着等 2 秒
+    began = time.monotonic()
+    if stop:
+        assert await scheduler.stop()
+    else:
+        scheduler.unschedule(1)
+        assert scheduler._paused[1].planned == planned
+        await eventually(lambda: not scheduler._running)
+    assert time.monotonic() - began < 1.5
+    assert len(redis.claimed) == 2 and redis.actions == ["release"] and not logs.rows
+    await scheduler.stop()
 
 
 async def test_cluster_manual_trigger_survives_redis_error(monkeypatch: pytest.MonkeyPatch) -> None:

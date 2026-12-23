@@ -70,7 +70,8 @@ async def test_missed_claim_offsets(env: Env) -> None:
 
 @pytest.mark.parametrize(("manual", "lost"), [(False, 1), (True, 1), (False, 3), (True, 3)])
 async def test_lost_claim_reply(env: Env, monkeypatch: pytest.MonkeyPatch, manual: bool, lost: int) -> None:
-    """认领已在 Redis 执行、应答丢失：用同一令牌重试时仍算取得，恰好执行一次；一直没有应答时放弃并释放锁。"""
+    """认领已在 Redis 执行、应答丢失：用同一令牌重试时仍算取得，恰好执行一次；手动触发三次没有应答时放弃并
+    释放锁。"""
     redis = env.resources.redis
     job = definition(handler=secrets.token_hex(10))
     cluster = JobCluster(redis, unchanged, AsyncMock())
@@ -82,8 +83,8 @@ async def test_lost_claim_reply(env: Env, monkeypatch: pytest.MonkeyPatch, manua
     async def lose_reply(script: str, keys: int, *args: str) -> object:
         nonlocal claims
         reply = await evaluate(script, keys, *args)
-        claims += keys == 2
-        if keys == 2 and claims <= lost:
+        claims += keys == 3
+        if keys == 3 and claims <= lost:
             raise ConnectionError
         return reply
 
@@ -91,13 +92,36 @@ async def test_lost_claim_reply(env: Env, monkeypatch: pytest.MonkeyPatch, manua
     monkeypatch.setattr(redis, "eval", lose_reply)
     try:
         await scheduler._run_cluster(cluster, job, None if manual else planned)
-        assert claims == min(lost + 1, 3)
-        assert len(handler.calls) == (lost == 1)
+        given_up = manual and lost == 3
+        assert claims == (3 if given_up else lost + 1)
+        assert len(handler.calls) == (not given_up)
         assert await redis.exists(lease.lock) == 0
         assert await redis.get(lease.last) == (None if manual else str(planned // 1000))
-        assert len(logs.rows) == (manual or lost == 1)  # 手动触发放弃时写一条失败日志
+        assert len(logs.rows) == 1  # 手动触发放弃时写一条失败日志
     finally:
         await redis.delete(lease.lock, lease.last)
+
+
+async def test_claim_recognized_after_lock_expired(env: Env) -> None:
+    """认领的应答丢失、恢复时锁已过期：同一次触发仍算取得，别的实例按重复处理；锁被占用时先等。"""
+    redis = env.resources.redis
+    cluster = JobCluster(redis, AsyncMock(), AsyncMock())
+    job = definition(handler=secrets.token_hex(10))
+    a, b = Lease(cluster, job), Lease(cluster, job)
+    planned = (await redis.time())[0] * 1000
+    try:
+        assert await a.claim(planned) == ("ok", 0)
+        await redis.delete(a.lock)
+        assert await b.claim(planned) == ("duplicate", 0)
+        assert await b.claim(None) == ("ok", 0)
+        assert await a.claim(planned) == ("busy", 0)
+        assert await b.owner("release")
+        assert await a.claim(planned) == ("ok", 0)
+        assert 0 < await redis.ttl(a.last_token) <= 86400
+        assert await a.owner("release")
+        assert await b.claim(planned) == ("duplicate", 0)
+    finally:
+        await redis.delete(a.lock, a.last, a.last_token)
 
 
 async def test_fast_clock_runs_once_when_redis_reaches_plan(env: Env) -> None:

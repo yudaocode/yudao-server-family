@@ -68,6 +68,7 @@ class Lease:
         self.cluster = cluster
         prefix = f"job:{{{definition.handler_name}}}:"
         self.last = f"{prefix}{definition.id}:last"
+        self.last_token = self.last + ":token"
         self.lock = prefix + "lock"
         self.token = secrets.token_hex(16)
         self.lost = False
@@ -83,7 +84,15 @@ class Lease:
         try:
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 status, wait = await self.cluster.redis.eval(
-                    self.cluster.claim_script, 2, self.last, self.lock, at, self.token, LEASE_MS, MISFIRE_SECONDS
+                    self.cluster.claim_script,
+                    3,
+                    self.last,
+                    self.lock,
+                    self.last_token,
+                    at,
+                    self.token,
+                    LEASE_MS,
+                    MISFIRE_SECONDS,
                 )
         except Exception:
             self.uncertain = True  # 可能已经取得锁、只是应答丢失：用同一令牌再认领，或放弃时释放
