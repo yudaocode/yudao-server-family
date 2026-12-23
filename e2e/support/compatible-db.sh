@@ -9,11 +9,9 @@ configure_compatible_db() {
   esac
 }
 
-# 瀚高拒绝含 db 的口令。将随机十六进制中的 b 一对一映射为 x，保留随机位数。
+# 瀚高拒绝含数据库关键字的口令，随机字母会偶然拼出关键字，所以随机部分只用数字。openGauss 限长 32。
 pg_test_password() {
-  local suffix
-  suffix="$(rand_hex 12)"
-  printf 'Yd1!%s' "${suffix//b/x}"
+  python3 -I -c 'import secrets; print("Yd1!" + "".join(secrets.choice("0123456789") for _ in range(28)))'
 }
 
 # 为每轮生成独立口令，兼顾瀚高和 openGauss 的复杂度要求。
