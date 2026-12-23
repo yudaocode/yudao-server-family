@@ -60,6 +60,7 @@ class Lease:
         self.lock = prefix + "lock"
         self.token = secrets.token_hex(16)
         self.lost = False
+        self.uncertain = False
         self._deadline = 0.0
         self.handler: asyncio.Future[str | None] | None = None
         self.retry_wait: asyncio.Task[bool] | None = None
@@ -74,10 +75,9 @@ class Lease:
                     self.cluster.claim_script, 2, self.last, self.lock, at, self.token, LEASE_MS, MISFIRE_SECONDS
                 )
         except Exception:
-            # 可能已经取得锁、只是应答丢失：尽力释放，否则同一处理器在一个租期内都不能执行
-            with suppress(Exception):
-                await self.owner("release")
+            self.uncertain = True  # 可能已经取得锁、只是应答丢失：用同一令牌再认领，或放弃时释放
             raise
+        self.uncertain = False
         self._confirm(began)
         return str(status), int(wait)
 

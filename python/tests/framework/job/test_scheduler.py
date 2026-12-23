@@ -740,17 +740,30 @@ async def test_cluster_early_wait_ends_on_stop() -> None:
     assert not logs.rows and len(redis.claimed) == 1
 
 
-async def test_cluster_does_not_retry_redis_failure() -> None:
-    redis = FakeRedis(claims=[ConnectionError()])
+async def test_cluster_retries_claim_after_redis_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_SECONDS", 0.01)
+    redis = FakeRedis(claims=[ConnectionError(), ConnectionError(), ["ok", 0]])
     scheduler, logs = make([FuncHandler("h", ok)])
-    with pytest.raises(ConnectionError):
-        await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
-    assert len(redis.claimed) == 1
-    assert not logs.rows
-    assert redis.actions == ["release"]  # 应答可能丢失，尽力释放
+    await scheduler._run_cluster(cluster_of(redis), definition(), 123000)
+    assert [row.status for row in logs.rows] == [1]
+    assert [at for at, _ in redis.claimed] == ["123"] * 3 and redis.actions == ["release"]
 
 
-async def test_cluster_manual_trigger_survives_redis_error() -> None:
+async def test_cluster_gives_up_when_redis_is_down(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """连续出错后放弃本次触发，不无限重试；应答可能丢失，放弃时尽力释放一次，下一次触发照常计划。"""
+    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_SECONDS", 0.01)
+    redis = FakeRedis(claims=[ConnectionError()] * 3)
+    scheduler, logs = make([FuncHandler("h", ok)])
+    claimed: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    await scheduler._run_cluster(cluster_of(redis), definition(), 123000, claimed)
+    assert len(redis.claimed) == 3 and not logs.rows and redis.actions == ["release"]
+    assert claimed.result() == 123000 and "放弃本次触发" in caplog.text
+
+
+async def test_cluster_manual_trigger_survives_redis_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_SECONDS", 0.01)
     redis = FakeRedis(claims=[ConnectionError(), ["busy", 0], ["ok", 0]])
     scheduler, logs = make([FuncHandler("h", ok)])
     scheduler.cluster = cluster_of(redis)
@@ -760,7 +773,8 @@ async def test_cluster_manual_trigger_survives_redis_error() -> None:
     await scheduler.stop()
 
 
-async def test_cluster_manual_trigger_records_failure_when_redis_is_down() -> None:
+async def test_cluster_manual_trigger_records_failure_when_redis_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_SECONDS", 0.01)
     redis = FakeRedis(claims=[ConnectionError(), ConnectionError(), ConnectionError()])
     handler = FuncHandler("h", ok)
     scheduler, logs = make([handler])
@@ -768,7 +782,7 @@ async def test_cluster_manual_trigger_records_failure_when_redis_is_down() -> No
     scheduler.trigger(definition())
     await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 2)
     assert logs.rows[0].result == "RuntimeError: Redis 不可用，未取得集群执行锁"
-    assert not handler.calls and redis.actions == ["release"] * 3  # 没有执行，每次出错后尽力释放
+    assert not handler.calls and redis.actions == ["release"]  # 没有执行，放弃时尽力释放
     await scheduler.stop()
 
 

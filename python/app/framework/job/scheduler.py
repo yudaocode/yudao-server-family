@@ -49,8 +49,9 @@ STOP_GRACE = 3.0
 STOP_WAIT = 10.0
 # 集群中同一处理器仍在执行时，隔多久再认领（秒）
 CLAIM_INTERVAL = 0.2
-# 手动触发认领时 Redis 连续出错几次后记失败
-MANUAL_CLAIM_ATTEMPTS = 3
+# 集群认领连续出错时的尝试次数与间隔（秒）
+CLAIM_ATTEMPTS = 3
+CLAIM_RETRY_SECONDS = 1
 
 
 class HandlerCancelledError(Exception):
@@ -402,6 +403,8 @@ class Scheduler:
             if claimed is not None and not claimed.done():
                 claimed.set_result(base)
         if not won:
+            if lease.uncertain:
+                await lease.release()  # 否则同一处理器在一个租期内都不能执行
             return
 
         renewal = asyncio.create_task(lease.keep_alive())
@@ -420,10 +423,23 @@ class Scheduler:
 
     async def _claim(self, lease: Lease, planned: int, claimed: asyncio.Future[int] | None) -> tuple[bool, int]:
         """认领一次计划，返回是否取得与计算下一次触发的起点。同一处理器仍在执行时等它结束；本机时钟比 Redis 快时，等到
-        Redis 到点再认领，超过 `EARLY_SECONDS` 放弃。"""
+        Redis 到点再认领，超过 `EARLY_SECONDS` 放弃。Redis 连续出错 `CLAIM_ATTEMPTS` 次时放弃本次触发。"""
         deadline = time.monotonic() + EARLY_SECONDS
+        failures = 0
         while not self._stopping and not (claimed and claimed.cancelled()):
-            status, offset = await lease.claim(planned)
+            try:
+                status, offset = await lease.claim(planned)
+            except Exception as error:
+                failures += 1
+                extra = {"key": lease.lock, "planned": planned, "errorType": type(error).__name__}
+                if failures == CLAIM_ATTEMPTS:
+                    logger.error("集群任务认领连续出错，放弃本次触发", extra=extra)
+                    break
+                logger.warning("集群任务认领出错，稍后重试", extra=extra)
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopped.wait(), CLAIM_RETRY_SECONDS)
+                continue
+            failures = 0
             if status in ("ok", "duplicate"):
                 return status == "ok", planned + offset
             if status == "early" and time.monotonic() + offset / 1000 > deadline:
@@ -438,7 +454,7 @@ class Scheduler:
     async def _claim_manual(self, lease: Lease, definition: JobDefinition) -> bool:
         """手动触发排队到取得执行锁。接口已经返回成功，Redis 连续出错时写一条失败日志，不静默丢弃。"""
         failures = 0
-        while not self._stopping and failures < MANUAL_CLAIM_ATTEMPTS:
+        while not self._stopping and failures < CLAIM_ATTEMPTS:
             try:
                 status, _ = await lease.claim(None)
             except Exception as error:
@@ -446,14 +462,14 @@ class Scheduler:
                 logger.warning(
                     "集群任务认领手动触发出错", extra={"jobId": definition.id, "errorType": type(error).__name__}
                 )
-                if failures < MANUAL_CLAIM_ATTEMPTS:
-                    await asyncio.sleep(1)
+                if failures < CLAIM_ATTEMPTS:
+                    await asyncio.sleep(CLAIM_RETRY_SECONDS)
                 continue
             if status == "ok":
                 return True
             failures = 0
             await asyncio.sleep(0.2)
-        if failures == MANUAL_CLAIM_ATTEMPTS:
+        if failures == CLAIM_ATTEMPTS:
             await self._attempt(definition, 1, None, RuntimeError("Redis 不可用，未取得集群执行锁"))
         return False
 

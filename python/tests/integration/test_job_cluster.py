@@ -60,33 +60,41 @@ async def test_missed_claim_offsets(env: Env) -> None:
         assert status == "ok" and 90_000 <= offset < 120_000
         assert await redis.get(lease.last) == str((now - 90_000 + offset) // 1000)
         assert await redis.eval("return redis.call('TTL', KEYS[1])", 1, lease.last) > 0
-        assert await lease.claim(now - 80_000) == ("duplicate", offset - 10_000)
+        other = Lease(lease.cluster, definition(handler=lease.lock[5:-6]))
+        assert (other.lock, other.last) == (lease.lock, lease.last)
+        assert await other.claim(now - 80_000) == ("duplicate", offset - 10_000)
     finally:
         await redis.delete(lease.lock, lease.last)
 
 
-async def test_lost_claim_reply_frees_lock(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    """认领已在 Redis 执行、应答丢失：放弃这次触发并释放锁，下一次触发照常认领。"""
+@pytest.mark.parametrize(("manual", "lost"), [(False, 1), (True, 1), (False, 3), (True, 3)])
+async def test_lost_claim_reply(env: Env, monkeypatch: pytest.MonkeyPatch, manual: bool, lost: int) -> None:
+    """认领已在 Redis 执行、应答丢失：用同一令牌重试时仍算取得，恰好执行一次；一直没有应答时放弃并释放锁。"""
     redis = env.resources.redis
-    lease = Lease(JobCluster(redis, AsyncMock(), AsyncMock()), definition(handler=secrets.token_hex(10)))
-    now = (await redis.time())[0] * 1000
-    evaluate = redis.eval
+    job = definition(handler=secrets.token_hex(10))
+    cluster = JobCluster(redis, unchanged, AsyncMock())
+    lease, handler = Lease(cluster, job), FuncHandler(job.handler_name, ok)
+    scheduler, logs = make([handler])
+    planned = (await redis.time())[0] * 1000
+    evaluate, claims = redis.eval, 0
 
     async def lose_reply(script: str, keys: int, *args: str) -> object:
+        nonlocal claims
         reply = await evaluate(script, keys, *args)
-        if keys == 2:
+        claims += keys == 2
+        if keys == 2 and claims <= lost:
             raise ConnectionError
         return reply
 
+    monkeypatch.setattr("app.framework.job.scheduler.CLAIM_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(redis, "eval", lose_reply)
     try:
-        with monkeypatch.context() as patch:
-            patch.setattr(redis, "eval", lose_reply)
-            with pytest.raises(ConnectionError):
-                await lease.claim(now - 1000)
-        assert await redis.get(lease.last) == str(now // 1000 - 1)
+        await scheduler._run_cluster(cluster, job, None if manual else planned)
+        assert claims == min(lost + 1, 3)
+        assert len(handler.calls) == (lost == 1)
         assert await redis.exists(lease.lock) == 0
-        assert await lease.claim(now - 1000) == ("duplicate", 0)
-        assert await lease.claim(now) == ("ok", 0)
+        assert await redis.get(lease.last) == (None if manual else str(planned // 1000))
+        assert len(logs.rows) == (manual or lost == 1)  # 手动触发放弃时写一条失败日志
     finally:
         await redis.delete(lease.lock, lease.last)
 
