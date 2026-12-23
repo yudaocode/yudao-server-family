@@ -1,6 +1,7 @@
 """RocketMQ 经典协议，SDK 的消费线程把消息交给 ASGI 事件循环。"""
 
 import asyncio
+import logging
 from contextlib import AsyncExitStack
 from typing import Any
 from uuid import uuid4
@@ -12,6 +13,8 @@ from common.message import Message
 from remoting.protocol.heartbeat import MessageModel
 
 from app.framework.mq.broadcast import Publish, Receive, SenderConfig
+
+logger = logging.getLogger(__name__)
 
 
 async def start(stack: AsyncExitStack, config: SenderConfig, receive: Receive) -> Publish:
@@ -37,8 +40,9 @@ async def start(stack: AsyncExitStack, config: SenderConfig, receive: Receive) -
     consumer.set_message_listener(Listener())
     stack.push_async_callback(asyncio.to_thread, consumer.shutdown)
     await asyncio.to_thread(consumer.start)
+    # 主题还没建、NameServer 暂时连不上时同 Java 照常启动，SDK 定时重新分配队列
     if not consumer.assigned_queue_count():
-        raise RuntimeError("RocketMQ 未分配消费队列，请检查主题与 NameServer")
+        logger.warning("RocketMQ 主题 %s 还没有分配到消费队列，等待重新分配", config.topic)
 
     async def publish(body: bytes, headers: dict[str, str]) -> None:
         message = Message(config.topic, body)
