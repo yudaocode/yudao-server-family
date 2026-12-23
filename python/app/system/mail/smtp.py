@@ -107,6 +107,8 @@ _STEP_ERRORS = (
     _ProtocolError,
     _AuthError,
     _ClosedError,
+    OverflowError,  # 端口越界
+    ValueError,  # 主机名不能按 IDNA 编码、应答行超过 StreamReader 的上限
 )
 
 _NO_MECHANISM = "服务器没有声明 LOGIN 或 PLAIN 认证"
@@ -202,7 +204,7 @@ def _classify(stage: str, step_millis: int, error: BaseException) -> SendError:
         reason = str(error)
     elif isinstance(error, _ProtocolError):
         reason = "服务器应答无法解析"
-    elif isinstance(error, socket.gaierror):
+    elif isinstance(error, socket.gaierror | UnicodeError):
         reason = "无法解析服务器地址"
     elif isinstance(error, ssl.SSLCertVerificationError):
         reason = "服务器证书校验失败"
@@ -212,7 +214,7 @@ def _classify(stage: str, step_millis: int, error: BaseException) -> SendError:
         reason = "服务器拒绝连接"
     elif isinstance(error, _ClosedError | asyncio.IncompleteReadError | ConnectionResetError | BrokenPipeError):
         reason = "连接被服务器关闭"
-    elif isinstance(error, OSError) and stage == "连接":
+    elif isinstance(error, OSError | OverflowError) and stage == "连接":
         reason = "无法连接服务器"
     return SendError(stage, "失败：" + reason)
 
@@ -290,7 +292,12 @@ class _Session:
             raise _classify(self.stage, round(self._step * 1000), error) from None
 
     async def _connect(self) -> None:
-        self._reader, self._writer = await asyncio.open_connection(self._account.host, self._account.port)
+        """先校验端口再解析主机（同 Java InetSocketAddress）：Linux 的 getaddrinfo 会把 70000 截断成 4464，连到别的
+        服务上。"""
+        host, port = self._account.host, self._account.port
+        if not 0 <= port <= 65535:
+            raise OverflowError(f"端口越界：{port}")
+        self._reader, self._writer = await asyncio.open_connection(host, port)
 
     async def _start_tls(self, context: ssl.SSLContext) -> None:
         assert self._writer is not None

@@ -75,7 +75,8 @@ class _Outgoing:
 
 def smtp_account_of(account: RowMapping) -> smtp.SmtpAccount:
     """MailSendServiceImpl#buildMailAccount 加上 Hutool 6.0.0-M22 MailAccount#defaultIfEmpty 的回退：用户名为
-    StrUtil.isBlank 时用发件邮箱，主机为空白时用 `smtp.` 加发件邮箱第一个 `@` 之后的部分。"""
+    StrUtil.isBlank 时用发件邮箱，主机为空白时用 `smtp.` 加发件邮箱第一个 `@` 之后的部分；端口为 -1 时 Angus Mail
+    当作没有指定，用默认端口。"""
     mail: str = account["mail"]
     host: str = account["host"]
     username: str = account["username"]
@@ -83,12 +84,16 @@ def smtp_account_of(account: RowMapping) -> smtp.SmtpAccount:
         host = "smtp." + mail[mail.find("@") + 1 :]
     if is_blank(username):
         username = mail
+    ssl_enable = bool(account["ssl_enable"])
+    port: int = account["port"]
+    if port == -1:
+        port = 465 if ssl_enable else 25
     return smtp.SmtpAccount(
         host=host,
-        port=account["port"],
+        port=port,
         username=username,
         password=account["password"],
-        ssl=bool(account["ssl_enable"]),
+        ssl=ssl_enable,
         starttls=bool(account["starttls_enable"]),
         timeout_millis=account["timeout"],
     )

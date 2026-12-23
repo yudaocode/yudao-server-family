@@ -173,6 +173,9 @@ def test_smtp_account_of_defaults() -> None:
     row |= {"username": "u\u200b", "host": "mail.example.com"}
     got = smtp_account_of(cast(Any, row))
     assert (got.username, got.host) == ("u\u200b", "mail.example.com")
+    # 端口 -1（固定版本的 Hutool、Angus Mail 实跑）：隐式 TLS 连 465，否则 25；其它越界值原样留给连接时报错
+    for port, ssl_enable, want in ((-1, False, 25), (-1, True, 465), (-2, False, -2), (70000, True, 70000)):
+        assert smtp_account_of(cast(Any, row | {"port": port, "ssl_enable": ssl_enable})).port == want
 
 
 def _envelope(**overrides: Any) -> smtp.Envelope:
@@ -503,6 +506,39 @@ async def test_send_failures(server: FakeServer | None, want: str) -> None:
         if server is not None:
             await server.close()
     assert str(raised.value) == want
+
+
+@pytest.mark.parametrize(
+    ("host", "port", "want"),
+    [
+        ("127.0.0.1", 70000, "无法连接服务器"),
+        ("127.0.0.1", -2, "无法连接服务器"),
+        ("localhost", 65536, "无法连接服务器"),
+        ("a..b", 25, "无法解析服务器地址"),
+    ],
+)
+async def test_unusable_address_writes_failure(
+    host: str, port: int, want: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """端口越界、主机名不合法时邮件日志写 FAILURE（Java doSendMail 捕获 IllegalArgumentException 等全部异常），不停在
+    INIT。"""
+    account = {
+        "mail": "a@example.com",
+        "username": "u",
+        "password": "p",
+        "host": host,
+        "port": port,
+        "ssl_enable": False,
+        "starttls_enable": False,
+        "timeout": 2000,
+    }
+    monkeypatch.setattr(MailService, "get_mail_account", AsyncMock(return_value=account))
+    write = AsyncMock()
+    monkeypatch.setattr(MailService, "_write_result", write)
+    service = MailService(cast(Database, None))
+    service._events.publish(_Outgoing(7, 5, 1, None, "t", "c", ["to@example.com"], [], []))
+    assert await service.drain(5)
+    write.assert_awaited_once_with(7, 5, {"send_status": 20, "send_exception": f"SMTP 连接失败：{want}"})
 
 
 async def test_mail_event_only_after_commit(monkeypatch: pytest.MonkeyPatch) -> None:
