@@ -4,12 +4,14 @@ import asyncio
 import re
 
 import httpx
+import pytest
 
 from app.config import load_config
 from app.framework import redis as redis_support
 from app.framework.db import Database
 from app.lifecycle import Resources
 from app.main import create_app
+from tests.framework.test_web_routes import FakeBackend, auth
 
 BASE = {"YUDAO_DATABASE_URL": "mysql://u:p@127.0.0.1:1/db", "YUDAO_REDIS_URL": "redis://127.0.0.1:1/0"}
 
@@ -103,3 +105,26 @@ async def test_openapi_explicitly_disabled() -> None:
         assert "openapi" not in response.json()
     finally:
         await resources.close()
+
+
+@pytest.mark.parametrize(("value", "enabled"), [(None, True), ("true", True), ("false", False)])
+async def test_websocket_switch(value: str | None, enabled: bool) -> None:
+    """yudao.websocket.enable：关闭后没有 /infra/ws，SseController#getSseConfig 返回 websocketEnabled=false。"""
+    config = load_config(BASE if value is None else {**BASE, "YUDAO_WEBSOCKET_ENABLE": value})
+    resources = Resources(
+        Database.connect_mysql(config.database_url, config.time_zone, 1), redis_support.connect(config.redis_url)
+    )
+    try:
+        app = create_app(config, resources)
+        app.state.security_backend = FakeBackend()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            body = (await client.get("/admin-api/infra/sse/get-config", headers=auth("admin-t1"))).json()
+            handshake = await client.get("/infra/ws", headers=auth("admin-t1"))
+        assert (body["code"], body["data"]["websocketEnabled"], body["data"]["sseEnabled"]) == (0, enabled, False)
+        # 开启时不带 Upgrade 的请求由握手处理器拒绝；关闭时按没有这个地址返回
+        if enabled:
+            assert handshake.status_code == 400
+        else:
+            assert (handshake.status_code, handshake.json()["msg"]) == (200, "请求地址不存在:infra/ws")
+    finally:
+        await app.state.shutdown()

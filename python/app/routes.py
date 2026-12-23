@@ -66,7 +66,7 @@ def register_routes(app: FastAPI, services: Services, config: Config) -> RouteGr
     job_router.register(routes, s.jobs, s.dicts)
     job_log_router.register(routes, s.job_logs, s.dicts)
     redis_router.register(routes, s.redis_monitor)
-    sse_router.register(routes, config.sse, s.sse_sender)
+    sse_router.register(routes, config.sse, s.sse_sender, config.ws_enable)
     app.include_router(routes.router)
     # 用户 App 接口（/app-api）
     app_routes = RouteGroup("/app-api")

@@ -31,7 +31,6 @@ class SseConfigRespVO(RespModel):
     sse_path: str | None
     sse_heartbeat_interval: int | None
     sse_retry_interval: int | None
-    # yudao.websocket.enable 基线为 true，WebSocket 总是开启
     websocket_enabled: bool
 
 
@@ -42,8 +41,9 @@ class SseDemoSendReqVO(ReqModel):
     text: Annotated[str | None, NotEmpty("消息内容不能为空"), Size(500, "消息内容不能超过 500 个字符")] = None
 
 
-def register(routes: RouteGroup, config: SseConfig, sender: SseSender | None) -> None:
-    """sender 为 None 表示 SSE 关闭（yudao.sse.enable=false，基线默认值）。"""
+def register(routes: RouteGroup, config: SseConfig, sender: SseSender | None, websocket_enabled: bool) -> None:
+    """sender 为 None 表示 SSE 关闭（yudao.sse.enable=false，基线默认值）；websocket_enabled 是 yudao.websocket.enable，
+    基线默认开启。"""
 
     @routes.route("GET", "/infra/sse/get-config", AUTHENTICATED, summary="获得 SSE 配置")
     async def get_config(request: Request) -> Response:
@@ -54,7 +54,7 @@ def register(routes: RouteGroup, config: SseConfig, sender: SseSender | None) ->
                 sse_path=PATH if enabled else None,
                 sse_heartbeat_interval=config.heartbeat_interval_ms if enabled else None,
                 sse_retry_interval=config.retry_interval_ms if enabled else None,
-                websocket_enabled=True,
+                websocket_enabled=websocket_enabled,
             )
         )
 
