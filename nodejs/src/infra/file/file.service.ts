@@ -1,6 +1,6 @@
 /**
- * 文件（FileServiceImpl）。DB 存储器的内容与文件记录在同一事务里写入、删除（Java 没有事务）；LOCAL、FTP、SFTP、S3 的内容与
- * 记录跨资源，没有原子性。
+ * 文件（FileServiceImpl）。DB 存储器上传时内容与文件记录在同一事务里写入（Java 没有事务）；LOCAL、FTP、SFTP、S3 的内容与
+ * 记录跨资源，没有原子性。删除不在事务里，先删内容再删记录（同 Java）。
  */
 import { createHash } from 'node:crypto';
 
@@ -255,68 +255,39 @@ export class FileService {
     return this.repository.selectPage(this.manager, this.clock, req);
   }
 
-  /** FileServiceImpl#deleteFile：删除存储器里的文件与记录；路径不合法时拒绝，避免误删。 */
+  /** FileServiceImpl#deleteFile：先删除存储器里的内容，再删除记录；内容删除失败时保留记录。 */
   async deleteFile(operator: bigint | null, id: bigint): Promise<void> {
-    const file = await this.validateFileExists(id);
-    const clients = await this.contentClients([file]);
-    await this.deleteFiles(operator, [file], clients, [id]);
+    await this.deleteContent(await this.validateFileExists(id));
+    await this.deleteRecords(operator, [id]);
   }
 
   /**
-   * FileServiceImpl#deleteFileList：先 selectByIds（空集合时 `IN ()`，按系统异常），删除存储器里的文件，再批量逻辑删除；
-   * 不存在的编号忽略。先校验全部文件的路径与存储配置再删除，任一不通过时什么都不删（Java 逐个删到出错为止）。
+   * FileServiceImpl#deleteFileList：先 selectByIds（空集合时 `IN ()`，按系统异常；不存在的编号忽略），逐个删除存储器里的
+   * 内容，全部成功后再批量删除记录。中途失败时，前面的内容已经删除，记录全部保留。
    */
   async deleteFileList(operator: bigint | null, ids: readonly bigint[], empty: boolean): Promise<void> {
     if (empty) {
       throw new SystemError('FileMapper#selectByIds 的编号集合为空（IN ()）');
     }
-    const files = await this.repository.selectByIds(this.manager, this.clock, ids);
-    const clients = await this.contentClients(files);
-    await this.deleteFiles(operator, files, clients, ids);
-  }
-
-  /** 按顺序校验每个文件的路径与配置编号，取各自配置的存储器（同一配置只取一次）。 */
-  private async contentClients(files: readonly FileRow[]): Promise<Map<bigint, FileClient>> {
-    const clients = new Map<bigint, FileClient>();
-    for (const file of files) {
-      validatePath(file.path);
-      if (file.configId === null) {
-        // Java 以 null 取缓存的客户端时 NPE
-        throw new SystemError('文件记录没有配置编号');
-      }
-      if (!clients.has(file.configId)) {
-        clients.set(file.configId, await this.configs.getFileClient(file.configId));
-      }
+    for (const file of await this.repository.selectByIds(this.manager, this.clock, ids)) {
+      await this.deleteContent(file);
     }
-    return clients;
+    await this.deleteRecords(operator, ids);
   }
 
-  /**
-   * 在一个事务里逻辑删除编号为 ids 的记录并删除 files 的存储内容：DB 存储器的内容行同在事务里，一起提交或回滚；其它存储器
-   * （LOCAL、FTP、SFTP、S3）的内容在库里的部分都成功后、提交前逐个删除，删除失败（如 SFTP 的文件已不存在）时库里的改动回滚、
-   * 记录保留，已删的外部内容不恢复。
-   */
-  private async deleteFiles(
-    operator: bigint | null,
-    files: readonly FileRow[],
-    clients: ReadonlyMap<bigint, FileClient>,
-    ids: readonly bigint[],
-  ): Promise<void> {
-    await transaction(this.dataSource, async (manager) => {
-      await this.repository.deleteByIds(manager, ids, updateAudit(this.clock.format(new Date()), operator));
-      const external: Array<[FileClient, string]> = [];
-      for (const file of files) {
-        const client = clients.get(file.configId!)!;
-        if (client instanceof DbFileClient) {
-          await client.inTransaction(manager).delete(file.path);
-        } else {
-          external.push([client, file.path]);
-        }
-      }
-      for (const [client, path] of external) {
-        await client.delete(path);
-      }
-    });
+  /** 校验路径（避免误删存储器里的其他文件）后，用文件所属配置的存储器删除内容。 */
+  private async deleteContent(file: FileRow): Promise<void> {
+    validatePath(file.path);
+    if (file.configId === null) {
+      // Java 以 null 取缓存的客户端时 NPE
+      throw new SystemError('文件记录没有配置编号');
+    }
+    const client = await this.configs.getFileClient(file.configId);
+    await client.delete(file.path);
+  }
+
+  private async deleteRecords(operator: bigint | null, ids: readonly bigint[]): Promise<void> {
+    await this.repository.deleteByIds(this.manager, ids, updateAudit(this.clock.format(new Date()), operator));
   }
 
   /** FileServiceImpl#getFileContent：校验路径后读取该配置下的文件，不存在时为 null。 */
