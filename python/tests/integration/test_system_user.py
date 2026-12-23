@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.framework.common.util.collection import dump_long_set
+from app.framework.common.util.collection import dump_long_set, hash_set_order
 
 from .conftest import Env
 from .test_auth_flow import login
@@ -147,7 +147,7 @@ async def test_user_crud_posts_and_operate_logs(env: Env) -> None:
     assert await admin.call("PUT", "/system/user/update", update) == error(1002003003, "用户不存在")
 
     # 缺少编号：旧用户为 null，updateById 不更新；只要昵称或头像非 null，变化检查读旧用户 NPE，按系统异常返回；
-    # 两者都为 null 时返回成功；都不写库、不记日志
+    # 两者都为 null 时返回成功；都不改用户、不记日志。带岗位时先插入 user_id 为 0 的行（每次请求都再插入），出错时回滚
     (last_log,) = (await env.sql("SELECT COALESCE(MAX(id), 0) FROM system_operate_log"))[0]
     no_id = {"username": "nid" + tag, "password": "123456"}
     assert await admin.call("PUT", "/system/user/update", {**no_id, "nickname": "无编号"}) == SYSTEM_ERROR
@@ -155,6 +155,25 @@ async def test_user_crud_posts_and_operate_logs(env: Env) -> None:
         SYSTEM_ERROR
     )
     assert await admin.call("PUT", "/system/user/update", no_id) == ok(True)
+
+    async def orphan_posts() -> list[tuple[Any, ...]]:
+        rows = await env.sql(
+            "SELECT user_id, post_id, tenant_id, creator FROM system_user_post "
+            "WHERE post_id IN (:a, :b) AND user_id = 0 ORDER BY id",
+            a=post_a,
+            b=post_b,
+        )
+        return [tuple(row) for row in rows]
+
+    with_posts = {**no_id, "postIds": [post_b, post_a, post_b]}
+    for extra in ({"nickname": "无编号"}, {"nickname": ""}, {"avatar": "https://example.invalid/a.png"}):
+        assert await admin.call("PUT", "/system/user/update", {**with_posts, **extra}) == SYSTEM_ERROR
+    assert await admin.call("PUT", "/system/user/update", {**no_id, "postIds": []}) == ok(True)
+    assert await orphan_posts() == []
+    inserted = [(0, post, admin.tenant_id, str(admin.user_id)) for post in hash_set_order([post_b, post_a])]
+    for times in (1, 2):
+        assert await admin.call("PUT", "/system/user/update", with_posts) == ok(True)
+        assert await orphan_posts() == inserted * times
     assert await env.sql("SELECT id FROM system_users WHERE username = :u", u=no_id["username"]) == []
     assert await env.sql("SELECT id FROM system_operate_log WHERE id > :id", id=last_log) == []
 

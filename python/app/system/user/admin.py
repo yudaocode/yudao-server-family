@@ -287,11 +287,11 @@ class UserAdminService:
             old = await self._validate_for_create_or_update(session, scope, req.id, req)
             post_ids = req.post_id_values()
             if req.id is None or old is None:
-                # updateById 的 id 为 null 时不更新；之后按 user_id 为 null 插入用户岗位违反 NOT NULL；没有岗位时，
-                # publishUserProfileUpdatedIfChanged 在昵称或头像非 null 时读 oldUser（null）的字段 NPE；两者都为
-                # null 时没有效果、返回成功
+                # updateById 的 id 为 null 时更新 0 行。按 user_id 为 null 查不到已有岗位，每次都全部插入；插入语句
+                # 省略为 null 的 user_id，落库为列的默认值 0。之后 publishUserProfileUpdatedIfChanged 在昵称或头像非
+                # null 时读 oldUser（null）的字段 NPE，岗位一起回滚；两者都为 null 时返回成功，不记操作日志
                 if post_ids:
-                    raise NullValueError("system_user_post.user_id 不能为 null")
+                    await self._posts.insert_user_posts(session, scope, request.user_id, 0, hash_set_order(post_ids))
                 if req.nickname is not None or req.avatar is not None:
                     raise NullValueError("修改用户缺少编号，旧用户为 null（昵称、头像变化检查 NPE）")
                 return
