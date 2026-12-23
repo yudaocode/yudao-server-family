@@ -79,6 +79,12 @@ final class SocialJsonTest extends TestCase
         self::assertStringNotContainsString('truncated', SocialSanitize::rawUserInfoJson(new JsonObject(['k' => str_repeat('中', 1024 - 8)])));
         self::assertSame('{"truncated":true}', SocialSanitize::rawUserInfoJson(new JsonObject(['k' => str_repeat('中', 1024 - 7)])));
         self::assertSame('ab', SocialSanitize::fitColumn('ab'));
+        // 编码出错照常抛出，不当成超长
+        try {
+            SocialSanitize::rawUserInfoJson(new JsonObject(['k' => 1.5]));
+            self::fail('应当抛出');
+        } catch (\InvalidArgumentException) {
+        }
     }
 
     public function testScrubJson(): void

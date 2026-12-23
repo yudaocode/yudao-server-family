@@ -62,11 +62,7 @@ final class SocialSanitize
      */
     public static function rawUserInfoJson(mixed $value): string
     {
-        try {
-            return self::fitColumn(SocialJson::encode(self::scrub($value)));
-        } catch (\JsonException|\InvalidArgumentException) {
-            return self::TRUNCATED_JSON;
-        }
+        return self::fitColumn(SocialJson::encode(self::scrub($value)));
     }
 
     /**
