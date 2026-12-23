@@ -142,6 +142,17 @@ public class JobServiceTests
         Assert.Equal(new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero), plan.First);
     }
 
+    /// <summary>第一次触发含当前这一秒（手动时钟固定在 2026-12-15T00:00:00Z），上一秒的不算。</summary>
+    [Fact]
+    public void FirstFireIncludesTheCurrentSecond()
+    {
+        using var service = NewService();
+        var now = new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero);
+        Assert.Equal(now, service.ValidateWillFire("* * * * * ?").First);
+        Assert.Equal(now, service.ValidateWillFire("0 0 0 15 12 ? 2026").First);
+        Assert.Throws<InvalidOperationException>(() => service.ValidateWillFire("59 59 23 14 12 ? 2026"));
+    }
+
     private static List<DateTime> NewServiceNextTimes(string expression, int count)
     {
         using var service = NewService();

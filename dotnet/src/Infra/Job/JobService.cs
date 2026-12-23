@@ -631,7 +631,8 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
     internal FirePlan ValidateWillFire(string expression)
     {
         var cron = new CronExpression(expression, scheduler.TimeZone);
-        var first = cron.GetNextValidTimeAfter(DateTimeOffset.FromUnixTimeMilliseconds(clock.NowMillis()))
+        // Quartz computeFirstFireTime 从开始时间（去掉毫秒）减 1 秒之后找，本秒也算，已过就立即触发
+        var first = cron.GetNextValidTimeAfter(DateTimeOffset.FromUnixTimeMilliseconds(clock.NowMillis()).AddSeconds(-1))
             ?? throw new InvalidOperationException("Based on configured schedule, the given trigger will never fire: " + expression);
         return new FirePlan(expression, first);
     }
