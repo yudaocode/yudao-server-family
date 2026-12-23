@@ -462,6 +462,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
   - 文本含大写 `T` 时按 `ISO_DATE_TIME` 严格解析，带偏移的换到系统时区，区域名区分大小写；不含大写 `T` 的写法支持 Hutool `DateUtil.parse` 的子集，只有小写 `t` 的按系统异常。只支持 4 位年份。
   - 系统时区有夏令时时，跳时区间里不存在的时刻会被 PHP 顺延一小时，Java 原样写入；默认 Asia/Shanghai 不受影响。
 - 超过微秒的小数在解析时按微秒四舍五入，与 Java 经 JDBC 写库的结果一致；MySQL `datetime` 再由服务端舍入到秒。
+- 邮箱校验（`@Email`，`Validation::isEmail`）不把国际化域名转成 ASCII，长度按原文算。Hibernate Validator 用 `IDN.toASCII` 转换后再检查，含未分配或禁用字符、从右到左文字与其它字符混排、转换后过长的域名 Java 拒绝，本端通过。本端的结论来自源码，没有实跑。
 
 ### 部门、角色、用户与租户
 
@@ -497,7 +498,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 类型识别移植 Go 的 `filetype` 包（内嵌 tika-core 3.3.1 的类型表），已知局限见 `FileTypes` 类注释。
 - 前端直传登记的 URL 去用户信息、查询串与片段，不合法的地址按系统异常，固定文案不带原 URL；hutool 能处理的部分写法不同。
 - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户，内容整体读入后输出，不设 `Content-Length`、不支持 Range。结尾 `/**` 匹配零个或多个路径段，`/get` 进入控制器后按系统异常（同 Java）。
-- `HttpFirewall` 中间件最先执行，照 StrictHttpFirewall 与 Tomcat 对含 `//`、`.`/`..` 段、分号、反斜杠、`%2e`、`%2f`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029 或非可打印 ASCII，以及解码后不是合法 UTF-8 的原始路径返回 HTTP 400 空响应。请求方法只认 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT，其它同样 400；`TRACE` 在 nginx 就返回 405。
+- `HttpFirewall` 中间件最先执行，照 StrictHttpFirewall 与 Tomcat 对含 `//`、`.`/`..` 段、分号、反斜杠、`%2e`、`%2f`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029 或非可打印 ASCII，以及解码后不是合法 UTF-8 的原始路径返回 HTTP 400 空响应。请求方法只认 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT，其它同样 400；`TRACE` 在 nginx 就返回 405。路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符没有检查，Java 由 Tomcat 返回 400。
 
 ### 外置文件存储
 
