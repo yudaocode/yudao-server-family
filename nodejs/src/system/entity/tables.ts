@@ -35,6 +35,7 @@ export const Tables = {
   OAUTH2_ACCESS_TOKEN: 'system_oauth2_access_token',
   OAUTH2_REFRESH_TOKEN: 'system_oauth2_refresh_token',
   OAUTH2_CODE: 'system_oauth2_code',
+  OAUTH2_APPROVE: 'system_oauth2_approve',
   NOTICE: 'system_notice',
   NOTIFY_TEMPLATE: 'system_notify_template',
   NOTIFY_MESSAGE: 'system_notify_message',

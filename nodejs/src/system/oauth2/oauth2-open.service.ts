@@ -129,9 +129,9 @@ export class OAuth2OpenService {
   }
 
   /** GET authorize：客户端信息与用户已批准的 scope。 */
-  async getAuthorizeInfo(userId: bigint, clientId: string): Promise<OAuth2OpenAuthorizeInfoRespVO> {
+  async getAuthorizeInfo(scope: TenantScope, userId: bigint, clientId: string): Promise<OAuth2OpenAuthorizeInfoRespVO> {
     const client = await this.clients.validOAuthClientFromCache(clientId);
-    const approves = await this.approves.getApproveList(userId, UserType.ADMIN, clientId);
+    const approves = await this.approves.getApproveList(scope, userId, UserType.ADMIN, clientId);
     return openAuthorizeInfo(client, approves);
   }
 
@@ -158,10 +158,10 @@ export class OAuth2OpenService {
 
     if (req.autoApprove) {
       // 场景一：无法自动授权通过则返回空地址，前端不跳转
-      if (!(await this.approves.checkForPreApproval(userId, userId, UserType.ADMIN, req.clientId, keys))) {
+      if (!(await this.approves.checkForPreApproval(scope, userId, userId, UserType.ADMIN, req.clientId, keys))) {
         return null;
       }
-    } else if (!(await this.approves.updateAfterApproval(userId, userId, UserType.ADMIN, req.clientId, entries))) {
+    } else if (!(await this.approves.updateAfterApproval(scope, userId, userId, UserType.ADMIN, req.clientId, entries))) {
       // 场景二：用户没有同意任何 scope，跳转到错误地址
       return buildUnsuccessfulRedirect(req.redirectUri, req.responseType, req.state, 'access_denied', 'User denied access');
     }
@@ -170,6 +170,7 @@ export class OAuth2OpenService {
     const approveScopes = entries.filter(([, value]) => unboxApproved(value)).map(([key]) => key);
     if (grantType === 'authorization_code') {
       const code = await this.grants.grantAuthorizationCodeForCode(
+        scope,
         userId,
         userId,
         UserType.ADMIN,

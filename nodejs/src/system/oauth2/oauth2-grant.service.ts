@@ -44,6 +44,7 @@ export class OAuth2GrantService {
 
   /** grantAuthorizationCodeForCode：签发授权码，返回授权码。 */
   grantAuthorizationCodeForCode(
+    scope: TenantScope,
     operator: bigint | null,
     userId: bigint,
     userType: number,
@@ -52,7 +53,7 @@ export class OAuth2GrantService {
     redirectUri: string | null,
     state: string | null,
   ): Promise<string> {
-    return this.codes.createAuthorizationCode(operator, userId, userType, clientId, scopes, redirectUri, state);
+    return this.codes.createAuthorizationCode(scope, operator, userId, userType, clientId, scopes, redirectUri, state);
   }
 
   /** grantAuthorizationCodeForAccessToken：消费授权码，校验 client_id、redirect_uri、state 一致后签发访问令牌。 */
@@ -64,7 +65,7 @@ export class OAuth2GrantService {
     redirectUri: string | null,
     state: string | null,
   ): Promise<OAuth2AccessToken> {
-    const codeRow = await this.codes.consumeAuthorizationCode(operator, code);
+    const codeRow = await this.codes.consumeAuthorizationCode(scope, operator, code);
     if (clientId !== codeRow.clientId) {
       throw exception(OAuth2OpenErrorCodes.OAUTH2_GRANT_CLIENT_ID_MISMATCH);
     }

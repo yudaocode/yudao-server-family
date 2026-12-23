@@ -94,8 +94,8 @@ export class OAuth2OpenController {
   @Route('GET', '/system/oauth2/authorize', AUTHENTICATED)
   async authorize(@Ctx() ctx: WebContext): Promise<CommonResult<OAuth2OpenAuthorizeInfoRespVO>> {
     const clientId = ctx.requiredString('clientId');
-    await ctx.tenantScope();
-    return success(await this.open.getAuthorizeInfo(ctx.requireLoginUser().id, clientId));
+    const scope = await ctx.tenantScope();
+    return success(await this.open.getAuthorizeInfo(scope, ctx.requireLoginUser().id, clientId));
   }
 
   /** 申请授权，返回重定向地址（自动授权无法通过时 data 为 null）。Java：approveOrDeny（POST authorize），要求登录。 */

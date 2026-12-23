@@ -1,8 +1,8 @@
 /**
  * OAuth2 授权码表访问（OAuth2CodeMapper）。
  *
- * OAuth2CodeDO 继承 BaseDO 而不是 TenantBaseDO，TenantDatabaseInterceptor 自动忽略这张表：授权码按值全局查找，插入不写
- * tenant_id（列默认值 0），所以这里的方法不接收租户作用域。
+ * OAuth2CodeDO 虽然只继承 BaseDO，但没有标 @TenantIgnore，TenantDatabaseInterceptor 照样加租户条件：授权码只在签发它的
+ * 租户里查得到，插入写当前租户。
  */
 import { Inject, Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
@@ -10,6 +10,7 @@ import type { EntityManager } from 'typeorm';
 import { affectedRows, auditColumns, insertRow, notDeleted, sqlValue, toBigInt, toInt, updateAudit } from '../../framework/db/columns.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
 import { ZoneClock } from '../../framework/db/zone-clock.js';
+import { applyTenant, type TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { selectColumns, Tables } from '../entity/tables.js';
 
 type Row = Record<string, unknown>;
@@ -46,7 +47,7 @@ export class OAuth2CodeRepository {
   constructor(@Inject(ZoneClock) private readonly clock: ZoneClock) {}
 
   /** OAuth2CodeMapper#insert：填充 create_time、update_time、creator、updater（登录用户，匿名为 NULL）。 */
-  insert(manager: EntityManager, code: OAuth2CodeInsert, operator: bigint | null): Promise<bigint> {
+  insert(manager: EntityManager, scope: TenantScope, code: OAuth2CodeInsert, operator: bigint | null): Promise<bigint> {
     const now = this.clock.format(new Date());
     const values: Record<string, unknown> = {
       user_id: code.userId,
@@ -56,6 +57,7 @@ export class OAuth2CodeRepository {
       expires_time: this.clock.format(code.expiresTime),
       create_time: now,
       update_time: now,
+      tenant_id: scope.insertId(),
       ...auditColumns(operator),
     };
     if (code.scopes !== null) {
@@ -74,7 +76,7 @@ export class OAuth2CodeRepository {
    * OAuth2CodeMapper#selectByCode（`selectOne`：多行时 MyBatis 抛 TooManyResultsException，按系统异常）。lock 为 true 时在调用方的
    * 事务里加排他锁，并发使用同一授权码的请求在这里排队。
    */
-  async selectByCode(manager: EntityManager, code: string, lock: boolean): Promise<OAuth2CodeRow | null> {
+  async selectByCode(manager: EntityManager, scope: TenantScope, code: string, lock: boolean): Promise<OAuth2CodeRow | null> {
     let query = notDeleted(manager.createQueryBuilder().select(selectColumns('c', CODE_COLUMNS)).from(Tables.OAUTH2_CODE, 'c'), 'c')
       .andWhere('c.code = :code', { code })
       .orderBy('c.id', 'ASC')
@@ -82,7 +84,7 @@ export class OAuth2CodeRepository {
     if (lock) {
       query = query.setLock('pessimistic_write');
     }
-    const rows = await query.getRawMany<Row>();
+    const rows = await applyTenant(query, scope, 'c').getRawMany<Row>();
     if (rows.length > 1) {
       throw new SystemError(`授权码 ${code} 查到多行（selectOne 要求至多一行）`);
     }
@@ -104,10 +106,10 @@ export class OAuth2CodeRepository {
   }
 
   /** OAuth2CodeMapper#deleteById：逻辑删除并填充 update_time、updater；返回是否由本次删除。 */
-  async deleteById(manager: EntityManager, id: bigint, operator: bigint | null): Promise<boolean> {
+  async deleteById(manager: EntityManager, scope: TenantScope, id: bigint, operator: bigint | null): Promise<boolean> {
     const query = notDeleted(manager.createQueryBuilder().update(Tables.OAUTH2_CODE))
       .set({ deleted: 1, ...updateAudit(this.clock.format(new Date()), operator) })
       .andWhere('id = :id', { id: sqlValue(id) });
-    return affectedRows(await query.execute()) > 0;
+    return affectedRows(await applyTenant(query, scope).execute()) > 0;
   }
 }

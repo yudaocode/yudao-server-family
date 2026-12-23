@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 
 import { transaction } from '../../framework/db/database.js';
 import { exception } from '../../framework/common/exception/service-exception.js';
+import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { encodeList } from './oauth2-client.service.js';
 import { OAuth2OpenErrorCodes } from './oauth2-error-code.js';
 import { type OAuth2CodeRow, OAuth2CodeRepository } from './oauth2-code.repository.js';
@@ -26,6 +27,7 @@ export class OAuth2CodeService {
    * operator 为登录用户（creator、updater）。
    */
   async createAuthorizationCode(
+    scope: TenantScope,
     operator: bigint | null,
     userId: bigint,
     userType: number,
@@ -37,6 +39,7 @@ export class OAuth2CodeService {
     const code = generateToken();
     await this.repository.insert(
       this.dataSource.manager,
+      scope,
       {
         code,
         userId,
@@ -56,20 +59,20 @@ export class OAuth2CodeService {
    * consumeAuthorizationCode：不存在（含 code 为 null）报「code 不存在」，已过期报「code 已过期」（过期的授权码不删除），
    * 否则逻辑删除并返回。与 Java 不同：查询与删除在一个事务里并加锁，同一授权码并发兑换时只有一个请求成功。
    */
-  async consumeAuthorizationCode(operator: bigint | null, code: string | null): Promise<OAuth2CodeRow> {
+  async consumeAuthorizationCode(scope: TenantScope, operator: bigint | null, code: string | null): Promise<OAuth2CodeRow> {
     if (code === null) {
       // Java 的 selectOne(code = null) 查不到任何行
       throw exception(OAuth2OpenErrorCodes.OAUTH2_CODE_NOT_EXISTS);
     }
     return await transaction(this.dataSource, async (manager) => {
-      const found = await this.repository.selectByCode(manager, code, true);
+      const found = await this.repository.selectByCode(manager, scope, code, true);
       if (found === null) {
         throw exception(OAuth2OpenErrorCodes.OAUTH2_CODE_NOT_EXISTS);
       }
       if (Date.now() > found.expiresTime.getTime()) {
         throw exception(OAuth2OpenErrorCodes.OAUTH2_CODE_EXPIRE);
       }
-      await this.repository.deleteById(manager, found.id, operator);
+      await this.repository.deleteById(manager, scope, found.id, operator);
       return found;
     });
   }

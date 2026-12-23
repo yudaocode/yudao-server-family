@@ -6,6 +6,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 
 import { transaction } from '../../framework/db/database.js';
 import { SystemError } from '../../framework/common/exception/service-exception.js';
+import type { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import { OAuth2ApproveRepository, type OAuth2ApproveRow } from './oauth2-approve.repository.js';
 import { OAuth2OpenClientService } from './oauth2-open-client.service.js';
 import { containsAll } from './oauth2-utils.js';
@@ -34,6 +35,7 @@ export class OAuth2ApproveService {
    * 否则看用户已批准且未过期的 scope 是否包含请求的全部。hutool containsAll 在请求的 scope 为空时恒为 true。
    */
   async checkForPreApproval(
+    scope: TenantScope,
     operator: bigint | null,
     userId: bigint,
     userType: number,
@@ -45,12 +47,12 @@ export class OAuth2ApproveService {
       if (containsAll(client.autoApproveScopes, requestedScopes)) {
         // gh-877：全部自动授权时也要把批准记进批准表
         const expireTime = new Date(Date.now() + TIMEOUT_SECONDS * 1000);
-        for (const scope of requestedScopes) {
-          await this.saveApprove(manager, operator, userId, userType, clientId, scope, true, expireTime);
+        for (const item of requestedScopes) {
+          await this.saveApprove(manager, scope, operator, userId, userType, clientId, item, true, expireTime);
         }
         return true;
       }
-      const approves = await this.getApproveListIn(manager, userId, userType, clientId);
+      const approves = await this.getApproveListIn(manager, scope, userId, userType, clientId);
       const approved = approves.filter((item) => item.approved).map((item) => item.scope);
       return containsAll(approved, requestedScopes);
     });
@@ -61,6 +63,7 @@ export class OAuth2ApproveService {
    * 值不是布尔时在该项处按系统异常，整个事务回滚。
    */
   async updateAfterApproval(
+    scope: TenantScope,
     operator: bigint | null,
     userId: bigint,
     userType: number,
@@ -73,30 +76,37 @@ export class OAuth2ApproveService {
     return await transaction(this.dataSource, async (manager) => {
       let success = false; // 需要至少有一个同意
       const expireTime = new Date(Date.now() + TIMEOUT_SECONDS * 1000);
-      for (const [scope, value] of requestedScopes) {
+      for (const [item, value] of requestedScopes) {
         const approved = unboxApproved(value);
         if (approved) {
           success = true;
         }
-        await this.saveApprove(manager, operator, userId, userType, clientId, scope, approved, expireTime);
+        await this.saveApprove(manager, scope, operator, userId, userType, clientId, item, approved, expireTime);
       }
       return success;
     });
   }
 
   /** getApproveList：用户对客户端已批准或拒绝、且未过期的 scope（过期时间早于现在的去掉）。 */
-  getApproveList(userId: bigint, userType: number, clientId: string): Promise<OAuth2ApproveRow[]> {
-    return this.getApproveListIn(this.dataSource.manager, userId, userType, clientId);
+  getApproveList(scope: TenantScope, userId: bigint, userType: number, clientId: string): Promise<OAuth2ApproveRow[]> {
+    return this.getApproveListIn(this.dataSource.manager, scope, userId, userType, clientId);
   }
 
-  private async getApproveListIn(manager: EntityManager, userId: bigint, userType: number, clientId: string): Promise<OAuth2ApproveRow[]> {
-    const approves = await this.repository.selectList(manager, userId, userType, clientId);
+  private async getApproveListIn(
+    manager: EntityManager,
+    scope: TenantScope,
+    userId: bigint,
+    userType: number,
+    clientId: string,
+  ): Promise<OAuth2ApproveRow[]> {
+    const approves = await this.repository.selectList(manager, scope, userId, userType, clientId);
     return approves.filter((item) => Date.now() <= item.expiresTime.getTime());
   }
 
   /** saveApprove：先按（用户、用户类型、客户端、scope）更新，恰好更新一行即结束，否则插入。 */
   private async saveApprove(
     manager: EntityManager,
+    tenant: TenantScope,
     operator: bigint | null,
     userId: bigint,
     userType: number,
@@ -106,9 +116,9 @@ export class OAuth2ApproveService {
     expiresTime: Date,
   ): Promise<void> {
     const save = { userId, userType, clientId, scope, approved, expiresTime };
-    if ((await this.repository.update(manager, save, operator)) === 1) {
+    if ((await this.repository.update(manager, tenant, save, operator)) === 1) {
       return;
     }
-    await this.repository.insert(manager, save, operator);
+    await this.repository.insert(manager, tenant, save, operator);
   }
 }

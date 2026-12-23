@@ -9,6 +9,8 @@ import type { INestApplication } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { TenantScope } from '../../src/framework/tenant/tenant-scope.js';
+import { OAuth2TokenService } from '../../src/system/oauth2/oauth2-token.service.js';
 import { startHttpApp } from './http-app.js';
 import { bitSql, connect, createTenant, createUser, disconnect, exec, insertId, isPostgres, isSqlServer, suffix } from './support.js';
 
@@ -228,7 +230,7 @@ function exchange(code: string, extra: Record<string, string> = {}, using = clie
 
 function approveRows(userId: bigint, clientId: string): Promise<Row[]> {
   return rows(
-    `SELECT id, scope, ${bitSql('approved')} AS approved, creator, updater, ${bitSql('deleted')} AS deleted, ` +
+    `SELECT id, scope, ${bitSql('approved')} AS approved, creator, updater, ${bitSql('deleted')} AS deleted, tenant_id, ` +
       `${textOf('expires_time')} AS expires_time, ${textOf('create_time')} AS create_time, ${textOf('update_time')} AS update_time ` +
       'FROM system_oauth2_approve WHERE user_id = ? AND client_id = ? ORDER BY id',
     [userId.toString(), clientId],
@@ -320,7 +322,7 @@ describe('授权码模式', () => {
       updater: account.userId.toString(),
       deleted: 0,
     });
-    expect(String(row.tenant_id)).toBe('0');
+    expect(String(row.tenant_id)).toBe(tenantA.toString());
     expect(seconds(row.expires_time) - seconds(row.create_time)).toBeGreaterThanOrEqual(299);
     expect(seconds(row.expires_time) - seconds(row.create_time)).toBeLessThanOrEqual(301);
 
@@ -328,6 +330,7 @@ describe('授权码模式', () => {
     const approves = await approveRows(account.userId, client.id);
     expect(approves).toHaveLength(1);
     expect(approves[0]).toMatchObject({ scope: 'user.read', approved: 1, creator: account.userId.toString(), deleted: 0 });
+    expect(String(approves[0]?.tenant_id)).toBe(tenantA.toString());
     const after = await call('GET', '/system/oauth2/authorize', { bearer, query: { clientId: client.id } });
     expect(asRecord(after.data).scopes).toEqual([
       { key: 'user.read', value: true },
@@ -445,6 +448,65 @@ describe('授权码模式', () => {
     for (const reply of replies.filter((item) => item.code !== 0)) {
       expect([reply.code, reply.msg]).toEqual([1_002_022_000, 'code 不存在']);
     }
+  });
+});
+
+describe('授权码、批准按租户隔离', () => {
+  it('别的租户兑换授权码报不存在，授权码不消费，签发租户仍能兑换', async () => {
+    const account = await createAccount(tenantA);
+    const code = await issueCode(await login(account));
+    const tokens = () => rows('SELECT id FROM system_oauth2_access_token WHERE user_id = ? AND client_id = ?', [account.userId.toString(), client.id]);
+
+    const foreign = await call('POST', '/system/oauth2/token', {
+      tenant: tenantB,
+      basic: basicOf(client),
+      form: { grant_type: 'authorization_code', code, redirect_uri: REDIRECT },
+    });
+    expect([foreign.code, foreign.msg]).toEqual([1_002_022_000, 'code 不存在']);
+    expect(await codeRow(code)).toMatchObject({ deleted: 0, updater: account.userId.toString() });
+    expect(await tokens()).toHaveLength(0);
+
+    const own = await exchange(code);
+    expect(own.code, own.raw).toBe(0);
+    expect(await tokens()).toHaveLength(1);
+  });
+
+  it('批准只对所在租户生效：别的租户的批准行不读、不改', async () => {
+    const account = await createAccount(tenantA);
+    const bearer = await login(account);
+    // 同一用户、客户端、范围在租户 B 的批准行（Java 切换租户访问时会写出这样的行）
+    const foreignId = await insertId(
+      db,
+      'INSERT INTO system_oauth2_approve (user_id, user_type, client_id, scope, approved, expires_time, tenant_id) VALUES (?, 2, ?, ?, ?, ?, ?)',
+      [account.userId.toString(), client.id, 'user.write', true, '2099-01-01 00:00:00', tenantB.toString()],
+    );
+    const info = await call('GET', '/system/oauth2/authorize', { bearer, query: { clientId: client.id } });
+    expect(asRecord(info.data).scopes).toContainEqual({ key: 'user.write', value: false });
+    const auto = await authorize(bearer, { autoApprove: true, scope: '{"user.write":true}' });
+    expect([auto.code, auto.data]).toEqual([0, null]);
+
+    expect((await authorize(bearer, { autoApprove: false, scope: '{"user.write":false}' })).code).toBe(0);
+    const found = await approveRows(account.userId, client.id);
+    expect(found.map((item) => [String(item.tenant_id), item.approved])).toEqual([
+      [tenantB.toString(), 1],
+      [tenantA.toString(), 0],
+    ]);
+    expect(String(found[0]?.id)).toBe(foreignId.toString());
+  });
+
+  it('停用用户时只删除本租户的授权码', async () => {
+    const operator = 9n;
+    const target = await createAccount(tenantA);
+    const code = await issueCode(await login(target));
+    const foreignCode = suffix();
+    await insertId(
+      db,
+      'INSERT INTO system_oauth2_code (user_id, user_type, code, client_id, expires_time, tenant_id) VALUES (?, 2, ?, ?, ?, ?)',
+      [target.userId.toString(), foreignCode, client.id, '2099-01-01 00:00:00', tenantB.toString()],
+    );
+    await db.transaction((manager) => app.get(OAuth2TokenService).removeAdminUserTokens(manager, TenantScope.of(tenantA), [target.userId], operator));
+    expect(await codeRow(code)).toMatchObject({ deleted: 1, updater: operator.toString() });
+    expect(await codeRow(foreignCode)).toMatchObject({ deleted: 0 });
   });
 });
 

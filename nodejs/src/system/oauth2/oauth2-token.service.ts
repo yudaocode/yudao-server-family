@@ -328,7 +328,7 @@ export class OAuth2TokenService {
     const tokens = new Set<string>();
     for (let start = 0; start < ids.length; start += REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE) {
       const batch = ids.slice(start, start + REMOVE_ADMIN_USER_TOKENS_BATCH_SIZE);
-      await this.repository.deleteCodesByAdmins(manager, batch, operator);
+      await this.repository.deleteCodesByAdmins(manager, scope, batch, operator);
       let refreshTokens = await this.repository.selectRefreshTokensByAdmins(manager, scope, batch);
       if (refreshTokens.length > 0) {
         refreshTokens = await this.repository.selectRefreshTokensByIdsForUpdate(

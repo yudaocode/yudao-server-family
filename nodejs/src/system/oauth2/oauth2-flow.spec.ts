@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ServiceException, SystemError } from '../../framework/common/exception/service-exception.js';
 import type { ZoneClock } from '../../framework/db/zone-clock.js';
+import { TenantScope } from '../../framework/tenant/tenant-scope.js';
 import type { ClientInfo } from '../../framework/web/web-context.js';
 import { OAuth2ApproveService } from './oauth2-approve.service.js';
 import type { OAuth2ApproveRow, OAuth2ApproveSave } from './oauth2-approve.repository.js';
@@ -16,6 +17,8 @@ import { OAuth2CodeService } from './oauth2-code.service.js';
 import type { OAuth2ClientRow } from './oauth2-client.repository.js';
 import { OAuth2GrantService } from './oauth2-grant.service.js';
 import { OAuth2OpenClientService } from './oauth2-open-client.service.js';
+
+const SCOPE = TenantScope.of(5n);
 
 const clock = { format: (date: Date) => date.toISOString() } as unknown as ZoneClock;
 
@@ -154,14 +157,15 @@ describe('OAuth2CodeService', () => {
   it('创建：32 位十六进制授权码、5 分钟有效、scopes 写 JSON 数组、operator 透传', async () => {
     const inserted: Array<{ code: OAuth2CodeInsert; operator: bigint | null }> = [];
     const repository = {
-      insert: (_manager: unknown, code: OAuth2CodeInsert, operator: bigint | null) => {
+      insert: (_manager: unknown, scope: unknown, code: OAuth2CodeInsert, operator: bigint | null) => {
+        expect(scope).toBe(SCOPE);
         inserted.push({ code, operator });
         return Promise.resolve(1n);
       },
     };
     const service = new OAuth2CodeService(dataSource as never, repository as never);
     const before = Date.now();
-    const code = await service.createAuthorizationCode(7n, 7n, 2, 'c1', ['user.read', 'user.write'], 'https://a.example.com/cb', null);
+    const code = await service.createAuthorizationCode(SCOPE, 7n, 7n, 2, 'c1', ['user.read', 'user.write'], 'https://a.example.com/cb', null);
     expect(code).toMatch(/^[0-9a-f]{32}$/);
     expect(inserted).toHaveLength(1);
     expect(inserted[0]?.operator).toBe(7n);
@@ -178,7 +182,7 @@ describe('OAuth2CodeService', () => {
     expect(ttl).toBeGreaterThanOrEqual(300_000);
     expect(ttl).toBeLessThan(301_000);
 
-    const empty = await service.createAuthorizationCode(null, 7n, 2, 'c1', [], null, 's');
+    const empty = await service.createAuthorizationCode(SCOPE, null, 7n, 2, 'c1', [], null, 's');
     expect(empty).toMatch(/^[0-9a-f]{32}$/);
     expect(inserted[1]?.code).toMatchObject({ scopes: '[]', redirectUri: null, state: 's' });
   });
@@ -188,27 +192,29 @@ describe('OAuth2CodeService', () => {
     const locks: boolean[] = [];
     let found: OAuth2CodeRow | null = null;
     const repository = {
-      selectByCode: (_manager: unknown, _code: string, lock: boolean) => {
+      selectByCode: (_manager: unknown, scope: unknown, _code: string, lock: boolean) => {
+        expect(scope).toBe(SCOPE);
         locks.push(lock);
         return Promise.resolve(found);
       },
-      deleteById: (_manager: unknown, id: bigint) => {
+      deleteById: (_manager: unknown, scope: unknown, id: bigint) => {
+        expect(scope).toBe(SCOPE);
         deleted.push(id);
         return Promise.resolve(true);
       },
     };
     const service = new OAuth2CodeService(dataSource as never, repository as never);
 
-    expect(await failure(service.consumeAuthorizationCode(null, null))).toBe('1002022000:code 不存在');
+    expect(await failure(service.consumeAuthorizationCode(SCOPE, null, null))).toBe('1002022000:code 不存在');
     expect(locks).toEqual([]);
-    expect(await failure(service.consumeAuthorizationCode(null, 'x'))).toBe('1002022000:code 不存在');
+    expect(await failure(service.consumeAuthorizationCode(SCOPE, null, 'x'))).toBe('1002022000:code 不存在');
 
     found = codeRow({ expiresTime: new Date(Date.now() - 1) });
-    expect(await failure(service.consumeAuthorizationCode(null, 'x'))).toBe('1002022001:code 已过期');
+    expect(await failure(service.consumeAuthorizationCode(SCOPE, null, 'x'))).toBe('1002022001:code 已过期');
     expect(deleted).toEqual([]);
 
     found = codeRow();
-    expect((await service.consumeAuthorizationCode(5n, 'x')).id).toBe(9n);
+    expect((await service.consumeAuthorizationCode(SCOPE, 5n, 'x')).id).toBe(9n);
     expect(deleted).toEqual([9n]);
     expect(locks).toEqual([true, true, true]);
   });
@@ -229,12 +235,17 @@ describe('OAuth2ApproveService', () => {
   function build(autoApproveScopes: string[] | null, approves: OAuth2ApproveRow[] = []): { service: OAuth2ApproveService; store: Store } {
     const store: Store = { approves, updates: [], inserts: [], updateResult: 0 };
     const repository = {
-      selectList: () => Promise.resolve(store.approves),
-      update: (_manager: unknown, save: OAuth2ApproveSave) => {
+      selectList: (_manager: unknown, scope: unknown) => {
+        expect(scope).toBe(SCOPE);
+        return Promise.resolve(store.approves);
+      },
+      update: (_manager: unknown, scope: unknown, save: OAuth2ApproveSave) => {
+        expect(scope).toBe(SCOPE);
         store.updates.push(save);
         return Promise.resolve(store.updateResult);
       },
-      insert: (_manager: unknown, save: OAuth2ApproveSave) => {
+      insert: (_manager: unknown, scope: unknown, save: OAuth2ApproveSave) => {
+        expect(scope).toBe(SCOPE);
         store.inserts.push(save);
         return Promise.resolve(1n);
       },
@@ -249,7 +260,7 @@ describe('OAuth2ApproveService', () => {
   it('checkForPreApproval：全部在自动授权里时逐个记为已批准（30 天），先更新、更新不到再插入', async () => {
     const { service, store } = build(['user.read', 'user.write']);
     const before = Date.now();
-    expect(await service.checkForPreApproval(1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(true);
+    expect(await service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(true);
     expect(store.updates.map((item) => [item.scope, item.approved])).toEqual([
       ['user.read', true],
       ['user.write', true],
@@ -262,42 +273,42 @@ describe('OAuth2ApproveService', () => {
     // 已有一行（更新到恰好 1 行）时不再插入
     const existing = build(['user.read']);
     existing.store.updateResult = 1;
-    expect(await existing.service.checkForPreApproval(1n, 1n, 2, 'c1', ['user.read'])).toBe(true);
+    expect(await existing.service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['user.read'])).toBe(true);
     expect(existing.store.inserts).toHaveLength(0);
   });
 
   it('checkForPreApproval：请求为空时恒通过（hutool containsAll）；自动授权为 NULL 时看用户已批准的', async () => {
     const empty = build(null);
-    expect(await empty.service.checkForPreApproval(1n, 1n, 2, 'c1', [])).toBe(true);
+    expect(await empty.service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', [])).toBe(true);
     expect(empty.store.updates).toEqual([]);
 
     const approved = build(null, [approveRow('a', true, future()), approveRow('b', true, future())]);
-    expect(await approved.service.checkForPreApproval(1n, 1n, 2, 'c1', ['a', 'b'])).toBe(true);
+    expect(await approved.service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['a', 'b'])).toBe(true);
     expect(approved.store.updates).toEqual([]);
   });
 
   it('checkForPreApproval：部分自动授权不算；用户已批准要同意且未过期', async () => {
     const partial = build(['user.read']);
-    expect(await partial.service.checkForPreApproval(1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(false);
+    expect(await partial.service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(false);
     expect(partial.store.updates).toEqual([]);
 
     const mixed = build(['user.read'], [approveRow('user.write', true, future())]);
-    expect(await mixed.service.checkForPreApproval(1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(false);
+    expect(await mixed.service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(false);
     // 请求的 scope 里只要一个不在自动授权，就看用户批准：user.read 没有批准记录
     const readApproved = build(['user.read'], [approveRow('user.read', true, future()), approveRow('user.write', true, future())]);
-    expect(await readApproved.service.checkForPreApproval(1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(true);
+    expect(await readApproved.service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['user.read', 'user.write'])).toBe(true);
 
-    expect(await build(null, [approveRow('a', false, future())]).service.checkForPreApproval(1n, 1n, 2, 'c1', ['a'])).toBe(false);
-    expect(await build(null, [approveRow('a', true, past())]).service.checkForPreApproval(1n, 1n, 2, 'c1', ['a'])).toBe(false);
+    expect(await build(null, [approveRow('a', false, future())]).service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['a'])).toBe(false);
+    expect(await build(null, [approveRow('a', true, past())]).service.checkForPreApproval(SCOPE, 1n, 1n, 2, 'c1', ['a'])).toBe(false);
   });
 
   it('updateAfterApproval：空请求通过；至少一个同意才通过；每项都保存；值不是布尔按系统异常', async () => {
     const { service, store } = build(null);
-    expect(await service.updateAfterApproval(1n, 1n, 2, 'c1', [])).toBe(true);
+    expect(await service.updateAfterApproval(SCOPE, 1n, 1n, 2, 'c1', [])).toBe(true);
     expect(store.updates).toEqual([]);
 
     expect(
-      await service.updateAfterApproval(1n, 1n, 2, 'c1', [
+      await service.updateAfterApproval(SCOPE, 1n, 1n, 2, 'c1', [
         ['a', false],
         ['b', true],
       ]),
@@ -309,17 +320,17 @@ describe('OAuth2ApproveService', () => {
     expect(new Set(store.inserts.map((item) => item.expiresTime.getTime())).size).toBe(1);
 
     const denied = build(null);
-    expect(await denied.service.updateAfterApproval(1n, 1n, 2, 'c1', [['a', false]])).toBe(false);
+    expect(await denied.service.updateAfterApproval(SCOPE, 1n, 1n, 2, 'c1', [['a', false]])).toBe(false);
     expect(denied.store.inserts).toHaveLength(1);
 
     for (const value of ['yes', 1, null]) {
-      expect(await failure(build(null).service.updateAfterApproval(1n, 1n, 2, 'c1', [['a', value]]))).toMatch(/^system:/);
+      expect(await failure(build(null).service.updateAfterApproval(SCOPE, 1n, 1n, 2, 'c1', [['a', value]]))).toMatch(/^system:/);
     }
   });
 
   it('getApproveList：去掉已过期的，同意与拒绝的都保留', async () => {
     const { service } = build(null, [approveRow('a', true, future()), approveRow('b', false, future()), approveRow('c', true, past())]);
-    expect((await service.getApproveList(1n, 2, 'c1')).map((item) => item.scope)).toEqual(['a', 'b']);
+    expect((await service.getApproveList(SCOPE, 1n, 2, 'c1')).map((item) => item.scope)).toEqual(['a', 'b']);
   });
 });
 
