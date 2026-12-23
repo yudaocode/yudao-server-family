@@ -78,10 +78,10 @@ export const SMS_LOG_COLUMNS = [
  */
 export const SMS_SEND_LOCK_NAME_SQL = "CONCAT('yudao:sms_code_send:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', ?)))";
 
-/** openGauss 5 缺少 hashtextextended，取锁名 MD5 的前 64 位。TypeORM 对该库保留 version() 原文。 */
+/** openGauss 5 与同内核的 MogDB 缺少 hashtextextended，取锁名 MD5 的前 64 位。TypeORM 对它们保留 version() 原文。 */
 export function smsSendLockKeyPg(source: DataSource): string {
   const name = "'yudao:sms_code_send:' || CAST($1 AS VARCHAR)";
-  return source.driver.version?.startsWith('(openGauss ')
+  return /^\((openGauss|MogDB) /.test(source.driver.version ?? '')
     ? `('x' || substr(md5(${name}), 1, 16))::bit(64)::bigint`
     : `hashtextextended(${name}, 0)`;
 }

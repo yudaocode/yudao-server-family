@@ -103,8 +103,8 @@ describe('PostgreSQL 的短信签发锁（会话级 advisory 锁）', () => {
     }
   });
 
-  it('openGauss 5 使用锁名 MD5 的前 64 位，手机号仍作绑定参数', async () => {
-    const { fake, calls } = pgManager([[{ locked: true }]], '(openGauss 5.0.0 build )');
+  it.each(['(openGauss 5.0.0 build )', '(MogDB 5.0.0 build 503a9ef7) compiled'])('%s 使用锁名 MD5 的前 64 位，手机号仍作绑定参数', async (version) => {
+    const { fake, calls } = pgManager([[{ locked: true }]], version);
     expect(await new SmsRepository().tryLockMobile(fake, '13800138000')).toBe(true);
     expect(calls).toEqual([
       {
