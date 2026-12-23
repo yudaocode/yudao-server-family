@@ -40,7 +40,7 @@ pub(super) async fn ws_upgrade(
 ) -> Response {
     let upgrade = match upgrade {
         Ok(upgrade) => upgrade,
-        Err(error) => return rejected_handshake(error),
+        Err(error) => return rejected_handshake(error, &headers),
     };
     // LoginUserHandshakeInterceptor 使用 getParameter，取同名参数第一个。
     let client_id = query
@@ -56,9 +56,14 @@ pub(super) async fn ws_upgrade(
         .on_upgrade(move |socket| run_ws(sender, who, credential, socket))
 }
 
-/// Spring AbstractHandshakeHandler 返回 HTTP 状态和原始响应体，不写 JSON 或 Content-Type。
-fn rejected_handshake(error: WebSocketUpgradeRejection) -> Response {
+/// Spring AbstractHandshakeHandler 返回 HTTP 状态和原始响应体，不写 JSON 或 Content-Type。多项不满足时取
+/// Upgrade、Connection、Key、Version 里的第一项；Axum 先查 Connection，Version 也先于 Key，按请求头换回。
+fn rejected_handshake(error: WebSocketUpgradeRejection, headers: &HeaderMap) -> Response {
     use WebSocketUpgradeRejection as Rejection;
+    let to_websocket = headers
+        .get(header::UPGRADE)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"));
+    let has_key = headers.contains_key(header::SEC_WEBSOCKET_KEY);
     let mut response = StatusCode::BAD_REQUEST.into_response();
     match error {
         Rejection::MethodNotGet(_) | Rejection::MethodNotConnect(_) => {
@@ -68,20 +73,20 @@ fn rejected_handshake(error: WebSocketUpgradeRejection) -> Response {
                 axum::http::HeaderValue::from_static("GET,CONNECT"),
             );
         }
-        Rejection::InvalidConnectionHeader(_) => {
+        Rejection::InvalidConnectionHeader(_) if to_websocket => {
             *response.body_mut() = axum::body::Body::from("\"Connection\" must be \"upgrade\".")
         }
-        Rejection::InvalidUpgradeHeader(_) => {
+        Rejection::InvalidConnectionHeader(_) | Rejection::InvalidUpgradeHeader(_) => {
             *response.body_mut() = axum::body::Body::from("Can \"Upgrade\" only to \"WebSocket\".")
         }
-        Rejection::InvalidWebSocketVersionHeader(_) => {
+        Rejection::InvalidWebSocketVersionHeader(_) if has_key => {
             *response.status_mut() = StatusCode::UPGRADE_REQUIRED;
             response.headers_mut().insert(
                 header::SEC_WEBSOCKET_VERSION,
                 axum::http::HeaderValue::from_static("13"),
             );
         }
-        Rejection::WebSocketKeyHeaderMissing(_) => {}
+        Rejection::InvalidWebSocketVersionHeader(_) | Rejection::WebSocketKeyHeaderMissing(_) => {}
         other => return other.into_response(),
     }
     response
@@ -196,5 +201,52 @@ fn dispatch(sender: &WebSocketMessageSender, who: &Connection, text: &str) {
             listener.on_message(sender, who, frame.content.as_deref().unwrap_or_default())
         }
         None => tracing::warn!(message_type, "[WebSocket] 没有对应的消息监听器"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::extract::{FromRequestParts, Request};
+
+    use super::*;
+
+    /// 逐个补上请求头，每次报 Spring 顺序里的下一项。
+    #[tokio::test]
+    async fn rejects_handshake_in_spring_order() {
+        let mut headers = HeaderMap::new();
+        for (name, value, status, body) in [
+            (
+                header::ACCEPT,
+                "*/*",
+                400,
+                "Can \"Upgrade\" only to \"WebSocket\".",
+            ),
+            (
+                header::UPGRADE,
+                "WebSocket",
+                400,
+                "\"Connection\" must be \"upgrade\".",
+            ),
+            (header::CONNECTION, "Upgrade", 400, ""),
+            (
+                header::SEC_WEBSOCKET_KEY,
+                "dGhlIHNhbXBsZSBub25jZQ==",
+                426,
+                "",
+            ),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+            let (mut parts, _) = Request::new(()).into_parts();
+            parts.headers = headers.clone();
+            let error = WebSocketUpgrade::from_request_parts(&mut parts, &())
+                .await
+                .unwrap_err();
+            let response = rejected_handshake(error, &headers);
+            assert_eq!(response.status(), status);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(bytes, body);
+        }
     }
 }
