@@ -1,6 +1,7 @@
 """app.main 的装配（不连库：引擎与 Redis 客户端都是惰性连接）与 app.lifecycle 的停机顺序。"""
 
 import asyncio
+import re
 
 import httpx
 
@@ -61,6 +62,13 @@ async def test_openapi_documents_custom_bindings_and_access() -> None:
         schemas = doc["components"]["schemas"]
         assert set(schemas["AuthLoginReqVO"]["required"]) == {"username", "password"}
         assert schemas["AuthLoginRespVO"]["properties"]["expiresTime"]["format"] == "int64"
+        # 嵌套的 VO 同样带必填与长度规则，可空时间按毫秒时间戳描述，树形 VO 引用自身
+        assert {"tableName", "className"} <= set(schemas["CodegenTableSaveReqVO"]["required"])
+        assert schemas["UserSaveReqVO"]["properties"]["nickname"]["maxLength"] == 30
+        assert '"date-time"' not in response.text
+        assert "MenuVO" in schemas and "$defs" not in response.text
+        for reference in re.findall(r'"#/components/schemas/(\w+)"', response.text):
+            assert reference in schemas, reference
         refresh = paths["/admin-api/system/auth/refresh-token"]["post"]
         assert any(p["name"] == "refreshToken" and p["in"] == "query" and p["required"] for p in refresh["parameters"])
         page = paths["/admin-api/system/user/page"]["get"]

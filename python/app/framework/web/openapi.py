@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, get_args
+from collections.abc import Iterator
+from typing import Any, get_args, get_origin
 
 from fastapi import FastAPI
 from pydantic import BaseModel, TypeAdapter
 
-from app.framework.web.validation import Length, NotBlank, NotEmpty, NotNull, Pattern
+from app.framework.common.pojo import PageResult
+from app.framework.web.request import ReqModel
+from app.framework.web.validation import Length, NotBlank, NotEmpty, NotNull, Pattern, Size
 
 Schema = dict[str, Any]
 
@@ -38,13 +41,56 @@ def common_result(data: Schema) -> Schema:
     return {"200": {"description": "通用返回结果", "content": {"application/json": {"schema": schema}}}}
 
 
+def nested_models(annotation: Any) -> Iterator[type[BaseModel]]:
+    """注解里引用的模型：`X`、`X | None`、`list[X]`、`PageResult[X]` 等逐层展开。"""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        yield annotation
+    for argument in get_args(annotation):
+        yield from nested_models(argument)
+
+
+def result_schema(annotation: Any) -> Schema:
+    """响应 data 的 schema，模型写成引用，分页写成 `{list, total}`。"""
+    arguments = get_args(annotation)
+    if get_origin(annotation) is PageResult:
+        items = {"type": "array", "items": result_schema(arguments[0])}
+        properties = {"list": items, "total": {"type": "integer", "format": "int64"}}
+        return {"type": "object", "required": ["list", "total"], "properties": properties}
+    if get_origin(annotation) is list:
+        return {"type": "array", "items": result_schema(arguments[0])}
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return {"$ref": f"#/components/schemas/{annotation.__name__}"}
+    return TypeAdapter(annotation).json_schema()
+
+
+def _wire_times(node: Any, response: bool) -> None:
+    """时间按线格式描述：日期时间是毫秒时间戳，响应里的日期、时间是整数数组（见 framework.web.encoding）。"""
+    if isinstance(node, list):
+        for item in node:
+            _wire_times(item, response)
+    elif isinstance(node, dict):
+        kind = node.get("format")
+        if kind == "date-time":
+            node.update(type="integer", format="int64")
+        elif response and kind in ("date", "time"):
+            del node["format"]
+            node.update(type="array", items={"type": "integer"})
+        for value in node.values():
+            _wire_times(value, response)
+
+
 def model_schema(model: type[BaseModel], schemas: Schema) -> None:
     schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
-    for name, nested in schema.pop("$defs", {}).items():
-        schemas.setdefault(name, nested)
+    definitions = schema.pop("$defs", {})
+    if "$ref" in schema:
+        schema = definitions.pop(model.__name__)  # 引用自身的模型（树）
     schemas[model.__name__] = schema
+    _wire_times(schema["properties"], not issubclass(model, ReqModel))
     required = set(schema.get("required", []))
     for key, field in model.model_fields.items():
+        for nested in nested_models(field.annotation):
+            if nested.__name__ not in schemas:
+                model_schema(nested, schemas)
         name = field.alias or key
         prop = schema["properties"][name]
         for rule in field.metadata:
@@ -56,14 +102,14 @@ def model_schema(model: type[BaseModel], schemas: Schema) -> None:
                     if len(choices) == 1:
                         prop.pop("anyOf")
                         prop.update(choices[0])
-            if isinstance(rule, Length):
+            if isinstance(rule, (Length, Size)):
                 prop.update(minLength=rule.min, maxLength=rule.max)
             if isinstance(rule, Pattern):
                 prop["pattern"] = rule.regexp
-        if prop.get("format") == "date-time":
-            prop.update(type="integer", format="int64")
     if required:
         schema["required"] = sorted(required)
+    for name, definition in definitions.items():
+        schemas.setdefault(name, definition)  # 枚举等不是模型的定义
 
 
 class YudaoFastAPI(FastAPI):

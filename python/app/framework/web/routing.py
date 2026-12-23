@@ -14,11 +14,19 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel
 from starlette.responses import Response
 
 from app.framework.security import Access, ant_match
-from app.framework.web.openapi import Schema, common_result, query_parameters, request_body, upload_body
+from app.framework.web.openapi import (
+    Schema,
+    common_result,
+    nested_models,
+    query_parameters,
+    request_body,
+    result_schema,
+    upload_body,
+)
 from app.framework.web.security import Guard
 
 Endpoint = Callable[..., Awaitable[Response]]
@@ -42,11 +50,9 @@ class RouteGroup:
         self.tenant_ignore_paths: list[str] = []
         self.permit_all_paths: list[str] = []
 
-    def _schema(self, model: type[Any]) -> Schema:
-        if not issubclass(model, BaseModel):
-            return TypeAdapter(model).json_schema()
-        self.models[model.__name__] = model
-        return {"$ref": f"#/components/schemas/{model.__name__}"}
+    def _schema(self, annotation: Any) -> Schema:
+        self.models.update({model.__name__: model for model in nested_models(annotation)})
+        return result_schema(annotation)
 
     def route(
         self,

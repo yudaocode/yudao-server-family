@@ -3,15 +3,13 @@ Go 参照 `internal/system/ip`）。数据来自 framework.ip；管理端两个�
 
 from __future__ import annotations
 
-from typing import Any
-
 from starlette.requests import Request
 from starlette.responses import Response
 
 from app.framework import ip
 from app.framework.security import AUTHENTICATED, PERMIT_ALL
 from app.framework.web.request import Params
-from app.framework.web.result import success
+from app.framework.web.result import RespModel, success
 from app.framework.web.routing import RouteGroup
 
 # IP 查到的地区编号不在 area.csv 里时的返回值
@@ -22,9 +20,16 @@ class AreaMissingError(ValueError):
     """hutool `Assert.notNull` 的 IllegalArgumentException，按系统异常返回。"""
 
 
-def _nodes(areas: list[ip.Area]) -> list[dict[str, Any]]:
-    """AreaNodeRespVO（id、name、children）：叶子节点的 children 是空数组。"""
-    return [{"id": area.id, "name": area.name, "children": _nodes(area.children)} for area in areas]
+class AreaNodeRespVO(RespModel):
+    """叶子节点的 children 是空数组。"""
+
+    id: int
+    name: str
+    children: list[AreaNodeRespVO]
+
+
+def _nodes(areas: list[ip.Area]) -> list[AreaNodeRespVO]:
+    return [AreaNodeRespVO(id=area.id, name=area.name, children=_nodes(area.children)) for area in areas]
 
 
 def _china_tree() -> Response:
