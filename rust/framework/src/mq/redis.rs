@@ -43,7 +43,7 @@ pub(crate) async fn connect(
             setting: "redis_url",
         })?;
     let client = ::redis::Client::open(url).map_err(|error| MqError::connect(REDIS, error))?;
-    let connection = ::redis::aio::ConnectionManager::new(client.clone())
+    let connection = crate::redis::connect(url)
         .await
         .map_err(|error| MqError::connect(REDIS, error))?;
     let pubsub = subscribe(&client, channel)
