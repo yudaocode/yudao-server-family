@@ -6,10 +6,12 @@ namespace tests\Unit\framework\web;
 
 use app\framework\web\Access;
 use app\framework\web\binding\SpringNumbers;
+use app\framework\web\HttpRequest;
 use app\framework\web\middleware\HttpFirewall;
 use app\framework\web\RouteTable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use think\Response;
 
 /**
  * 请求防火墙（StrictHttpFirewall 与 Tomcat 的拒绝写法）、文件下载路由 `/**` 的零段匹配与 Integer.parseInt 的 Unicode 数字。
@@ -54,6 +56,16 @@ final class HttpFirewallTest extends TestCase
     public function testRejects(string $path, bool $rejected): void
     {
         self::assertSame($rejected, HttpFirewall::rejects($path), $path);
+    }
+
+    public function testRejectsUnknownMethods(): void
+    {
+        // Java 9be291b8 实跑：PROPFIND、FOO 是 400 空响应体，PATCH 照常进入后面的处理
+        foreach (['GET' => 204, 'PATCH' => 204, 'OPTIONS' => 204, 'PROPFIND' => 400, 'FOO' => 400, 'get' => 400, '' => 400] as $method => $status) {
+            $request = (new HttpRequest())->withServer(['REQUEST_METHOD' => $method, 'REQUEST_URI' => '/admin-api/system/user/page?pageNo=1']);
+            $response = (new HttpFirewall())->handle($request, static fn(): Response => Response::create('', 'html', 204));
+            self::assertSame([$status, ''], [$response->getCode(), $response->getContent()], $method);
+        }
     }
 
     public function testWildcardMatchesZeroOrMoreSegments(): void

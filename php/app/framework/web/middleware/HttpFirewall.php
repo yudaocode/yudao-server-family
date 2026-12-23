@@ -13,21 +13,27 @@ use think\Response;
  * - Tomcat 10.1 连接器：路径里的编码斜杠 `%2F`（encodedSolidusHandling 默认 reject）与编码反斜杠 `%5C`（不允许反斜杠），
  *   以及解码后不是合法 UTF-8 的路径；
  * - Spring Security 6 默认的 StrictHttpFirewall：原始请求 URI 不是规范路径（`//`、`/./`、`/../`、以 `/.` 或 `/..` 结尾），
- *   含分号、编码的句点或百分号、反斜杠、空字符、换行、回车、U+2028、U+2029（含编码写法），或有 ASCII 可打印字符以外的字节。
+ *   含分号、编码的句点或百分号、反斜杠、空字符、换行、回车、U+2028、U+2029（含编码写法），或有 ASCII 可打印字符以外的字节；
+ *   请求方法不在 METHODS 里。
  *
  * Java 9be291b8 实跑：`/admin-api/infra/file/{id}/get/a/./x.png` 与 `/get/..%2Fx.png` 都是 HTTP 400（共用 E2E
- * test_file_content.test_download_paths、test_infra_file.test_download_errors）。只看路径，不看查询串。
+ * test_file_content.test_download_paths、test_infra_file.test_download_errors），`PROPFIND`、`FOO`、`TRACE` 也是。
+ * 只看路径，不看查询串。`TRACE` 在 nginx 就返回 405，到不了这里。
  */
 final class HttpFirewall
 {
     /** StrictHttpFirewall 默认拒绝的写法（不区分编码字母大小写）与 Tomcat 拒绝的编码斜杠、反斜杠。 */
     private const array REJECTED = [';', '%3b', '%2e', '%25', '%2f', '%5c', '\\', '%00', '%0a', '%0d', '%e2%80%a8', '%e2%80%a9'];
 
+    /** StrictHttpFirewall 默认允许的请求方法，区分大小写。 */
+    private const array METHODS = ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT'];
+
     public function handle(HttpRequest $request, \Closure $next): Response
     {
         $uri = (string) $request->server('REQUEST_URI');
         $query = strpos($uri, '?');
-        if (self::rejects($query === false ? $uri : substr($uri, 0, $query))) {
+        if (!in_array($request->server('REQUEST_METHOD'), self::METHODS, true)
+            || self::rejects($query === false ? $uri : substr($uri, 0, $query))) {
             return Response::create('', 'html', 400)->header(['Content-Type' => '']);
         }
 
