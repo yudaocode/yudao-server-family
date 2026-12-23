@@ -166,13 +166,18 @@ async fn try_redis_set(ctx: &Ctx, token: &access::Model) -> Result<()> {
     Ok(())
 }
 
-/// 删除 Redis 缓存。数据库已提交，失败只记日志（Rust 侧校验以数据库为准）。
+/// 删除 Redis 缓存。数据库已提交，失败时重试一次（同 Java `removeAdminUserTokens`；连接断开后的第一条命令
+/// 总会失败，同时触发重连），仍失败只记日志（Rust 侧校验以数据库为准，缓存只供同库的 Java 实例读取）。
 async fn redis_delete(ctx: &Ctx, tokens: &[String]) {
     if tokens.is_empty() {
         return;
     }
     let keys: Vec<String> = tokens.iter().map(|token| redis_key(token)).collect();
     let mut redis = ctx.redis.clone();
+    let Err(error) = redis.del::<_, ()>(&keys).await else {
+        return;
+    };
+    tracing::warn!(%error, count = keys.len(), "清理访问令牌缓存失败，重试一次");
     if let Err(error) = redis.del::<_, ()>(&keys).await {
         tracing::error!(%error, count = keys.len(), "清理访问令牌缓存失败");
     }
