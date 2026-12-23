@@ -105,14 +105,35 @@ func TestTableNameMatches(t *testing.T) {
 		{excludeTables[2], "$a", false}, {"probe_types", "PROBE_TYPES", true}, {"probe.types", "probe_types", true},
 		{"probe", "probe_types", false},
 	} {
-		if got := tableNameMatches(c.pattern, c.table); got != c.want {
-			t.Errorf("tableNameMatches(%q, %q) = %v", c.pattern, c.table, got)
+		if got, err := tableNameMatches(c.pattern, c.table); got != c.want || err != nil {
+			t.Errorf("tableNameMatches(%q, %q) = %v %v", c.pattern, c.table, got, err)
 		}
 	}
 	tables := []dbTable{{Name: "b"}, {Name: "B"}, {Name: "a_b"}, {Name: "a"}}
 	sortByName(tables)
 	if got := tables[0].Name + tables[1].Name + tables[2].Name + tables[3].Name; got != "Baa_bb" {
 		t.Errorf("sortByName = %s", got)
+	}
+}
+
+// 期望值来自 Java 实跑：DatabaseTableServiceImpl#getTable 与 MyBatis-Plus Generator 3.5.18.1，库里是同样的五张表。
+func TestFilterTablesMatchesJava(t *testing.T) {
+	all := []dbTable{{Name: "z$x"}, {Name: "b_probe"}, {Name: "a_probe"}, {Name: "QRTZ_JOB"}, {Name: "ACT_RU"}}
+	for name, want := range map[string]string{
+		"": "a_probe", ",": "ACT_RU", ",,": "ACT_RU", " ": "", "b_probe,a_probe": "a_probe", "zzz,b_probe": "b_probe",
+		",b_probe": "b_probe", "b_probe,": "b_probe", " b_probe": "", "zzz, b_probe": "", "B_PROBE": "b_probe", "b_.*": "b_probe",
+		"ACT_RU": "ACT_RU", "^zzz_none.*$": "",
+	} {
+		got, err := filterTables(all, name)
+		if err != nil || (want == "") != (len(got) == 0) || want != "" && got[0].Name != want {
+			t.Errorf("%q：%v %v，Java 取 %q", name, got, err, want)
+		}
+	}
+	// 正则不合法：Java 抛 PatternSyntaxException
+	for _, name := range []string{"[", "zzz,[", "[,b_probe"} {
+		if got, err := filterTables(all, name); err == nil {
+			t.Errorf("%q 应报错：%v", name, got)
+		}
 	}
 }
 

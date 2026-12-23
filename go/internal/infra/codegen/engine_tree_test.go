@@ -1,12 +1,14 @@
 package codegen
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"yudao-server-family/go/internal/framework/common/exception"
 	"yudao-server-family/go/internal/infra/enums"
 	"yudao-server-family/go/internal/infra/model"
 )
@@ -24,8 +26,12 @@ func TestGenerateTree(t *testing.T) {
 		fieldColumn("name", "name", "String", false),
 	}
 	columns[1].ID, columns[2].ID = 2, 3
-	if files, err := execute("MYSQL", table, columns); err == nil || len(files) != 0 {
+	files, err := execute("MYSQL", table, columns)
+	if err == nil || len(files) != 0 {
 		t.Fatal("树表缺父级列和名称列时不能生成")
+	}
+	if _, ok := errors.AsType[*exception.ServiceError](err); ok {
+		t.Fatalf("树表缺列在 Java 是空指针，应按系统异常：%v", err)
 	}
 	table.TreeParentColumnID, table.TreeNameColumnID = &columns[1].ID, &columns[2].ID
 	columns[1].JavaType = "Integer"
@@ -33,7 +39,7 @@ func TestGenerateTree(t *testing.T) {
 		t.Fatal("Integer 父级列不能生成接收 Long 的查询代码")
 	}
 	columns[1].JavaType = "Long"
-	files, err := execute("MYSQL", table, columns)
+	files, err = execute("MYSQL", table, columns)
 	if err != nil {
 		t.Fatal(err)
 	}

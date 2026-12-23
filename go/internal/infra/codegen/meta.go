@@ -60,14 +60,43 @@ func formatComment(comment sql.NullString) string {
 	return strings.ReplaceAll(comment.String, "\r\n", "\t")
 }
 
-// tableNameMatches StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配。
-// Go 的 RE2 不支持的写法（如回溯引用）按不匹配处理。
-func tableNameMatches(pattern, table string) bool {
+// tableNameMatches StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当正则全匹配，正则不合法时报错。
+func tableNameMatches(pattern, table string) (bool, error) {
 	if strings.EqualFold(pattern, table) {
-		return true
+		return true, nil
 	}
 	re, err := regexp.Compile(`^(?:` + pattern + `)$`)
-	return err == nil && re.MatchString(table)
+	if err != nil {
+		return false, err
+	}
+	return re.MatchString(table), nil
+}
+
+// filterTables DatabaseTableServiceImpl#getTableList0：没有名字时排除系统表，有名字时按逗号拆开、匹配任意一个；
+// 只有逗号时拆不出名字，不过滤。结果按表名排序。
+func filterTables(all []dbTable, name string) ([]dbTable, error) {
+	patterns := excludeTables
+	if name != "" {
+		patterns = strings.FieldsFunc(name, func(r rune) bool { return r == ',' })
+	}
+	var result []dbTable
+	for _, table := range all {
+		matched := false
+		for _, pattern := range patterns {
+			var err error
+			if matched, err = tableNameMatches(pattern, table.Name); err != nil {
+				return nil, err
+			}
+			if matched {
+				break
+			}
+		}
+		if len(patterns) == 0 || matched == (name != "") {
+			result = append(result, table)
+		}
+	}
+	sortByName(result)
+	return result, nil
 }
 
 // mysqlJDBCType MySQL 列的 JDBC 类型名（Connector/J MysqlType 对应的 java.sql.Types）。
@@ -308,39 +337,19 @@ func (r metaReader) listTables(ctx context.Context) ([]dbTable, error) {
 	if err != nil {
 		return nil, err
 	}
-	var tables []dbTable
-	for _, table := range all {
-		excluded := false
-		for _, pattern := range excludeTables {
-			if tableNameMatches(pattern, table.Name) {
-				excluded = true
-				break
-			}
-		}
-		if !excluded {
-			tables = append(tables, table)
-		}
-	}
-	sortByName(tables)
-	return tables, nil
+	return filterTables(all, "")
 }
 
-// getTable DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 nil。
+// getTable DatabaseTableServiceImpl#getTable：过滤后取第一张，没有时为 nil。
 func (r metaReader) getTable(ctx context.Context, name string) (*dbTableInfo, error) {
 	all, err := r.allTables(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var matched []dbTable
-	for _, table := range all {
-		if tableNameMatches(name, table.Name) {
-			matched = append(matched, table)
-		}
+	matched, err := filterTables(all, name)
+	if err != nil || len(matched) == 0 {
+		return nil, err
 	}
-	if len(matched) == 0 {
-		return nil, nil
-	}
-	sortByName(matched)
 	table := matched[0]
 	readFields := r.mysqlFields
 	if r.dialect == fwdb.DbTypePostgreSQL {

@@ -48,6 +48,7 @@ type genTemplate struct {
 	name   string
 	vmPath string
 	path   func(*genContext) string
+	sub    bool // 每个子表生成一个文件
 }
 
 var serverTemplates = []genTemplate{
@@ -64,6 +65,9 @@ var vue3Templates = []genTemplate{
 	}},
 	{name: "vue3/form.vue.tmpl", vmPath: "codegen/vue3/views/form.vue.vm", path: func(c *genContext) string {
 		return c.vue3Root() + "views/" + c.Table.ModuleName + "/" + c.Table.BusinessName + "/" + c.SimpleClassName + "Form.vue"
+	}},
+	{name: "vue3/subForm.vue.tmpl", sub: true, vmPath: "codegen/vue3/views/components/subForm.vue.vm", path: func(c *genContext) string {
+		return c.Master.vue3Root() + "views/" + c.Master.Table.ModuleName + "/" + c.Master.Table.BusinessName + "/components/" + c.SimpleClassName + "Form.vue"
 	}},
 	{name: "vue3/api.ts.tmpl", vmPath: "codegen/vue3/api/api.ts.vm", path: func(c *genContext) string {
 		return c.vue3Root() + "api/" + c.Table.ModuleName + "/" + c.Table.BusinessName + "/index.ts"
@@ -97,10 +101,6 @@ func (c *genColumn) VbenDictType() string {
 	}
 }
 
-var subTemplate = genTemplate{name: "vue3/subForm.vue.tmpl", vmPath: "codegen/vue3/views/components/subForm.vue.vm", path: func(c *genContext) string {
-	return c.Master.vue3Root() + "views/" + c.Master.Table.ModuleName + "/" + c.Master.Table.BusinessName + "/components/" + c.SimpleClassName + "Form.vue"
-}}
-
 // vue3Root CodegenEngine#vue3FilePath：`yudao-ui-${sceneEnum.basePackage}-vue3/src/`（admin 或 app）。
 func (c *genContext) vue3Root() string {
 	if c.Table.Scene == enums.CodegenSceneApp {
@@ -120,7 +120,7 @@ var templates = mustParseTemplates()
 
 func mustParseTemplates() map[string]*template.Template {
 	parsed := map[string]*template.Template{}
-	for _, item := range append(slices.Concat(serverTemplates, vue3Templates, vben2Templates), subTemplate) {
+	for _, item := range slices.Concat(serverTemplates, vue3Templates, vben2Templates) {
 		source, err := templateFS.ReadFile("templates/" + item.name)
 		if err != nil {
 			panic(err)
@@ -362,7 +362,7 @@ func newGenContext(dbType string, table model.CodegenTable, columns []model.Code
 		}
 	}
 	if table.TemplateType == enums.CodegenTemplateTypeTree && (ctx.TreeParent == nil || ctx.TreeName == nil) {
-		return nil, exception.InvalidParam(fmt.Sprintf("树表 %s 的父级列或名称列不存在", table.TableName))
+		return nil, fmt.Errorf("树表 %s 的父级列或名称列不存在", table.TableName) // Java 空指针
 	}
 	// 去掉指定前缀，将 TestDictType 转换成 DictType（类名与模块名相同时保留）
 	ctx.SimpleClassName = table.ClassName
@@ -474,13 +474,14 @@ func executeWithSubs(dbType string, table model.CodegenTable, columns []model.Co
 		frontend = vben2Templates
 	}
 	for _, item := range slices.Concat(serverTemplates, frontend) {
-		if err := render(item, ctx); err != nil {
-			return nil, err
+		targets := []*genContext{ctx}
+		if item.sub {
+			targets = ctx.Subs
 		}
-	}
-	for _, child := range ctx.Subs {
-		if err := render(subTemplate, child); err != nil {
-			return nil, err
+		for _, target := range targets {
+			if err := render(item, target); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return files, nil

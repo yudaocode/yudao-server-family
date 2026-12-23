@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"yudao-server-family/go/internal/framework/common/exception"
+	"yudao-server-family/go/internal/framework/common/util/str"
 	fwdb "yudao-server-family/go/internal/framework/db"
 	"yudao-server-family/go/internal/framework/web"
 	"yudao-server-family/go/internal/infra/datasource"
@@ -120,7 +121,7 @@ func (s *Service) CreateCodegenList(ctx context.Context, operator *int64, author
 	if len(req.TableNames) > 0 {
 		err := s.withReader(ctx, dataSourceConfigID, func(reader metaReader) error {
 			for i, tableName := range req.TableNames {
-				reads[i].info, reads[i].err = reader.getTable(ctx, tableName)
+				reads[i].info, reads[i].err = reader.getTable(ctx, str.Value(tableName)) // null 与空串同样不按名字过滤
 				if reads[i].err != nil {
 					break // 之后的表不会被处理到
 				}

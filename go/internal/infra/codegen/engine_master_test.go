@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,8 +39,16 @@ func TestGenerateMaster(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := map[string]string{}
+	var frontend []string
 	for _, file := range files {
 		code[filepath.Base(file.Path)] = file.Code
+		if strings.HasPrefix(file.Path, "yudao-ui-") {
+			frontend = append(frontend, filepath.Base(file.Path))
+		}
+	}
+	// 顺序同 CodegenEngine 的 FRONT_TEMPLATES：子表表单在 api 之前
+	if want := []string{"index.vue", "OrderForm.vue", "ItemForm.vue", "DetailForm.vue", "NopkForm.vue", "index.ts"}; !slices.Equal(frontend, want) {
+		t.Errorf("前端文件顺序 %v，应为 %v", frontend, want)
 	}
 	for name, token := range map[string]string{
 		"handler.go": "/order/item/list-by-order-id", "service.go": "Transaction(", "index.ts": "/order/detail/get-by-id",

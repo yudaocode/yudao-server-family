@@ -87,8 +87,8 @@ type CodegenDetailRespVO struct {
 }
 
 type CodegenCreateListReqVO struct {
-	DataSourceConfigID *int64   `json:"dataSourceConfigId" validate:"required" msg:"required=数据源配置的编号不能为空"`
-	TableNames         []string `json:"tableNames" validate:"required" msg:"required=表名数组不能为空"`
+	DataSourceConfigID *int64    `json:"dataSourceConfigId" validate:"required" msg:"required=数据源配置的编号不能为空"`
+	TableNames         []*string `json:"tableNames" validate:"required" msg:"required=表名数组不能为空"`
 }
 
 // CodegenUpdateReqVO 的 table、columns 是嵌套对象（@Valid @NotNull），先保留原文再逐层解析与校验。
