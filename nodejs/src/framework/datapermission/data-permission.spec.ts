@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 
+import { SystemError } from '../common/exception/service-exception.js';
 import { DataPermissionScope } from './data-permission.js';
 
 // 只生成 SQL，不连接数据库
@@ -32,6 +33,19 @@ describe('DataPermissionScope', () => {
 
     const none = DataPermissionScope.of(7n, { all: false, self: false, deptIds: [] });
     expect(usersSql(none)).toContain('WHERE 1 = 0');
+  });
+
+  it('部门编号含历史 null：拼条件时系统异常，另有全部数据权限时不拼条件', () => {
+    for (const deptIds of [[null], [100n, null]]) {
+      for (const self of [true, false]) {
+        const scope = DataPermissionScope.of(7n, { all: false, self, deptIds });
+        expect(() => usersSql(scope)).toThrow(SystemError);
+        expect(() => deptSql(scope)).toThrow(SystemError);
+      }
+      const all = DataPermissionScope.of(7n, { all: true, self: false, deptIds });
+      expect(usersSql(all)).not.toContain('WHERE');
+      expect(deptSql(all)).not.toContain('WHERE');
+    }
   });
 
   it('批量删除部门的范围判定', () => {

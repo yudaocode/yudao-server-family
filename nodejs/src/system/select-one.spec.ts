@@ -20,6 +20,7 @@ import { OAuth2ClientService } from './oauth2/oauth2-client.service.js';
 import type { OAuth2ClientSaveReqVO } from './oauth2/oauth2.dto.js';
 import { PostRepository } from './post/post.repository.js';
 import { RoleRepository } from './role/role.repository.js';
+import { SocialRepository } from './social/social.repository.js';
 import { AdminUserRepository } from './user/admin-user.repository.js';
 
 const clock = new ZoneClock('Asia/Shanghai');
@@ -38,6 +39,7 @@ function row(id: string): Record<string, unknown> {
     data_scope_dept_ids: null,
     login_date: null,
     create_time: '2026-01-01 00:00:00',
+    update_time: '2026-01-01 00:00:00',
   };
   return new Proxy(values, { get: (target, key) => (key in target ? target[key as string] : '1') });
 }
@@ -72,6 +74,8 @@ const queries: Record<string, (manager: EntityManager) => Promise<unknown>> = {
   用户账号: (manager) => new AdminUserRepository().selectOne(manager, tenant, everyone, clock, 'username', 'x'),
   用户手机号: (manager) => new AdminUserRepository().selectOne(manager, tenant, everyone, clock, 'mobile', 'x'),
   用户邮箱: (manager) => new AdminUserRepository().selectOne(manager, tenant, everyone, clock, 'email', 'x'),
+  社交客户端: (manager) => new SocialRepository().selectOneClient(manager, tenant, clock, 2, 20),
+  社交用户的绑定: (manager) => new SocialRepository().selectOneBindUserId(manager, tenant, 2, 1n),
   同级部门名称: (manager) => new DeptRepository().selectByParentIdAndName(manager, tenant, everyone, clock, 0n, 'x'),
 };
 
@@ -79,6 +83,14 @@ describe('仓储的 selectOne', () => {
   it.each(Object.entries(queries))('%s：没有行为 null，多于一行按系统异常', async (_name, query) => {
     await expect(query(database(0).manager)).resolves.toBeNull();
     await expect(query(database(2).manager)).rejects.toBeInstanceOf(SystemError);
+  });
+});
+
+describe('SocialUserMapper#selectByTypeAndOpenid 是 selectFirstOne', () => {
+  it('同一平台、openid 有两行时取编号最小的一行，不报错', async () => {
+    const select = (count: number) => new SocialRepository().selectUserByTypeAndOpenid(database(count).manager, tenant, clock, 20, 'x');
+    await expect(select(0)).resolves.toBeNull();
+    await expect(select(2)).resolves.toMatchObject({ id: 1n });
   });
 });
 
