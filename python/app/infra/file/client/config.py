@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import math
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -22,8 +21,8 @@ from typing import Any
 
 from app.framework.apilog.json_sanitize import double_text, quote_json
 from app.framework.common.exception import invalid_param
+from app.framework.common.util.convert import NumberFormatError, big_decimal_int, hutool_int, hutool_trim
 from app.framework.common.util.text import has_text
-from app.framework.web.body import parse_decimal_int
 from app.framework.web.validation import is_java_url
 from app.infra.enums import FILE_STORAGE_DB, FILE_STORAGE_FTP, FILE_STORAGE_LOCAL, FILE_STORAGE_S3, FILE_STORAGE_SFTP
 
@@ -93,13 +92,6 @@ class UnknownStorageError(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("未知的文件存储器")
-
-
-class ConfigNumberFormatError(ValueError):
-    """hutool 转换数字失败（Java NumberFormatException，按系统异常）。只用固定文案：配置可能含凭据。"""
-
-    def __init__(self) -> None:
-        super().__init__("NumberFormatException")
 
 
 class StoredConfigError(ValueError):
@@ -253,8 +245,7 @@ def convert_field(java_type: str, value: Any) -> Any:
 
     - String：字符串原样；数字按 JSON 原文（浮点按 Java Double#toString 再 BigDecimal#toString）；布尔转文本；
       对象、数组转紧凑 JSON；
-    - Integer：数字取 int 截断（整数按低 32 位）；布尔 1/0；字符串去空白后为空是 null，`0x` 开头按十六进制，含 e/E
-      报错，其余先按 Integer#parseInt、再按 DecimalFormat 取开头的数字；对象、数组报错；
+    - Integer：数字截断小数、取低 32 位；布尔 1/0；字符串见 hutool_int；对象、数组报错；
     - Boolean：数字非 0 为 true；字符串去空白、转小写后在 hutool BooleanUtil 的真值表里为 true，否则 false。
     """
     if value is None:
@@ -331,102 +322,9 @@ def big_decimal_string(text: str) -> str:
     return sign + result + "E" + str(adjusted)
 
 
-_INT_MIN, _INT_MAX = -(2**31), 2**31 - 1
-
-
 def _low_32(number: int) -> int:
     """Long/BigInteger#intValue：取低 32 位。"""
     return ((number & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
-
-
-def _double_to_int(number: float) -> int:
-    """Java `(int) double`：向零截断，越界取边界，NaN 为 0。"""
-    if math.isnan(number):
-        return 0
-    if number >= _INT_MAX:
-        return _INT_MAX
-    if number <= _INT_MIN:
-        return _INT_MIN
-    return int(number)
-
-
-def _java_digit(ch: str) -> int | None:
-    """Character#digit(char, 10)：BMP 内的 Unicode 十进制数字。"""
-    if ord(ch) <= 0xFFFF and ch.isdecimal():
-        return unicodedata.decimal(ch)
-    return None
-
-
-# 全角拉丁字母 Ａ-Ｆ、ａ-ｆ（Character.digit 按 radix 16 认作 10-15）
-_FULLWIDTH_HEX = {chr(0xFF21 + i): 10 + i for i in range(6)} | {chr(0xFF41 + i): 10 + i for i in range(6)}
-
-
-def _java_hex_digit(ch: str) -> int | None:
-    digit = _java_digit(ch)
-    if digit is not None:
-        return digit
-    if ch in "abcdef" or ch in "ABCDEF":
-        return int(ch, 16)
-    return _FULLWIDTH_HEX.get(ch)
-
-
-def _parse_java_hex_int(text: str) -> int | None:
-    """Integer.parseInt(text, 16)：可带一个正负号，数字是十六进制（含全角字母数字），超出范围失败。"""
-    negative = text[:1] == "-"
-    if text[:1] in ("+", "-"):
-        text = text[1:]
-    if not text:
-        return None
-    value = 0
-    for ch in text:
-        digit = _java_hex_digit(ch)
-        if digit is None:
-            return None
-        value = value * 16 + digit
-        if value > 2**31:
-            return None
-    if negative:
-        value = -value
-    return value if _INT_MIN <= value <= _INT_MAX else None
-
-
-def _decimal_format_int(text: str) -> int:
-    """hutool NumberUtil.parseNumber（NumberFormat.getInstance().parse）后取 intValue：可选的 `-`，数字（可夹 `,`
-    分组），可选的 `.` 与小数；只取开头能解析的部分，一个数字都没有时报错。整数且在 long 范围内时按 Long（intValue
-    取低 32 位），否则按 Double（向零截断、越界取边界）。"""
-    index, length = 0, len(text)
-    negative = False
-    if index < length and text[index] == "-":
-        negative = True
-        index += 1
-    integer: list[str] = []
-    fraction: list[str] = []
-    while index < length:
-        if text[index] == ",":
-            index += 1
-            continue
-        digit = _java_digit(text[index])
-        if digit is None:
-            break
-        integer.append(str(digit))
-        index += 1
-    if index < length and text[index] == ".":
-        index += 1
-        while index < length:
-            digit = _java_digit(text[index])
-            if digit is None:
-                break
-            fraction.append(str(digit))
-            index += 1
-    if not integer and not fraction:
-        raise ConfigNumberFormatError
-    whole = "".join(integer) or "0"
-    if not "".join(fraction).strip("0"):
-        number = int(whole)
-        if number < 2**63:
-            return _low_32(-number if negative else number)
-    value = float(whole + "." + "".join(fraction) + "0")
-    return _double_to_int(-value if negative else value)
 
 
 def convert_int(value: Any) -> int | None:
@@ -435,26 +333,14 @@ def convert_int(value: Any) -> int | None:
     if isinstance(value, int):
         return _low_32(value)
     if isinstance(value, Decimal):
+        # 小数读成 Double、按 Double#toString 写出，hutool 读成 BigDecimal 后取 intValue
         number = float(value)
         if math.isinf(number):
-            raise ConfigNumberFormatError
-        return _double_to_int(number)
+            raise NumberFormatError
+        return big_decimal_int(double_text(number), 32)
     if isinstance(value, str):
-        text = hutool_trim(value)
-        if text == "":
-            return None
-        if text[:2] in ("0x", "0X"):
-            parsed = _parse_java_hex_int(text[2:])
-            if parsed is None:
-                raise ConfigNumberFormatError
-            return parsed
-        if "e" in text or "E" in text:
-            raise ConfigNumberFormatError
-        parsed = parse_decimal_int(text, _INT_MIN, _INT_MAX)
-        if parsed is not None:
-            return parsed
-        return _decimal_format_int(text)
-    raise ConfigNumberFormatError
+        return hutool_int(value)
+    raise NumberFormatError
 
 
 # hutool BooleanUtil.TRUE_SET
@@ -472,24 +358,3 @@ def convert_bool(value: Any) -> bool:
     if isinstance(value, str):
         return hutool_trim(value).lower() in _HUTOOL_TRUE
     return False
-
-
-# hutool CharUtil.isBlankChar 在 Character#isWhitespace、#isSpaceChar 之外另认的字符
-_HUTOOL_BLANK = frozenset(
-    "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f\x00"
-    + "".join(chr(code) for code in (0xFEFF, 0x202A, 0x3164, 0x2800, 0x200C, 0x180E))
-)
-
-
-def _hutool_blank(ch: str) -> bool:
-    return ch in _HUTOOL_BLANK or unicodedata.category(ch) in ("Zs", "Zl", "Zp")
-
-
-def hutool_trim(text: str) -> str:
-    """hutool StrUtil.trim：去掉首尾的空白字符（CharUtil.isBlankChar）。"""
-    start, end = 0, len(text)
-    while start < end and _hutool_blank(text[start]):
-        start += 1
-    while end > start and _hutool_blank(text[end - 1]):
-        end -= 1
-    return text[start:end]

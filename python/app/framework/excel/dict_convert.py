@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 
+from app.framework.common.util.convert import NumberFormatError, hutool_int
 from app.framework.dict import Dicts
 from app.framework.excel.write import EMPTY, Cell, text
 
@@ -47,16 +47,15 @@ async def multi_dict_cell(dicts: Dicts, dict_type: str, values: Sequence[object]
 
 
 async def dict_int(dicts: Dicts, dict_type: str, label: str | None) -> int | None:
-    """DictConvert#convertToJavaData（Integer 字段）：按标签找第一条数据的值再转成整数；label 为 None 或找不到时为
-    None。值不是整数时报错（hutool Convert 抛异常，Java 按系统异常响应）。"""
+    """DictConvert#convertToJavaData（Integer 字段）：按标签找第一条数据的值，再按 hutool Convert 转成整数（` 1 `、
+    `1.0`、`1abc` 都是 1，空白为 None）；label 为 None 或找不到时为 None。值里没有数字等不能转换时报错（Java 按系统异常
+    响应）。"""
     if label is None:
         return None
     value = await dicts.parse_value(dict_type, label)
     if value is None:
         return None
-    if not _INTEGER.fullmatch(value) or not -(2**31) <= int(value) < 2**31:
-        raise ValueError(f"字典 {dict_type} 的值 {value!r} 不能转换为 Integer")
-    return int(value)
-
-
-_INTEGER = re.compile(r"[+-]?[0-9]+")
+    try:
+        return hutool_int(value)
+    except NumberFormatError as error:
+        raise ValueError(f"字典 {dict_type} 的值 {value!r} 不能转换为 Integer") from error

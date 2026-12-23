@@ -19,11 +19,11 @@ from pathlib import Path
 import pytest
 
 from app.framework.common.exception import ServiceException
+from app.framework.common.util.convert import NumberFormatError
 from app.infra.enums import FILE_TYPE_NOT_ALLOWED
 from app.infra.file import filetype
 from app.infra.file.attachment import attachment_headers, content_disposition, fallback_filename
 from app.infra.file.client import (
-    ConfigNumberFormatError,
     StoredConfigError,
     class_of_storage,
     convert_config,
@@ -99,7 +99,7 @@ def _probe(kind: str, value: str) -> str:
             config_class = class_of_storage(int(kind.removeprefix("toBean:")))
             assert config_class is not None
             return _config_json(convert_config(config_class, _DECODER.decode(value)))
-    except ConfigNumberFormatError:
+    except NumberFormatError:
         return "ERR NumberFormatException"
     except StoredConfigError:
         return "ERR IllegalArgumentException"

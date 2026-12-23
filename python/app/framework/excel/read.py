@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree
 
+from app.framework.common.util.convert import NumberFormatError, big_decimal_int
+
 # 导入文件解压后的总字节上限（Java 没有总量上限，与 Go、Rust 一致）
 MAX_UNZIPPED_BYTES = 256 << 20
 # POI ZipSecureFile：条目解压超过这个字节数后才检查压缩比
@@ -83,23 +85,17 @@ class Row:
         return cell.text if cell.kind == _STRING else None
 
     def long(self, header: str) -> int | None:
-        """Java Long 字段：数值取整数部分（BigDecimal#longValue，超出范围时取低 64 位），文本按 Long#valueOf 解析；无法
+        """Java Long 字段：数值与文本都按 BigDecimal#longValue（小数截断，超出范围时取低 64 位），布尔为 1 或 0；无法
         转换时报错（Fesod 抛 ExcelDataConvertException，Java 按系统异常响应）。"""
         cell = self._cell(header)
         if cell.kind == _EMPTY:
             return None
-        if cell.kind == _NUMBER:
-            try:
-                number = int(Decimal(cell.text))
-            except (InvalidOperation, ValueError, OverflowError) as error:
-                raise ValueError(f"Excel 列「{header}」的值({cell.text}) 不能转换为 Long") from error
-            number &= (1 << 64) - 1
-            return number - (1 << 64) if number >= 1 << 63 else number
-        if cell.kind == _STRING:
-            if re.fullmatch(r"[+-]?[0-9]+", cell.text) and -(2**63) <= int(cell.text) < 2**63:
-                return int(cell.text)
-            raise ValueError(f"Excel 列「{header}」的值({cell.text}) 不能转换为 Long")
-        raise ValueError(f"Excel 列「{header}」的布尔值不能转换为 Long")
+        if cell.kind == _BOOL:
+            return 1 if cell.text == "true" else 0
+        try:
+            return big_decimal_int(cell.text, 64)
+        except NumberFormatError as error:
+            raise ValueError(f"Excel 列「{header}」的值({cell.text}) 不能转换为 Long") from error
 
 
 def plain_number(raw: str) -> str:

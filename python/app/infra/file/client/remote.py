@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from app.infra.file.client.config import hutool_trim
+from app.framework.common.util.convert import hutool_trim
 from app.infra.file.path import get_name
 
 # FtpFileClient、SftpFileClient#CONNECTION_TIMEOUT：连接超时 3 秒

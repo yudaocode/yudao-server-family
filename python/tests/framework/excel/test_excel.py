@@ -178,14 +178,14 @@ def test_read_sheets_headers_and_cell_types() -> None:
     assert rows[1].string("性别") == "#N/A"
     assert rows[2].string("登录名称") == "true"
     assert rows[2].string("部门编号") == "0.000123"
-    assert rows[2].long("性别") == 15601691300  # 文本数字按 Long#valueOf
+    assert rows[2].long("性别") == 15601691300  # 文本数字按 BigDecimal#longValue
     assert rows[3].string("登录名称") == "other"
     assert rows[3].long("部门编号") is None
 
     bad = build_xlsx(
         [],
         '<row r="1"><c r="A1" t="inlineStr"><is><t>部门编号</t></is></c></row>'
-        '<row r="2"><c r="A2" t="inlineStr"><is><t>1.5</t></is></c></row>',
+        '<row r="2"><c r="A2" t="inlineStr"><is><t>1,500</t></is></c></row>',
     )
     with pytest.raises(ValueError):
         read(bad)[0].long("部门编号")
@@ -225,6 +225,12 @@ async def test_dicts() -> None:
             {
                 "status": [DictData("0", "开启"), DictData("1", "关闭"), DictData("1", "重复")],
                 "bool": [DictData("true", "是"), DictData("x", "非整数")],
+                "loose": [
+                    DictData(" 1 ", "带空白"),
+                    DictData("2.0", "小数"),
+                    DictData("3abc", "尾部有字母"),
+                    DictData(" ", "空白"),
+                ],
             }
         )
     )
@@ -242,6 +248,9 @@ async def test_dicts() -> None:
     assert await dict_int(dicts, "status", "重复") == 1
     assert await dict_int(dicts, "status", "无") is None
     assert await dict_int(dicts, "status", None) is None
+    # hutool Convert 的宽松规则，逐条对照见 tests/framework/test_convert.py
+    labels = ("带空白", "小数", "尾部有字母", "空白")
+    assert [await dict_int(dicts, "loose", label) for label in labels] == [1, 2, 3, None]
     with pytest.raises(ValueError):
         await dict_int(dicts, "bool", "非整数")
 

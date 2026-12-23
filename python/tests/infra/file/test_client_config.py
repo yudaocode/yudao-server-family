@@ -11,8 +11,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.framework.common.exception import ServiceException
+from app.framework.common.util.convert import NumberFormatError
 from app.infra.file.client import (
-    ConfigNumberFormatError,
     StoredConfigError,
     UnknownStorageError,
     convert_int,
@@ -153,10 +153,10 @@ def test_parse_errors_hide_input(raw: str) -> None:
 
 
 def test_number_errors_hide_input() -> None:
-    with pytest.raises(ConfigNumberFormatError) as raised:
+    with pytest.raises(NumberFormatError) as raised:
         convert_int("secret-1x")
     assert "secret" not in str(raised.value)
-    with pytest.raises(ConfigNumberFormatError):
+    with pytest.raises(NumberFormatError):
         convert_int(Decimal("1e999"))
     # 溢出的小数照 Java 写成 Infinity
     assert convert_string(Decimal("1e999")) == "Infinity"
