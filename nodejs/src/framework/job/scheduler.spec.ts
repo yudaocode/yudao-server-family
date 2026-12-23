@@ -99,22 +99,34 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
-/** 按顺序应答脚本调用的 Redis；actions 记录每次调用的最后一个参数（释放锁为 release）。 */
+/**
+ * 按顺序应答脚本调用的 Redis，应答用完后不再应答。actions 记录每次调用：claim（不判断迟到的为 claim-overdue）、mark、renew、
+ * release；fires 记录认领与登记的计划时刻（秒）。
+ */
 function scripted(...replies: (string | number | Error)[]): {
   redis: RedisClient;
   replies: (string | number | Error)[];
   actions: string[];
+  fires: string[];
 } {
   const actions: string[] = [];
+  const fires: string[] = [];
   const redis = {
-    eval: (_script: string, options: { arguments: string[] }) => {
-      actions.push(options.arguments.at(-1) ?? '');
+    eval: (_script: string, { arguments: args }: { arguments: string[] }) => {
+      if (args.length === 4) {
+        actions.push(args[3] === '-1' ? 'claim-overdue' : 'claim');
+        fires.push(args[0]!);
+      } else if (args.length === 3) {
+        actions.push('mark');
+        fires.push(args[0]!);
+      } else {
+        actions.push(args[1] === 'release' ? 'release' : 'renew');
+      }
       const reply = replies.shift();
       return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
     },
-    get: () => Promise.resolve(null),
   } as unknown as RedisClient;
-  return { redis, replies, actions };
+  return { redis, replies, actions, fires };
 }
 
 /** 库里的任务没有变化。 */
@@ -137,7 +149,7 @@ describe('JobScheduler', () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h');
     const scheduler = newScheduler(logs, handler);
-    const { redis, replies } = scripted('ok', 0, 0);
+    const { redis, replies } = scripted('ok', 1, 0, 0);
     scheduler.enableCluster(redis, sameJob, () => Promise.resolve(0));
     scheduler.scheduleFirst(definition(1, 'h', { retryCount: 3 }), Date.now() - 1);
     await until(() => replies.length === 0);
@@ -149,7 +161,7 @@ describe('JobScheduler', () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h');
     const scheduler = newScheduler(logs, handler);
-    const { redis, replies } = scripted(40, 20, 'ok', 1, 1);
+    const { redis, replies } = scripted(40, 20, 'ok', 1, 1, 1);
     scheduler.enableCluster(redis, sameJob, () => Promise.resolve(0));
     const begin = Date.now();
     scheduler.scheduleFirst(definition(1, 'h'), begin - 1);
@@ -187,16 +199,16 @@ describe('JobScheduler', () => {
     expect(handler.calls).toBe(0);
   });
 
-  it('认领后任务已被其它实例修改：新定义仍在这一刻触发时按新定义执行，否则不执行', async () => {
+  it('认领后任务已被其它实例修改：新定义仍在这一刻触发时按新定义执行，否则不执行、不登记', async () => {
     const at = Math.floor(Date.now() / 1000) * 1000;
     const run = async (latest: JobDefinition | null): Promise<LogRow[]> => {
       const logs = new MemoryLogs();
       const scheduler = newScheduler(logs, new TestHandler('h'), new TestHandler('other'));
-      // 执行时认领、续租、释放；不执行时认领、释放
-      const { redis, actions } = scripted('ok', 1, 1);
+      const { redis, actions } = scripted('ok', 1, 1, 1);
       scheduler.enableCluster(redis, () => Promise.resolve(latest), () => Promise.resolve(0));
       scheduler.scheduleFirst(definition(1, 'h', { handlerParam: 'old' }), at);
       await until(() => actions.includes('release'));
+      expect(actions).toEqual(logs.rows.length > 0 ? ['claim', 'mark', 'renew', 'release'] : ['claim', 'release']);
       return logs.rows;
     };
     expect(await run(definition(1, 'h', { handlerParam: 'new' }))).toMatchObject([{ handlerParam: 'new', status: 'SUCCESS' }]);
@@ -358,11 +370,12 @@ describe('JobScheduler', () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h');
     const scheduler = newScheduler(logs, handler);
-    const first = scripted('busy', 'busy', 'ok', 1, 1);
+    const first = scripted('busy', 'busy', 'ok', 1, 1, 1);
     scheduler.enableCluster(first.redis, sameJob, () => Promise.resolve(0));
     scheduler.scheduleFirst(definition(1, 'h'), Date.now() - 1);
     await until(() => first.replies.length === 0);
     expect(handler.calls).toBe(1);
+    expect(first.actions).toEqual(['claim', 'claim-overdue', 'claim-overdue', 'mark', 'renew', 'release']);
 
     const other = newScheduler(logs, handler);
     const second = scripted('busy', 'ok');
@@ -375,7 +388,32 @@ describe('JobScheduler', () => {
     expect(handler.calls).toBe(1);
   });
 
-  it('认领的应答丢失：锁已在自己手里就照常执行并释放；查不到就释放，等锁的这一次不丢失', async () => {
+  it('集群等锁超过 60 秒：积压合并为一次，登记最近的计划时刻；已由其它实例执行的直接看最近的计划时刻', async () => {
+    const seconds = (): number => Math.floor(Date.now() / 1000);
+    const start = (...replies: (string | number)[]) => {
+      const handler = new TestHandler('h');
+      const scheduler = newScheduler(new MemoryLogs(), handler);
+      const script = scripted(...replies);
+      scheduler.enableCluster(script.redis, sameJob, () => Promise.resolve(0));
+      const from = seconds() - 100;
+      scheduler.scheduleFirst(definition(1, 'h', { cronExpression: '* * * * * ?' }), from * 1000);
+      return { handler, script, from };
+    };
+    const winner = start('busy', 'ok', 1, 1, 1);
+    await until(() => winner.script.replies.length === 0);
+    expect(winner.handler.calls).toBe(1);
+    // 等锁时一直认领原来的时刻，取得锁后才合并
+    expect(winner.script.fires.slice(0, 2)).toEqual([String(winner.from), String(winner.from)]);
+    expect(Number(winner.script.fires[2])).toBeGreaterThanOrEqual(winner.from + 98);
+
+    const other = start('busy', 'duplicate', 'duplicate');
+    await until(() => other.script.replies.length === 0);
+    expect(other.script.actions.slice(0, 3)).toEqual(['claim', 'claim-overdue', 'claim-overdue']);
+    expect(Number(other.script.fires[2])).toBeGreaterThanOrEqual(other.from + 98);
+    expect(other.handler.calls).toBe(0);
+  });
+
+  it('认领或登记的应答丢失：重发后照常执行一次并释放', async () => {
     const lost = new Error('应答丢失');
     const run = async (...replies: (string | number | Error)[]): Promise<{ calls: number; actions: string[] }> => {
       const handler = new TestHandler('h');
@@ -387,24 +425,32 @@ describe('JobScheduler', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       return { calls: handler.calls, actions: script.actions };
     };
-    // 认领（丢失）、查锁、执行前续租、释放
-    expect(await run(lost, 1, 1, 1)).toEqual({ calls: 1, actions: ['5', '30000', '30000', 'release'] });
-    // 查锁也失败、释放到自己的锁：已经登记，重新取锁后执行
-    expect(await run(lost, lost, 1, 'ok', 1, 1)).toEqual({
+    expect(await run(lost, lost, 'ok', 1, 1, 1)).toEqual({
       calls: 1,
-      actions: ['5', '30000', 'release', '5', '30000', 'release'],
+      actions: ['claim', 'claim', 'claim', 'mark', 'renew', 'release'],
     });
-    // 锁不在自己手里：登记与否不确定，不重试
-    expect(await run(lost, 0)).toEqual({ calls: 0, actions: ['5', '30000'] });
-    expect(await run(lost, lost, lost)).toEqual({ calls: 0, actions: ['5', '30000', 'release'] });
-    // 等锁期间全部丢失：继续等锁
-    expect(await run('busy', lost, lost, lost, 'ok', 1, 1)).toEqual({
+    expect(await run('busy', lost, 'ok', lost, 1, 1, 1)).toEqual({
       calls: 1,
-      actions: ['5', '5', '30000', 'release', '5', '30000', 'release'],
+      actions: ['claim', 'claim-overdue', 'claim-overdue', 'mark', 'mark', 'renew', 'release'],
     });
+    // 登记前已失去锁：不执行
+    expect(await run('ok', 0, 0)).toEqual({ calls: 0, actions: ['claim', 'mark', 'release'] });
   });
 
-  it('集群暂停与恢复：登记过的由登记的实例执行，其余只由处理恢复请求的实例补上', async () => {
+  it('Redis 一直没有应答：超过认领窗口后放弃，不执行，最后尽力释放', async () => {
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(new MemoryLogs(), handler);
+    const { redis, actions } = scripted(...Array.from({ length: 100 }, () => new Error('连接中断')));
+    scheduler.enableCluster(redis, sameJob, () => Promise.resolve(0));
+    scheduler.scheduleFirst(definition(1, 'h'), Date.now() - 1);
+    await until(() => actions.includes('release'), 9_000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(actions.at(-1)).toBe('release');
+    expect(actions.length).toBeLessThanOrEqual(30);
+    expect(handler.calls).toBe(0);
+  }, 15_000);
+
+  it('集群暂停与恢复：只由处理恢复请求的实例补上，超出认领窗口也补；还没轮询到暂停的实例同样能补', async () => {
     const start = (...replies: (string | number)[]) => {
       const handler = new TestHandler('h');
       const scheduler = newScheduler(new MemoryLogs(), handler);
@@ -413,46 +459,39 @@ describe('JobScheduler', () => {
       return { handler, scheduler, script };
     };
     const job = definition(1, 'h');
-    // 登记后等锁时暂停；恢复由别的实例处理，本实例轮询得知
-    const owner = start('busy', 'ok', 1, 1);
-    owner.scheduler.scheduleFirst(job, Date.now() - 1);
-    await until(() => owner.script.replies.length === 3);
-    owner.scheduler.pause(job);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(owner.script.replies).toHaveLength(3);
-    owner.scheduler.schedule(job);
-    await until(() => owner.script.replies.length === 0);
-    expect(owner.handler.calls).toBe(1);
-
-    // 没有登记过：轮询得知恢复的从当前时刻起算，处理请求的超出认领窗口也补上
     for (const takeover of [false, true]) {
-      const { handler, scheduler, script } = start('late', 'ok', 1, 1);
+      const { handler, scheduler, script } = start('ok', 1, 1, 1);
       scheduler.scheduleFirst(job, Date.now() + 100);
       scheduler.pause(job);
       await new Promise((resolve) => setTimeout(resolve, 200));
       scheduler.schedule(job, takeover);
-      if (takeover) {
-        await until(() => script.replies.length === 0);
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
       expect(handler.calls).toBe(takeover ? 1 : 0);
+      expect(script.actions).toEqual(takeover ? ['claim-overdue', 'mark', 'renew', 'release'] : []);
     }
+    // 等锁期间其它实例暂停，本实例还没轮询到就处理了恢复请求
+    const unaware = start('busy', 'ok', 1, 1, 1);
+    unaware.scheduler.scheduleFirst(job, Date.now() - 1);
+    await until(() => unaware.script.replies.length === 4);
+    unaware.scheduler.schedule(job, true);
+    await until(() => unaware.script.replies.length === 0);
+    expect(unaware.handler.calls).toBe(1);
   });
 
-  it('认领后才发现已在其它实例暂停：保留这一次，恢复后执行一次', async () => {
+  it('认领后才发现已在其它实例暂停：不登记，保留这一次，恢复后执行一次', async () => {
     const handler = new TestHandler('h');
     const scheduler = newScheduler(new MemoryLogs(), handler);
-    const { redis, replies } = scripted('ok', 1, 'ok', 1, 1);
+    const { redis, replies, actions } = scripted('ok', 1, 'ok', 1, 1, 1);
     let paused = true;
     scheduler.enableCluster(redis, (job) => Promise.resolve(paused ? null : job), () => Promise.resolve(0));
     const job = definition(1, 'h');
     scheduler.scheduleFirst(job, Date.now() - 1);
-    await until(() => replies.length === 3);
+    await until(() => replies.length === 4);
+    expect(actions).toEqual(['claim', 'release']);
     expect(handler.calls).toBe(0);
     expect(scheduler.matches(job)).toBe(false); // 轮询会按库重新对齐
     paused = false;
-    scheduler.schedule(job);
+    scheduler.schedule(job, true);
     await until(() => replies.length === 0);
     expect(handler.calls).toBe(1);
   });

@@ -25,7 +25,7 @@ import { CLAIM_WINDOW_MS, JobCluster, type LatestJob, type Lease } from './clust
 import { getLogger } from '../config/logger.js';
 import { ZoneOffsets } from './calendar.js';
 import { type Cron, InvalidCronError, parseCron } from './cron.js';
-import { nextAfter } from './cron-next.js';
+import { latestUntil, nextAfter } from './cron-next.js';
 
 const logger = getLogger('job');
 
@@ -68,6 +68,8 @@ const LOG_WRITE_TIMEOUT_MS = 10_000;
 const STOP_GRACE_MS = 3_000;
 /** 触发落后超过它时合并为一次（Java application.yaml 的 org.quartz.jobStore.misfireThreshold）。 */
 const MISFIRE_THRESHOLD_MS = 60_000;
+/** 等锁、请求失败时再次请求 Redis 的间隔。 */
+const CLAIM_RETRY_MS = 200;
 /** setTimeout 的最大延迟（2^31 - 1 毫秒），更远的触发分段等待。 */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
@@ -76,10 +78,8 @@ interface Entry {
   cron: Cron;
   /** 下一次计划时刻：等上次执行结束时已过，执行后才推进。 */
   next: number;
-  /** 集群模式：已由本实例在 Redis 登记、还没执行的计划时刻，再次触发时只取锁。 */
-  registered: number | null;
-  /** 集群模式：恢复任务的实例负责补上不晚于它的计划时刻，不受认领窗口限制。 */
-  takeover: number;
+  /** 集群模式：不晚于它的计划时刻是等锁或任务暂停造成的，不算迟到。 */
+  overdue: number;
   timer: NodeJS.Timeout | null;
   stopped: boolean;
 }
@@ -88,7 +88,6 @@ interface Entry {
 interface Paused {
   cronExpression: string;
   next: number | null;
-  registered: number | null;
 }
 
 /** 集群模式的一次 Cron 触发。 */
@@ -176,16 +175,17 @@ export class JobScheduler {
    * 按 definition 替换该任务的调度，返回是否在调度中：表达式不能解析、没有下一次触发或计算出错时只停止旧的调度、
    * 不登记。正在执行的处理器与排队中的手动触发不受影响。
    *
-   * 暂停的任务从暂停时的下一次计划时刻继续。集群模式下只由处理恢复请求的实例（takeover）补上已过的，其它实例只补自己登记过的。
+   * 暂停的任务从暂停时的下一次计划时刻继续。集群模式下由处理恢复请求的实例（takeover）补上已过的，其它实例从当前时刻起算；
+   * 该实例还没轮询到暂停时，任务仍在调度，同样从原来的计划时刻继续。
    */
   schedule(definition: JobDefinition, takeover = false): boolean {
-    const paused = this.paused.get(definition.id);
-    if (
-      paused?.cronExpression === definition.cronExpression &&
-      paused.next !== null &&
-      (!this.cluster || takeover || paused.next === paused.registered)
-    ) {
-      return this.replace(definition, parseCron(definition.cronExpression), paused.next, paused.registered, takeover ? Date.now() : 0);
+    const { id, cronExpression } = definition;
+    if (takeover && this.entries.get(id)?.definition.cronExpression === cronExpression) {
+      this.pause(definition);
+    }
+    const paused = this.paused.get(id);
+    if (paused?.cronExpression === cronExpression && paused.next !== null && (!this.cluster || takeover)) {
+      return this.replace(definition, parseCron(cronExpression), paused.next, Date.now());
     }
     let cron: Cron;
     try {
@@ -228,8 +228,7 @@ export class JobScheduler {
     definition: JobDefinition,
     cron: Cron | null,
     first: number | null,
-    registered: number | null = null,
-    takeover = 0,
+    overdue = 0,
   ): boolean {
     this.unschedule(definition.id);
     if (this.stopping) {
@@ -245,7 +244,7 @@ export class JobScheduler {
       logger.info({ jobId: String(definition.id) }, '定时任务没有下一次触发时间，不调度');
       return false;
     }
-    const entry: Entry = { definition, cron, next: first, registered, takeover, timer: null, stopped: false };
+    const entry: Entry = { definition, cron, next: first, overdue, timer: null, stopped: false };
     this.entries.set(definition.id, entry);
     this.arm(entry, first);
     return true;
@@ -257,9 +256,9 @@ export class JobScheduler {
     const entry = this.entries.get(id);
     let paused = this.paused.get(id);
     if (entry?.definition.cronExpression === cronExpression) {
-      paused = { cronExpression, next: entry.next, registered: entry.registered };
+      paused = { cronExpression, next: entry.next };
     } else if (entry || paused?.cronExpression !== cronExpression) {
-      paused = { cronExpression, next: this.nextFrom(cronExpression), registered: null };
+      paused = { cronExpression, next: this.nextFrom(cronExpression) };
     }
     this.unschedule(id);
     this.paused.set(id, paused!);
@@ -409,19 +408,20 @@ export class JobScheduler {
   /** 集群模式的一次执行：认领后按库复核再执行。没有 fire 的是手动触发。 */
   private async runCluster(cluster: JobCluster, definition: JobDefinition, fire?: Fire): Promise<void> {
     const lease = cluster.lease(definition);
-    let result: 'ok' | 'skipped' | 'missed' = 'missed';
+    let result: Awaited<ReturnType<JobScheduler['claim']>>;
     try {
       result = await this.claim(lease, definition, fire);
-    } finally {
-      if (fire && result !== 'ok') {
-        this.advance(fire.entry, fire.at, result === 'missed');
-      }
+    } catch (error) {
+      if (fire) this.advance(fire.entry, fire.at, true);
+      await lease.release().catch(() => undefined); // 可能已取得锁，只是没有收到应答
+      throw error;
     }
     if (result !== 'ok') {
+      if (fire) this.passOver(fire, result);
       return;
     }
     try {
-      const latest = await this.confirm(cluster, definition, fire);
+      const latest = await this.confirm(cluster, lease, definition, fire);
       if (latest !== null) {
         await this.execute(latest, fire ? latest.retryCount : 0, latest.retryInterval, lease);
       }
@@ -430,39 +430,70 @@ export class JobScheduler {
     }
   }
 
-  /** 认领后按库复核，返回应执行的定义。任务已在其它实例暂停时保留这一次，恢复后由本实例执行；已删除的由轮询清掉。 */
-  private async confirm(cluster: JobCluster, definition: JobDefinition, fire?: Fire): Promise<JobDefinition | null> {
-    let latest: JobDefinition | null;
-    try {
-      latest = await cluster.latest(definition, !fire);
-    } catch (error) {
-      if (fire) this.advance(fire.entry, fire.at);
-      throw error;
+  /** 本次不由本实例执行：安排下一次。等锁期间积压已被其它实例合并执行的，直接看最近的计划时刻，不逐个认领。 */
+  private passOver({ entry, at }: Fire, result: 'duplicate' | 'skipped' | 'missed'): void {
+    const latest = result === 'duplicate' ? this.mergeMissed(entry.cron, at) : at;
+    if (latest > at && this.isCurrent(entry)) {
+      entry.overdue = latest;
+      this.arm(entry, latest);
+    } else {
+      this.advance(entry, at, result === 'missed');
     }
-    if (!fire) {
-      return latest;
-    }
-    if (latest === null) {
-      this.markRegistered(fire);
-      if (this.isCurrent(fire.entry)) this.pause(definition);
-      return null;
-    }
-    this.advance(fire.entry, fire.at);
-    return this.coversFire(definition, latest, fire.at) ? latest : null;
   }
 
-  /** 记下 fire 已由本实例在 Redis 登记；认领途中任务被暂停的，记到保留的计划时刻上。 */
-  private markRegistered({ entry, at }: Fire): void {
-    entry.registered = at;
-    const paused = this.paused.get(entry.definition.id);
-    if (paused?.next === at) {
-      paused.registered = at;
+  /** at 落后超过 MISFIRE_THRESHOLD_MS 时，积压合并为一次：取当前时刻之前的最后一个计划时刻。 */
+  private mergeMissed(cron: Cron, at: number): number {
+    const now = Date.now();
+    if (at >= now - MISFIRE_THRESHOLD_MS) {
+      return at;
+    }
+    try {
+      return latestUntil(cron, at, now, this.zone);
+    } catch {
+      return at; // 计算出错由 advance 记日志
     }
   }
 
   /**
-   * 认领一次执行。忙锁时等锁释放（不占锁）：自动触发的计划时刻已由本实例登记，其它实例不会再执行，之后只取锁，请求连续失败
-   * 超过 CLAIM_WINDOW_MS 才放弃；等待期间任务被暂停、删除或重新调度则不再认领。
+   * 认领后按库复核，登记计划时刻并返回应执行的定义。任务已在其它实例暂停时不登记，保留这一次，恢复后再执行；已删除的由轮询
+   * 清掉。
+   */
+  private async confirm(
+    cluster: JobCluster,
+    lease: Lease,
+    definition: JobDefinition,
+    fire?: Fire,
+  ): Promise<JobDefinition | null> {
+    if (!fire) {
+      return cluster.latest(definition, true);
+    }
+    const { entry } = fire;
+    let at = fire.at;
+    try {
+      const latest = await cluster.latest(definition, false);
+      if (latest === null) {
+        if (this.isCurrent(entry)) this.pause(definition);
+        return null;
+      }
+      if (!this.coversFire(definition, latest, at)) {
+        return null;
+      }
+      if (latest.cronExpression === definition.cronExpression) {
+        at = this.mergeMissed(entry.cron, at);
+      }
+      if (!(await this.retry(() => lease.mark(at)))) {
+        logger.warn({ jobId: String(definition.id), handler: definition.handlerName }, '定时任务失去租约，不执行本次触发');
+        return null;
+      }
+      return latest;
+    } finally {
+      this.advance(entry, at);
+    }
+  }
+
+  /**
+   * 认领一次执行。忙锁时等锁释放（不占锁），等待期间任务被暂停、删除或重新调度则不再认领；等过锁的，含其间到点的后续各次，不算
+   * 迟到。
    *
    * 本机时钟快于 Redis 时认领「尚早」，按 Redis 给出的差值等到点再认领，合计不超过 CLAIM_WINDOW_MS；超过或已迟到（missed）的
    * 放弃本次并记警告。
@@ -471,23 +502,13 @@ export class JobScheduler {
     lease: Lease,
     definition: JobDefinition,
     fire?: Fire,
-  ): Promise<'ok' | 'skipped' | 'missed'> {
+  ): Promise<'ok' | 'duplicate' | 'skipped' | 'missed'> {
     const job = { jobId: String(definition.id), handler: definition.handlerName };
-    let at = fire && fire.entry.registered !== fire.at ? fire.at : null;
     let aheadMs = 0;
-    let failedSince: number | null = null;
     while (fire ? this.isCurrent(fire.entry) : !this.stopping) {
-      let result: Awaited<ReturnType<Lease['claim']>>;
-      try {
-        result = await lease.claim(at);
-        failedSince = null;
-      } catch (error) {
-        failedSince ??= Date.now();
-        if (at !== null || Date.now() - failedSince >= CLAIM_WINDOW_MS) throw error;
-        result = 'busy';
-      }
-      if (result === 'ok') {
-        return 'ok';
+      const result = await this.retry(() => lease.claim(fire?.at ?? null, fire !== undefined && fire.at <= fire.entry.overdue));
+      if (result === 'ok' || result === 'duplicate') {
+        return result;
       }
       if (typeof result === 'number') {
         aheadMs += result;
@@ -499,25 +520,30 @@ export class JobScheduler {
         continue;
       }
       if (result === 'late') {
-        if (fire && fire.at <= fire.entry.takeover) {
-          if (await lease.registered(fire.at)) return 'skipped';
-          at = null;
-          continue;
-        }
         logger.warn(job, '计划时刻已超出认领窗口，跳过本次触发');
         return 'missed';
       }
-      if (result !== 'busy') return 'skipped';
-      if (fire && at !== null) this.markRegistered(fire);
-      at = null;
-      if (!(await this.sleep(200))) return 'skipped';
+      if (fire) fire.entry.overdue = Date.now();
+      if (!(await this.sleep(CLAIM_RETRY_MS))) return 'skipped';
     }
     return 'skipped';
   }
 
+  /** 请求 Redis 没有应答时重发（认领、登记与执行前的确认都可以重发）；连续失败超过 CLAIM_WINDOW_MS，或在停止时，抛出错误。 */
+  private async retry<T>(call: () => Promise<T>): Promise<T> {
+    const since = Date.now();
+    for (;;) {
+      try {
+        return await call();
+      } catch (error) {
+        if (Date.now() - since >= CLAIM_WINDOW_MS || !(await this.sleep(CLAIM_RETRY_MS))) throw error;
+      }
+    }
+  }
+
   /**
-   * 认领之后才发现任务已被其它实例修改：该时刻已记为认领，其它实例不会再执行，新定义仍在这一刻触发时由本次按新定义执行。
-   * 处理器名改了的，锁与计划时刻都换了键，由已更新的实例执行。
+   * 认领之后才发现任务已被其它实例修改：新定义仍在这一刻触发时由本次按新定义执行，否则不登记、由已更新的实例按新定义执行。
+   * 处理器名改了的，锁与计划时刻都换了键，同样由已更新的实例执行。
    */
   private coversFire(claimed: JobDefinition, latest: JobDefinition, at: number): boolean {
     if (latest.handlerName !== claimed.handlerName) {
@@ -655,7 +681,10 @@ export class JobScheduler {
         failure = new Error('调度器已停止');
       } else {
         try {
-          if (lease && !(await lease.renew())) throw new Error('定时任务失去租约');
+          // 计划时刻已登记，其它实例不会再执行：没有应答时先重发，一直没有应答才按失锁处理
+          if (lease && !(await this.retry(() => lease.extend()).catch(() => lease.renew()))) {
+            throw new Error('定时任务失去租约');
+          }
           result = await this.invoke(definition, signal);
         } catch (error) {
           failure = error;

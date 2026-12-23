@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ZoneOffsets } from './calendar.js';
 import { MAX_EXPAND_STEPS, MAX_EXPRESSION_LENGTH, YEAR_BEYOND, parseCron, validCron, type Cron } from './cron.js';
-import { CronComputeError, nextAfter, nextTimes } from './cron-next.js';
+import { CronComputeError, latestUntil, nextAfter, nextTimes } from './cron-next.js';
 
 const TESTDATA = new URL('./testdata/', import.meta.url);
 /** 样本生成时（JDK 17.0.17，类加载在 2026 年）的 MAX_YEAR。 */
@@ -233,6 +233,24 @@ describe('Quartz CronExpression 移植', () => {
     expect(times.map((t) => new Date(t).getUTCSeconds())).toEqual([10, 20, 30]);
     expect(times.every((t) => t % 1000 === 0)).toBe(true);
     expect(nextTimes(parseCron('0 0 0 1 1 ? 2027'), start, 5, utc)).toHaveLength(1);
+  });
+
+  it('latestUntil 与逐个往后算的结果一致，含夏令时切换', () => {
+    const from = Date.UTC(2026, 9, 24, 12, 0, 0);
+    for (const zone of ['Asia/Shanghai', 'Europe/Berlin']) {
+      const offsets = ZoneOffsets.of(zone);
+      for (const expression of ['*/7 * * * * ?', '0 */5 1-3 * * ?', '30 0 2 * * ?', '0 0 9 ? * MON', '0 0 0 1 1 ? 2099']) {
+        const cron = parseCron(expression);
+        for (const span of [999, 61_000, 3_600_000, 40 * 3_600_000]) {
+          const now = from + span;
+          let latest = from;
+          for (let next = nextAfter(cron, from, offsets); next !== null && next <= now; next = nextAfter(cron, next, offsets)) {
+            latest = next;
+          }
+          expect(latestUntil(cron, from, now, offsets), `${zone} ${expression} ${span}`).toBe(latest);
+        }
+      }
+    }
   });
 
   it('夏令时：跳过的时刻当天不触发，重复的时刻取后一次', () => {

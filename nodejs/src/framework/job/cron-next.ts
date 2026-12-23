@@ -66,6 +66,22 @@ export function nextAfter(cron: Cron, afterMillis: number, zone: ZoneOffsets): n
   }
 }
 
+/** from 之后、不晚于 now 的最后一个触发时刻，没有时返回 from。二分查找，不逐个走过积压。 */
+export function latestUntil(cron: Cron, from: number, now: number, zone: ZoneOffsets): number {
+  let latest = from;
+  let end = now; // (end, now] 内没有触发
+  while (end - latest >= 1000) {
+    const middle = Math.floor((latest + end) / 2);
+    const next = nextAfter(cron, middle, zone);
+    if (next !== null && next <= now) {
+      latest = next;
+    } else {
+      end = middle;
+    }
+  }
+  return latest;
+}
+
 /** CronUtils#getNextTimes：从 nowMillis 起连续 n 个触发时刻，没有更多时提前结束。 */
 export function nextTimes(cron: Cron, now: number, n: number, zone: ZoneOffsets): number[] {
   const times: number[] = [];

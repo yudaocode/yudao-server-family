@@ -61,9 +61,34 @@ describe('认领脚本（真实 Redis）', () => {
     expect(await redis.keys(`job:{${job.handlerName}}:*`)).toEqual([]);
     const [a, b] = [cluster.lease(job), cluster.lease(job)];
     const results = await Promise.all([a.claim(now), b.claim(now)]);
-    expect([...results].sort()).toEqual(['duplicate', 'ok']);
-    await (results[0] === 'ok' ? a : b).release();
+    expect([...results].sort()).toEqual(['busy', 'ok']);
+    const [winner, loser] = results[0] === 'ok' ? [a, b] : [b, a];
+    // 没有登记就释放：其它实例仍可认领
+    await winner.release();
+    expect(await loser.claim(now)).toBe('ok');
+    expect(await loser.mark(now)).toBe(true);
+    expect(await winner.claim(now)).toBe('duplicate');
+    await loser.release();
     expect(await cluster.lease(job).claim(now)).toBe('duplicate');
+  });
+
+  it('同一令牌重发认领仍是 ok；忙锁时不登记；失去锁后不能登记；overdue 不判断迟到', async () => {
+    const { redis } = resources;
+    const job = definition(`itClaimAgain${suffix()}`);
+    const cluster = new JobCluster(redis, same);
+    const [last, lock] = [`job:{${job.handlerName}}:1:last`, `job:{${job.handlerName}}:lock`];
+    const old = Math.floor((await redisMillis()) / 1000) * 1000 - 3_600_000;
+    const lease = cluster.lease(job);
+    expect(await lease.claim(old)).toBe('late');
+    expect(await lease.claim(old, true)).toBe('ok');
+    expect(await lease.claim(old, true)).toBe('ok');
+    expect(await cluster.lease(job).claim(old, true)).toBe('busy');
+    expect(await redis.exists(last)).toBe(0);
+    await redis.set(lock, 'other');
+    expect(await lease.mark(old)).toBe(false);
+    expect(await redis.exists(last)).toBe(0);
+    await lease.release();
+    await redis.del(lock);
   });
 
   it('锁被别人取走后续租失败并中止，释放不删别人的锁', async () => {
@@ -144,6 +169,63 @@ describe('两个实例的调度', () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(runs).toHaveLength(1);
   }, 15_000);
+
+  it('每秒任务等锁 12 秒，超过迟到窗口：放锁后错过的每个时刻恰好执行一次', async () => {
+    const handler = `itBacklog${suffix()}`;
+    const runs: string[] = [];
+    const [a, b] = [instance(handler, runs, same), instance(handler, runs, same)];
+    const everySecond = definition(handler, { cronExpression: '* * * * * ?' });
+    const holder = new JobCluster(resources.redis, same).lease(definition(handler));
+    expect(await holder.claim(null)).toBe('ok');
+    const first = Math.floor((await redisMillis()) / 1000) + 1;
+    for (const scheduler of [a, b]) scheduler.scheduleFirst(everySecond, first * 1000);
+    await new Promise((resolve) => setTimeout(resolve, 12_000));
+    expect(runs).toEqual([]);
+    await holder.release();
+    await vi.waitFor(() => expect(runs.length).toBeGreaterThanOrEqual(11), { timeout: 10_000, interval: 20 });
+    for (const scheduler of [a, b]) scheduler.pause(everySecond);
+    await new Promise((resolve) => setTimeout(resolve, 500)); // 已登记的执行完
+    const last = Number(await resources.redis.get(`job:{${handler}}:1:last`));
+    expect(runs).toHaveLength(last - first + 1);
+  }, 40_000);
+
+  it('等锁的实例中途退出：由其它实例执行，这一次不丢失', async () => {
+    const handler = `itWaiterExit${suffix()}`;
+    const runs: string[] = [];
+    const [a, b] = [instance(handler, runs, same), instance(handler, runs, same)];
+    const holder = new JobCluster(resources.redis, same).lease(definition(handler));
+    expect(await holder.claim(null)).toBe('ok');
+    const at = Math.floor((await redisMillis()) / 1000) * 1000;
+    a.scheduleFirst(definition(handler), at);
+    await new Promise((resolve) => setTimeout(resolve, 500)); // a 先到，已在等锁
+    b.scheduleFirst(definition(handler), at);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await a.stop(1_000);
+    await holder.release();
+    await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 3_000, interval: 20 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(runs).toHaveLength(1);
+  });
+
+  it('暂停数秒后两个实例同时处理恢复：错过的每个时刻恰好执行一次', async () => {
+    const handler = `itResumeBoth${suffix()}`;
+    const runs: string[] = [];
+    const [a, b] = [instance(handler, runs, same), instance(handler, runs, same)];
+    const everySecond = definition(handler, { cronExpression: '* * * * * ?' });
+    const first = Math.floor((await redisMillis()) / 1000) + 1;
+    for (const scheduler of [a, b]) {
+      scheduler.scheduleFirst(everySecond, first * 1000);
+      scheduler.pause(everySecond);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 8_000));
+    a.schedule(everySecond, true);
+    b.schedule(everySecond, true);
+    await vi.waitFor(() => expect(runs.length).toBeGreaterThanOrEqual(8), { timeout: 5_000, interval: 20 });
+    for (const scheduler of [a, b]) scheduler.pause(everySecond);
+    await new Promise((resolve) => setTimeout(resolve, 500)); // 已登记的执行完
+    const last = Number(await resources.redis.get(`job:{${handler}}:1:last`));
+    expect(runs).toHaveLength(last - first + 1);
+  }, 25_000);
 
   it('暂停期间错过、超出迟到窗口后恢复：由处理请求的实例补一次，其它实例不重复', async () => {
     const handler = `itResume${suffix()}`;
