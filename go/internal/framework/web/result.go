@@ -14,7 +14,7 @@ import (
 	"yudao-server-family/go/internal/framework/common/exception"
 )
 
-// CommonResult 对应 Java CommonResult，字段顺序与 Jackson 输出一致：code、data、msg。
+// CommonResult 对应 Java CommonResult。Java 的字段顺序是 code、msg、data，JSON 对象不要求顺序。
 type CommonResult[T any] struct {
 	Code int    `json:"code"`
 	Data T      `json:"data"`

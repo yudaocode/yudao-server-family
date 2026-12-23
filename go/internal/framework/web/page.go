@@ -22,7 +22,7 @@ type PageParam struct {
 // errPageParamNull 分页参数为 null 时 MyBatisUtils#buildPage 拆箱 NPE（系统异常）。
 var errPageParamNull = errors.New("分页参数为 null（MyBatisUtils#buildPage 拆箱 NPE）")
 
-// PageResult Java PageResult：字段顺序与 Jackson 输出一致（list、total）。
+// PageResult Java PageResult。Java 的字段顺序是 total、list，JSON 对象不要求顺序。
 type PageResult[T any] struct {
 	List  []T  `json:"list"`
 	Total Long `json:"total"`

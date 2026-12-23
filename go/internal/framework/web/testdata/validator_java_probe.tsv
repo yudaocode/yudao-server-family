@@ -1,0 +1,68 @@
+email	"a@example.com"	true
+email	"A.B+c@Example.COM"	true
+email	"a..b@example.com"	false
+email	".a@example.com"	false
+email	"a.@example.com"	false
+email	"\"a b\"@example.com"	true
+email	"\"a\\\"b\"@example.com"	true
+email	"\"a\\b\"@example.com"	false
+email	"\"\"@example.com"	false
+email	"\"a@b\"@example.com"	true
+email	"a\"b@example.com"	false
+email	"a b@example.com"	false
+email	"a@@example.com"	false
+email	"@example.com"	false
+email	"a@"	false
+email	"a"	false
+email	" a@example.com"	false
+email	"a@example.com "	false
+email	"a@example.com\u000a"	false
+email	"a@b"	true
+email	"a@b."	false
+email	"a@.b"	false
+email	"a@b..c"	false
+email	"a@-b.com"	false
+email	"a@b-.com"	false
+email	"a@b--c.com"	true
+email	"a@a_b.com"	true
+email	"a@[127.0.0.1]"	true
+email	"a@[IPv6:::1]"	true
+email	"a@[::1]"	false
+email	"a@[]"	false
+email	"a@[abc]"	false
+email	"a@[1.2.3]"	false
+email	"a@[999.1.1.1]"	true
+email	"a@[1234.1.1.1]"	false
+email	"a@[ipv6:1::2]"	true
+email	"a@[IPv6:1:2:3:4:5:6:7:8]"	true
+email	"a@[IPv6:1:2]"	false
+email	"a@[IPv6:g::1]"	false
+email	"a@[IPv6:::ffff:1.2.3.4]"	true
+email	"a@[IPv6:::ffff:1.2.3.256]"	false
+email	"a@[IPv6:fe80::1%eth0]"	true
+email	"a@[IPv6:127.0.0.1]"	false
+email	"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.com"	true
+email	"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.com"	false
+email	"a@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.com"	true
+email	"a@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.com"	false
+email	"a@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.abc"	true
+email	"a@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.abcd"	false
+email	"\u4e2d\u6587@example.com"	true
+email	"\ud83d\ude00@example.com"	false
+email	"a@\ud83d\ude00.com"	false
+mobile	"13812345678"	true
+mobile	"138\uff112345678"	false
+mobile	"\uff113812345678"	false
+mobile	"+8613812345678"	true
+mobile	"008613812345678"	true
+mobile	"14,12345678"	true
+mobile	"13812345678\u000a"	false
+mobile	" 13812345678"	false
+mobile	"1381234567"	false
+mobile	"19412345678"	false
+notblank	""	false
+notblank	" "	false
+notblank	"\u0009\u000a"	false
+notblank	"\u3000"	true
+notblank	"\u00a0"	true
+notblank	"\u001f"	false

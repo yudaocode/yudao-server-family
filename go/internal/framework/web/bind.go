@@ -1237,7 +1237,13 @@ func validateNotEmpty(fl validator.FieldLevel) bool {
 // emailLocal、emailDomain 对应 Hibernate Validator 8 EmailValidator / AbstractEmailValidator 的正则（不区分大小写）。
 var (
 	emailLocal  = regexp.MustCompile(`(?i)^(?:[a-z0-9!#$%&'*+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]+|"(?:[a-z0-9!#$%&'*.(),<>\[\]:;  @+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]|\\\\|\\")+")(?:\.(?:[a-z0-9!#$%&'*+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]+|"(?:[a-z0-9!#$%&'*.(),<>\[\]:;  @+/=?^_` + "`" + `{|}~\x{0080}-\x{FFFF}-]|\\\\|\\")+"))*$`)
-	emailDomain = regexp.MustCompile(`(?i)^(?:[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]-*)*[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]+(?:\.(?:[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]-*)*[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]+)*$|^\[[0-9.:a-f]+\]$`)
+	emailDomain = regexp.MustCompile(`(?i)^(?:[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]-*)*[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]+(?:\.(?:[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]-*)*[a-z\x{0080}-\x{FFFF}0-9!#$%&'*+/=?^_` + "`" + `{|}~]+)*$`)
+	// emailIP 方括号里的 IP 地址，照 DomainNameUtil 的 IP_DOMAIN、IP_V6_DOMAIN：`[1.2.3.4]`、`[IPv6:::1]`
+	emailIP = regexp.MustCompile(`(?i)^\[(?:[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|IPv6:(?:` +
+		`(?:[0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|` +
+		`(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}|(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}|(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}|` +
+		`(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(?:(?::[0-9a-fA-F]{1,4}){1,6})|:(?:(?::[0-9a-fA-F]{1,4}){1,7}|:)|` +
+		`fe80:(?::[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(?:ffff(:0{1,4}){0,1}:){0,1}(?:(?:25[0-5]|(?:2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(?:25[0-5]|(?:2[0-4]|1{0,1}[0-9]){0,1}[0-9])|(?:[0-9a-fA-F]{1,4}:){1,4}:(?:(?:25[0-5]|(?:2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(?:25[0-5]|(?:2[0-4]|1{0,1}[0-9]){0,1}[0-9])))\]$`)
 )
 
 // validateEmail Hibernate @Email：空值通过；按最后一个 @ 拆成本地部分（不超过 64）与域名（不超过 255，单段不超过 63）。
@@ -1262,7 +1268,7 @@ func validateEmail(fl validator.FieldLevel) bool {
 			return false
 		}
 	}
-	return emailDomain.MatchString(domain)
+	return emailDomain.MatchString(domain) || emailIP.MatchString(domain)
 }
 
 // mobilePattern yudao ValidationUtils.PATTERN_MOBILE。
