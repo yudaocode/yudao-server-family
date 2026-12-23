@@ -168,6 +168,36 @@ async def test_click_word_accepts_points_left_of_image() -> None:
         assert await engine.check(token, encrypt(compact([{"x": x, "y": 60}]), key)) == expected
 
 
+@pytest.mark.parametrize(
+    ("kind", "x", "y", "passed"),
+    [
+        # 滑块：x 是闭区间 ±5，小数向零截断；y 必须相等（BlockPuzzleCaptchaServiceImpl#check）
+        (CaptchaType.BLOCK_PUZZLE, 225, 5, True),
+        (CaptchaType.BLOCK_PUZZLE, 235.9, 5, True),
+        (CaptchaType.BLOCK_PUZZLE, 224.9, 5, False),
+        (CaptchaType.BLOCK_PUZZLE, 236, 5, False),
+        (CaptchaType.BLOCK_PUZZLE, 230, 4, False),
+        # 文字点选：两轴都是闭区间 ±25（ClickWordCaptchaServiceImpl#check）
+        (CaptchaType.CLICK_WORD, 205, 30, True),
+        (CaptchaType.CLICK_WORD, 255, 30, True),
+        (CaptchaType.CLICK_WORD, 204, 30, False),
+        (CaptchaType.CLICK_WORD, 256, 30, False),
+        (CaptchaType.CLICK_WORD, 230, 55, False),
+    ],
+)
+async def test_check_boundaries(kind: CaptchaType, x: float, y: int, passed: bool) -> None:
+    """边界取自 captcha-2.0.0 的实际运行结果。"""
+    store = MemoryStore()
+    engine = CaptchaEngine(kind, "", store)
+    key, token = generate_key(), "a" * 32
+    block = kind is CaptchaType.BLOCK_PUZZLE
+    stored = Point(key, 230, 5 if block else 29).to_json()
+    store.values[KEY_PREFIX + token] = stored if block else f"[{stored}]"
+    answer = {"x": x, "y": y}
+    rep = await engine.check(token, encrypt(compact(answer if block else [answer]), key))
+    assert rep == (None if passed else RepError("6111", "验证失败"))
+
+
 async def test_picture_word_case_insensitive() -> None:
     store = MemoryStore()
     engine = CaptchaEngine(CaptchaType.PICTURE_WORD, "芋道源码", store)

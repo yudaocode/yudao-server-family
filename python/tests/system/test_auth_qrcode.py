@@ -14,7 +14,7 @@ from app.framework.common.exception import ServiceException
 from app.framework.tenant import TenantScope
 from app.framework.web.validation import first_violation
 from app.system.auth.qrcode import AuthQrcodeService, QrcodeResultError, qrcode_key, sha256_hex, simple_uuid
-from app.system.auth.schemas import AuthQrcodeConfirmReqVO, AuthQrcodePollReqVO, AuthRegisterReqVO
+from app.system.auth.schemas import AuthLoginReqVO, AuthQrcodeConfirmReqVO, AuthQrcodePollReqVO, AuthRegisterReqVO
 from app.system.enums import QRCODE_CONFIRMED, QRCODE_WAITING
 
 
@@ -91,6 +91,30 @@ async def test_poll() -> None:
 )
 def test_register_validation(body: dict[str, str], message: str | None) -> None:
     assert first_violation(AuthRegisterReqVO.model_validate(body)) == message
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"username": ""}, "登录账号不能为空"),
+        ({"username": "abc"}, "账号长度为 4-30 位"),
+        ({"username": "a" * 30}, None),
+        ({"username": "a" * 31}, "账号长度为 4-30 位"),
+        ({"username": "ab_cd"}, "账号格式为数字以及字母"),
+        ({"password": ""}, "密码不能为空"),
+        ({"password": "123"}, "密码长度为 4-16 位"),
+        ({"password": "1" * 16}, None),
+        ({"password": "1" * 17}, "密码长度为 4-16 位"),
+        ({"socialType": 10}, "授权码不能为空"),
+        ({"socialType": 10, "socialCode": "", "socialState": "s"}, "授权码不能为空"),
+        ({"socialType": 10, "socialCode": "c"}, "授权 state 不能为空"),
+        # @AssertTrue 用 StrUtil.isEmpty 判断：空白字符算有值
+        ({"socialType": 10, "socialCode": "  ", "socialState": " "}, None),
+    ],
+)
+def test_login_validation(changes: dict[str, object], message: str | None) -> None:
+    body = {"username": "admin", "password": "admin123", **changes}
+    assert first_violation(AuthLoginReqVO.model_validate(body)) == message
 
 
 @pytest.mark.parametrize(
