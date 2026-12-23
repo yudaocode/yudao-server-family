@@ -266,6 +266,31 @@ public class CaptchaEngineTests
         Assert.Equal(passed ? null : "6111", rep?.RepCode);
     }
 
+    /// <summary>容差含边界：滑块 x 差 5 以内且 y 相等，点选 x、y 都差 25 以内。</summary>
+    [Theory]
+    [InlineData(CaptchaType.BlockPuzzle, 95, 80, true)]
+    [InlineData(CaptchaType.BlockPuzzle, 94, 80, false)]
+    [InlineData(CaptchaType.BlockPuzzle, 105, 80, true)]
+    [InlineData(CaptchaType.BlockPuzzle, 106, 80, false)]
+    [InlineData(CaptchaType.BlockPuzzle, 100, 79, false)]
+    [InlineData(CaptchaType.ClickWord, 75, 105, true)]
+    [InlineData(CaptchaType.ClickWord, 74, 80, false)]
+    [InlineData(CaptchaType.ClickWord, 125, 55, true)]
+    [InlineData(CaptchaType.ClickWord, 126, 80, false)]
+    [InlineData(CaptchaType.ClickWord, 100, 54, false)]
+    [InlineData(CaptchaType.ClickWord, 100, 106, false)]
+    public async Task ToleranceIncludesTheBoundary(CaptchaType type, int x, int y, bool passed)
+    {
+        (CaptchaEngine engine, MemoryCaptchaStore store) = NewEngine(type);
+        string key = CaptchaCodec.GenerateKey();
+        string stored = new CaptchaPoint(key, 100, 80).ToJson();
+        string answer = $$"""{"x":{{x}},"y":{{y}}}""";
+        bool list = type == CaptchaType.ClickWord;
+        store.Put(CaptchaEngine.KeyPrefix + TestToken, list ? "[" + stored + "]" : stored);
+        CaptchaRepError? rep = await engine.CheckAsync(TestToken, CaptchaCodec.Encrypt(list ? "[" + answer + "]" : answer, key), Ct);
+        Assert.Equal(passed ? null : "6111", rep?.RepCode);
+    }
+
     [Fact]
     public async Task ClickWordGenerate()
     {
@@ -303,8 +328,11 @@ public class CaptchaEngineTests
         Assert.True((await engine.VerificationAsync(ticket, Ct)).Passed);
         Assert.False((await engine.VerificationAsync(ticket, Ct)).Passed);
 
-        store.Put(CaptchaEngine.KeyPrefix + TestToken, "AB2C," + parts[1]);
-        Assert.Equal("6111", (await engine.CheckAsync(TestToken, null, Ct))?.RepCode);
+        foreach (string? answer in new[] { null, "ab2c ", "" })
+        {
+            store.Put(CaptchaEngine.KeyPrefix + TestToken, "AB2C," + parts[1]);
+            Assert.Equal("6111", (await engine.CheckAsync(TestToken, answer, Ct))?.RepCode);
+        }
     }
 
     [Fact]
