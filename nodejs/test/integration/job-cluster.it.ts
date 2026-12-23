@@ -89,7 +89,12 @@ describe('两个实例的调度', () => {
     await Promise.all(schedulers.splice(0).map((scheduler) => scheduler.stop(1_000)));
   });
 
-  function instance(name: string, runs: string[], latest: (job: JobDefinition) => Promise<JobDefinition | null>): JobScheduler {
+  function instance(
+    name: string,
+    runs: string[],
+    latest: (job: JobDefinition) => Promise<JobDefinition | null>,
+    redis = resources.redis,
+  ): JobScheduler {
     const logs: JobLogWriter = { createJobLog: () => Promise.resolve(1n), updateJobLogResult: () => Promise.resolve() };
     const scheduler = new JobScheduler(logs, 'Asia/Shanghai', [
       {
@@ -100,7 +105,7 @@ describe('两个实例的调度', () => {
         },
       },
     ]);
-    scheduler.enableCluster(resources.redis, latest, () => Promise.resolve(0));
+    scheduler.enableCluster(redis, latest, () => Promise.resolve(0));
     schedulers.push(scheduler);
     return scheduler;
   }
@@ -119,6 +124,66 @@ describe('两个实例的调度', () => {
     await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 6_000, interval: 20 });
     expect(await redisMillis()).toBeGreaterThanOrEqual(at);
     await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(runs).toHaveLength(1);
+  });
+
+  it('到点时上次还没执行完：锁释放后由其中一个实例执行一次', async () => {
+    const handler = `itBlocked${suffix()}`;
+    const runs: string[] = [];
+    const [a, b] = [instance(handler, runs, same), instance(handler, runs, same)];
+    const holder = new JobCluster(resources.redis, same).lease(definition(handler));
+    expect(await holder.claim(null)).toBe('ok');
+    const at = Math.floor((await redisMillis()) / 1000) * 1000;
+    a.scheduleFirst(definition(handler), at);
+    b.scheduleFirst(definition(handler), at);
+    // 等过迟到窗口（5 秒）
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    expect(runs).toEqual([]);
+    await holder.release();
+    await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 3_000, interval: 20 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(runs).toHaveLength(1);
+  }, 15_000);
+
+  it('暂停期间错过、超出迟到窗口后恢复：由处理请求的实例补一次，其它实例不重复', async () => {
+    const handler = `itResume${suffix()}`;
+    const runs: string[] = [];
+    const [a, b] = [instance(handler, runs, same), instance(handler, runs, same)];
+    const at = Math.floor((await redisMillis()) / 1000) * 1000 + 1_000;
+    for (const scheduler of [a, b]) {
+      scheduler.scheduleFirst(definition(handler), at);
+      scheduler.pause(definition(handler));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 7_500));
+    expect(runs).toEqual([]);
+    a.schedule(definition(handler), true);
+    b.schedule(definition(handler));
+    await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 3_000, interval: 20 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(runs).toHaveLength(1);
+  }, 20_000);
+
+  it('Redis 已认领但应答丢失：照常执行一次并释放锁，不等租约到期', async () => {
+    const handler = `itLostReply${suffix()}`;
+    const runs: string[] = [];
+    let drop = true;
+    const lossy = {
+      eval: async (...args: Parameters<RedisClient['eval']>) => {
+        const reply = await resources.redis.eval(...args);
+        if (drop) {
+          drop = false;
+          throw new Error('受控故障：脚本已执行，应答丢失');
+        }
+        return reply;
+      },
+    } as unknown as RedisClient;
+    const scheduler = instance(handler, runs, same, lossy);
+    scheduler.scheduleFirst(definition(handler), Math.floor((await redisMillis()) / 1000) * 1000);
+    await vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 3_000, interval: 20 });
+    await vi.waitFor(async () => expect(await resources.redis.exists(`job:{${handler}}:lock`)).toBe(0), {
+      timeout: 3_000,
+      interval: 20,
+    });
     expect(runs).toHaveLength(1);
   });
 
@@ -152,6 +217,7 @@ describe('两个实例并发创建、修改同名任务', () => {
       matches: () => true,
       remove: () => undefined,
       unschedule: () => undefined,
+      pause: () => undefined,
       knownIds: () => [],
     } as unknown as JobScheduler;
     const service = new JobService(resources.dataSource, new JobRepository(), clock, scheduler);

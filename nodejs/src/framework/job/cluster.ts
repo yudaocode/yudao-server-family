@@ -56,15 +56,43 @@ export class Lease {
     this.keys = [prefix + String(job.id) + ':last', prefix + 'lock'];
   }
 
-  /** 认领：`ok`、`busy`、`duplicate`、`late`，或 Redis 时间距计划时刻还差的毫秒数（此时没有占锁）。 */
+  /**
+   * 认领：`ok`、`busy`、`duplicate`、`late`，或 Redis 时间距计划时刻还差的毫秒数（此时没有占锁）。
+   *
+   * 应答丢失（超时、断线）时脚本可能已经执行：按 recover 的结果继续，不能确定时抛出原来的错误。
+   */
   async claim(at: number | null) {
     const fire = at === null ? 'manual' : String(Math.floor(at / 1000));
-    const result = await this.redis.eval(CLAIM, {
-      keys: this.keys,
-      arguments: [fire, this.token, String(LEASE_MS), String(CLAIM_WINDOW_MS / 1000)],
-    });
+    let result;
+    try {
+      result = await this.redis.eval(CLAIM, {
+        keys: this.keys,
+        arguments: [fire, this.token, String(LEASE_MS), String(CLAIM_WINDOW_MS / 1000)],
+      });
+    } catch (error) {
+      result = await this.recover();
+      if (result === null) throw error;
+    }
     if (result === 'ok') this.timer = setInterval(() => void this.renew(), RENEW_MS).unref();
     return result;
+  }
+
+  /**
+   * 认领没有应答时按令牌查锁：在自己手里返回 `ok`（同时续租），不在返回 null。查询也没有应答时释放，避免没人续租的锁挡住其它
+   * 执行直到租约到期；释放掉的确实是自己的锁，说明计划时刻已经登记，返回 `busy` 重新取锁。
+   */
+  private async recover(): Promise<'ok' | 'busy' | null> {
+    try {
+      return (await this.owner(String(LEASE_MS))) === 1 ? 'ok' : null;
+    } catch {
+      const released = await this.owner('release').catch(() => 0);
+      return released === 1 ? 'busy' : null;
+    }
+  }
+
+  /** 计划时刻 at（或更晚的）是否已有实例登记。 */
+  async registered(at: number): Promise<boolean> {
+    return Number((await this.redis.get(this.keys[0]!)) ?? '-1') >= Math.floor(at / 1000);
   }
 
   async renew(): Promise<boolean> {

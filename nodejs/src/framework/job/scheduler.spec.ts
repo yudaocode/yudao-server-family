@@ -100,13 +100,19 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 /** 按顺序应答脚本调用的 Redis；actions 记录每次调用的最后一个参数（释放锁为 release）。 */
-function scripted(...replies: (string | number)[]): { redis: RedisClient; replies: (string | number)[]; actions: string[] } {
+function scripted(...replies: (string | number | Error)[]): {
+  redis: RedisClient;
+  replies: (string | number | Error)[];
+  actions: string[];
+} {
   const actions: string[] = [];
   const redis = {
     eval: (_script: string, options: { arguments: string[] }) => {
       actions.push(options.arguments.at(-1) ?? '');
-      return Promise.resolve(replies.shift());
+      const reply = replies.shift();
+      return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
     },
+    get: () => Promise.resolve(null),
   } as unknown as RedisClient;
   return { redis, replies, actions };
 }
@@ -288,7 +294,7 @@ describe('JobScheduler', () => {
     expect(logs.rows).toHaveLength(0);
   });
 
-  it('处理器执行中：Cron 到点跳过，手动触发排队、随后串行执行', async () => {
+  it('处理器执行中：Cron 到点与手动触发都等待，结束后按先后串行执行', async () => {
     const logs = new MemoryLogs();
     const handler = new TestHandler('h');
     const gate = deferred();
@@ -297,14 +303,158 @@ describe('JobScheduler', () => {
     scheduler.trigger(definition(1, 'h'));
     await until(() => handler.calls === 1);
     scheduler.scheduleFirst(definition(2, 'h', { cronExpression: '0 0 0 1 1 ? 2099' }), Date.now() - 1);
+    await new Promise((resolve) => setTimeout(resolve, 50)); // 等 Cron 的计时器先到
     scheduler.trigger(definition(3, 'h'));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(handler.calls).toBe(1); // Cron 到点被跳过，手动触发在排队
+    expect(handler.calls).toBe(1);
     expect(scheduler.knownIds()).toEqual([2n, 3n]);
     handler.gate = null;
     gate.resolve();
-    await until(() => handler.calls === 2 && logs.rows.length === 2 && logs.rows[1]?.status === 'SUCCESS');
-    expect(logs.rows.map((r) => r.jobId)).toEqual([1n, 3n]);
+    await until(() => logs.rows.length === 3 && logs.rows[2]?.status === 'SUCCESS');
+    expect(logs.rows.map((r) => r.jobId)).toEqual([1n, 2n, 3n]);
+  });
+
+  it('等待期间暂停、删除或重新调度：未开始的不执行，执行中的不受影响', async () => {
+    const logs = new MemoryLogs();
+    const handler = new TestHandler('h');
+    const gate = deferred();
+    handler.gate = gate.promise;
+    const scheduler = newScheduler(logs, handler);
+    scheduler.scheduleFirst(definition(1, 'h'), Date.now() - 1);
+    await until(() => handler.calls === 1);
+    for (const id of [2, 3, 4]) {
+      scheduler.scheduleFirst(definition(id, 'h'), Date.now() - 1);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    scheduler.unschedule(1n);
+    scheduler.unschedule(2n);
+    scheduler.remove(3n);
+    scheduler.schedule(definition(4, 'h'));
+    handler.gate = null;
+    gate.resolve();
+    await until(() => logs.rows[0]?.status === 'SUCCESS');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(logs.rows.map((r) => r.jobId)).toEqual([1n]);
+    expect(scheduler.scheduledIds()).toEqual([4n]);
+  });
+
+  it('落后 60 秒以内逐个补上，超过 60 秒合并为一次', async () => {
+    const start = (behind: number): TestHandler => {
+      const handler = new TestHandler('h');
+      const first = Math.floor(Date.now() / 1000) * 1000 - behind;
+      newScheduler(new MemoryLogs(), handler).scheduleFirst(definition(1, 'h', { cronExpression: '* * * * * ?' }), first);
+      return handler;
+    };
+    const near = start(20_000);
+    await until(() => near.calls >= 21);
+    const far = start(70_000);
+    await until(() => far.calls >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // 合并后只剩正常到点的几次，不合并则有 71 次
+    expect(far.calls).toBeLessThan(10);
+  });
+
+  it('集群忙锁：等锁释放后执行这一次；等待期间暂停则不再取锁', async () => {
+    const logs = new MemoryLogs();
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(logs, handler);
+    const first = scripted('busy', 'busy', 'ok', 1, 1);
+    scheduler.enableCluster(first.redis, sameJob, () => Promise.resolve(0));
+    scheduler.scheduleFirst(definition(1, 'h'), Date.now() - 1);
+    await until(() => first.replies.length === 0);
+    expect(handler.calls).toBe(1);
+
+    const other = newScheduler(logs, handler);
+    const second = scripted('busy', 'ok');
+    other.enableCluster(second.redis, sameJob, () => Promise.resolve(0));
+    other.scheduleFirst(definition(2, 'h'), Date.now() - 1);
+    await until(() => second.replies.length === 1);
+    other.unschedule(2n);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(second.replies).toEqual(['ok']);
+    expect(handler.calls).toBe(1);
+  });
+
+  it('认领的应答丢失：锁已在自己手里就照常执行并释放；查不到就释放，等锁的这一次不丢失', async () => {
+    const lost = new Error('应答丢失');
+    const run = async (...replies: (string | number | Error)[]): Promise<{ calls: number; actions: string[] }> => {
+      const handler = new TestHandler('h');
+      const scheduler = newScheduler(new MemoryLogs(), handler);
+      const script = scripted(...replies);
+      scheduler.enableCluster(script.redis, sameJob, () => Promise.resolve(0));
+      scheduler.scheduleFirst(definition(1, 'h'), Date.now() - 1);
+      await until(() => script.replies.length === 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { calls: handler.calls, actions: script.actions };
+    };
+    // 认领（丢失）、查锁、执行前续租、释放
+    expect(await run(lost, 1, 1, 1)).toEqual({ calls: 1, actions: ['5', '30000', '30000', 'release'] });
+    // 查锁也失败、释放到自己的锁：已经登记，重新取锁后执行
+    expect(await run(lost, lost, 1, 'ok', 1, 1)).toEqual({
+      calls: 1,
+      actions: ['5', '30000', 'release', '5', '30000', 'release'],
+    });
+    // 锁不在自己手里：登记与否不确定，不重试
+    expect(await run(lost, 0)).toEqual({ calls: 0, actions: ['5', '30000'] });
+    expect(await run(lost, lost, lost)).toEqual({ calls: 0, actions: ['5', '30000', 'release'] });
+    // 等锁期间全部丢失：继续等锁
+    expect(await run('busy', lost, lost, lost, 'ok', 1, 1)).toEqual({
+      calls: 1,
+      actions: ['5', '5', '30000', 'release', '5', '30000', 'release'],
+    });
+  });
+
+  it('集群暂停与恢复：登记过的由登记的实例执行，其余只由处理恢复请求的实例补上', async () => {
+    const start = (...replies: (string | number)[]) => {
+      const handler = new TestHandler('h');
+      const scheduler = newScheduler(new MemoryLogs(), handler);
+      const script = scripted(...replies);
+      scheduler.enableCluster(script.redis, sameJob, () => Promise.resolve(0));
+      return { handler, scheduler, script };
+    };
+    const job = definition(1, 'h');
+    // 登记后等锁时暂停；恢复由别的实例处理，本实例轮询得知
+    const owner = start('busy', 'ok', 1, 1);
+    owner.scheduler.scheduleFirst(job, Date.now() - 1);
+    await until(() => owner.script.replies.length === 3);
+    owner.scheduler.pause(job);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(owner.script.replies).toHaveLength(3);
+    owner.scheduler.schedule(job);
+    await until(() => owner.script.replies.length === 0);
+    expect(owner.handler.calls).toBe(1);
+
+    // 没有登记过：轮询得知恢复的从当前时刻起算，处理请求的超出认领窗口也补上
+    for (const takeover of [false, true]) {
+      const { handler, scheduler, script } = start('late', 'ok', 1, 1);
+      scheduler.scheduleFirst(job, Date.now() + 100);
+      scheduler.pause(job);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      scheduler.schedule(job, takeover);
+      if (takeover) {
+        await until(() => script.replies.length === 0);
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      expect(handler.calls).toBe(takeover ? 1 : 0);
+    }
+  });
+
+  it('认领后才发现已在其它实例暂停：保留这一次，恢复后执行一次', async () => {
+    const handler = new TestHandler('h');
+    const scheduler = newScheduler(new MemoryLogs(), handler);
+    const { redis, replies } = scripted('ok', 1, 'ok', 1, 1);
+    let paused = true;
+    scheduler.enableCluster(redis, (job) => Promise.resolve(paused ? null : job), () => Promise.resolve(0));
+    const job = definition(1, 'h');
+    scheduler.scheduleFirst(job, Date.now() - 1);
+    await until(() => replies.length === 3);
+    expect(handler.calls).toBe(0);
+    expect(scheduler.matches(job)).toBe(false); // 轮询会按库重新对齐
+    paused = false;
+    scheduler.schedule(job);
+    await until(() => replies.length === 0);
+    expect(handler.calls).toBe(1);
   });
 
   it('按 Cron 触发，暂停后不再触发', async () => {

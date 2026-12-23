@@ -123,6 +123,9 @@ export class JobService {
       for (const row of rows) {
         if (polling && row.status === JobStatus.NORMAL &&
             (this.scheduler.matches(definitionOf(row)) || !this.scheduler.hasHandler(row.handlerName))) continue;
+        if (scheduleUnknown) {
+          this.scheduler.unschedule(row.id); // Java 先 deleteJob 再 addJob，不保留原来的计划时刻
+        }
         if (this.apply(row, scheduleUnknown)) {
           count++;
         }
@@ -131,10 +134,13 @@ export class JobService {
     });
   }
 
-  /** 按任务的当前状态替换调度：开启的调度，暂停的停止调度（排队中的手动触发保留）。调用方持有锁。 */
-  private apply(row: Job, scheduleUnknown: boolean): boolean {
+  /**
+   * 按任务的当前状态替换调度：开启的调度，暂停的停止调度（保留计划时刻与排队中的手动触发）。takeover 见 JobScheduler#schedule。
+   * 调用方持有锁。
+   */
+  private apply(row: Job, scheduleUnknown: boolean, takeover = false): boolean {
     if (row.status !== JobStatus.NORMAL) {
-      this.scheduler.unschedule(row.id);
+      this.scheduler.pause(definitionOf(row));
       return false;
     }
     if (!this.scheduler.hasHandler(row.handlerName)) {
@@ -145,7 +151,7 @@ export class JobService {
       }
       logger.warn({ jobId: String(row.id), handler: row.handlerName }, '定时任务的处理器未登记，到点将写失败日志');
     }
-    return this.scheduler.schedule(definitionOf(row));
+    return this.scheduler.schedule(definitionOf(row), takeover);
   }
 
   /** 创建、修改写库之后按写库前算好的第一次触发调度：已过时立即触发一次。其余情形同 apply。调用方持有锁。 */
@@ -185,7 +191,7 @@ export class JobService {
       if (plan !== null) {
         this.applyPlanned(row, plan);
       } else {
-        this.apply(row, true);
+        this.apply(row, true, true);
       }
     }
     for (const id of ids) {
@@ -344,7 +350,7 @@ export class JobService {
         await this.refresh(error, byIds([id]), [id], null);
         throw error;
       }
-      this.apply({ ...job, status }, true);
+      this.apply({ ...job, status }, true, true);
     });
   }
 

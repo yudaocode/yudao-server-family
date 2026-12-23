@@ -6,8 +6,10 @@
  *   错过的触发不补跑，启动后从下一次有效触发开始。
  * - 到点后先确认计时所属的 entry 仍是该任务当前的调度（未被替换、暂停或删除、未在停止），否则不执行；没有下一次
  *   触发（自然耗尽）或计算出错时，计时结束并移出调度，已被替换的新 entry 不受影响。
- * - 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则跳过本次
- *   触发；手动触发排队等待，与其它执行串行。删除任务（remove）时取消它排队中、尚未开始的手动触发。
+ * - 同一处理器同一时刻只执行一次（Java @DisallowConcurrentExecution）：到点时该处理器仍在执行（含重试）则等它结束后
+ *   执行，其间错过的各次逐个补上，落后超过 MISFIRE_THRESHOLD_MS 时合并为一次（Quartz 触发器的 BLOCKED 状态与 misfire）；
+ *   等待期间任务被暂停、删除或重新调度则不再执行。手动触发同样排队，删除任务（remove）时取消尚未开始的。
+ * - 暂停（pause）保留下一次计划时刻，恢复时已过的按同样的规则补上（Quartz resumeTrigger）；保留在内存，重启后不补。
  * - 失败后按重试次数与间隔（毫秒）重试，每次尝试写一条执行日志，execute_index 从 1 递增；手动触发不重试。
  * - 停止时不再触发、不再开始新的尝试（含已到点、尚未写日志的第一次），等正在执行的处理器结束；到期后中止处理器的
  *   signal，再至多等 STOP_GRACE_MS 让响应中止的处理器写完结果。执行日志每次限时 LOG_WRITE_TIMEOUT_MS；
@@ -64,16 +66,35 @@ export interface JobDefinition {
 const LOG_WRITE_TIMEOUT_MS = 10_000;
 /** stop 到期中止处理器之后，再等处理器结束、写完执行日志的时限。 */
 const STOP_GRACE_MS = 3_000;
+/** 触发落后超过它时合并为一次（Java application.yaml 的 org.quartz.jobStore.misfireThreshold）。 */
+const MISFIRE_THRESHOLD_MS = 60_000;
 /** setTimeout 的最大延迟（2^31 - 1 毫秒），更远的触发分段等待。 */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 interface Entry {
   definition: JobDefinition;
   cron: Cron;
-  /** 第一次触发：schedule 时算出，或 scheduleFirst 传入（可能已过，立即触发）。 */
-  first: number;
+  /** 下一次计划时刻：等上次执行结束时已过，执行后才推进。 */
+  next: number;
+  /** 集群模式：已由本实例在 Redis 登记、还没执行的计划时刻，再次触发时只取锁。 */
+  registered: number | null;
+  /** 集群模式：恢复任务的实例负责补上不晚于它的计划时刻，不受认领窗口限制。 */
+  takeover: number;
   timer: NodeJS.Timeout | null;
   stopped: boolean;
+}
+
+/** 暂停的任务；next 为 null 表示没有下一次触发。 */
+interface Paused {
+  cronExpression: string;
+  next: number | null;
+  registered: number | null;
+}
+
+/** 集群模式的一次 Cron 触发。 */
+interface Fire {
+  entry: Entry;
+  at: number;
 }
 
 interface PendingTrigger {
@@ -84,13 +105,14 @@ export class JobScheduler {
   private readonly handlers = new Map<string, JobHandler>();
   private readonly zone: ZoneOffsets;
   private readonly entries = new Map<bigint, Entry>();
+  private readonly paused = new Map<bigint, Paused>();
   /** 正在执行（含重试）的处理器名。 */
   private readonly busy = new Set<string>();
-  /** 按处理器名排队等待的手动触发：取得处理器时以 true 调用，停止时以 false 调用。 */
+  /** 按处理器名排队等待的执行：取得处理器时以 true 调用，停止时以 false 调用。 */
   private readonly waiters = new Map<string, ((acquired: boolean) => void)[]>();
   /** 按任务编号：排队中、尚未开始的手动触发。 */
   private readonly pending = new Map<bigint, Set<PendingTrigger>>();
-  /** 执行中与排队中的手动触发。 */
+  /** 执行中与排队中的触发。 */
   private readonly running = new Set<Promise<void>>();
   /** 处理器的 signal，stop 到期时中止。 */
   private readonly handlerAbort = new AbortController();
@@ -153,8 +175,18 @@ export class JobScheduler {
   /**
    * 按 definition 替换该任务的调度，返回是否在调度中：表达式不能解析、没有下一次触发或计算出错时只停止旧的调度、
    * 不登记。正在执行的处理器与排队中的手动触发不受影响。
+   *
+   * 暂停的任务从暂停时的下一次计划时刻继续。集群模式下只由处理恢复请求的实例（takeover）补上已过的，其它实例只补自己登记过的。
    */
-  schedule(definition: JobDefinition): boolean {
+  schedule(definition: JobDefinition, takeover = false): boolean {
+    const paused = this.paused.get(definition.id);
+    if (
+      paused?.cronExpression === definition.cronExpression &&
+      paused.next !== null &&
+      (!this.cluster || takeover || paused.next === paused.registered)
+    ) {
+      return this.replace(definition, parseCron(definition.cronExpression), paused.next, paused.registered, takeover ? Date.now() : 0);
+    }
     let cron: Cron;
     try {
       cron = parseCron(definition.cronExpression);
@@ -177,8 +209,8 @@ export class JobScheduler {
 
   /**
    * 同 schedule，但第一次触发用调用方先算好的 first（任务创建、修改在写库之前按同一表达式算出，对应 Quartz 加入调度
-   * 时存进触发器的下一次触发时间）：first 已过时立即触发一次（Cron 触发器默认的 misfire 策略 FIRE_ONCE_NOW），
-   * 之后从当前时刻起算。不会因为写库期间这一时刻已过而跳过一次性任务的最后一次触发。
+   * 时存进触发器的下一次触发时间）：first 已过时立即触发，之后的触发见 advance。不会因为写库期间这一时刻已过而跳过
+   * 一次性任务的最后一次触发。
    */
   scheduleFirst(definition: JobDefinition, first: number): boolean {
     let cron: Cron | null = null;
@@ -192,7 +224,13 @@ export class JobScheduler {
     return this.replace(definition, cron, first);
   }
 
-  private replace(definition: JobDefinition, cron: Cron | null, first: number | null): boolean {
+  private replace(
+    definition: JobDefinition,
+    cron: Cron | null,
+    first: number | null,
+    registered: number | null = null,
+    takeover = 0,
+  ): boolean {
     this.unschedule(definition.id);
     if (this.stopping) {
       return false;
@@ -207,15 +245,39 @@ export class JobScheduler {
       logger.info({ jobId: String(definition.id) }, '定时任务没有下一次触发时间，不调度');
       return false;
     }
-    const entry: Entry = { definition, cron, first, timer: null, stopped: false };
+    const entry: Entry = { definition, cron, next: first, registered, takeover, timer: null, stopped: false };
     this.entries.set(definition.id, entry);
     this.arm(entry, first);
     return true;
   }
 
-  /** 停止该任务的调度（暂停）；正在执行的处理器与排队中的手动触发不受影响。 */
+  /** 暂停该任务，保留下一次计划时刻供恢复时继续；已暂停的不变。正在执行的处理器与排队中的手动触发不受影响。 */
+  pause(definition: JobDefinition): void {
+    const { id, cronExpression } = definition;
+    const entry = this.entries.get(id);
+    let paused = this.paused.get(id);
+    if (entry?.definition.cronExpression === cronExpression) {
+      paused = { cronExpression, next: entry.next, registered: entry.registered };
+    } else if (entry || paused?.cronExpression !== cronExpression) {
+      paused = { cronExpression, next: this.nextFrom(cronExpression), registered: null };
+    }
+    this.unschedule(id);
+    this.paused.set(id, paused!);
+  }
+
+  /** 表达式从当前时刻起的下一次触发；不能解析、不再触发或计算出错为 null，恢复时由 schedule 记日志。 */
+  private nextFrom(cronExpression: string): number | null {
+    try {
+      return nextAfter(parseCron(cronExpression), Date.now(), this.zone);
+    } catch {
+      return null;
+    }
+  }
+
+  /** 停止该任务的调度，不保留计划时刻；正在执行的处理器与排队中的手动触发不受影响。 */
   unschedule(id: bigint): void {
     this.settled.delete(id);
+    this.paused.delete(id);
     const entry = this.entries.get(id);
     if (entry) {
       entry.stopped = true;
@@ -249,13 +311,16 @@ export class JobScheduler {
     return [...this.entries.keys()].sort(compareBigInt);
   }
 
-  /** 调度中、不再触发或有排队中手动触发的任务编号，升序（「同步」据此找出库里已没有的任务）。 */
+  /** 调度中、暂停、不再触发或有排队中手动触发的任务编号，升序（「同步」据此找出库里已没有的任务）。 */
   knownIds(): bigint[] {
-    return [...new Set([...this.entries.keys(), ...this.settled.keys(), ...this.pending.keys()])].sort(compareBigInt);
+    return [
+      ...new Set([...this.entries.keys(), ...this.paused.keys(), ...this.settled.keys(), ...this.pending.keys()]),
+    ].sort(compareBigInt);
   }
 
   /** 计时：到 at 时触发；超过 setTimeout 上限的分段等待。 */
   private arm(entry: Entry, at: number): void {
+    entry.next = at;
     const delay = at - Date.now();
     if (delay > MAX_TIMER_DELAY_MS) {
       entry.timer = setTimeout(() => this.arm(entry, at), MAX_TIMER_DELAY_MS);
@@ -265,19 +330,31 @@ export class JobScheduler {
     entry.timer.unref();
   }
 
+  /** entry 仍是该任务当前的调度：未被替换、暂停或删除，未在停止。 */
+  private isCurrent(entry: Entry): boolean {
+    return !entry.stopped && !this.stopping && this.entries.get(entry.definition.id) === entry;
+  }
+
   private onTimer(entry: Entry, at: number): void {
     entry.timer = null;
-    if (entry.stopped || this.stopping || this.entries.get(entry.definition.id) !== entry) {
+    if (!this.isCurrent(entry)) {
       return;
     }
-    if (this.cluster) {
-      this.track(this.runCluster(this.cluster, entry.definition, at));
-    } else {
-      this.fire(entry.definition);
+    this.track(this.cluster ? this.runCluster(this.cluster, entry.definition, { entry, at }) : this.runScheduled(entry, at));
+  }
+
+  /**
+   * at 的触发开始执行（或确定不由本实例执行）后安排下一次：从 at 推算，已过的随即触发；at 落后超过 MISFIRE_THRESHOLD_MS，或
+   * 已放弃（missed）时从当前时刻推算。
+   */
+  private advance(entry: Entry, at: number, missed = false): void {
+    if (!this.isCurrent(entry)) {
+      return;
     }
+    const now = Date.now();
     let next: number | null;
     try {
-      next = nextAfter(entry.cron, Math.max(Date.now(), at), this.zone);
+      next = nextAfter(entry.cron, missed || at < now - MISFIRE_THRESHOLD_MS ? Math.max(now, at) : at, this.zone);
     } catch (error) {
       logger.error({ jobId: String(entry.definition.id), err: error }, '定时任务计算下一次触发时间失败，停止调度');
       this.settle(entry.definition);
@@ -291,21 +368,20 @@ export class JobScheduler {
     this.arm(entry, next);
   }
 
-  /** Cron 到点：处理器空闲时执行，仍在执行时跳过本次。 */
-  private fire(definition: JobDefinition): void {
-    if (this.busy.has(definition.handlerName)) {
-      logger.info(
-        { jobId: String(definition.id), handler: definition.handlerName },
-        '定时任务的处理器仍在执行，跳过本次触发',
-      );
+  /** 本地模式的 Cron 触发：处理器仍在执行时排队，轮到时任务的调度没有变化才执行。 */
+  private async runScheduled(entry: Entry, at: number): Promise<void> {
+    const { definition } = entry;
+    if (!(await this.acquire(definition.handlerName))) {
       return;
     }
-    this.busy.add(definition.handlerName);
-    this.track(
-      this.execute(definition, definition.retryCount, definition.retryInterval).finally(() =>
-        this.release(definition.handlerName),
-      ),
-    );
+    try {
+      if (this.isCurrent(entry)) {
+        this.advance(entry, at);
+        await this.execute(definition, definition.retryCount, definition.retryInterval);
+      }
+    } finally {
+      this.release(definition.handlerName);
+    }
   }
 
   /**
@@ -317,7 +393,7 @@ export class JobScheduler {
       return;
     }
     if (this.cluster) {
-      this.track(this.runCluster(this.cluster, definition, null));
+      this.track(this.runCluster(this.cluster, definition));
       return;
     }
     const pending: PendingTrigger = { cancelled: false };
@@ -330,43 +406,113 @@ export class JobScheduler {
     this.track(this.runTriggered(definition, pending));
   }
 
+  /** 集群模式的一次执行：认领后按库复核再执行。没有 fire 的是手动触发。 */
+  private async runCluster(cluster: JobCluster, definition: JobDefinition, fire?: Fire): Promise<void> {
+    const lease = cluster.lease(definition);
+    let result: 'ok' | 'skipped' | 'missed' = 'missed';
+    try {
+      result = await this.claim(lease, definition, fire);
+    } finally {
+      if (fire && result !== 'ok') {
+        this.advance(fire.entry, fire.at, result === 'missed');
+      }
+    }
+    if (result !== 'ok') {
+      return;
+    }
+    try {
+      const latest = await this.confirm(cluster, definition, fire);
+      if (latest !== null) {
+        await this.execute(latest, fire ? latest.retryCount : 0, latest.retryInterval, lease);
+      }
+    } finally {
+      await lease.release();
+    }
+  }
+
+  /** 认领后按库复核，返回应执行的定义。任务已在其它实例暂停时保留这一次，恢复后由本实例执行；已删除的由轮询清掉。 */
+  private async confirm(cluster: JobCluster, definition: JobDefinition, fire?: Fire): Promise<JobDefinition | null> {
+    let latest: JobDefinition | null;
+    try {
+      latest = await cluster.latest(definition, !fire);
+    } catch (error) {
+      if (fire) this.advance(fire.entry, fire.at);
+      throw error;
+    }
+    if (!fire) {
+      return latest;
+    }
+    if (latest === null) {
+      this.markRegistered(fire);
+      if (this.isCurrent(fire.entry)) this.pause(definition);
+      return null;
+    }
+    this.advance(fire.entry, fire.at);
+    return this.coversFire(definition, latest, fire.at) ? latest : null;
+  }
+
+  /** 记下 fire 已由本实例在 Redis 登记；认领途中任务被暂停的，记到保留的计划时刻上。 */
+  private markRegistered({ entry, at }: Fire): void {
+    entry.registered = at;
+    const paused = this.paused.get(entry.definition.id);
+    if (paused?.next === at) {
+      paused.registered = at;
+    }
+  }
+
   /**
-   * 集群模式的一次执行：认领后按库复核再执行。自动触发忙锁即跳过；手动触发（at 为 null）排队等锁。
+   * 认领一次执行。忙锁时等锁释放（不占锁）：自动触发的计划时刻已由本实例登记，其它实例不会再执行，之后只取锁，请求连续失败
+   * 超过 CLAIM_WINDOW_MS 才放弃；等待期间任务被暂停、删除或重新调度则不再认领。
    *
-   * 本机时钟快于 Redis 时认领「尚早」，不占锁，按 Redis 给出的差值等到点再认领，合计不超过 CLAIM_WINDOW_MS；超过或已迟到的
+   * 本机时钟快于 Redis 时认领「尚早」，按 Redis 给出的差值等到点再认领，合计不超过 CLAIM_WINDOW_MS；超过或已迟到（missed）的
    * 放弃本次并记警告。
    */
-  private async runCluster(cluster: JobCluster, definition: JobDefinition, at: number | null): Promise<void> {
+  private async claim(
+    lease: Lease,
+    definition: JobDefinition,
+    fire?: Fire,
+  ): Promise<'ok' | 'skipped' | 'missed'> {
     const job = { jobId: String(definition.id), handler: definition.handlerName };
-    const lease = cluster.lease(definition);
-    let waited = 0;
-    while (!this.stopping) {
-      const result = await lease.claim(at);
+    let at = fire && fire.entry.registered !== fire.at ? fire.at : null;
+    let aheadMs = 0;
+    let failedSince: number | null = null;
+    while (fire ? this.isCurrent(fire.entry) : !this.stopping) {
+      let result: Awaited<ReturnType<Lease['claim']>>;
+      try {
+        result = await lease.claim(at);
+        failedSince = null;
+      } catch (error) {
+        failedSince ??= Date.now();
+        if (at !== null || Date.now() - failedSince >= CLAIM_WINDOW_MS) throw error;
+        result = 'busy';
+      }
       if (result === 'ok') {
-        try {
-          const latest = await cluster.latest(definition, at === null);
-          if (latest !== null && (at === null || this.coversFire(definition, latest, at))) {
-            await this.execute(latest, at === null ? 0 : latest.retryCount, latest.retryInterval, lease);
-          }
-        } finally {
-          await lease.release();
-        }
-        return;
+        return 'ok';
       }
       if (typeof result === 'number') {
-        waited += result;
-        if (waited > CLAIM_WINDOW_MS) {
-          logger.warn({ ...job, aheadMs: waited }, '本机时钟比 Redis 快太多，跳过本次触发');
-          return;
+        aheadMs += result;
+        if (aheadMs > CLAIM_WINDOW_MS) {
+          logger.warn({ ...job, aheadMs }, '本机时钟比 Redis 快太多，跳过本次触发');
+          return 'skipped';
         }
-        if (!(await this.sleep(result))) return;
+        if (!(await this.sleep(result))) return 'skipped';
         continue;
       }
       if (result === 'late') {
+        if (fire && fire.at <= fire.entry.takeover) {
+          if (await lease.registered(fire.at)) return 'skipped';
+          at = null;
+          continue;
+        }
         logger.warn(job, '计划时刻已超出认领窗口，跳过本次触发');
+        return 'missed';
       }
-      if (at !== null || result !== 'busy' || !(await this.sleep(200))) return;
+      if (result !== 'busy') return 'skipped';
+      if (fire && at !== null) this.markRegistered(fire);
+      at = null;
+      if (!(await this.sleep(200))) return 'skipped';
     }
+    return 'skipped';
   }
 
   /**
@@ -418,7 +564,7 @@ export class JobScheduler {
     });
   }
 
-  /** 释放处理器：有排队的手动触发时直接交给下一个。 */
+  /** 释放处理器：有排队的执行时直接交给下一个。 */
   private release(handlerName: string): void {
     const queue = this.waiters.get(handlerName);
     const next = queue?.shift();
@@ -562,7 +708,7 @@ export class JobScheduler {
   }
 
   /**
-   * 停止接受触发（stop 的第一步，不等待）：此后不再触发、不再开始新的尝试，重试等待与排队的手动触发立即结束，调度
+   * 停止接受触发（stop 的第一步，不等待）：此后不再触发、不再开始新的尝试，重试等待与排队的触发立即结束，调度
    * 全部移除、schedule 不再登记；正在执行的处理器继续，由随后的 stop 等待。应用停机时先于 HTTP 排空调用，对应
    * Spring 先停 SchedulerFactoryBean（Quartz standby）、再优雅关闭 Web 服务器的顺序。可重复调用。
    */

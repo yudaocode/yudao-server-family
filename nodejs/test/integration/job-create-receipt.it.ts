@@ -218,7 +218,7 @@ it.skipIf(!isPostgres())('PostgreSQL CHECK 拒绝暂停时保留当前调度，�
   expect(created.error).toBeNull();
   const id = created.returned!;
   const repository = new JobRepository();
-  const scheduler = { hasHandler: () => true, schedule: vi.fn(), unschedule: vi.fn() };
+  const scheduler = { hasHandler: () => true, schedule: vi.fn(), unschedule: vi.fn(), pause: vi.fn() };
   const service = new JobService(dataSource, repository, clock, scheduler as unknown as JobScheduler);
   const constraint = `it_stop_${id}`;
   await dataSource.query(
@@ -233,6 +233,7 @@ it.skipIf(!isPostgres())('PostgreSQL CHECK 拒绝暂停时保留当前调度，�
     ]);
     expect(scheduler.schedule).not.toHaveBeenCalled();
     expect(scheduler.unschedule).not.toHaveBeenCalled();
+    expect(scheduler.pause).not.toHaveBeenCalled();
   } finally {
     await dataSource.query(`ALTER TABLE infra_job DROP CONSTRAINT ${constraint}`);
   }
