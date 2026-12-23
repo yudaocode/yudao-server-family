@@ -25,7 +25,7 @@ func (t *transport) rocket(c Config, receive receiver) error {
 	}
 	err = sub.Subscribe(c.Topic, consumer.MessageSelector{}, func(_ context.Context, msgs ...*primitive.MessageExt) (consumer.ConsumeResult, error) {
 		for _, m := range msgs {
-			receive(m.Body, m.GetProperty("tenant-id"))
+			receive(m.Body, new(m.GetProperty("tenant-id")))
 		}
 		return consumer.ConsumeSuccess, nil
 	})

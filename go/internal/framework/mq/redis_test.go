@@ -3,6 +3,8 @@ package mq
 import (
 	"reflect"
 	"testing"
+
+	"yudao-server-family/go/internal/framework/common/util/str"
 )
 
 // 对照 Java RedisWebSocketMessage、RedisSseMessage 的大整数样本。
@@ -43,6 +45,37 @@ func TestRedisTenantHeader(t *testing.T) {
 	for _, s := range []string{`{"messageType":"a","tenantId":"oops"}`, `{"messageType":"a","userId":1.1}`} {
 		if _, _, err := decode(WebSocketChannel, []byte(s)); err == nil {
 			t.Fatal(s)
+		}
+	}
+}
+
+// 租户头不是编号时不会变成所有租户都收到的广播；各中间件的处理见 parse 的注释（Java 实跑：output/opus56-go/bus-probe）。
+func TestIllegalTenantHeader(t *testing.T) {
+	for _, channel := range []string{WebSocketChannel, SSEChannel} {
+		for _, tenant := range []string{"null", "1"} {
+			body := `{"userType":2,"messageType":"a","tenantId":` + tenant + `}`
+			wrap := func(header string) []byte {
+				envelope := `{"headers":{"tenant-id":"` + header + `"},`
+				if channel == SSEChannel {
+					return []byte(envelope + `"message":` + body + `}`)
+				}
+				return []byte(envelope + body[1:])
+			}
+			if _, p, err := decode(channel, wrap("oops")); err == nil {
+				t.Errorf("%s 报文租户 %s：Redis 非法租户头应丢弃，得到 %+v", channel, tenant, p)
+			}
+			if _, _, err := decode(channel, wrap("")); err != nil {
+				t.Errorf("%s 报文租户 %s：Redis 空租户头应照常投递，得到 %v", channel, tenant, err)
+			}
+			for _, sender := range []string{"kafka", "rabbitmq", "rocketmq"} {
+				for _, header := range []*string{nil, new(""), new("oops")} {
+					want := header == nil || sender == "rocketmq" && (*header == "" || tenant == "1")
+					_, p, err := parse(sender, channel, []byte(body), header)
+					if (err == nil) != want || want && (p.TenantID != nil) != (tenant == "1") {
+						t.Errorf("%s %s 报文租户 %s 租户头 %s：投递应为 %v，得到 %v", sender, channel, tenant, str.Value(header), want, err)
+					}
+				}
+			}
 		}
 	}
 }

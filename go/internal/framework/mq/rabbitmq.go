@@ -50,9 +50,9 @@ func (t *transport) rabbit(c Config, receive receiver) error {
 	}
 	go func() {
 		for m := range msgs {
-			var tenant string
+			var tenant *string
 			if value, ok := m.Headers["tenant-id"]; ok {
-				tenant = fmt.Sprint(value)
+				tenant = new(fmt.Sprint(value))
 			}
 			receive(m.Body, tenant)
 			_ = m.Ack(false)

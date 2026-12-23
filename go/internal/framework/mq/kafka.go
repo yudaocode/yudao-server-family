@@ -76,10 +76,10 @@ func (t *transport) kafka(ctx context.Context, c Config, receive receiver) error
 				slog.Warn("Kafka 拉取推送消息失败", "error", err)
 			}
 			batch.EachRecord(func(r *kgo.Record) {
-				var tenant string
+				var tenant *string
 				for _, h := range r.Headers {
 					if h.Key == "tenant-id" {
-						tenant = string(h.Value)
+						tenant = new(string(h.Value))
 					}
 				}
 				receive(r.Value, tenant)

@@ -76,15 +76,16 @@ func (t *transport) Publish(target *string, p Push) error {
 	return t.send(ctx, body, headers)
 }
 
-type receiver func(body []byte, tenant string)
+// receiver 的 tenant 是消息的租户头，没有这个头时为 nil。
+type receiver func(body []byte, tenant *string)
 
 // SubscribePush 等待发送器启动；连接错误不回显可能含凭据的地址。
 func SubscribePush(ctx context.Context, client *redis.Client, c Config, channel string, deliver func(*string, Push)) (Bus, error) {
 	if c.Type == "redis" {
 		return SubscribeRedis(ctx, client, channel, deliver)
 	}
-	receive := func(body []byte, tenant string) {
-		target, p, err := parse(channel, body, tenant, false)
+	receive := func(body []byte, tenant *string) {
+		target, p, err := parse(c.Type, channel, body, tenant)
 		if err != nil {
 			slog.Warn("忽略无效推送消息", "channel", channel)
 			return

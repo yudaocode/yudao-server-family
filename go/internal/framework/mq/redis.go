@@ -86,14 +86,20 @@ type incoming struct {
 }
 
 func decode(channel string, b []byte) (*string, Push, error) {
-	return parse(channel, b, "", true)
+	return parse("redis", channel, b, nil)
 }
 
-func parse(channel string, b []byte, tenant string, wrapped bool) (*string, Push, error) {
+// parse 解析 sender（Config.Type）收到的报文，tenant 是消息的租户头，没有时为 nil；Redis 的头在报文里。Java 各中间件对租户头的
+// 处理不同（实跑：output/opus56-go/bus-probe）：
+//   - Redis、Kafka、RabbitMQ 的头不是编号时不投递，报文体带租户也一样；
+//   - RocketMQ 忽略不是编号的头，按报文体的租户投递。报文体也没有租户时 Java 会投给所有租户，这里不投递；
+//   - 空串在 Redis、RocketMQ 上按没有处理，在 Kafka、RabbitMQ 上不是编号。
+func parse(sender, channel string, b []byte, tenant *string) (*string, Push, error) {
 	var m incoming
-	if wrapped && channel == SSEChannel {
+	if sender == "redis" && channel == SSEChannel {
 		var env struct {
-			Message *incoming `json:"message"`
+			Headers map[string]string `json:"headers"`
+			Message *incoming         `json:"message"`
 		}
 		if err := json.Unmarshal(b, &env); err != nil {
 			return nil, Push{}, err
@@ -102,23 +108,29 @@ func parse(channel string, b []byte, tenant string, wrapped bool) (*string, Push
 			return nil, Push{}, fmt.Errorf("缺少 SSE 消息体")
 		}
 		m = *env.Message
+		m.Headers = env.Headers
 	} else if err := json.Unmarshal(b, &m); err != nil {
 		return nil, Push{}, err
+	}
+	if sender == "redis" {
+		tenant = new(m.Headers["tenant-id"])
+	}
+	if tenant != nil && *tenant == "" && (sender == "redis" || sender == "rocketmq") {
+		tenant = nil
+	}
+	var headerTenant *number
+	if tenant != nil {
+		v, err := strconv.ParseInt(*tenant, 10, 64)
+		if err != nil && (sender != "rocketmq" || m.TenantID == nil) {
+			return nil, Push{}, err
+		}
+		headerTenant = (*number)(&v)
 	}
 	target := m.SessionID
 	if channel == SSEChannel {
 		target = m.ConnectionID
 	} else if m.TenantID == nil {
-		if wrapped {
-			tenant = m.Headers["tenant-id"]
-		}
-		if tenant != "" {
-			v, err := strconv.ParseInt(tenant, 10, 64)
-			if err != nil {
-				return nil, Push{}, err
-			}
-			m.TenantID = (*number)(&v)
-		}
+		m.TenantID = headerTenant
 	}
 	p := Push{UserID: (*web.Long)(m.UserID), TenantID: (*web.Long)(m.TenantID), MessageType: m.MessageType, Content: m.Content, EventID: m.EventID, Timestamp: (*web.Long)(m.Timestamp)}
 	if m.UserType != nil {
