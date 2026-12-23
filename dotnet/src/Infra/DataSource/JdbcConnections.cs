@@ -11,7 +11,8 @@ namespace Yudao.Module.Infra.DataSource;
 internal readonly record struct JdbcHost(string Host, int Port);
 
 /// <summary>
-/// 解析后的 JDBC 地址：支持 <c>jdbc:mysql://</c>、<c>jdbc:postgresql://</c> 与 <c>jdbc:sqlserver://</c>（带了对应的驱动）。
+/// 解析后的 JDBC 地址：支持 <c>jdbc:mysql://</c>、<c>jdbc:postgresql://</c>、<c>jdbc:sqlserver://</c>，以及同样走 PostgreSQL 协议的
+/// <c>jdbc:opengauss://</c>、<c>jdbc:kingbase8://</c>（Java 自带这两种驱动）。Kind 是实际使用的驱动。
 /// </summary>
 internal sealed record JdbcUrl(string Kind, IReadOnlyList<JdbcHost> Hosts, string Database, IReadOnlyDictionary<string, List<string>> Params)
 {
@@ -37,31 +38,29 @@ internal static class JdbcConnections
     private const string SqlServerPrefix = "jdbc:sqlserver://";
 
     /// <summary>
-    /// <c>jdbc:类型://主机[:端口][,主机[:端口]…][/库名][?参数]</c>。主机为空时是 localhost，端口默认 3306、5432；IPv6 主机写在方括号里。
+    /// <c>jdbc:类型://主机[:端口][,主机[:端口]…][/库名][?参数]</c>。主机为空时是 localhost，端口默认 3306、5432（金仓 54321）；IPv6 主机写在方括号里。
     /// 前缀区分大小写、不去空白（DriverManager 找不到接受该地址的驱动时同样失败）。其它写法（Connector/J 的 <c>address=(…)</c>、
     /// 带 <c>用户@</c> 的主机）不支持，按无法连接处理，返回 null。
     /// </summary>
     internal static JdbcUrl? Parse(string raw)
     {
-        string kind;
-        string rest;
         if (raw.StartsWith(SqlServerPrefix, StringComparison.Ordinal))
         {
             return ParseSqlServer(raw[SqlServerPrefix.Length..]);
         }
-        if (raw.StartsWith("jdbc:mysql://", StringComparison.Ordinal))
+        var separator = raw.IndexOf("://", StringComparison.Ordinal);
+        var (kind, defaultPort) = (separator < 0 ? "" : raw[..separator]) switch
         {
-            (kind, rest) = (JdbcUrl.MySql, raw["jdbc:mysql://".Length..]);
-        }
-        else if (raw.StartsWith("jdbc:postgresql://", StringComparison.Ordinal))
-        {
-            (kind, rest) = (JdbcUrl.PostgreSql, raw["jdbc:postgresql://".Length..]);
-        }
-        else
+            "jdbc:mysql" => (JdbcUrl.MySql, 3306),
+            "jdbc:postgresql" or "jdbc:opengauss" => (JdbcUrl.PostgreSql, 5432),
+            "jdbc:kingbase8" => (JdbcUrl.PostgreSql, 54321),
+            _ => ("", 0),
+        };
+        if (kind.Length == 0)
         {
             return null;
         }
-        var defaultPort = kind == JdbcUrl.MySql ? 3306 : 5432;
+        var rest = raw[(separator + 3)..];
         var query = "";
         if (rest.IndexOf('?', StringComparison.Ordinal) is var q and >= 0)
         {
@@ -293,7 +292,7 @@ internal static class JdbcConnections
     /// </summary>
     internal static async Task<(DbConnection Connection, string Kind)> OpenAsync(string rawUrl, string username, string password)
     {
-        var parsed = Parse(rawUrl) ?? throw new InvalidOperationException("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:sqlserver://）");
+        var parsed = Parse(rawUrl) ?? throw new InvalidOperationException("不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:opengauss://、jdbc:kingbase8://、jdbc:sqlserver://）");
         using var timeout = new CancellationTokenSource(ConnectTimeout);
         Exception? last = null;
         foreach (var host in parsed.Hosts)

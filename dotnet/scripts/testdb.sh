@@ -10,7 +10,7 @@
 #   TESTDB_DATABASE_URL、TESTDB_REDIS_URL、TESTDB_DB_*、TESTDB_REDIS_* 与 TESTDB_DB_VERSION（同时写 TESTDB_MYSQL_VERSION，
 #   兼容旧引用）、TESTDB_REDIS_VERSION。
 # testdb_stop：按本轮唯一的名称与标签删除这两个容器及匿名卷，不碰其它容器。
-# 环境变量：TESTDB_DB_KIND（mysql 默认、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss、sqlserver）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
+# 环境变量：TESTDB_DB_KIND（mysql 默认、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss、mogdb、gaussdb、vastbase、polardb、sqlserver）、TESTDB_DOCKER_CONTEXT、TESTDB_MYSQL_IMAGE、TESTDB_POSTGRES_IMAGE、
 #   TESTDB_SQLSERVER_IMAGE、TESTDB_REDIS_IMAGE、TESTDB_DB_TIMEOUT（秒，默认 240）。
 
 TESTDB_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +25,12 @@ fi
 TESTDB_POSTGRES_IMAGE="${TESTDB_POSTGRES_IMAGE:-postgres:17-alpine}"
 TESTDB_SQLSERVER_IMAGE="${TESTDB_SQLSERVER_IMAGE:-mcr.microsoft.com/mssql/server:2019-latest}"
 TESTDB_REDIS_IMAGE="${TESTDB_REDIS_IMAGE:-redis:7-alpine}"
+# 产品归到的内核方言：查询、初始化脚本、序列校准与连接串按它选择
+case "$TESTDB_DB_KIND" in
+  mogdb|gaussdb|vastbase) TESTDB_DIALECT=opengauss ;;
+  polardb) TESTDB_DIALECT=postgresql ;;
+  *) TESTDB_DIALECT="$TESTDB_DB_KIND" ;;
+esac
 TESTDB_DB_TIMEOUT="${TESTDB_DB_TIMEOUT:-240}"
 TESTDB_DB_CONTAINER_ID=""
 TESTDB_REDIS_CONTAINER_ID=""
@@ -45,7 +51,7 @@ testdb_rand_hex() { python3 -I -c 'import secrets, sys; print(secrets.token_hex(
 # 与 E2E 公用夹具采用同一 Docker context，独立集成测试也能调用。
 docker_cmd() { testdb_docker "$@"; }
 rand_hex() { testdb_rand_hex "$@"; }
-if [[ "$TESTDB_DB_KIND" =~ ^(kingbase|tidb|oceanbase|highgo|opengauss)$ ]]; then
+if [[ "$TESTDB_DB_KIND" =~ ^(kingbase|tidb|oceanbase|highgo|opengauss|mogdb|gaussdb|vastbase|polardb)$ ]]; then
   declare -F log >/dev/null || log() { testdb_log "$@"; }
   declare -F fail >/dev/null || fail() { testdb_log "$@"; exit 1; }
   if [[ "$TESTDB_DB_KIND" == kingbase || "$TESTDB_DB_KIND" == tidb ]]; then
@@ -57,7 +63,7 @@ fi
 TIDB_CLIENT_ID=""
 
 testdb_db_query() {
-  if [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
+  if [[ "$TESTDB_DIALECT" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$TESTDB_DB_PASSWORD"; testdb_docker exec -e PGPASSWORD "$TESTDB_DB_CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$TESTDB_DB_USER" -d "$TESTDB_DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   elif [[ "$TESTDB_DB_KIND" == sqlserver ]]; then
@@ -161,9 +167,9 @@ testdb_start() {
   TESTDB_RUN_DIR="$1"
   local prefix="$2"
   local init_sql
-  case "$TESTDB_DB_KIND" in
+  case "$TESTDB_DIALECT" in
     mysql|mariadb|tidb) init_sql="$TESTDB_REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql" ;;
-    postgresql|kingbase|opengauss|highgo|oceanbase|sqlserver) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DB_KIND/ruoyi-vue-pro.sql" ;;
+    postgresql|kingbase|opengauss|highgo|oceanbase|sqlserver) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DIALECT/ruoyi-vue-pro.sql" ;;
     *) testdb_log "未知数据库 $TESTDB_DB_KIND"; return 1 ;;
   esac
   [[ -f "$init_sql" ]] || { testdb_log "找不到初始化脚本 $init_sql"; return 1; }
@@ -195,18 +201,18 @@ testdb_start() {
   (umask 022; printf 'requirepass %s\nsave ""\nappendonly no\n' "$TESTDB_REDIS_PASSWORD" >"$redis_conf")
 
   local db_port=3306
-  if [[ "$TESTDB_DB_KIND" =~ ^(kingbase|tidb|oceanbase|highgo|opengauss)$ ]]; then
+  if [[ "$TESTDB_DB_KIND" =~ ^(kingbase|tidb|oceanbase|highgo|opengauss|mogdb|gaussdb|vastbase|polardb)$ ]]; then
     local RUN_DIR="$TESTDB_RUN_DIR" RUN_LABEL="$TESTDB_LABEL" DB_TIMEOUT_SECONDS="$TESTDB_DB_TIMEOUT"
     local CONTAINER_NAME="$TESTDB_DB_CONTAINER_NAME" INIT_SQL="$init_sql" CONTAINER_ID DB_PORT DB_IMAGE
     local DB_NAME="$TESTDB_DB_NAME" DB_USER="$TESTDB_DB_USER" DB_PASSWORD="$TESTDB_DB_PASSWORD"
-    if [[ "$TESTDB_DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
-      local REPO_ROOT="$TESTDB_REPO_ROOT" DB_KIND="$TESTDB_DB_KIND" DB_NETWORK_PORT DB_SCHEME
+    if [[ "$TESTDB_DB_KIND" != kingbase && "$TESTDB_DB_KIND" != tidb ]]; then
+      local REPO_ROOT="$TESTDB_REPO_ROOT" DB_KIND="$TESTDB_DB_KIND" DB_NETWORK_PORT DB_SCHEME DB_PRODUCT DB_STARTER GAUSS_USER GAUSS_BIN_HOME
       configure_compatible_db
       if [[ "$DB_SCHEME" == postgres ]]; then
         DB_PASSWORD="$(pg_test_password)"
         TESTDB_DB_PASSWORD="$DB_PASSWORD"
       fi
-      "start_$DB_KIND"
+      "$DB_STARTER"
       # OceanBase 初始化后返回含租户的登录名，供命令行和数据源 API 使用。
       TESTDB_DB_USER="$DB_USER"
     elif [[ "$TESTDB_DB_KIND" == kingbase ]]; then
@@ -253,10 +259,10 @@ testdb_start() {
     fi
     sleep 1
   done
-  if [[ "$TESTDB_DB_KIND" == opengauss ]]; then
+  if [[ "$TESTDB_DIALECT" == opengauss ]]; then
     TESTDB_DB_VERSION="$(testdb_db_query 'SELECT version()')"
     opengauss_after_import testdb_db_query
-  elif [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo)$ ]]; then
+  elif [[ "$TESTDB_DIALECT" =~ ^(postgresql|kingbase|highgo)$ ]]; then
     TESTDB_DB_VERSION="$(testdb_db_query 'SELECT version()')"
     # 原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，而种子 system_role 已有 tenant_id 为 167～172 的「租户管理员」角色，
     # 经接口新建的租户落到这些编号上会报 1_002_002_001。执行部署方同样要执行的 postgresql-after-import.sql：把序列推到
@@ -290,9 +296,9 @@ testdb_start() {
   TESTDB_REDIS_VERSION="$( (export REDISCLI_AUTH="$TESTDB_REDIS_PASSWORD"; testdb_docker exec -e REDISCLI_AUTH "$TESTDB_REDIS_CONTAINER_ID" redis-cli info server) | sed -n 's/^redis_version:\(.*\)\r*$/\1/p' | tr -d '\r')"
   testdb_log "Redis $TESTDB_REDIS_VERSION 已就绪，端口 127.0.0.1:$TESTDB_REDIS_PORT"
 
-  if [[ "$TESTDB_DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
+  if [[ "$TESTDB_DIALECT" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     TESTDB_DATABASE_URL="postgres://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME"
-    if [[ "$TESTDB_DB_KIND" == opengauss ]]; then TESTDB_DATABASE_URL+="?pooling=false"; fi
+    if [[ "$TESTDB_DIALECT" == opengauss ]]; then TESTDB_DATABASE_URL+="?pooling=false"; fi
   elif [[ "$TESTDB_DB_KIND" == sqlserver ]]; then
     # 容器用自签名证书
     TESTDB_DATABASE_URL="sqlserver://$TESTDB_DB_USER:$TESTDB_DB_PASSWORD@127.0.0.1:$TESTDB_DB_PORT/$TESTDB_DB_NAME?encrypt=true&trustServerCertificate=true"

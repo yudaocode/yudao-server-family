@@ -75,6 +75,8 @@ public class DataSourceConfigTests
             ("jdbc:postgresql://127.0.0.1/yudao?sslmode=disable&currentSchema=s1", JdbcUrl.PostgreSql,
                 [new("127.0.0.1", 5432)], "yudao"),
             ("jdbc:postgresql://[::1]/", JdbcUrl.PostgreSql, [new("::1", 5432)], ""),
+            ("jdbc:opengauss://h1,h2:15400/yudao?currentSchema=s1", JdbcUrl.PostgreSql, [new("h1", 5432), new("h2", 15400)], "yudao"),
+            ("jdbc:kingbase8://h/yudao", JdbcUrl.PostgreSql, [new("h", 54321)], "yudao"),
             // Java application-local.yaml 的 SQL Server 示例
             ("jdbc:sqlserver://127.0.0.1:1433;DatabaseName=ruoyi-vue-pro;SelectMethod=cursor;encrypt=false;useUnicode=true", JdbcUrl.SqlServer,
                 [new("127.0.0.1", 1433)], "ruoyi-vue-pro"),
@@ -91,7 +93,7 @@ public class DataSourceConfigTests
         Assert.Equal("s1", JdbcConnections.Parse("jdbc:postgresql://h/x?currentSchema=s1")!.Param("currentSchema"));
         string[] unsupported =
         [
-            "", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe",
+            "", " jdbc:mysql://h/x", "JDBC:MYSQL://h/x", "mysql://h/x", "jdbc:mysql:h/x", "jdbc:dm://h/x", "jdbc:oracle:thin:@127.0.0.1:1521:xe",
             "jdbc:sqlserver://h\\sqlexpress;databaseName=x", "jdbc:sqlserver://h;databaseName", "jdbc:sqlserver://h;databaseName={x",
             "jdbc:mysql://user:pw@h/x", "jdbc:mysql://address=(host=h)(port=3306)/x", "jdbc:mysql://h:0/x", "jdbc:mysql://h:70000/x",
             "jdbc:mysql://h:abc/x", "jdbc:mysql://[::1/x", "jdbc:mysql://h/x?a=%zz", "jdbc:mysql://h/x%2",
