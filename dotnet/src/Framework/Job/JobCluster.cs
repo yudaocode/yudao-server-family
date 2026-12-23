@@ -16,6 +16,9 @@ public sealed partial class JobScheduler
     /// <summary>每轮对账的时限，数据库卡住时放开任务管理的锁，下轮重试。</summary>
     private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(3);
 
+    /// <summary>到点时处理器仍在执行，再次尝试认领的间隔。</summary>
+    private static readonly TimeSpan BusyPoll = TimeSpan.FromSeconds(1);
+
     private JobCluster? _cluster;
     private Func<long, bool, Task<JobDefinition?>>? _latest;
 
@@ -73,53 +76,123 @@ public sealed partial class JobScheduler
         }
     }
 
-    // 调用方在调度锁内检查过任务和停止状态。执行与等待租约都在锁外。
-    private void QueueCluster(JobDefinition definition, DateTimeOffset? planned)
+    /// <summary>
+    /// 到点的触发：处理器仍在执行（含其它实例与手动触发）时不持锁等待，结束后补上，同一计划时刻只有一个实例认领到。返回已处理的计划时刻，
+    /// 由其它实例执行、超出时间窗口或 Redis 故障而放弃的也算；认领之前被停止时返回 null。
+    /// </summary>
+    private async Task<DateTimeOffset?> FireClusterAsync(JobDefinition definition, Entry? entry, DateTimeOffset planned, CancellationToken stop)
     {
-        _running.Increment();
-        _ = Task.Run(async () =>
+        var fire = planned;
+        try
         {
+            var lease = new JobLease(_cluster!.Database, definition, _handlerCts.Token);
+            var started = false;
             try
             {
-                await using var lease = new JobLease(_cluster!.Database, definition, _handlerCts.Token);
-                var manual = planned is null;
-                while (!IsStopping())
+                string? result;
+                while (true)
                 {
-                    var result = await lease.ClaimInWindowAsync(planned, _stoppedCts.Token).ConfigureAwait(false);
-                    if (result == "ok")
+                    fire = LatestDue(entry?.Cron, planned, fire);
+                    result = await lease.ClaimInWindowAsync(fire, _time.GetUtcNow() - fire, stop).ConfigureAwait(false);
+                    if (result != "busy")
                     {
-                        var latest = await _latest!(definition.Id, manual).ConfigureAwait(false);
-                        if (Resolve(definition, latest, planned) is { } current)
-                        {
-                            await ExecuteAsync(current, manual ? 0 : current.RetryCount, current.RetryInterval, lease).ConfigureAwait(false);
-                        }
-                        return;
+                        break;
                     }
-                    if (result is "early" or "late")
-                    {
-                        LogOutsideWindow(_logger, definition.Id, planned);
-                    }
-                    if (!manual || result != "busy")
-                    {
-                        return;
-                    }
-                    await Task.Delay(200, _stoppedCts.Token).ConfigureAwait(false);
+                    await Task.Delay(BusyPoll, _time, stop).ConfigureAwait(false);
                 }
-            }
-            catch (OperationCanceledException) when (IsStopping())
-            {
-            }
-#pragma warning disable CA1031 // Redis 或数据库故障时禁止无锁执行
-            catch (Exception error)
-#pragma warning restore CA1031
-            {
-                LogExecuteBroken(_logger, definition.Id, error.GetType().Name);
+                if (result is "early" or "late")
+                {
+                    LogOutsideWindow(_logger, definition.Id, fire);
+                }
+                // 认领到之后不再看本实例的 entry，是否执行由库里的当前定义决定
+                started = result == "ok" && TryStart(null, fire);
+                if (started)
+                {
+                    RunCluster(definition, async () =>
+                    {
+                        await using var owned = lease;
+                        await ExecuteClaimedAsync(owned, definition, fire).ConfigureAwait(false);
+                    });
+                }
             }
             finally
             {
-                _running.Decrement();
+                if (!started)
+                {
+                    await lease.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return null;
+        }
+#pragma warning disable CA1031 // Redis 故障时放弃这一次，计时继续
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            LogExecuteBroken(_logger, definition.Id, error.GetType().Name);
+        }
+        if (entry is not null)
+        {
+            lock (_gate)
+            {
+                entry.Fired = fire;
+            }
+        }
+        return fire;
+    }
+
+    // 手动触发。调用方在调度锁内检查过停止状态，等待租约与执行都在锁外。
+    private void QueueCluster(JobDefinition definition)
+    {
+        _running.Increment();
+        RunCluster(definition, async () =>
+        {
+            await using var lease = new JobLease(_cluster!.Database, definition, _handlerCts.Token);
+            while (!IsStopping())
+            {
+                if (await lease.ClaimAsync(null).ConfigureAwait(false) == "ok")
+                {
+                    await ExecuteClaimedAsync(lease, definition, null).ConfigureAwait(false);
+                    return;
+                }
+                await Task.Delay(200, _stoppedCts.Token).ConfigureAwait(false);
             }
         });
+    }
+
+    /// <summary>在后台执行，结束时减去调用方已计入的正在执行数。</summary>
+    private void RunCluster(JobDefinition definition, Func<Task> work) => _ = Task.Run(async () =>
+    {
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (IsStopping())
+        {
+        }
+#pragma warning disable CA1031 // Redis 或数据库故障时禁止无锁执行
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            LogExecuteBroken(_logger, definition.Id, error.GetType().Name);
+        }
+        finally
+        {
+            _running.Decrement();
+        }
+    });
+
+    /// <summary>认领后重读任务再执行；<paramref name="planned"/> 为 null 是手动触发，不重试。</summary>
+    private async Task ExecuteClaimedAsync(JobLease lease, JobDefinition definition, DateTimeOffset? planned)
+    {
+        var manual = planned is null;
+        var latest = await _latest!(definition.Id, manual).ConfigureAwait(false);
+        if (Resolve(definition, latest, planned) is { } current)
+        {
+            await ExecuteAsync(current, manual ? 0 : current.RetryCount, current.RetryInterval, lease).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -157,8 +230,9 @@ internal sealed class JobLease : IAsyncDisposable
 {
     private const string EarlyPrefix = "early:";
     private const string Claim = """
--- 自动触发即使遇到忙锁，也要记下计划时刻，避免迟到的实例补跑。
-if ARGV[1] ~= 'manual' then
+-- 取得锁时才记下计划时刻：遇到忙锁的触发留待再次认领，其它实例随后对同一时刻得到 duplicate。
+local auto = ARGV[1] ~= 'manual'
+if auto then
     local time = redis.call('TIME')
     local now = tonumber(time[1])
     local fire = tonumber(ARGV[1])
@@ -166,10 +240,10 @@ if ARGV[1] ~= 'manual' then
     if fire > now then return 'early:' .. string.format('%d', (fire - now) * 1000 - math.floor(tonumber(time[2]) / 1000)) end
     if fire < now - tonumber(ARGV[4]) then return 'late' end
     if tonumber(redis.call('GET', KEYS[1]) or '-1') >= fire then return 'duplicate' end
-    redis.call('SET', KEYS[1], ARGV[1])
 end
-if redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 'ok' end
-return 'busy'
+if not redis.call('SET', KEYS[2], ARGV[2], 'NX', 'PX', ARGV[3]) then return 'busy' end
+if auto then redis.call('SET', KEYS[1], ARGV[1]) end
+return 'ok'
 """;
     private const string Owner = """
 -- 不续租或删除其他实例后来取得的锁。
@@ -203,13 +277,14 @@ return redis.call('PEXPIRE', KEYS[1], ARGV[2])
 
     /// <summary>
     /// 认领。本机时钟可能快于 Redis，尚早时不持锁等到 Redis 到点再认领，累计等待不超过 <see cref="WindowSeconds"/>，超出时返回 early。
+    /// <paramref name="overdue"/> 是按本机时钟已逾期的时长（等处理器空闲、恢复后补上），不算作时钟偏差。
     /// </summary>
-    public async Task<string?> ClaimInWindowAsync(DateTimeOffset? planned, CancellationToken stop)
+    public async Task<string?> ClaimInWindowAsync(DateTimeOffset planned, TimeSpan overdue, CancellationToken stop)
     {
         var started = Stopwatch.GetTimestamp();
         while (true)
         {
-            var result = await ClaimAsync(planned).ConfigureAwait(false);
+            var result = await ClaimAsync(planned, overdue).ConfigureAwait(false);
             if (result?.StartsWith(EarlyPrefix, StringComparison.Ordinal) != true)
             {
                 return result;
@@ -223,12 +298,13 @@ return redis.call('PEXPIRE', KEYS[1], ARGV[2])
         }
     }
 
-    public async Task<string?> ClaimAsync(DateTimeOffset? planned)
+    public async Task<string?> ClaimAsync(DateTimeOffset? planned, TimeSpan overdue = default)
     {
+        var window = WindowSeconds + (long)Math.Max(0, overdue.TotalSeconds);
         var at = planned?.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) ?? "manual";
         // 请求超时或断开时脚本可能已经加锁，释放时按令牌核对
         _claimUnknown = true;
-        var result = (string?)await _redis.ScriptEvaluateAsync(Claim, [_last, _lock], [at, _token, Duration, WindowSeconds]).ConfigureAwait(false);
+        var result = (string?)await _redis.ScriptEvaluateAsync(Claim, [_last, _lock], [at, _token, Duration, window]).ConfigureAwait(false);
         _claimUnknown = false;
         if (result == "ok")
         {

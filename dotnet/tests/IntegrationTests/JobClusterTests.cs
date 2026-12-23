@@ -18,7 +18,7 @@ namespace Yudao.IntegrationTests;
 public sealed class JobClusterTests(ServerFixture fixture)
 {
     [Fact]
-    public async Task BusyFireIsConsumedAndLostOwnerCannotReleaseANewerLease()
+    public async Task BusyFireStaysClaimableAndLostOwnerCannotReleaseANewerLease()
     {
         var db = fixture.Redis.GetDatabase();
         var job = NewJob();
@@ -32,6 +32,7 @@ public sealed class JobClusterTests(ServerFixture fixture)
                 Assert.False(await db.KeyExistsAsync(prefix + "1:last"));
                 await using var scheduled = new JobLease(db, job, Http.Ct);
                 Assert.Equal("busy", await scheduled.ClaimAsync(fire));
+                Assert.False(await db.KeyExistsAsync(prefix + "1:last"));
                 Assert.True(await manual.RenewAsync());
                 await db.StringSetAsync(prefix + "lock", "other", TimeSpan.FromSeconds(30));
                 Assert.False(await manual.RenewAsync());
@@ -39,8 +40,12 @@ public sealed class JobClusterTests(ServerFixture fixture)
             }
             Assert.Equal("other", (string?)await db.StringGetAsync(prefix + "lock"));
             await db.KeyDeleteAsync(prefix + "lock");
+            await using (var next = new JobLease(db, job, Http.Ct))
+            {
+                Assert.Equal("ok", await next.ClaimAsync(fire, TimeSpan.FromSeconds(30)));
+            }
             await using var late = new JobLease(db, job, Http.Ct);
-            Assert.Equal("duplicate", await late.ClaimAsync(fire));
+            Assert.Equal("duplicate", await late.ClaimAsync(fire, TimeSpan.FromSeconds(30)));
         }
         finally
         {
@@ -60,17 +65,17 @@ public sealed class JobClusterTests(ServerFixture fixture)
             var now = await RedisNowAsync();
             await using (var early = new JobLease(db, job, Http.Ct))
             {
-                Assert.Equal("early", await early.ClaimInWindowAsync(now.AddSeconds(60), Http.Ct));
+                Assert.Equal("early", await early.ClaimInWindowAsync(now.AddSeconds(60), TimeSpan.Zero, Http.Ct));
             }
             await using (var late = new JobLease(db, job, Http.Ct))
             {
-                Assert.Equal("late", await late.ClaimInWindowAsync(now.AddSeconds(-60), Http.Ct));
+                Assert.Equal("late", await late.ClaimInWindowAsync(now.AddSeconds(-60), TimeSpan.Zero, Http.Ct));
             }
             Assert.False(await db.KeyExistsAsync([prefix + "lock", prefix + "1:last"]) > 0);
 
             var fire = DateTimeOffset.FromUnixTimeSeconds((await RedisNowAsync()).ToUnixTimeSeconds() + 3);
             await using var lease = new JobLease(db, job, Http.Ct);
-            var claiming = lease.ClaimInWindowAsync(fire, Http.Ct);
+            var claiming = lease.ClaimInWindowAsync(fire, TimeSpan.Zero, Http.Ct);
             await Task.Delay(500, Http.Ct);
             Assert.False(claiming.IsCompleted);
             Assert.False(await db.KeyExistsAsync([prefix + "lock", prefix + "1:last"]) > 0);
@@ -210,6 +215,50 @@ public sealed class JobClusterTests(ServerFixture fixture)
         }
     }
 
+    /// <summary>
+    /// 到点时处理器仍在执行：各实例都不持锁等待、不记计划，结束后只有一个实例补上，等待时间超过 5 秒的时钟窗口也不放弃；等待期间任务已暂停时不执行。
+    /// </summary>
+    [Fact]
+    public async Task OverlappingFireRunsOnceAcrossInstances()
+    {
+        string[] handlers = ["it" + Guid.NewGuid().ToString("N")];
+        Node[] nodes = [new(fixture, handlers), new(fixture, handlers)];
+        var db = fixture.Redis.GetDatabase();
+        var key = "job:{" + handlers[0] + "}:";
+        try
+        {
+            var request = Request(handlers[0]);
+            var id = await nodes[0].Service.CreateJobAsync(null, request, Http.Ct);
+            var job = new JobDefinition(id, handlers[0], null, request.CronExpression!, 0, 0);
+            var planned = DateTimeOffset.FromUnixTimeSeconds((await RedisNowAsync()).ToUnixTimeSeconds() - 20);
+
+            await FireWhileBusyAsync(planned);
+            Assert.Equal(1, nodes.Sum(node => node.Params.Count));
+
+            await nodes[0].Service.UpdateJobStatusAsync(null, id, JobStatus.Stop, Http.Ct);
+            await FireWhileBusyAsync(planned.AddSeconds(1));
+            Assert.Equal(1, nodes.Sum(node => node.Params.Count));
+
+            async Task FireWhileBusyAsync(DateTimeOffset fire)
+            {
+                await db.StringSetAsync(key + "lock", "other", TimeSpan.FromSeconds(30));
+                var last = (string?)await db.StringGetAsync(key + id + ":last");
+                var firing = nodes.Select(node => node.Scheduler.FireAsync(job, null, fire)).ToArray();
+                await Task.Delay(1500, Http.Ct);
+                Assert.All(firing, task => Assert.False(task.IsCompleted));
+                Assert.Equal(last, (string?)await db.StringGetAsync(key + id + ":last"));
+                await db.KeyDeleteAsync(key + "lock");
+                Assert.All(await Task.WhenAll(firing), result => Assert.Equal(fire, result));
+                Assert.Equal(fire.ToUnixTimeSeconds(), (long)await db.StringGetAsync(key + id + ":last"));
+                await Task.Delay(1000, Http.Ct);
+            }
+        }
+        finally
+        {
+            await DisposeAsync(nodes, handlers);
+        }
+    }
+
     /// <summary>修改提交后还没有同步的实例先认领到触发：按新参数执行一次，其它实例不再执行同一时刻。</summary>
     [Fact]
     public async Task StaleInstanceRunsTheUpdatedDefinitionOnce()
@@ -227,7 +276,7 @@ public sealed class JobClusterTests(ServerFixture fixture)
             await nodes[0].Service.UpdateJobAsync(null, request, Http.Ct);
 
             var planned = DateTimeOffset.FromUnixTimeSeconds((await RedisNowAsync()).ToUnixTimeSeconds());
-            Assert.True(nodes[1].Scheduler.FireIf(stale, null, planned));
+            Assert.Equal(planned, await nodes[1].Scheduler.FireAsync(stale, null, planned));
             var started = Stopwatch.GetTimestamp();
             while (nodes[1].Params.IsEmpty && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30))
             {
@@ -235,7 +284,7 @@ public sealed class JobClusterTests(ServerFixture fixture)
             }
             Assert.Equal("new", Assert.Single(nodes[1].Params));
 
-            Assert.True(nodes[0].Scheduler.FireIf(stale with { HandlerParam = "new" }, null, planned));
+            Assert.Equal(planned, await nodes[0].Scheduler.FireAsync(stale with { HandlerParam = "new" }, null, planned));
             await Task.Delay(1000, Http.Ct);
             Assert.Empty(nodes[0].Params);
         }
@@ -272,7 +321,7 @@ public sealed class JobClusterTests(ServerFixture fixture)
             Assert.True(nodes[1].Scheduler.Matches(fired));
 
             var planned = DateTimeOffset.FromUnixTimeSeconds((await RedisNowAsync()).ToUnixTimeSeconds());
-            Assert.True(nodes[1].Scheduler.FireIf(fired, null, planned));
+            Assert.Equal(planned, await nodes[1].Scheduler.FireAsync(fired, null, planned));
             Assert.Null(await FirstParamAsync(nodes[1]));
             await nodes[0].Service.TriggerJobAsync(id, Http.Ct);
             Assert.Equal("old", await FirstParamAsync(nodes[0]));

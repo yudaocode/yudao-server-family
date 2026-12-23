@@ -1,5 +1,8 @@
 #pragma warning disable VSTHRD003 // 测试用 TaskCompletionSource 作门闩：等待的任务由测试自己完成
+using System.Collections.Concurrent;
+using System.Reflection;
 using Microsoft.Extensions.Logging.Abstractions;
+using StackExchange.Redis;
 using Xunit;
 using Yudao.Framework.Job;
 
@@ -7,7 +10,7 @@ namespace Yudao.UnitTests.Job;
 
 /// <summary>
 /// <see cref="JobScheduler"/> 的用例，对应 Go <c>framework/job/scheduler_test.go</c>：每次尝试一条执行日志与重试、手动触发排队与不重试、
-/// 同一处理器不并发、跳过、停止与停机的各个期限。执行日志用内存实现，时钟用系统时钟（毫秒级的重试间隔与整秒的 Cron），
+/// 同一处理器不并发、到点遇忙后补上、暂停恢复、停止与停机的各个期限。执行日志用内存实现，时钟用系统时钟（毫秒级的重试间隔与整秒的 Cron），
 /// 计时片段与 Cron 节拍另用手动时钟核对。
 /// </summary>
 public class JobSchedulerTests
@@ -98,6 +101,10 @@ public class JobSchedulerTests
         TimeSpan? stopGrace = null) =>
         new(handlers ?? [], logs, TimeZoneInfo.Utc, NullLogger<JobScheduler>.Instance, time) { StopGrace = stopGrace ?? TimeSpan.FromSeconds(3) };
 
+    /// <summary>不经计时直接触发一次，处理器空闲时立即开始。</summary>
+    private static Task<DateTimeOffset?> FireAsync(JobScheduler scheduler, JobDefinition definition) =>
+        scheduler.FireAsync(definition, null, DateTimeOffset.UtcNow);
+
     private static async Task WaitForAsync(Func<bool> condition, TimeSpan? timeout = null)
     {
         var deadline = DateTime.UtcNow + (timeout ?? Wait);
@@ -139,7 +146,7 @@ public class JobSchedulerTests
             }
             return Task.FromResult<string?>("ok");
         })]);
-        scheduler.Fire(new JobDefinition(7, "flaky", "p", "", 5, 10));
+        await FireAsync(scheduler, new JobDefinition(7, "flaky", "p", "", 5, 10));
         await WaitForAsync(() => logs.Snapshot() is { Length: 3 } records && records[2].Ended);
         var snapshot = logs.Snapshot();
         for (var i = 0; i < snapshot.Length; i++)
@@ -158,7 +165,7 @@ public class JobSchedulerTests
     {
         var logs = new FakeLogs();
         using var scheduler = NewScheduler(logs);
-        scheduler.Fire(new JobDefinition(1, "missing", null, "", 2, 0));
+        await FireAsync(scheduler, new JobDefinition(1, "missing", null, "", 2, 0));
         await WaitForAsync(() => logs.Snapshot() is { Length: 3 } records && records[2].Ended);
         await Task.Delay(50, TestContext.Current.CancellationToken);
         var records = logs.Snapshot();
@@ -206,13 +213,13 @@ public class JobSchedulerTests
             Interlocked.Increment(ref calls);
             return Task.FromResult<string?>(null);
         })]);
-        scheduler.Fire(new JobDefinition(1, "h", null, "", 1, 0));
+        await FireAsync(scheduler, new JobDefinition(1, "h", null, "", 1, 0));
         await StopNowAsync(scheduler);
         Assert.Equal(0, calls);
     }
 
     [Fact]
-    public async Task BusyHandlerSkipsCronFireAndQueuesTrigger()
+    public async Task BusyHandlerQueuesTrigger()
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
@@ -226,9 +233,8 @@ public class JobSchedulerTests
             return null;
         })]);
         var definition = new JobDefinition(1, "slow", null, "", 0, 0);
-        scheduler.Fire(definition);
+        await FireAsync(scheduler, definition);
         await WaitForAsync(() => Volatile.Read(ref calls) == 1);
-        scheduler.Fire(definition); // 仍在执行：跳过
         scheduler.Trigger(definition); // 排队
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(1, Volatile.Read(ref calls));
@@ -237,6 +243,182 @@ public class JobSchedulerTests
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(2, Volatile.Read(ref calls));
         Assert.Equal(2, logs.Snapshot().Length);
+        await StopNowAsync(scheduler);
+    }
+
+    private static readonly JobDefinition EverySecond = new(1, "slow", null, "* * * * * ?", 0, 0);
+
+    /// <summary>手动时钟，处理器等 Release 才结束。第一次触发设在一年后，计时循环不参与，由用例直接触发。</summary>
+    private static (JobScheduler Scheduler, ManualTime Time, JobScheduler.Entry Entry, TaskCompletionSource Release) NewBusy()
+    {
+        var time = new ManualTime();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = NewScheduler(new FakeLogs(), [Handler("slow", async (_, _) =>
+        {
+            await release.Task;
+            return null;
+        })], time);
+        Assert.True(scheduler.ScheduleFirst(EverySecond, time.GetUtcNow().AddYears(1)));
+        return (scheduler, time, scheduler.EntryOf(1)!, release);
+    }
+
+    /// <summary>上一次还没执行完时到点的触发等它结束；逾期不到 60 秒按原计划时刻执行，满 60 秒按最后一个计划时刻只执行一次（Quartz 的 misfire）。</summary>
+    [Theory]
+    [InlineData(60, 1)]
+    [InlineData(61, 61)]
+    public async Task OverlappingFireWaitsForTheCurrentOne(int busySeconds, int expectedSecond)
+    {
+        var (scheduler, time, entry, release) = NewBusy();
+        using (scheduler)
+        {
+            var at = time.GetUtcNow();
+            Assert.Equal(at, await scheduler.FireAsync(EverySecond, entry, at));
+            var waiting = scheduler.FireAsync(EverySecond, entry, at.AddSeconds(1));
+            Assert.False(waiting.IsCompleted, "上一次还没结束，应当等待而不是跳过");
+            time.Advance(TimeSpan.FromSeconds(busySeconds));
+            release.SetResult();
+            Assert.Equal(at.AddSeconds(expectedSecond), await waiting.WaitAsync(Wait, TestContext.Current.CancellationToken));
+            await StopNowAsync(scheduler);
+        }
+    }
+
+    /// <summary>计时循环按计划时刻逐次补上：第一次执行期间错过 00:00:02、00:00:03，时钟停在 00:00:03 放行，共执行三次，下一次在 00:00:04。</summary>
+    [Fact]
+    public async Task MissedFiresAreCaughtUpInOrder()
+    {
+        var time = new ManualTime();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var scheduler = NewScheduler(new FakeLogs(), [Handler("slow", async (_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            await release.Task;
+            return null;
+        })], time);
+        Assert.True(scheduler.Schedule(EverySecond));
+        await time.WaitForPendingTimerAsync(0, TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromSeconds(1));
+        await WaitForAsync(() => Volatile.Read(ref calls) == 1);
+        await time.WaitForPendingTimerAsync(0, TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromSeconds(2));
+        release.SetResult();
+        await WaitForAsync(() => Volatile.Read(ref calls) == 3);
+        var (_, due) = await time.WaitForPendingTimerAsync(0, TestContext.Current.CancellationToken);
+        Assert.Equal(TimeSpan.FromSeconds(4), due);
+        Assert.Equal(3, Volatile.Read(ref calls));
+        await StopNowAsync(scheduler);
+    }
+
+    /// <summary>等待处理器空闲时暂停、删除或修改：这一次不再触发。之后恢复的接着错过的那一次，删除后重建与修改的从当前时刻起算。</summary>
+    [Theory]
+    [InlineData("pause", 1)]
+    [InlineData("remove", 6)]
+    [InlineData("update", 6)]
+    public async Task StoppedWhileWaitingDoesNotFire(string action, int nextSecond)
+    {
+        var (scheduler, time, entry, release) = NewBusy();
+        using (scheduler)
+        {
+            var at = time.GetUtcNow();
+            Assert.Equal(at, await scheduler.FireAsync(EverySecond, entry, at));
+            var waiting = scheduler.FireAsync(EverySecond, entry, at.AddSeconds(1));
+            time.Advance(TimeSpan.FromSeconds(5));
+            Assert.False(waiting.IsCompleted, "上一次还没结束，应当等待而不是跳过");
+            switch (action)
+            {
+                case "pause":
+                    scheduler.Unschedule(1);
+                    break;
+                case "remove":
+                    scheduler.Remove(1);
+                    break;
+                default:
+                    Assert.True(scheduler.Schedule(EverySecond with { RetryCount = 1 }));
+                    break;
+            }
+            Assert.Null(await waiting.WaitAsync(Wait, TestContext.Current.CancellationToken));
+            Assert.True(scheduler.Schedule(EverySecond));
+            Assert.Equal(at.AddSeconds(nextSecond), scheduler.EntryOf(1)!.First);
+            release.SetResult();
+            await StopNowAsync(scheduler);
+        }
+    }
+
+    /// <summary>恢复后从暂停期间错过的第一次接着触发，逾期满 60 秒只补最后一次；「同步」之后恢复的从当前时刻起算。</summary>
+    [Theory]
+    [InlineData(60, false, 1)]
+    [InlineData(61, false, 61)]
+    [InlineData(60, true, 61)]
+    public async Task ResumeStartsFromTheMissedFire(int pausedSeconds, bool synced, int expectedSecond)
+    {
+        var (scheduler, time, entry, release) = NewBusy();
+        using (scheduler)
+        {
+            release.SetResult();
+            var at = time.GetUtcNow();
+            Assert.Equal(at, await scheduler.FireAsync(EverySecond, entry, at));
+            scheduler.Unschedule(1);
+            time.Advance(TimeSpan.FromSeconds(pausedSeconds));
+            scheduler.Unschedule(1); // 集群对账每轮都会对暂停的任务再调用一次
+            if (synced)
+            {
+                scheduler.ForgetPaused();
+            }
+            Assert.True(scheduler.Schedule(EverySecond));
+            Assert.Equal(at.AddSeconds(expectedSecond), scheduler.EntryOf(1)!.First);
+            await StopNowAsync(scheduler);
+        }
+    }
+
+    /// <summary>集群模式遇到忙锁：每秒用同一计划时刻再认领，已逾期的时间计入允许的迟到，取得后执行一次。</summary>
+    [Fact]
+    public async Task ClusterFireWaitsForTheBusyHandler()
+    {
+        var time = new ManualTime();
+        var calls = 0;
+        var redis = ScriptedRedis.Create("busy", "busy", "ok");
+        using var scheduler = NewScheduler(new FakeLogs(), [Handler("slow", (_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult<string?>(null);
+        })], time);
+        scheduler.EnableCluster(new JobCluster(redis.Connection), (_, _) => Task.FromResult<JobDefinition?>(EverySecond), _ => Task.CompletedTask);
+        var at = time.GetUtcNow();
+        var firing = scheduler.FireAsync(EverySecond, null, at);
+        var (first, _) = await time.WaitForPendingTimerAsync(0, TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromSeconds(1));
+        await time.WaitForPendingTimerAsync(first, TestContext.Current.CancellationToken);
+        Assert.False(firing.IsCompleted);
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(at, await firing.WaitAsync(Wait, TestContext.Current.CancellationToken));
+        await WaitForAsync(() => Volatile.Read(ref calls) == 1);
+        var seconds = at.ToUnixTimeSeconds();
+        Assert.Equal([(seconds, 5L), (seconds, 6L), (seconds, 7L)], redis.Claims());
+        await StopNowAsync(scheduler);
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>集群模式等待忙锁时暂停：不再认领；恢复后接着用原来的计划时刻认领。</summary>
+    [Fact]
+    public async Task ClusterFireStopsWaitingWhenPaused()
+    {
+        var time = new ManualTime();
+        var redis = ScriptedRedis.Create("busy", "ok");
+        using var scheduler = NewScheduler(new FakeLogs(), [Handler("slow", (_, _) => Task.FromResult<string?>(null))], time);
+        scheduler.EnableCluster(new JobCluster(redis.Connection), (_, _) => Task.FromResult<JobDefinition?>(EverySecond), _ => Task.CompletedTask);
+        var fire = time.GetUtcNow().AddSeconds(1);
+        Assert.True(scheduler.Schedule(EverySecond));
+        var (timer, _) = await time.WaitForPendingTimerAsync(0, TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromSeconds(1));
+        await time.WaitForPendingTimerAsync(timer, TestContext.Current.CancellationToken);
+        scheduler.Unschedule(1);
+        time.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal([(fire.ToUnixTimeSeconds(), 5L)], redis.Claims());
+
+        Assert.True(scheduler.Schedule(EverySecond));
+        Assert.Equal(fire, scheduler.EntryOf(1)!.First);
+        await WaitForAsync(() => redis.Claims().Length > 1);
+        Assert.Equal((fire.ToUnixTimeSeconds(), 15L), redis.Claims()[1]);
         await StopNowAsync(scheduler);
     }
 
@@ -305,18 +487,18 @@ public class JobSchedulerTests
         Assert.NotNull(old);
         Assert.NotNull(replacement);
         Assert.NotSame(old, replacement);
-        Assert.False(scheduler.FireIf(old.Definition, old), "已被替换的 entry 到点不应执行");
+        Assert.Null(await scheduler.FireAsync(old.Definition, old, old.First)); // 已被替换的 entry 到点不应执行
         scheduler.Retire(old);
         Assert.Same(replacement, scheduler.EntryOf(1));
-        Assert.True(scheduler.FireIf(replacement.Definition, replacement), "当前 entry 到点应执行");
+        Assert.Equal(replacement.First, await scheduler.FireAsync(replacement.Definition, replacement, replacement.First)); // 当前 entry 到点应执行
         await WaitForAsync(() => Volatile.Read(ref calls) == 1);
         scheduler.Unschedule(1);
-        Assert.False(scheduler.FireIf(replacement.Definition, replacement), "暂停后到点不应执行");
+        Assert.Null(await scheduler.FireAsync(replacement.Definition, replacement, replacement.First)); // 暂停后到点不应执行
         scheduler.Schedule(new JobDefinition(2, "h", null, far, 0, 0));
         var removed = scheduler.EntryOf(2);
         Assert.NotNull(removed);
         scheduler.Remove(2);
-        Assert.False(scheduler.FireIf(removed.Definition, removed), "删除后到点不应执行");
+        Assert.Null(await scheduler.FireAsync(removed.Definition, removed, removed.First)); // 删除后到点不应执行
         scheduler.Retire(replacement);
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(1, Volatile.Read(ref calls));
@@ -595,7 +777,7 @@ public class JobSchedulerTests
     {
         var logs = new FakeLogs();
         using var scheduler = NewScheduler(logs);
-        scheduler.Fire(new JobDefinition(1, "missing", null, "", 3, 60_000));
+        await FireAsync(scheduler, new JobDefinition(1, "missing", null, "", 3, 60_000));
         await WaitForAsync(() => logs.Snapshot() is { Length: 1 } records && records[0].Ended);
         using var expiry = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         Assert.True(await scheduler.StopAsync(expiry.Token), "重试等待应随停止结束");
@@ -725,5 +907,46 @@ public class JobSchedulerTests
         Assert.Equal(TimeSpan.FromHours(19), nextDue);
         scheduler.Unschedule(1);
         await StopNowAsync(scheduler);
+    }
+}
+
+/// <summary>按给定顺序答复认领的 Redis，用完后答复 duplicate，并记下每次认领的计划时刻与允许的迟到秒数；续租与释放一律成功。DispatchProxy 要求可派生的公开类型。</summary>
+public class ScriptedRedis : DispatchProxy
+{
+    private readonly ConcurrentQueue<string> _replies = new();
+    private readonly ConcurrentQueue<(long Fire, long Window)> _claims = new();
+    private IDatabase? _database;
+
+    public IConnectionMultiplexer Connection => (IConnectionMultiplexer)(object)this;
+
+    public (long Fire, long Window)[] Claims() => ((ScriptedRedis)_database!)._claims.ToArray();
+
+    public static ScriptedRedis Create(params string[] replies)
+    {
+        var connection = (ScriptedRedis)Create<IConnectionMultiplexer, ScriptedRedis>();
+        connection._database = Create<IDatabase, ScriptedRedis>();
+        foreach (var reply in replies)
+        {
+            ((ScriptedRedis)connection._database)._replies.Enqueue(reply);
+        }
+        return connection;
+    }
+
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+    {
+        if (targetMethod?.Name == nameof(IConnectionMultiplexer.GetDatabase))
+        {
+            return _database;
+        }
+        if (args is not [string, RedisKey[] keys, RedisValue[] values, ..])
+        {
+            throw new NotSupportedException(targetMethod?.Name);
+        }
+        if (keys.Length != 2)
+        {
+            return Task.FromResult(RedisResult.Create((RedisValue)1));
+        }
+        _claims.Enqueue(((long)values[0], (long)values[3]));
+        return Task.FromResult(RedisResult.Create((RedisValue)(_replies.TryDequeue(out var reply) ? reply : "duplicate")));
     }
 }

@@ -6,12 +6,13 @@ namespace Yudao.Framework.Job;
 /// 任务调度器（dotnet/AGENTS.md 第 9 节，语义同 Go <c>framework/job.Scheduler</c>）：默认单实例，集群模式使用 Redis 认领，不读写 qrtz_*，
 /// 不需要额外的表，调度状态保存在内存。
 /// <list type="bullet">
-/// <item>每个调度中的任务一个计时循环，按 Cron 与服务时区算出下一次触发，到点在线程池里执行处理器，计时不会被处理器卡住。
+/// <item>每个调度中的任务一个计时循环，按 Cron 与服务时区算出下一次触发，到点在线程池里执行处理器。
 /// 停机期间错过的触发不补跑，启动后从下一次有效触发开始。</item>
 /// <item>到点后先在锁内确认计时所属的 entry 仍是该任务当前的调度（未被替换、暂停或删除、未在停止），否则不执行；
 /// 没有下一次触发（自然耗尽）或计算出错时，计时结束并移出调度，已被替换的新 entry 不受影响。</item>
 /// <item>同一处理器同一时刻只执行一次（Java <c>@DisallowConcurrentExecution</c>，JobKey 即处理器名）：到点时该处理器仍在执行（含重试）
-/// 则跳过本次触发；手动触发排队等待，与其它执行串行。删除任务（<see cref="Remove"/>）时取消它排队中、尚未开始的手动触发。</item>
+/// 则等它结束，再按计划时刻逐次补上；等了 60 秒以上时合并成一次（<see cref="LatestDue"/>）。等待期间被暂停、删除或替换的不再执行，暂停期间
+/// 错过的触发在恢复后补上。手动触发排队等待，与其它执行串行。删除任务（<see cref="Remove"/>）时取消它排队中、尚未开始的手动触发。</item>
 /// <item>失败后按重试次数与间隔（毫秒）重试，每次尝试写一条执行日志，execute_index 从 1 递增；手动触发不重试。</item>
 /// <item>停止时不再触发、不再开始新的尝试（含已到点、尚未写日志的第一次），等计时循环与正在执行的处理器结束；到期后取消处理器的令牌，
 /// 再至多等 <see cref="StopGrace"/> 让响应取消的处理器写完结果。执行日志的读写不用处理器的令牌，每次限时 10 秒，
@@ -25,6 +26,9 @@ public sealed partial class JobScheduler : IDisposable
 
     /// <summary>计时一次最长等待的片段：<see cref="Task.Delay(TimeSpan, TimeProvider, CancellationToken)"/> 的上限约 24 天。</summary>
     private static readonly TimeSpan MaxDelayChunk = TimeSpan.FromHours(6);
+
+    /// <summary>Quartz 的 <c>org.quartz.jobStore.misfireThreshold</c>（Java 配置为 60000 毫秒）。</summary>
+    private static readonly TimeSpan MisfireThreshold = TimeSpan.FromSeconds(60);
 
     private readonly Dictionary<string, IJobHandler> _handlers;
     private readonly IJobLogSink _logs;
@@ -41,6 +45,9 @@ public sealed partial class JobScheduler : IDisposable
 
     /// <summary>不再触发的定义（表达式不正确、已耗尽或计算出错），集群对账据此跳过，替换或停止调度时清除。</summary>
     private readonly Dictionary<long, JobDefinition> _finished = new();
+
+    /// <summary>暂停的任务在暂停时的调度，恢复时据此补上错过的触发；重新调度、删除与「同步」时清除。</summary>
+    private readonly Dictionary<long, Entry> _paused = new();
     private readonly Dictionary<string, SemaphoreSlim> _busy = new(StringComparer.Ordinal);
     private readonly Dictionary<long, HashSet<PendingTrigger>> _pending = new();
     private readonly WorkCounter _running = new();
@@ -91,6 +98,7 @@ public sealed partial class JobScheduler : IDisposable
     /// <summary>
     /// 按 <paramref name="definition"/> 替换该任务的调度，返回是否在调度中：表达式不能解析、没有下一次触发或计算出错时
     /// 只停止旧的调度、不登记（不计为调度成功）。正在执行的处理器与排队中的手动触发不受影响。
+    /// 任务由 <see cref="Unschedule"/> 暂停、处理器与表达式都没有变时，接着暂停前的下一次触发，已过的随即补上（Quartz resumeTrigger）。
     /// </summary>
     public bool Schedule(JobDefinition definition)
     {
@@ -98,11 +106,32 @@ public sealed partial class JobScheduler : IDisposable
         var cron = TryParse(definition.CronExpression);
         DateTimeOffset? first = null;
         var failed = false;
+        DateTimeOffset? resumed = null;
+        var from = _time.GetUtcNow();
+        lock (_gate)
+        {
+            if (_paused.TryGetValue(definition.Id, out var paused) && paused.Definition.HandlerName == definition.HandlerName
+                && paused.Definition.CronExpression == definition.CronExpression)
+            {
+                if (paused.Fired is { } fired)
+                {
+                    from = fired;
+                }
+                else
+                {
+                    resumed = paused.First;
+                }
+            }
+        }
         if (cron is not null)
         {
             try
             {
-                first = cron.GetNextValidTimeAfter(_time.GetUtcNow());
+                first = resumed ?? cron.GetNextValidTimeAfter(from);
+                if (first is { } due)
+                {
+                    first = LatestDue(cron, due, due);
+                }
             }
             catch (CronComputeException exception)
             {
@@ -115,8 +144,8 @@ public sealed partial class JobScheduler : IDisposable
 
     /// <summary>
     /// 同 <see cref="Schedule"/>，但第一次触发用调用方先算好的 <paramref name="first"/>（任务创建、修改在写库之后、提交之前按同一表达式算出，
-    /// 对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发一次（Cron 触发器默认的 misfire 策略
-    /// <c>MISFIRE_INSTRUCTION_SMART_POLICY</c> 即 FIRE_ONCE_NOW），之后从当前时刻起算；没有之后的触发时计时随之结束。
+    /// 对应 Quartz 加入调度时存进触发器的下一次触发时间）：first 已过时立即触发，之后从 first 起算（逾期 60 秒以上时见
+    /// <see cref="LatestDue"/>）；没有之后的触发时计时随之结束。
     /// 不会因为提交期间这一时刻已过而跳过一次性任务的最后一次触发。
     /// </summary>
     public bool ScheduleFirst(JobDefinition definition, DateTimeOffset first)
@@ -144,6 +173,7 @@ public sealed partial class JobScheduler : IDisposable
         lock (_gate)
         {
             UnscheduleLocked(definition.Id, cancel);
+            _paused.Remove(definition.Id);
             if (_stopping)
             {
                 scheduled = false;
@@ -179,12 +209,16 @@ public sealed partial class JobScheduler : IDisposable
         return scheduled;
     }
 
-    /// <summary>停止该任务的调度（暂停）；正在执行的处理器与排队中的手动触发不受影响。</summary>
+    /// <summary>停止该任务的调度（暂停），等待处理器空闲的触发不再执行；正在执行的处理器与排队中的手动触发不受影响。</summary>
     public void Unschedule(long id)
     {
         List<CancellationTokenSource> cancel = [];
         lock (_gate)
         {
+            if (_entries.TryGetValue(id, out var entry))
+            {
+                _paused[id] = entry;
+            }
             UnscheduleLocked(id, cancel);
         }
         Cancel(cancel);
@@ -200,6 +234,7 @@ public sealed partial class JobScheduler : IDisposable
         lock (_gate)
         {
             UnscheduleLocked(id, cancel);
+            _paused.Remove(id);
             if (_pending.Remove(id, out var queued))
             {
                 foreach (var trigger in queued)
@@ -209,6 +244,15 @@ public sealed partial class JobScheduler : IDisposable
             }
         }
         Cancel(cancel);
+    }
+
+    /// <summary>「同步」重建全部触发器（Java syncJob 先删再加）：暂停的任务恢复后从当前时刻起算，不补同步之前错过的触发。</summary>
+    public void ForgetPaused()
+    {
+        lock (_gate)
+        {
+            _paused.Clear();
+        }
     }
 
     private void UnscheduleLocked(long id, List<CancellationTokenSource> cancel)
@@ -267,51 +311,66 @@ public sealed partial class JobScheduler : IDisposable
     {
         try
         {
-            DateTimeOffset? last = null;
-            while (true)
+            DateTimeOffset? next = entry.First; // 第一次用 Schedule 算好的触发时间
+            while (next is { } planned)
             {
-                var next = entry.First; // 第一次用 Schedule 算好的触发时间
-                if (last is { } previous)
-                {
-                    var from = _time.GetUtcNow();
-                    if (previous > from)
-                    {
-                        from = previous;
-                    }
-                    DateTimeOffset? following;
-                    try
-                    {
-                        following = entry.Cron.GetNextValidTimeAfter(from);
-                    }
-                    catch (CronComputeException exception)
-                    {
-                        LogNextFireFailed(_logger, entry.Definition.Id, exception.JavaException);
-                        Retire(entry);
-                        return;
-                    }
-                    if (following is not { } value)
-                    {
-                        LogNoNextFire(_logger, entry.Definition.Id);
-                        Retire(entry);
-                        return;
-                    }
-                    next = value;
-                }
-                if (!await WaitUntilAsync(next, entry.StopSource.Token).ConfigureAwait(false))
+                if (!await WaitUntilAsync(planned, entry.StopSource.Token).ConfigureAwait(false)
+                    || await FireAsync(entry.Definition, entry, planned).ConfigureAwait(false) is not { } fired)
                 {
                     return;
                 }
-                last = next;
-                if (!FireIf(entry.Definition, entry, next))
-                {
-                    return;
-                }
+                next = Following(entry, fired);
             }
         }
         finally
         {
             _timers.Decrement();
         }
+    }
+
+    /// <summary>从计划时刻 <paramref name="fired"/>（不是当前时刻）起算下一次触发；没有或计算出错时移出调度，返回 null。</summary>
+    private DateTimeOffset? Following(Entry entry, DateTimeOffset fired)
+    {
+        try
+        {
+            if (entry.Cron.GetNextValidTimeAfter(fired) is { } next)
+            {
+                return next;
+            }
+            LogNoNextFire(_logger, entry.Definition.Id);
+        }
+        catch (CronComputeException exception)
+        {
+            LogNextFireFailed(_logger, entry.Definition.Id, exception.JavaException);
+        }
+        Retire(entry);
+        return null;
+    }
+
+    /// <summary>
+    /// 现在应执行的计划时刻：逾期不到 60 秒时就是 <paramref name="planned"/>，错过的逐次补上；60 秒以上按 Quartz 的 misfire 只补一次
+    /// （FIRE_ONCE_NOW，之后从当前时刻起算），取不晚于现在的最后一个计划时刻，各实例得到的值相同。<paramref name="from"/> 是查找的起点。
+    /// </summary>
+    private DateTimeOffset LatestDue(CronExpression? cron, DateTimeOffset planned, DateTimeOffset from)
+    {
+        var now = _time.GetUtcNow();
+        if (cron is null || now - planned < MisfireThreshold)
+        {
+            return planned;
+        }
+        var fire = from;
+        try
+        {
+            while (cron.GetNextValidTimeAfter(fire) is { } later && later <= now)
+            {
+                fire = later;
+            }
+        }
+        catch (CronComputeException)
+        {
+            // 随后算下一次时同样出错，由 Following 停止调度
+        }
+        return fire;
     }
 
     /// <summary>等到 <paramref name="next"/>，返回 true；等待期间被停止（暂停、替换、删除、停止服务）返回 false。</summary>
@@ -350,34 +409,35 @@ public sealed partial class JobScheduler : IDisposable
         Cancel(cancel);
     }
 
-    /// <summary>Cron 到点：处理器空闲时在线程池里执行，仍在执行时跳过本次。</summary>
-    internal void Fire(JobDefinition definition) => FireIf(definition, null);
-
     /// <summary>
-    /// 同 <see cref="Fire"/>；<paramref name="entry"/> 不为 null 时先在锁内确认它仍是该任务当前的 entry（计时与替换、暂停、删除并发时，
-    /// 可能先等到已到点的计时），不是时不执行并返回 false，计时随之结束。
+    /// Cron 到点：等处理器空闲后在线程池里开始执行，返回实际执行的计划时刻，不等执行结束。<paramref name="entry"/> 不为 null 时，等待期间或
+    /// 开始之前它不再是该任务当前的 entry（暂停、删除、替换）则不执行并返回 null，计时随之结束。
     /// </summary>
-    internal bool FireIf(JobDefinition definition, Entry? entry, DateTimeOffset? planned = null)
+    internal async Task<DateTimeOffset?> FireAsync(JobDefinition definition, Entry? entry, DateTimeOffset planned)
     {
+        var stop = entry?.StopSource.Token ?? _stoppedCts.Token;
+        if (_cluster is not null)
+        {
+            return await FireClusterAsync(definition, entry, planned, stop).ConfigureAwait(false);
+        }
         SemaphoreSlim semaphore;
         lock (_gate)
         {
-            if (_stopping || (entry is not null && !(_entries.TryGetValue(definition.Id, out var current) && ReferenceEquals(current, entry))))
-            {
-                return false;
-            }
-            if (_cluster is not null)
-            {
-                QueueCluster(definition, planned);
-                return true;
-            }
             semaphore = SemaphoreLocked(definition.HandlerName);
-            if (!semaphore.Wait(0))
-            {
-                LogSkipped(_logger, definition.Id, definition.HandlerName);
-                return true;
-            }
-            _running.Increment();
+        }
+        try
+        {
+            await semaphore.WaitAsync(stop).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        var fire = LatestDue(entry?.Cron, planned, planned);
+        if (!TryStart(entry, fire))
+        {
+            semaphore.Release();
+            return null;
         }
         _ = Task.Run(async () =>
         {
@@ -391,7 +451,29 @@ public sealed partial class JobScheduler : IDisposable
                 _running.Decrement();
             }
         });
-        return true;
+        return fire;
+    }
+
+    /// <summary>在锁内确认未在停止、<paramref name="entry"/> 仍是当前的调度，记下计划时刻并计入正在执行。</summary>
+    private bool TryStart(Entry? entry, DateTimeOffset fire)
+    {
+        lock (_gate)
+        {
+            if (_stopping)
+            {
+                return false;
+            }
+            if (entry is not null)
+            {
+                if (!_entries.TryGetValue(entry.Definition.Id, out var current) || !ReferenceEquals(current, entry))
+                {
+                    return false;
+                }
+                entry.Fired = fire;
+            }
+            _running.Increment();
+            return true;
+        }
     }
 
     /// <summary>
@@ -411,7 +493,7 @@ public sealed partial class JobScheduler : IDisposable
             }
             if (_cluster is not null)
             {
-                QueueCluster(definition, null);
+                QueueCluster(definition);
                 return;
             }
             semaphore = SemaphoreLocked(definition.HandlerName);
@@ -730,6 +812,9 @@ public sealed partial class JobScheduler : IDisposable
         /// <summary>第一次触发：Schedule 时算出，或 ScheduleFirst 传入（可能已过，立即触发）。</summary>
         public DateTimeOffset First { get; } = first;
 
+        /// <summary>已处理的最后一个计划时刻，在调度器的锁内读写；恢复调度时从它起算。</summary>
+        public DateTimeOffset? Fired { get; set; }
+
         public CancellationTokenSource StopSource { get; } = new();
     }
 
@@ -803,9 +888,6 @@ public sealed partial class JobScheduler : IDisposable
 
     [LoggerMessage(Level = LogLevel.Information, Message = "定时任务没有下一次触发时间，停止调度 jobId={JobId}")]
     private static partial void LogNoNextFire(ILogger logger, long jobId);
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "定时任务的处理器仍在执行，跳过本次触发 jobId={JobId} handler={Handler}")]
-    private static partial void LogSkipped(ILogger logger, long jobId, string handler);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "创建定时任务日志失败 jobId={JobId} type={Type}")]
     private static partial void LogCreateFailed(ILogger logger, long jobId, string type);
