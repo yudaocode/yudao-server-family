@@ -26,7 +26,11 @@ final class ConnectionFactory
             'default' => 'main',
             'connections' => [
                 'main' => [
-                    'type' => $db['scheme'] === DbType::POSTGRE_SQL ? PostgresConnection::class : $db['scheme'],
+                    'type' => match ($db['scheme']) {
+                        DbType::POSTGRE_SQL => PostgresConnection::class,
+                        DbType::SQL_SERVER => SqlServerConnection::class,
+                        default => $db['scheme'],
+                    },
                     'hostname' => $db['host'],
                     'hostport' => (string) $db['port'],
                     'database' => $db['database'],
@@ -40,7 +44,15 @@ final class ConnectionFactory
                     'trigger_sql' => false,
                     'break_reconnect' => $reconnect,
                     'auto_param_bind' => true,
-                    'params' => [
+                    'encrypt' => $db['encrypt'] ?? true,
+                    'trust_server_certificate' => $db['trustServerCertificate'] ?? false,
+                    // pdo_sqlsrv 的连接不接受 EMULATE_PREPARES、TIMEOUT（默认原生预处理，超时写在 DSN）；数字按整数读取、
+                    // 小数补上前导 0（默认读成 .50）要另开
+                    'params' => $db['scheme'] === DbType::SQL_SERVER ? [
+                        \PDO::ATTR_STATEMENT_CLASS => [TypedStatement::class],
+                        (int) constant('PDO::SQLSRV_ATTR_FETCHES_NUMERIC_TYPE') => true,
+                        (int) constant('PDO::SQLSRV_ATTR_FORMAT_DECIMALS') => true,
+                    ] : [
                         \PDO::ATTR_EMULATE_PREPARES => false,
                         \PDO::ATTR_STRINGIFY_FETCHES => false,
                         \PDO::ATTR_TIMEOUT => 5,

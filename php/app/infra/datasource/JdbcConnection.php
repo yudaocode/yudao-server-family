@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\infra\datasource;
 
+use app\framework\db\SqlServerConnection;
+
 /**
  * 按 JDBC 地址建立 PDO 连接（同 Go `isConnectionOK`、`OpenJDBC`）。多个主机依次尝试，第一个能连上的为准。
  *
@@ -39,14 +41,16 @@ final class JdbcConnection
     {
         $parsed = JdbcUrl::parse($url);
         if ($parsed === null) {
-            throw new \RuntimeException('不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://）');
+            throw new \RuntimeException('不支持的 JDBC 地址（只支持 jdbc:mysql://、jdbc:postgresql://、jdbc:sqlserver://）');
         }
         $last = null;
         foreach ($parsed->hosts as $host) {
             try {
-                return $parsed->kind === JdbcUrl::MYSQL
-                    ? self::openMysql($parsed, $host['host'], $host['port'], $username, $password)
-                    : self::openPostgresql($parsed, $host['host'], $host['port'], $username, $password);
+                return match ($parsed->kind) {
+                    JdbcUrl::MYSQL => self::openMysql($parsed, $host['host'], $host['port'], $username, $password),
+                    JdbcUrl::SQLSERVER => self::openSqlServer($parsed, $host['host'], $host['port'], $username, $password),
+                    default => self::openPostgresql($parsed, $host['host'], $host['port'], $username, $password),
+                };
             } catch (\PDOException $e) {
                 $last = $e;
             }
@@ -72,6 +76,17 @@ final class JdbcConnection
                 ini_set('mysqlnd.net_read_timeout', $previous);
             }
         }
+    }
+
+    /** 加密与证书校验同 mssql-jdbc 的 encrypt、trustServerCertificate；语句超时 5 秒。 */
+    private static function openSqlServer(JdbcUrl $url, string $host, int $port, string $username, string $password): \PDO
+    {
+        $encrypt = $url->sqlServerEncrypt() ?? throw new \PDOException('不支持的 encrypt');
+        $trust = strtolower($url->params->first('trustservercertificate') ?? '') === 'true';
+        $pdo = new \PDO(SqlServerConnection::dsn($host, $port, $url->database, $encrypt, $trust), $username, $password, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]);
+        $pdo->setAttribute((int) constant('PDO::SQLSRV_ATTR_QUERY_TIMEOUT'), self::TIMEOUT_SECONDS);
+
+        return $pdo;
     }
 
     private static function openPostgresql(JdbcUrl $url, string $host, int $port, string $username, string $password): \PDO

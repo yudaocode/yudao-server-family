@@ -35,8 +35,12 @@ final class ApiLogServiceTest extends IntegrationTestCase
         // request_params 截到 8000、result_msg 截到 512 个 UTF-16 码元，以 ... 结尾
         self::assertSame(str_repeat('中', 7997) . '...', $row['request_params']);
         self::assertSame(str_repeat('m', 509) . '...', $row['result_msg']);
-        // 带小数秒写入，MySQL 按 datetime(0) 四舍五入；PostgreSQL timestamp 保留微秒（与 Java 写入一致）
-        self::assertSame(self::isPostgres() ? '2026-01-02 03:04:05.6' : '2026-01-02 03:04:06', $row['begin_time']);
+        // 带小数秒写入，MySQL 按 datetime(0) 四舍五入；PostgreSQL timestamp、SQL Server datetime2 保留小数（与 Java 写入一致）
+        self::assertSame(match (true) {
+            self::isPostgres() => '2026-01-02 03:04:05.6',
+            self::isSqlServer() => '2026-01-02 03:04:05.6000000',
+            default => '2026-01-02 03:04:06',
+        }, $row['begin_time']);
         self::assertSame('', $row['trace_id']);
         self::assertSame('yudao-server', $row['application_name']);
         // 访问日志在 Spring Security 之外写入、没有登录用户，creator 照 DefaultDBFieldHandler 为 SQL NULL
@@ -53,10 +57,10 @@ final class ApiLogServiceTest extends IntegrationTestCase
         self::assertSame($id, $list[0]['id']);
         self::assertNull($list[0]['responseBody']);
 
-        // 其它列不截断：user_ip 超出 varchar(50) 时严格模式拒绝写入
+        // 其它列不截断：user_ip 超出列宽（varchar(50)，SQL Server 是 nvarchar(100)）时数据库拒绝写入
         $overlong = $agent . '-ip';
         try {
-            $service->createApiAccessLog($this->access($overlong, $tenant, '{}', '', str_repeat('1', 51), $begin));
+            $service->createApiAccessLog($this->access($overlong, $tenant, '{}', '', str_repeat('1', 101), $begin));
             self::fail('超出列宽应写库失败');
         } catch (\Throwable $e) {
             self::assertNotInstanceOf(ServiceException::class, $e);

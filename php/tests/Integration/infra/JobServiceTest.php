@@ -18,6 +18,7 @@ use app\infra\job\JobService;
 use Psr\Log\AbstractLogger;
 use tests\Integration\IntegrationTestCase;
 use think\db\ConnectionInterface;
+use think\db\exception\PDOException;
 use think\db\PDOConnection;
 
 /**
@@ -72,7 +73,7 @@ final class JobServiceTest extends IntegrationTestCase
             try {
                 $service->createJob(1, $this->req(id: $negative));
                 self::fail('负数编号应按系统异常失败');
-            } catch (\RuntimeException) {
+            } catch (\RuntimeException|PDOException) {
             }
         }
         self::assertSame($before, $this->jobCount());
@@ -152,7 +153,8 @@ final class JobServiceTest extends IntegrationTestCase
     /**
      * 经正常的创建、修改入口：写入已提交之后释放处理器名锁失败，照常返回、记一条警告，行已提交，锁已不在，连接不在事务里、
      * 之后的创建照常；释放成功（RELEASE_LOCK 为 1）时不记警告。释放失败用触发器在写入里先放掉本连接的锁制造（之后的
-     * 释放返回 NULL）：MySQL 触发器 `DO RELEASE_LOCK`，PostgreSQL 的 plpgsql 触发器 `pg_advisory_unlock`。
+     * 释放返回 NULL）：MySQL 触发器 `DO RELEASE_LOCK`，PostgreSQL 的 plpgsql 触发器 `pg_advisory_unlock`，
+     * SQL Server 触发器 `sp_releaseapplock`。
      */
     public function testUnlockFailureAfterCommitKeepsResult(): void
     {
@@ -164,6 +166,12 @@ final class JobServiceTest extends IntegrationTestCase
                 . 'END IF; RETURN NEW; END $$');
             self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_i AFTER INSERT ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
             self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_u AFTER UPDATE ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
+        } elseif (self::isSqlServer()) {
+            foreach (['i' => ['INSERT', 'it-job-unlock'], 'u' => ['UPDATE', 'it-job-unlock-改']] as $suffix => [$event, $name]) {
+                self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_' . $suffix . ' ON ' . JobRepository::TABLE . ' AFTER ' . $event . ' AS BEGIN SET NOCOUNT ON; '
+                    . "DECLARE @lock nvarchar(255); SELECT @lock = 'yudao:job_handler:' + LOWER(CONVERT(varchar(40), HASHBYTES('SHA1', CAST(handler_name AS varchar(64))), 2)) "
+                    . "FROM inserted WHERE name = N'$name'; IF @lock IS NOT NULL EXEC sp_releaseapplock @Resource = @lock, @LockOwner = 'Session'; END");
+            }
         } else {
             $release = "DO RELEASE_LOCK(CONCAT('yudao:job_handler:', SHA1(CONCAT(COALESCE(DATABASE(), ''), ':', NEW.handler_name))))";
             self::pdo()->execute('CREATE TRIGGER `' . $trigger . '_i` AFTER INSERT ON ' . JobRepository::TABLE . " FOR EACH ROW BEGIN IF NEW.name = 'it-job-unlock' THEN " . $release . '; END IF; END');
@@ -195,6 +203,8 @@ final class JobServiceTest extends IntegrationTestCase
                 self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_i ON ' . JobRepository::TABLE);
                 self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_u ON ' . JobRepository::TABLE);
                 self::pdo()->execute('DROP FUNCTION IF EXISTS ' . $trigger . '()');
+            } elseif (self::isSqlServer()) {
+                self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_i, ' . $trigger . '_u');
             } else {
                 self::pdo()->execute('DROP TRIGGER IF EXISTS `' . $trigger . '_i`');
                 self::pdo()->execute('DROP TRIGGER IF EXISTS `' . $trigger . '_u`');
@@ -213,6 +223,9 @@ final class JobServiceTest extends IntegrationTestCase
             if (self::isPostgres()) {
                 $pid = (int) $conn->query('SELECT pg_backend_pid() AS id')[0]['id'];
                 self::pdo()->query('SELECT pg_terminate_backend(?) AS killed', [$pid]);
+            } elseif (self::isSqlServer()) {
+                $id = (int) $conn->query('SELECT @@SPID AS id')[0]['id'];
+                self::pdo()->execute('KILL ' . $id);
             } else {
                 $id = (int) $conn->query('SELECT CONNECTION_ID() AS id')[0]['id'];
                 self::pdo()->execute('KILL ' . $id);
@@ -259,8 +272,12 @@ final class JobServiceTest extends IntegrationTestCase
     {
         $table = JobRepository::TABLE;
         $backup = 'it_job_backup_' . self::suffix();
-        self::pdo()->execute("CREATE TABLE $backup " . (self::isPostgres() ? "(LIKE $table)" : "LIKE $table"));
-        self::pdo()->execute("INSERT INTO $backup SELECT * FROM $table");
+        if (self::isSqlServer()) {
+            self::pdo()->execute("SELECT * INTO $backup FROM $table");
+        } else {
+            self::pdo()->execute("CREATE TABLE $backup " . (self::isPostgres() ? "(LIKE $table)" : "LIKE $table"));
+            self::pdo()->execute("INSERT INTO $backup SELECT * FROM $table");
+        }
         try {
             self::pdo()->execute("DELETE FROM $table");
             $startAt = microtime(true) + 8;
@@ -274,7 +291,12 @@ final class JobServiceTest extends IntegrationTestCase
             self::assertSame(1, $this->jobCount());
         } finally {
             self::pdo()->execute("DELETE FROM $table");
-            self::pdo()->execute("INSERT INTO $table SELECT * FROM $backup");
+            if (self::isSqlServer()) {
+                $columns = '[' . implode('], [', array_keys(self::pdo()->getFields($table))) . ']';
+                self::pdo()->execute("SET IDENTITY_INSERT $table ON; INSERT INTO $table ($columns) SELECT $columns FROM $backup; SET IDENTITY_INSERT $table OFF");
+            } else {
+                self::pdo()->execute("INSERT INTO $table SELECT * FROM $backup");
+            }
             self::pdo()->execute("DROP TABLE $backup");
         }
     }

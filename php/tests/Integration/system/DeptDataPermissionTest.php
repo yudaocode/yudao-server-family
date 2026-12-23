@@ -87,9 +87,13 @@ final class DeptDataPermissionTest extends IntegrationTestCase
             return (string) preg_replace('/\s+/', ' ', $query->buildSql(false));
         };
         $both = DataPermissionScope::of(7, new DeptDataPermission(self: true, deptIds: [3, 4]));
-        $quote = self::isPostgres() ? '"' : '`';
+        $quoted = match (true) {
+            self::isPostgres() => '"$1"',
+            self::isSqlServer() => '[$1]',
+            default => '`$1`',
+        };
         self::assertStringEndsWith(
-            str_replace('`', $quote, "WHERE `tenant_id` = '1' AND ( `system_users`.`dept_id` IN ('3','4') OR `system_users`.`id` = '7' )"),
+            'WHERE ' . preg_replace('/`(\w+)`/', $quoted, "`tenant_id` = '1' AND ( `system_users`.`dept_id` IN ('3','4') OR `system_users`.`id` = '7' )"),
             $sql($both->users($query()->where('tenant_id', '=', 1), 'system_users')),
         );
         self::assertStringContainsString('1 = 0', $sql(DataPermissionScope::of(7, new DeptDataPermission(self: true))

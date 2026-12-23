@@ -26,7 +26,7 @@ final class ExplicitIdTest extends IntegrationTestCase
 
     public function testInsertRowReturnsPersistedKey(): void
     {
-        self::skipOnPostgres('显式编号照写是 MySQL 自增主键的行为；PostgreSQL 上序列覆盖请求的编号（同 Java），见 testPostgresSequenceOverridesRequestedId');
+        self::onlyMySql('显式编号照写是 MySQL 自增主键的行为；PostgreSQL 上序列覆盖请求的编号（同 Java），见 testPostgresSequenceOverridesRequestedId');
         $conn = self::conn();
         $now = self::make(YudaoConfig::class)->now();
 
@@ -101,7 +101,7 @@ final class ExplicitIdTest extends IntegrationTestCase
     public function testPostgresSequenceOverridesRequestedId(): void
     {
         if (!self::isPostgres()) {
-            self::markTestSkipped('MySQL 不运行：PostgreSQL 序列主键');
+            self::markTestSkipped('只在 PostgreSQL 运行：序列主键');
         }
         $conn = self::conn();
         $now = self::make(YudaoConfig::class)->now();
@@ -134,7 +134,7 @@ final class ExplicitIdTest extends IntegrationTestCase
 
     public function testExplicitTenantIdOwnsAdminRowsAndRollsBack(): void
     {
-        self::skipOnPostgres('请求的租户编号在 PostgreSQL 上被序列覆盖（同 Java），用例按请求编号查回；序列主键见 testPostgresSequenceOverridesRequestedId，事务回滚见 DatabaseBehaviourTest');
+        self::onlyMySql('请求的租户编号在 PostgreSQL 上被序列覆盖（同 Java），用例按请求编号查回；序列主键见 testPostgresSequenceOverridesRequestedId，事务回滚见 DatabaseBehaviourTest');
         $conn = self::conn();
         $service = self::make(TenantManageService::class);
         $op = new OperateLogRequest(1, 2, 'POST', '/admin-api/system/tenant/create', '127.0.0.1', 'it');
@@ -176,7 +176,7 @@ final class ExplicitIdTest extends IntegrationTestCase
      */
     public function testRoleMenuNullIsRejectedByDatabase(): void
     {
-        self::skipOnPostgres('验证 MySQL 严格模式（sql_mode）下多行 INSERT 的 NULL；PostgreSQL 没有非严格模式');
+        self::onlyMySql('验证 MySQL 严格模式（sql_mode）下多行 INSERT 的 NULL；PostgreSQL 没有非严格模式');
         $conn = self::conn();
         self::assertSame('NO', self::scalar('SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() '
             . "AND TABLE_NAME = 'system_role_menu' AND COLUMN_NAME = 'menu_id'"));

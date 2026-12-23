@@ -56,7 +56,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
             proc_close($child['process']);
         }
         $conn = self::pdo();
-        if (!self::isPostgres()) {
+        if (!self::isPostgres() && !self::isSqlServer()) {
             $conn->execute('DROP TRIGGER IF EXISTS `' . $this->trigger . '`');
         }
         Db::table($conn, SocialUserRepository::TABLE)->where('openid', '=', $this->openid)->update(['deleted' => 1]);
@@ -64,7 +64,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
 
     public function testConcurrentFirstSavesProduceOneRow(): void
     {
-        self::skipOnPostgres('子进程停在锁等待上的观测点是 MySQL PROCESSLIST 的 User lock（PostgreSQL 的等待是轮询 pg_try_advisory_lock，没有等待状态可查）；跨连接互斥、限时与释放返回值由 NamedLockTest 在两种库上覆盖');
+        self::onlyMySql('子进程停在锁等待上的观测点是 MySQL PROCESSLIST 的 User lock（PostgreSQL 的等待是轮询 pg_try_advisory_lock，没有等待状态可查）；跨连接互斥、限时与释放返回值由 NamedLockTest 在两种库上覆盖');
         $conn = self::pdo();
         $tenantId = self::createTenant('it-social-lock-' . self::suffix());
         $gate = 'it-social-gate-' . self::suffix();
@@ -97,7 +97,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
      */
     public function testSaveWaitsForLockHeldUntilCommit(): void
     {
-        self::skipOnPostgres('子进程停在锁等待上的观测点是 MySQL PROCESSLIST 的 User lock（PostgreSQL 的等待是轮询 pg_try_advisory_lock，没有等待状态可查）；跨连接互斥、限时与释放返回值由 NamedLockTest 在两种库上覆盖');
+        self::onlyMySql('子进程停在锁等待上的观测点是 MySQL PROCESSLIST 的 User lock（PostgreSQL 的等待是轮询 pg_try_advisory_lock，没有等待状态可查）；跨连接互斥、限时与释放返回值由 NamedLockTest 在两种库上覆盖');
         $conn = self::pdo();
         $tenantId = self::createTenant('it-social-lock-' . self::suffix());
         $repository = self::make(SocialUserRepository::class);
@@ -124,7 +124,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
 
     /**
      * 保存已提交之后释放身份锁失败：照常返回已保存的结果、记警告，行已提交、锁已不在；保存本身失败时仍抛原异常。
-     * 释放失败用两种真实情形制造：本连接已不持有锁（释放返回 NULL），以及连接被服务端断开（释放查询出错；MySQL KILL，
+     * 释放失败用两种真实情形制造：本连接已不持有锁（释放返回 NULL），以及连接被服务端断开（释放查询出错；MySQL、SQL Server KILL，
      * PostgreSQL pg_terminate_backend）。
      */
     public function testUnlockFailureAfterCommitKeepsResult(): void
@@ -141,7 +141,7 @@ final class SocialUserSaveLockTest extends IntegrationTestCase
             if (self::isPostgres()) {
                 self::pdo()->query('SELECT pg_terminate_backend(?) AS killed', [(int) $conn->query('SELECT pg_backend_pid() AS id')[0]['id']]);
             } else {
-                $id = (int) $conn->query('SELECT CONNECTION_ID() AS id')[0]['id'];
+                $id = (int) $conn->query(self::isSqlServer() ? 'SELECT @@SPID AS id' : 'SELECT CONNECTION_ID() AS id')[0]['id'];
                 self::pdo()->execute('KILL ' . $id);
             }
         };

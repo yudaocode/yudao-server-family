@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\datasource;
 
+use app\framework\db\SqlServerConnection;
 use app\infra\datasource\DataSourceConfigDO;
 use app\infra\datasource\JdbcConnection;
 use app\infra\datasource\JdbcUrl;
@@ -24,6 +25,10 @@ final class JdbcUrlTest extends TestCase
             ['jdbc:mysql://[::1]:3310/x%20y', 'mysql', [['::1', 3310]], 'x y'],
             ['jdbc:postgresql://127.0.0.1/yudao?sslmode=disable&currentSchema=s1', 'postgresql', [['127.0.0.1', 5432]], 'yudao'],
             ['jdbc:postgresql://[::1]/', 'postgresql', [['::1', 5432]], ''],
+            ['jdbc:sqlserver://h;databaseName=x', 'sqlserver', [['h', 1433]], 'x'],
+            ['jdbc:sqlserver://h:1434;encrypt=false; DATABASE = {a;b}}c} ;database=other;', 'sqlserver', [['h', 1434]], 'a;b}c'],
+            ['jdbc:sqlserver://h;user=;databaseName=y', 'sqlserver', [['h', 1433]], 'y'],
+            ['jdbc:sqlserver://h', 'sqlserver', [['h', 1433]], ''],
         ];
         foreach ($cases as [$raw, $kind, $hosts, $database]) {
             $parsed = JdbcUrl::parse($raw);
@@ -33,7 +38,8 @@ final class JdbcUrlTest extends TestCase
             self::assertSame($database, $parsed->database, $raw);
         }
         foreach ([
-            '', ' jdbc:mysql://h/x', 'JDBC:MYSQL://h/x', 'jdbc:oracle:thin:@127.0.0.1:1521:xe', 'jdbc:sqlserver://h;databaseName=x',
+            '', ' jdbc:mysql://h/x', 'JDBC:MYSQL://h/x', 'jdbc:oracle:thin:@127.0.0.1:1521:xe',
+            'jdbc:sqlserver://h\\instance;databaseName=x', 'jdbc:sqlserver://h,1433;databaseName=x', 'jdbc:sqlserver://h;databaseName', 'jdbc:sqlserver://h;databaseName={x',
             'jdbc:mysql://user:pw@h/x', 'jdbc:mysql://address=(host=h)(port=3306)/x', 'jdbc:mysql://h:0/x', 'jdbc:mysql://h:70000/x',
             'jdbc:mysql://h:abc/x', 'jdbc:mysql://[::1/x', 'jdbc:mysql://h/x?a=%zz',
             // PDO 的 DSN 以 ; 分隔：主机、库名里的 ; 不能拼进别的连接参数
@@ -60,8 +66,25 @@ final class JdbcUrlTest extends TestCase
         self::assertSame('verify-full', $pg->postgresqlSslMode());
     }
 
+    public function testSqlServerEncrypt(): void
+    {
+        foreach (['' => 'yes', ';encrypt=true' => 'yes', ';Encrypt=FALSE' => 'no', ';encrypt=strict' => 'strict', ';encrypt=maybe' => null] as $text => $want) {
+            $parsed = JdbcUrl::parse('jdbc:sqlserver://h' . $text);
+            self::assertNotNull($parsed);
+            self::assertSame($want, $parsed->sqlServerEncrypt(), $text);
+        }
+        self::assertSame(
+            'sqlsrv:Server=tcp:h,1433;Database={a;b}}c};LoginTimeout=5;Encrypt=yes;TrustServerCertificate=no',
+            SqlServerConnection::dsn('h', 1433, 'a;b}c', 'yes', false),
+        );
+    }
+
     public function testMaster(): void
     {
+        self::assertSame(
+            'jdbc:sqlserver://h:1433;databaseName=yudao;encrypt=true;trustServerCertificate=true',
+            DataSourceConfigDO::master('sqlserver://u:p@h:1433/yudao?trustServerCertificate=true&encrypt=true&password=leak')?->url,
+        );
         $master = DataSourceConfigDO::master('mysql://ro%20ot:secret-pw@127.0.0.1:3306/yudao?charset=utf8mb4&tls=custom&password=leak&timezone=Asia%2FShanghai');
         self::assertNotNull($master);
         self::assertSame(

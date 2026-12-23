@@ -42,6 +42,16 @@ final class YudaoConfigTest extends TestCase
         self::assertSame('clickWord', $config->captchaType);
     }
 
+    public function testSqlServer(): void
+    {
+        self::assertSame(
+            ['scheme' => 'sqlsrv', 'host' => 'db', 'port' => 1433, 'user' => 'u', 'password' => 'p}1', 'database' => 'yudao', 'encrypt' => true, 'trustServerCertificate' => false],
+            YudaoConfig::parseDatabaseUrl('sqlserver://u:p%7D1@db/yudao'),
+        );
+        $config = YudaoConfig::parseDatabaseUrl('sqlserver://u:p@db:1434/yudao?encrypt=false&trustServerCertificate=true');
+        self::assertSame([1434, false, true], [$config['port'], $config['encrypt'] ?? null, $config['trustServerCertificate'] ?? null]);
+    }
+
     public function testRejectsBadValues(): void
     {
         $base = ['YUDAO_DATABASE_URL' => 'mysql://u:p@db/x', 'YUDAO_REDIS_URL' => 'redis://cache'];
@@ -52,6 +62,7 @@ final class YudaoConfigTest extends TestCase
             $base + ['YUDAO_CAPTCHA_TYPE' => 'slider'],
             $base + ['YUDAO_TIME_ZONE' => 'Mars/Base'],
             ['YUDAO_DATABASE_URL' => 'sqlite:///x', 'YUDAO_REDIS_URL' => 'redis://cache'],
+            ['YUDAO_DATABASE_URL' => 'sqlserver://u:p@db/x?encrypt=yes', 'YUDAO_REDIS_URL' => 'redis://cache'],
             ['YUDAO_DATABASE_URL' => 'mysql://u:p@db/x', 'YUDAO_REDIS_URL' => 'redis://cache/a'],
         ] as $env) {
             try {

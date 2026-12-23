@@ -103,15 +103,15 @@ final class NamedLockTest extends IntegrationTestCase
         self::assertSame([$id], $ids("b-$suffix.example"));
         self::assertSame([$id], $ids("a-$suffix.example"));
         self::assertSame([], $ids("$suffix.example"), '只匹配整项');
-        // 值里带逗号：MySQL FIND_IN_SET 不匹配；PostgreSQL 与 Java DbTypeEnum 的 POSITION 模板一样按子串匹配到
-        self::assertSame(self::isPostgres() ? [$id] : [], $ids("a-$suffix.example,b-$suffix.example"));
+        // 值里带逗号：MySQL FIND_IN_SET 不匹配；PostgreSQL、SQL Server 与 Java DbTypeEnum 的模板一样按子串匹配到
+        self::assertSame(self::isPostgres() || self::isSqlServer() ? [$id] : [], $ids("a-$suffix.example,b-$suffix.example"));
         Db::table($conn, 'system_tenant')->where('id', '=', $id)->delete();
     }
 
     public function testReadCommittedTransaction(): void
     {
         if (!self::isPostgres()) {
-            self::markTestSkipped('MySQL 不运行：MySQL 的 SET TRANSACTION 在开启前执行，事务里查不到一次性的级别');
+            self::markTestSkipped('只在 PostgreSQL 运行：MySQL 的 SET TRANSACTION 在开启前执行，事务里查不到一次性的级别；SQL Server 默认就是 READ COMMITTED');
         }
         $conn = self::newConnection();
         $conn->execute('SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ');

@@ -104,19 +104,24 @@ abstract class IntegrationTestCase extends TestCase
         return Db::isPostgres(self::conn());
     }
 
-    /** 把 deleted 读成整数的 SQL 表达式：MySQL 为 bit(1)，PostgreSQL 为 int2。 */
+    protected static function isSqlServer(): bool
+    {
+        return Db::isSqlServer(self::conn());
+    }
+
+    /** 把 deleted 读成整数的 SQL 表达式：MySQL 为 bit(1)，PostgreSQL 为 int2，SQL Server 为 bit。 */
     protected static function deletedAsInt(): string
     {
-        return self::isPostgres() ? 'CAST(deleted AS INTEGER)' : 'CAST(deleted AS SIGNED)';
+        return self::isPostgres() || self::isSqlServer() ? 'CAST(deleted AS INTEGER)' : 'CAST(deleted AS SIGNED)';
     }
 
     /**
-     * 只在 MySQL 上运行的用例：PostgreSQL 上按跳过记录原因（汇报分别计数）。
+     * 只在 MySQL 上运行的用例：其它库按跳过记录原因（汇报分别计数）。
      */
-    protected static function skipOnPostgres(string $reason): void
+    protected static function onlyMySql(string $reason): void
     {
-        if (self::isPostgres()) {
-            self::markTestSkipped('PostgreSQL 不运行：' . $reason);
+        if (self::isPostgres() || self::isSqlServer()) {
+            self::markTestSkipped('只在 MySQL 运行：' . $reason);
         }
     }
 
@@ -132,12 +137,17 @@ abstract class IntegrationTestCase extends TestCase
     }
 
     /**
-     * 是否有连接持有该命名锁（NamedLock）：MySQL `IS_USED_LOCK`，PostgreSQL 查 pg_locks 里本库已授予的 advisory 锁。
+     * 是否有连接持有该命名锁（NamedLock）：MySQL `IS_USED_LOCK`，PostgreSQL 查 pg_locks 里本库已授予的 advisory 锁，
+     * SQL Server 查 sys.dm_tran_locks（只显示锁名的前 32 个字符，需要 VIEW SERVER STATE）。
      */
     protected static function namedLockHeld(string $prefix, string $key): bool
     {
         $conn = self::conn();
         self::assertInstanceOf(PDOConnection::class, $conn);
+        if (self::isSqlServer()) {
+            return (int) $conn->query("SELECT COUNT(*) AS held FROM sys.dm_tran_locks WHERE resource_type = 'APPLICATION' AND request_status = 'GRANT' "
+                . "AND resource_database_id = DB_ID() AND CHARINDEX('[' + CAST(? AS nvarchar(32)) + ']', resource_description) > 0", [substr($prefix . sha1($key), 0, 32)])[0]['held'] > 0;
+        }
         $sql = self::isPostgres()
             ? 'WITH k AS (SELECT ' . NamedLock::postgresKey($conn) . " AS v) SELECT COUNT(*) AS held FROM pg_locks l, k WHERE l.locktype = 'advisory' "
                 . 'AND l.granted AND l.objsubid = 1 AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) '

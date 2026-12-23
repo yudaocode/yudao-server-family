@@ -47,6 +47,22 @@ final class DatabaseTableReaderTest extends TestCase
         self::assertSame($expected, DatabaseTableReader::postgresJdbcType($typeName, $typtype, $category));
     }
 
+    /**
+     * SQL Server：JDBC 类型同 mssql-jdbc，Java 类型同 Generator 的 SqlServerTypeConvert（与 .NET CodegenMeta 的用例一致）。
+     */
+    public function testSqlServerTypes(): void
+    {
+        foreach ([
+            ['bigint', 'BIGINT', 'Long'], ['smallint', 'SMALLINT', 'Integer'], ['tinyint', 'TINYINT', 'Integer'], ['bit', 'BIT', 'Boolean'],
+            ['nvarchar', 'NVARCHAR', 'String'], ['ntext', 'LONGNVARCHAR', 'String'], ['uniqueidentifier', 'CHAR', 'String'],
+            ['datetime2', 'TIMESTAMP', 'LocalDateTime'], ['date', 'DATE', 'LocalDate'], ['time', 'TIME', 'LocalTime'], ['timestamp', 'BINARY', 'byte[]'],
+            ['numeric', 'NUMERIC', 'BigDecimal'], ['money', 'DECIMAL', 'BigDecimal'], ['real', 'REAL', 'Float'], ['float', 'DOUBLE', 'Double'],
+            ['varbinary', 'VARBINARY', 'byte[]'], ['geometry', 'OTHER', 'String'],
+        ] as [$typeName, $jdbcType, $javaType]) {
+            self::assertSame([$jdbcType, $javaType], [DatabaseTableReader::sqlServerJdbcType($typeName), DatabaseTableReader::sqlServerJavaType($typeName)], $typeName);
+        }
+    }
+
     public function testPostgresLength(): void
     {
         self::assertSame([1, 0], DatabaseTableReader::postgresLength('bool', -1));

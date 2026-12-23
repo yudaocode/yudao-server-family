@@ -32,4 +32,21 @@ RUN set -eu; \
         fi; \
         apk del .mq-build; rm -rf /tmp/pear; \
     fi
+# SQL Server 按需安装 pdo_sqlsrv 与微软 ODBC Driver 18（amd64、arm64 都有 Alpine 包），构建即接受其许可条款。
+ARG WITH_SQLSERVER=0
+RUN set -eu; \
+    if [ "$WITH_SQLSERVER" = 1 ]; then \
+        case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) echo "没有 $(uname -m) 的 ODBC 驱动" >&2; exit 1 ;; esac; \
+        apk add --no-cache unixodbc; \
+        apk add --no-cache --virtual .sqlserver-build $PHPIZE_DEPS unixodbc-dev gnupg; \
+        mkdir /tmp/odbc; cd /tmp/odbc; \
+        base=https://download.microsoft.com/download/5b705670-6f53-4df8-a084-d6c6098d95d7/msodbcsql18_18.7.2.1-1_$arch; \
+        curl -fsSL -o driver.apk "$base.apk"; curl -fsSL -o driver.sig "$base.sig"; \
+        curl -fsSL -o microsoft.asc https://packages.microsoft.com/keys/microsoft.asc; \
+        gpg --batch --homedir /tmp/odbc --import microsoft.asc; gpg --batch --homedir /tmp/odbc --verify driver.sig driver.apk; \
+        apk add --no-cache --allow-untrusted ./driver.apk; \
+        pecl install pdo_sqlsrv-5.13.0; docker-php-ext-enable pdo_sqlsrv; \
+        cd /; apk del .sqlserver-build; rm -rf /tmp/odbc /tmp/pear; \
+        php -m | grep -x pdo_sqlsrv; \
+    fi
 WORKDIR /app

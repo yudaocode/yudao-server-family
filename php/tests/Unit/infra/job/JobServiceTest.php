@@ -6,6 +6,7 @@ namespace tests\Unit\infra\job;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\config\YudaoConfig;
+use app\framework\db\enums\DbType;
 use app\framework\job\JobControlClient;
 use app\framework\job\JobHandler;
 use app\framework\job\JobHandlerRegistry;
@@ -40,7 +41,8 @@ final class JobServiceTest extends TestCase
         ]);
         $logger = new NullLogger();
         $conn = $this->createMock(PDOConnection::class);
-        $conn->method('getConfig')->willReturn('');
+        // OceanBase 用 mysql:// 连接，类型与 MySQL 相同
+        $conn->method('getConfig')->willReturnCallback(static fn(string $name = ''): string => $name === 'type' ? DbType::MY_SQL : '');
         $conn->method('newQuery')->willReturnCallback(static fn() => (new Query($conn))->setOption('filter', []));
         $steps = [];
         $lockIds = [];

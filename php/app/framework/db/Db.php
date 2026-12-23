@@ -38,10 +38,19 @@ final class Db
         return $conn instanceof Connection && $conn->getConfig('type') === DbType::POSTGRE_SQL;
     }
 
-    /** MySQL 与 MariaDB 使用共同支持的共享锁语法。 */
+    public static function isSqlServer(ConnectionInterface $conn): bool
+    {
+        return $conn instanceof Connection && $conn->getConfig('type') === DbType::SQL_SERVER;
+    }
+
+    /** MySQL 与 MariaDB 使用共同支持的共享锁语法；SQL Server 用表提示把共享锁持有到事务结束。 */
     public static function sharedLock(ConnectionInterface $conn): string
     {
-        return self::isPostgres($conn) ? 'FOR SHARE' : 'LOCK IN SHARE MODE';
+        return match (true) {
+            self::isPostgres($conn) => 'FOR SHARE',
+            self::isSqlServer($conn) => 'WITH (REPEATABLEREAD, ROWLOCK)',
+            default => 'LOCK IN SHARE MODE',
+        };
     }
 
     public static function table(ConnectionInterface $conn, string $table): BaseQuery
@@ -120,7 +129,8 @@ final class Db
      * 依据）；id 为 null 或 0 时由 MySQL 自增（未开 NO_AUTO_VALUE_ON_ZERO），返回生成的主键，同 MyBatis-Plus 回填。
      * id 为负数时照写后按系统异常：Connector/J 9.7.0 按 BIGINT UNSIGNED 回填生成键，MyBatis 3.5.19 取 Long 越界抛
      * ExecutorException，Java 没有事务的创建方法行已提交、有事务的回滚（Go 对基线依赖的实跑，go/AGENTS.md 第 13 节）。
-     * PostgreSQL 一律取序列（见 insert），row 里的 id 不生效，返回序列值。
+     * PostgreSQL 一律取序列（见 insert），row 里的 id 不生效，返回序列值。SQL Server 不打开 IDENTITY_INSERT，写非 0 的 id
+     * 由数据库拒绝（错误 544），按系统异常返回；0 按没有编号处理。
      *
      * @param array<string, mixed> $row
      */
@@ -139,6 +149,9 @@ final class Db
             return self::insert($conn, $table, $row, $operator, $primaryKey);
         }
         $explicit = isset($row[$primaryKey]) && (int) $row[$primaryKey] !== 0 ? (int) $row[$primaryKey] : null;
+        if ($explicit === null && self::isSqlServer($conn)) {
+            unset($row[$primaryKey]);
+        }
         $generated = self::insert($conn, $table, $row, $operator, $primaryKey);
         if ($explicit !== null && $explicit < 0) {
             // 行已写入：调用方没有事务时保留，有事务时随之回滚（同 Java）
@@ -194,10 +207,13 @@ final class Db
             ->format('Y-m-d H:i:s.u');
         $count = 0;
         for ($i = 0; $i < 32767; $i++) {
-            $deleted = self::isPostgres($conn) && $conn instanceof PDOConnection
-                ? $conn->execute('DELETE FROM ' . $table . ' WHERE id IN (SELECT id FROM ' . $table . ' WHERE ' . $column
-                    . ' < ? LIMIT ' . $deleteLimit . ')', [$cutoff])
-                : (int) self::table($conn, $table)->where($column, '<', $cutoff)->limit($deleteLimit)->delete();
+            $deleted = match (true) {
+                self::isPostgres($conn) && $conn instanceof PDOConnection => $conn->execute('DELETE FROM ' . $table
+                    . ' WHERE id IN (SELECT id FROM ' . $table . ' WHERE ' . $column . ' < ? LIMIT ' . $deleteLimit . ')', [$cutoff]),
+                self::isSqlServer($conn) && $conn instanceof PDOConnection => $conn->execute('DELETE TOP (' . $deleteLimit . ') FROM ' . $table
+                    . ' WHERE ' . $column . ' < ?', [$cutoff]),
+                default => (int) self::table($conn, $table)->where($column, '<', $cutoff)->limit($deleteLimit)->delete(),
+            };
             $count += $deleted;
             if ($deleted < $deleteLimit) {
                 break;
@@ -227,6 +243,14 @@ final class Db
     {
         if ($value === null) {
             return $query;
+        }
+        if (self::isSqlServer($query->getConnection())) {
+            // OPENJSON 的 type：1 文本、2 数字、3 布尔。列为 NULL 时两种条件都不成立，同 JSON_CONTAINS
+            $name = '[' . str_replace(']', ']]', $column) . ']';
+            $type = is_string($value) ? 1 : (is_int($value) ? 2 : 3);
+
+            return $query->whereRaw($name . ' IS NOT NULL AND ' . ($negate ? 'NOT ' : '') . 'EXISTS (SELECT 1 FROM OPENJSON(' . $name
+                . ') WHERE [type] = ' . $type . ' AND [value] = ?)', [is_string($value) ? $value : json_encode($value, JSON_THROW_ON_ERROR)]);
         }
         if (self::isPostgres($query->getConnection())) {
             $sql = 'CAST("' . str_replace('"', '""', $column) . '" AS jsonb) @> CAST(? AS jsonb)';
@@ -295,6 +319,10 @@ final class Db
             return $query->whereRaw("POSITION(',' || CAST(? AS VARCHAR) || ',' IN ',' || " . $column . " || ',') > 0", [$value]);
         }
 
+        if (self::isSqlServer($query->getConnection())) {
+            return $query->whereRaw("CHARINDEX(',' + CAST(? AS nvarchar(255)) + ',', ',' + " . $column . " + ',') > 0", [$value]);
+        }
+
         return $query->whereRaw('FIND_IN_SET(?, ' . $column . ') > 0', [$value]);
     }
 
@@ -310,11 +338,15 @@ final class Db
 
     /**
      * 写入二进制列（MySQL blob、PostgreSQL bytea）的值。PostgreSQL 的原生预处理把字符串参数按文本发送，非 UTF-8 的字节
-     * 会被拒绝，改为 `decode(十六进制, 'hex')`；MySQL 照原样绑定。
+     * 会被拒绝，改为 `decode(十六进制, 'hex')`，SQL Server 同理用 CONVERT；MySQL 照原样绑定。
      */
     public static function binary(ConnectionInterface $conn, string $bytes): string|Raw
     {
-        return self::isPostgres($conn) ? new Raw("decode(?, 'hex')", [bin2hex($bytes)]) : $bytes;
+        return match (true) {
+            self::isPostgres($conn) => new Raw("decode(?, 'hex')", [bin2hex($bytes)]),
+            self::isSqlServer($conn) => new Raw('CONVERT(varbinary(max), CAST(? AS varchar(max)), 2)', [bin2hex($bytes)]),
+            default => $bytes,
+        };
     }
 
     /**

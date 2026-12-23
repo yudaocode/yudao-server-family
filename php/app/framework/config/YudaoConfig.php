@@ -234,20 +234,34 @@ final readonly class YudaoConfig
     }
 
     /**
-     * @return array{scheme: string, host: string, port: int, user: string, password: string, database: string}
+     * SQL Server 另有 encrypt、trustServerCertificate 两个查询参数（同 mssql-jdbc，默认加密并校验证书）。
+     *
+     * @return array{scheme: string, host: string, port: int, user: string, password: string, database: string, encrypt?: bool, trustServerCertificate?: bool}
      */
     public static function parseDatabaseUrl(string $url): array
     {
         $parts = parse_url($url);
-        $format = new \RuntimeException('YUDAO_DATABASE_URL 格式应为 mysql://用户:密码@主机:端口/库名 或 postgres://…');
+        $format = new \RuntimeException('YUDAO_DATABASE_URL 格式应为 mysql://用户:密码@主机:端口/库名、postgres://… 或 sqlserver://…[?encrypt=…&trustServerCertificate=…]');
         if ($parts === false || !isset($parts['scheme'], $parts['host'], $parts['path'])) {
             throw $format;
         }
         $scheme = match ($parts['scheme']) {
             'mysql' => DbType::MY_SQL,
             'postgres', 'postgresql' => DbType::POSTGRE_SQL,
+            'sqlserver' => DbType::SQL_SERVER,
             default => throw $format,
         };
+        $options = [];
+        if ($scheme === DbType::SQL_SERVER) {
+            parse_str($parts['query'] ?? '', $query);
+            foreach (['encrypt' => 'true', 'trustServerCertificate' => 'false'] as $name => $default) {
+                $options[$name] = match ($query[$name] ?? $default) {
+                    'true' => true,
+                    'false' => false,
+                    default => throw new \RuntimeException('YUDAO_DATABASE_URL 的 ' . $name . ' 只能是 true、false'),
+                };
+            }
+        }
         $database = ltrim($parts['path'], '/');
         if ($database === '' || str_contains($database, '/')) {
             throw $format;
@@ -256,11 +270,15 @@ final readonly class YudaoConfig
         return [
             'scheme' => $scheme,
             'host' => $parts['host'],
-            'port' => $parts['port'] ?? ($scheme === DbType::MY_SQL ? 3306 : 5432),
+            'port' => $parts['port'] ?? match ($scheme) {
+                DbType::MY_SQL => 3306,
+                DbType::POSTGRE_SQL => 5432,
+                DbType::SQL_SERVER => 1433,
+            },
             'user' => rawurldecode($parts['user'] ?? ''),
             'password' => rawurldecode($parts['pass'] ?? ''),
             'database' => rawurldecode($database),
-        ];
+        ] + $options;
     }
 
     /**

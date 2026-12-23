@@ -6,6 +6,7 @@ namespace app\infra\job;
 
 use app\framework\config\YudaoConfig;
 use app\framework\db\Db;
+use app\framework\db\enums\DbType;
 use app\framework\db\NamedLock;
 use app\framework\web\PageParam;
 use think\db\BaseQuery;
@@ -35,7 +36,7 @@ final class JobRepository
      */
     public function usesHandlerRowLock(PDOConnection $conn): bool
     {
-        return !Db::isPostgres($conn)
+        return $conn->getConfig('type') === DbType::MY_SQL
             && str_contains((string) $conn->query('SELECT VERSION() AS version')[0]['version'], 'OceanBase');
     }
 

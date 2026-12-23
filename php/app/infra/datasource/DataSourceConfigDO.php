@@ -29,7 +29,8 @@ final readonly class DataSourceConfigDO
     /**
      * 本服务的 `mysql://用户:密码@主机[:端口]/库名?参数` 转成 `jdbc:mysql://主机[:端口]/库名[?白名单参数]` 与用户名，
      * `postgres://`（`postgresql://`）转成 `jdbc:postgresql://…`（同 Go `masterConfig`；Java 展示 spring.datasource.dynamic
-     * 主库的原始 JDBC 地址与用户名）。其它协议或解析失败时为 null（列表不含主库）。主库名取
+     * 主库的原始 JDBC 地址与用户名），`sqlserver://` 转成 `jdbc:sqlserver://主机[:端口];databaseName=库名[;encrypt=…]
+     * [;trustServerCertificate=…]`。其它协议或解析失败时为 null（列表不含主库）。主库名取
      * spring.datasource.dynamic.primary 的默认值 master。
      */
     public static function master(string $databaseUrl): ?self
@@ -38,14 +39,25 @@ final readonly class DataSourceConfigDO
         $kind = match ($parts === false ? '' : ($parts['scheme'] ?? '')) {
             'mysql' => 'mysql',
             'postgres', 'postgresql' => 'postgresql',
+            'sqlserver' => 'sqlserver',
             default => null,
         };
         if ($parts === false || $kind === null || ($parts['host'] ?? '') === '') {
             return null;
         }
         $host = str_contains($parts['host'], ':') && !str_starts_with($parts['host'], '[') ? '[' . $parts['host'] . ']' : $parts['host'];
-        $jdbc = 'jdbc:' . $kind . '://' . $host . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
+        $jdbc = 'jdbc:' . $kind . '://' . $host . (isset($parts['port']) ? ':' . $parts['port'] : '');
         $query = Params::parse($parts['query'] ?? '');
+        if ($kind === 'sqlserver') {
+            $jdbc .= ';databaseName=' . rawurldecode(ltrim($parts['path'] ?? '', '/'));
+            foreach (['encrypt', 'trustServerCertificate'] as $key) {
+                $value = $query->first($key);
+                $jdbc .= $value === null ? '' : ';' . $key . '=' . $value;
+            }
+
+            return new self(self::ID_MASTER, 'master', $jdbc, rawurldecode($parts['user'] ?? ''), null, null);
+        }
+        $jdbc .= $parts['path'] ?? '';
         $kept = [];
         foreach (self::MASTER_PARAMS as $key) {
             foreach ($query->all($key) as $value) {
@@ -62,7 +74,7 @@ final readonly class DataSourceConfigDO
     /**
      * DataSourceConfigRespVO（不含密码）。
      *
-     * @return array<string, mixed>
+     * @return array{id: int, name: string, url: string, username: string, createTime: ?\DateTimeImmutable}
      */
     public function toRespVO(): array
     {

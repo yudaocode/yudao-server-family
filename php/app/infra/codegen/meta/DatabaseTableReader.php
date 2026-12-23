@@ -13,7 +13,8 @@ namespace app\infra\codegen\meta;
  * 换算；对照是 Java 读取同一批 MySQL 8.4 表的实测（e2e/go/fixtures/codegen_mysql_meta.json）。PostgreSQL 经 pg_catalog
  * 读取当前 schema（current_schema()）的普通表与分区表，JDBC 类型名按 pgjdbc 42.7 `getColumns`（同 Go
  * `postgresJDBCType`，期望值来自 Rust 侧 Java 读取同一批 PostgreSQL 17 表的实测，e2e/go 的代码生成用例逐项比对）。
- * 其它数据库按系统异常。
+ * SQL Server 的 Java 类型改按类型名换算（Generator 在 SQL Server 上用 SQLQuery 与 SqlServerTypeConvert），同 .NET
+ * `CodegenMeta`。其它数据库按系统异常。
  */
 final class DatabaseTableReader
 {
@@ -26,7 +27,7 @@ final class DatabaseTableReader
 
     /**
      * @param \Closure(string, list<mixed>): list<array<string, mixed>> $query 在数据源连接上执行查询
-     * @param string $driver PDO 驱动名（mysql、pgsql）
+     * @param string $driver PDO 驱动名（mysql、pgsql、sqlsrv）
      */
     public function __construct(
         private readonly \Closure $query,
@@ -69,7 +70,12 @@ final class DatabaseTableReader
         $table = self::sortByName($matched)[0];
         $fields = [];
         $positions = [];
-        foreach ($this->driver === 'pgsql' ? $this->postgresFields($table->name) : $this->mysqlFields($table->name) as $field) {
+        $columns = match ($this->driver) {
+            'pgsql' => $this->postgresFields($table->name),
+            'sqlsrv' => $this->sqlServerFields($table->name),
+            default => $this->mysqlFields($table->name),
+        };
+        foreach ($columns as $field) {
             $key = mb_strtolower($field->name, 'UTF-8');
             if (isset($positions[$key])) {
                 $fields[$positions[$key]] = $field;
@@ -87,24 +93,30 @@ final class DatabaseTableReader
     }
 
     /**
-     * 当前库的全部普通表，不排除任何表。
+     * 当前库的全部普通表，不排除任何表。SQL Server 照 Generator 的 SqlServerQuery 连视图一起读，再去掉注释含 VIEW 的
+     * （SQLQuery 的 skipView 只看注释）。
      *
      * @return list<DbTableInfo>
      */
     private function allTables(): array
     {
         $this->checkDriver();
-        $rows = $this->driver === 'pgsql'
-            ? ($this->query)("SELECT CAST(c.relname AS TEXT) AS name, obj_description(c.oid, 'pg_class') AS comment "
+        $rows = ($this->query)(match ($this->driver) {
+            'pgsql' => "SELECT CAST(c.relname AS TEXT) AS name, obj_description(c.oid, 'pg_class') AS comment "
                 . 'FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace '
-                . "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')", [])
-            : ($this->query)('SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment '
-                . "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'", []);
-
-        return array_map(static fn(array $row): DbTableInfo => new DbTableInfo(
+                . "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')",
+            'sqlsrv' => 'SELECT CAST(so.name AS nvarchar(500)) AS name, CAST(sep.value AS nvarchar(500)) AS comment FROM sysobjects so '
+                . "LEFT JOIN sys.extended_properties sep ON sep.major_id = so.id AND sep.minor_id = 0 WHERE so.xtype = 'U' OR so.xtype = 'V'",
+            default => 'SELECT CAST(TABLE_NAME AS CHAR) AS name, CAST(TABLE_COMMENT AS CHAR) AS comment '
+                . "FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'",
+        }, []);
+        $tables = array_map(static fn(array $row): DbTableInfo => new DbTableInfo(
             (string) $row['name'],
             self::formatComment($row['comment'] === null ? null : (string) $row['comment']),
         ), $rows);
+
+        return $this->driver !== 'sqlsrv' ? $tables
+            : array_values(array_filter($tables, static fn(DbTableInfo $table): bool => stripos($table->comment, 'VIEW') === false));
     }
 
     /**
@@ -183,6 +195,88 @@ final class DatabaseTableReader
         return $fields;
     }
 
+    /**
+     * SQL Server 表的字段，按列顺序；注释取列的扩展属性（同 SqlServerQuery，不按属性名过滤）。
+     *
+     * @return list<DbField>
+     */
+    private function sqlServerFields(string $table): array
+    {
+        $rows = ($this->query)('SELECT b.name AS name, t.name AS type_name, CAST(b.is_nullable AS int) AS nullable, CAST(c.value AS nvarchar(500)) AS comment, '
+            . 'CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id '
+            . 'WHERE i.object_id = b.object_id AND i.is_primary_key = 1 AND k.column_id = b.column_id) THEN 1 ELSE 0 END AS key_flag '
+            . 'FROM sys.objects a JOIN sys.columns b ON b.object_id = a.object_id JOIN sys.types t ON t.user_type_id = b.user_type_id '
+            . 'LEFT JOIN sys.extended_properties c ON c.class = 1 AND c.major_id = b.object_id AND c.minor_id = b.column_id '
+            . "WHERE a.type IN ('U', 'V') AND a.name = ? AND t.name <> 'sysname' ORDER BY b.column_id", [$table]);
+
+        return array_map(static function (array $row): DbField {
+            $name = (string) $row['name'];
+            $typeName = strtolower((string) $row['type_name']);
+
+            return new DbField(
+                $name,
+                self::sqlServerJdbcType($typeName),
+                self::sqlServerJavaType($typeName),
+                CodegenNaming::underlineToCamel($name),
+                (int) $row['nullable'] === 1,
+                (int) $row['key_flag'] === 1,
+                self::formatComment($row['comment'] === null ? null : (string) $row['comment']),
+            );
+        }, $rows);
+    }
+
+    /** SQL Server 列的 JDBC 类型名（mssql-jdbc getColumns 的 DATA_TYPE）。 */
+    public static function sqlServerJdbcType(string $typeName): string
+    {
+        return match ($typeName) {
+            'bit' => 'BIT',
+            'tinyint' => 'TINYINT',
+            'smallint' => 'SMALLINT',
+            'int' => 'INTEGER',
+            'bigint' => 'BIGINT',
+            'real' => 'REAL',
+            'float' => 'DOUBLE',
+            'decimal', 'money', 'smallmoney' => 'DECIMAL',
+            'numeric' => 'NUMERIC',
+            'date' => 'DATE',
+            'time' => 'TIME',
+            'datetime', 'datetime2', 'smalldatetime' => 'TIMESTAMP',
+            'datetimeoffset' => 'DATETIMEOFFSET',
+            'char', 'uniqueidentifier' => 'CHAR',
+            'varchar' => 'VARCHAR',
+            'text' => 'LONGVARCHAR',
+            'nchar' => 'NCHAR',
+            'nvarchar' => 'NVARCHAR',
+            'ntext', 'xml' => 'LONGNVARCHAR',
+            'binary', 'timestamp' => 'BINARY',
+            'varbinary' => 'VARBINARY',
+            'image' => 'LONGVARBINARY',
+            default => 'OTHER',
+        };
+    }
+
+    /** Generator SqlServerTypeConvert（DateType.TIME_PACK）：按类型名依次包含匹配，smallint、tinyint 都是 Integer。 */
+    public static function sqlServerJavaType(string $typeName): string
+    {
+        $has = static fn(string ...$needles): bool => array_any($needles, static fn(string $needle): bool => str_contains($typeName, $needle));
+
+        return match (true) {
+            $has('char', 'xml', 'text') => 'String',
+            $has('bigint') => 'Long',
+            $has('int') => 'Integer',
+            $has('timestamp') => 'byte[]',
+            $typeName === 'date' => 'LocalDate',
+            $typeName === 'time' => 'LocalTime',
+            $has('date', 'time') => 'LocalDateTime',
+            $has('bit') => 'Boolean',
+            $has('decimal', 'numeric', 'money') => 'BigDecimal',
+            $has('binary', 'image') => 'byte[]',
+            $has('float') => 'Double',
+            $has('real') => 'Float',
+            default => 'String',
+        };
+    }
+
     /** PostgreSQL 布尔列：原生预处理读成 bool，模拟预处理时是 t / f。 */
     private static function truthy(mixed $value): bool
     {
@@ -191,8 +285,8 @@ final class DatabaseTableReader
 
     private function checkDriver(): void
     {
-        if ($this->driver !== 'mysql' && $this->driver !== 'pgsql') {
-            throw new \RuntimeException('代码生成只支持读取 MySQL、PostgreSQL 数据源的表结构（当前为 ' . $this->driver . '）');
+        if (!in_array($this->driver, ['mysql', 'pgsql', 'sqlsrv'], true)) {
+            throw new \RuntimeException('代码生成只支持读取 MySQL、PostgreSQL、SQL Server 数据源的表结构（当前为 ' . $this->driver . '）');
         }
     }
 

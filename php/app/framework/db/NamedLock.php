@@ -15,8 +15,9 @@ use think\db\PDOConnection;
  * - PostgreSQL：会话级 advisory 锁，键为 `hashtextextended(前缀 || 库名 || ':' || 键, 0)`（64 位，理论上可能与别的锁名
  *   撞到同一个键，撞到时只多等）。`pg_advisory_lock` 不能限时，等待改为每 50 毫秒 `pg_try_advisory_lock` 一次直到期限，
  *   不改会话的 lock_timeout，在事务里调用也不会让事务进入出错状态。
+ * - SQL Server：所有者为会话的 `sp_getapplock`，锁名 `前缀 + SHA1(键)`，按库隔离。
  *
- * 两种库的返回值都按 MySQL 的约定给出，调用方不区分方言。
+ * 各库的返回值都按 MySQL 的约定给出，调用方不区分方言。
  */
 final class NamedLock
 {
@@ -42,6 +43,13 @@ final class NamedLock
     public static function get(ConnectionInterface $conn, string $prefix, string $key, int $waitSeconds): ?int
     {
         $pdo = self::pdo($conn);
+        if (Db::isSqlServer($conn)) {
+            // 返回值不小于 0 为取得，-1 为超时，其余是取消、死锁或参数错误
+            $result = (int) $pdo->query("SET NOCOUNT ON; DECLARE @result int; EXEC @result = sp_getapplock @Resource = ?, @LockMode = 'Exclusive', "
+                . "@LockOwner = 'Session', @LockTimeout = " . $waitSeconds * 1000 . '; SELECT @result AS locked', [$prefix . sha1($key)])[0]['locked'];
+
+            return $result >= 0 ? 1 : ($result === -1 ? 0 : null);
+        }
         if (!Db::isPostgres($conn)) {
             $locked = $pdo->query('SELECT GET_LOCK(' . self::MYSQL_NAME . ', ' . $waitSeconds . ') AS locked', [$prefix, $key])[0]['locked'] ?? null;
 
@@ -68,6 +76,23 @@ final class NamedLock
     public static function release(ConnectionInterface $conn, string $prefix, string $key): ?int
     {
         $pdo = self::pdo($conn);
+        if (Db::isSqlServer($conn)) {
+            // 本会话没有持有时 sp_releaseapplock 直接报错，先判断；APPLOCK_TEST 为 0 说明锁在别的会话手里
+            $released = $pdo->query(<<<'SQL'
+                SET NOCOUNT ON;
+                DECLARE @name nvarchar(255) = ?, @result int;
+                IF APPLOCK_MODE('public', @name, 'Session') = 'NoLock'
+                    SET @result = CASE APPLOCK_TEST('public', @name, 'Exclusive', 'Session') WHEN 0 THEN 0 END;
+                ELSE
+                BEGIN
+                    EXEC @result = sp_releaseapplock @Resource = @name, @LockOwner = 'Session';
+                    SET @result = CASE @result WHEN 0 THEN 1 END;
+                END;
+                SELECT @result AS released
+                SQL, [$prefix . sha1($key)])[0]['released'] ?? null;
+
+            return $released === null ? null : (int) $released;
+        }
         if (!Db::isPostgres($conn)) {
             $released = $pdo->query('SELECT RELEASE_LOCK(' . self::MYSQL_NAME . ') AS released', [$prefix, $key])[0]['released'] ?? null;
 

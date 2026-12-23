@@ -84,7 +84,7 @@ final class CodegenService
     }
 
     /**
-     * 打开数据源读取表结构。数据源不存在、不是 MySQL 或 PostgreSQL、连不上都按系统异常（Java 分别是 Assert.notNull 的
+     * 打开数据源读取表结构。数据源不存在、不是 MySQL、PostgreSQL 或 SQL Server、连不上都按系统异常（Java 分别是 Assert.notNull 的
      * IllegalArgumentException 与 Generator 建连失败）。
      */
     private function reader(int $dataSourceConfigId): DatabaseTableReader

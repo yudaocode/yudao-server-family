@@ -112,7 +112,7 @@ php/
   - 空数组 `json_encode` 出来是 `[]`，Java 的空对象是 `{}`：列表和映射分清，映射为空时显式输出对象。
   - 空值照常输出 `null`。时间输出毫秒时间戳并使用显式配置的时区。`json_encode` 带 `JSON_THROW_ON_ERROR`，中文不转义。
 - 每条路由登记 Java 的权限码，字符串与 `@PreAuthorize` 一致，由中间件判定：菜单查不到就拒绝，`super_admin` 放行，免登录的接口显式标出。
-- 接口文档用 swagger-php，第一条纵切通过后接入，只比路径、方法、参数位置和鉴权。
+- 接口文档用 swagger-php，跨语言只比路径、方法、参数位置和鉴权。JSON 请求体标 `#[RequestVO]`，字段取自 VO 的 `TYPES`；响应标 `#[ResponseVO]`，字段取自响应方法 `@return` 的数组形状（`array{id: int, …}`，由 PHPStan 核对与实现一致），导出与下载只写 `mediaType`。单测要求每个接口都有响应结构。
 
 ## 5. Service、错误与常驻进程
 
@@ -231,7 +231,7 @@ php/
 - 单测放在 `tests/Unit`，在 PHPUnit 配置里登记为 `unit` 测试套件，不连数据库。校验、数据范围计算、序列化、验证码判定这些纯逻辑在这里测。
 - 真库集成测试放在 `tests/Integration`，登记为 `integration` 测试套件，连接专用的 MySQL 和 Redis。只读取显式提供的专用库连接配置，缺少时报错退出，不回退到其它库。只跑 `unit` 时不报告集成测试通过。数据库不用内存替身，不指向开发库或生产库。
 - 覆盖要求同 Go 第 10 节：带租户的表至少一个两租户用例；数据范围覆盖五种取值；接口测试断言 HTTP 状态、`code` 和 `msg`，至少包含一个单字段校验失败和一个无权限；事务测试覆盖提交后才派发、回滚时没有成功日志和推送。另测常驻进程连续处理两个不同租户的任务或消息时互不串值。
-- PostgreSQL 不另建分组：同一个 `integration` 套件与同一批 HTTP 用例用 `e2e/php/run.sh --db postgresql` 在专用 PostgreSQL 上再跑一遍，方言不同的断言在用例里按库分支，只适用于一种库的用例按跳过记录原因（`skipOnPostgres` 等），汇报两种库分别写计数与跳过。没有实跑记录不声明支持。
+- PostgreSQL 不另建分组：同一个 `integration` 套件与同一批 HTTP 用例用 `e2e/php/run.sh --db postgresql` 在专用 PostgreSQL 上再跑一遍，方言不同的断言在用例里按库分支，只适用于一种库的用例按跳过记录原因（`onlyMySql` 等），汇报两种库分别写计数与跳过。没有实跑记录不声明支持。
 - E2E 遵循根规范第 6 节。FPM、网关、调度进程、代理与容器地址转换留在 `e2e/php/`，接口测试统一在 `e2e/tests/`，不按 PHP 的实际差异过滤。SMTP 通过 `E2E_MAIL_SMTP_HOST` 选择容器可达的宿主地址，数据库通过 `E2E_DB_SERVER_HOST` 和 `E2E_DB_PORT` 指向本轮独立库。
 - 汇报按四层分开写：单测、真库集成、HTTP E2E、Vue3 浏览器，每层写明实际连接的数据库和配置；推送和调度另写明是否经过了真实的 FPM、Channel 和网关进程。
 
@@ -326,6 +326,16 @@ PostgreSQL 主业务库（2026-12-15，第 11 节 `--db postgresql`）：`YUDAO_
   - 实测（E2E `test_php_pg_sequence`，PostgreSQL 17.12）：`--raw-import` 一轮原样导入后序列为 167、未取号，调度进程日志有上面的警告且照常订阅控制频道，`db-check` 退出码 1；首次创建租户 1_002_002_001、序列变为 167 已取号；执行脚本后 `db-check` 正常（下一个值 173，已用编号 172），创建得到 173；再次执行不变，前移过的序列不回退；令牌序列落后时同样报出。默认一轮（导入后已执行脚本）把序列退回 167 后重复同一流程。MySQL 8.4.13 上 `db-check` 打印非 PostgreSQL 的提示，创建租户正常。受限账号与行级安全（2026-12-15，复核 5cf1aca，`test_restricted_role_and_row_security`，现场建的非超级用户账号，结束时删掉、序列恢复）：只有序列 USAGE、租户序列未取号且落后时 `db-check` 打印「未判断 system_tenant_seq：读不到下一个值…」、退出码 2，序列不动；再给序列 SELECT 后报落后、退出码 1；`system_role` 对该账号启用行级安全（只放行 `tenant_id < 167`）且序列已校准时，看到的已用编号 166、下一个值 173，打印「未判断…表 system_role 对当前账号启用了行级安全…」、退出码 2（修前同一情形报正常、退出码 0）；该账号执行校准脚本报 `query would be affected by row-level security policy for table "system_role"`、psql 失败、序列不动，本轮账号执行照常校准到 172。`--raw-import` 与默认两轮 PostgreSQL 17.12 都通过，MySQL 上这个用例跳过。全量回归里先跑的共用用例 `test_auth_login` 以不存在的租户 987654321 请求登录，`infra_api_access_log` 按请求头记下 `tenant_id` 987654321，候选取所有整数 `tenant_id` 列（同 Rust），默认一轮开始时 `db-check` 因此报落后（下一个值 190 至 294 不等）、校准后序列推到 987654322；用例按当时的已用编号核对诊断结论并打印持有该编号的表（2026-12-15，修前假定一定正常，全量回归失败）。也就是说部署后任何带不存在租户编号的请求都会让启动诊断报落后、再执行脚本会把序列推得很远；访问日志与审计类表是否该排除在候选之外，未改（与 Rust 同一份正文，Java 访问日志的租户列取值未实测）。
 - 代码生成读 `pg_catalog`（第 9 节「代码生成」）；数据源列表里编号 0 的 URL 是 `jdbc:postgresql://`，菜单 SQL 按 Java 模板的 PostgreSQL 分支生成（`lastval()`，要求 `system_menu.id` 默认取序列，与 Java 相同；E2E 在事务里临时加默认值执行，同 Go）。生成的仓储按实际主键列写入，PostgreSQL 仍要求有对应的 `表名_seq`。业务时间字段保留请求的微秒，实际精度由列决定。多选列以 JSON 值匹配，MySQL 用 `JSON_CONTAINS`，PostgreSQL 转为 jsonb 后用 `@>`，字符串与数字分开匹配。
 - 只实跑过 PostgreSQL 17.12（`postgres:17-alpine`）；其它版本、兼容 PostgreSQL 的库、SSE 开启与文件存储（`--file-storage`）这两种组合在 PostgreSQL 上没有跑，Vue3 浏览器没有跑。
+
+SQL Server 主业务库（2026-12-22）：`YUDAO_DATABASE_URL` 写 `sqlserver://用户:密码@主机:端口/库名[?encrypt=…&trustServerCertificate=…]`，两个参数同 mssql-jdbc，默认加密并校验证书。表由根 `sql/sqlserver/ruoyi-vue-pro.sql` 原样建立，做法同 .NET：
+
+- 驱动：默认镜像不带，构建时加 `--build-arg WITH_SQLSERVER=1`（ODBC Driver 18 与 pdo_sqlsrv，构建即接受微软的许可条款）。
+- 主键：表用 IDENTITY。请求里的 `id` 为 0 或没给时由数据库生成；给出其它编号时数据库拒绝（错误 544），按系统异常返回，不打开 `IDENTITY_INSERT`。
+- 锁：`lock(true)` 写成 `WITH (XLOCK, ROWLOCK)`，共享锁写成 `WITH (REPEATABLEREAD, ROWLOCK)`；不用 `UPDLOCK`，它与共享锁相容，建租户与删套餐会同时通过检查。命名锁用会话级 `sp_getapplock`，按库隔离。会话级 `SET`（隔离级别、`LOCK_TIMEOUT`）要用 `$conn->connect()->exec()`：ThinkORM 的 `execute` 走预处理，语句返回后设置即失效。
+- 查询：分页用 `OFFSET … FETCH`，多选列用 `OPENJSON` 匹配并区分字符串与数字，逗号列表用 `CHARINDEX`，批量清理用 `DELETE TOP`。
+- 代码生成读 `sys` 目录视图，Java 类型按 Generator 的 `SqlServerTypeConvert` 换算。数据源支持 `jdbc:sqlserver://`，命名实例（`主机\实例`）不支持。
+- 限制：一条语句最多 2100 个参数，`IN` 的编号更多时会失败。公共 `e2e/php/run.sh` 还没有 `--db sqlserver`，HTTP E2E 与 Vue3 浏览器没有跑。
+- 实测：2026-12-22 在 SQL Server 2019（15.0.4510，独立容器，根脚本建库）用 ODBC Driver 18 跑完集成测试，88 项中通过 72 项，跳过的 16 项是 MySQL 或 PostgreSQL 专属行为。
 
 System / Infra 第一组（部门、岗位、字典、菜单、角色与授权、用户、租户与套餐、参数配置、API 日志）已实现、已验证的差异，逐批证据见 `output/family-six-system-infra.PUzvG2/php/checkpoint.md`：
 

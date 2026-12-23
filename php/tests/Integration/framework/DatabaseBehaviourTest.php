@@ -24,18 +24,35 @@ final class DatabaseBehaviourTest extends IntegrationTestCase
         $conn = self::conn();
         self::assertInstanceOf(PDOConnection::class, $conn);
         $table = 'it_key_' . self::suffix();
-        $key = self::isPostgres() ? 'BIGINT' : 'BIGINT AUTO_INCREMENT';
+        [$key, $json, $time] = match (true) {
+            self::isPostgres() => ['BIGINT', 'TEXT', 'TIMESTAMP'],
+            self::isSqlServer() => ['BIGINT IDENTITY(1,1)', 'NVARCHAR(MAX)', 'DATETIME2'],
+            default => ['BIGINT AUTO_INCREMENT', 'TEXT', 'TIMESTAMP'],
+        };
         // ThinkORM 对未指定 schema 的 PostgreSQL 表从 public 读取字段，临时表不会出现在该目录。
-        $conn->execute("CREATE TABLE {$table} (biz_no {$key} PRIMARY KEY, tags TEXT, creator VARCHAR(64), updater VARCHAR(64), "
-            . 'create_time TIMESTAMP, update_time TIMESTAMP)');
+        $conn->execute("CREATE TABLE {$table} (biz_no {$key} PRIMARY KEY, tags {$json}, creator VARCHAR(64), updater VARCHAR(64), "
+            . "create_time {$time}, update_time {$time})");
         try {
             if (self::isPostgres()) {
                 $conn->execute("CREATE TEMPORARY SEQUENCE {$table}_seq");
             }
             $now = new \DateTimeImmutable();
-            $number = Db::insertRow($conn, $table, ['biz_no' => 42, 'tags' => '[1]'], 7, $now, 'biz_no');
+            if (self::isSqlServer()) {
+                // 自增列不接受请求给出的编号（错误 544），不写入任何行；0 按没有编号处理
+                try {
+                    Db::insertRow($conn, $table, ['biz_no' => 42, 'tags' => '[1]'], 7, $now, 'biz_no');
+                    self::fail('写自增列应当失败');
+                } catch (\think\db\exception\PDOException $e) {
+                    self::assertStringContainsString('IDENTITY_INSERT', $e->getMessage());
+                }
+                self::assertSame(0, Db::table($conn, $table)->count());
+            }
+            $number = Db::insertRow($conn, $table, ['biz_no' => self::isSqlServer() ? 0 : 42, 'tags' => '[1]'], 7, $now, 'biz_no');
             $text = Db::insertRow($conn, $table, ['tags' => '["1"]'], 7, $now, 'biz_no');
-            self::assertSame(self::isPostgres() ? 1 : 42, $number);
+            if (!self::isSqlServer()) {
+                self::assertSame(self::isPostgres() ? 1 : 42, $number);
+            }
+            self::assertSame([$number, $text], array_map(intval(...), Db::table($conn, $table)->order('biz_no')->column('biz_no')));
             self::assertSame($number + 1, $text);
             self::assertSame($number, Db::jsonContainsIfPresent(Db::table($conn, $table), 'tags', 1)->value('biz_no'));
             self::assertSame($text, Db::jsonContainsIfPresent(Db::table($conn, $table), 'tags', '1')->value('biz_no'));
@@ -59,8 +76,8 @@ final class DatabaseBehaviourTest extends IntegrationTestCase
 
         // 零值更新：true → false 能写进 bit(1)
         Db::table($conn, 'system_menu')->where('id', '=', $id)->update(['keep_alive' => false, 'visible' => true]);
-        // MySQL bit(1) 与 PostgreSQL bool 各按库里的值转成整数核对
-        $cast = self::isPostgres() ? 'CAST(visible AS INTEGER) AS v, CAST(keep_alive AS INTEGER) AS k' : 'CAST(visible AS SIGNED) AS v, CAST(keep_alive AS SIGNED) AS k';
+        // MySQL bit(1)、PostgreSQL bool、SQL Server bit 各按库里的值转成整数核对
+        $cast = self::isPostgres() || self::isSqlServer() ? 'CAST(visible AS INTEGER) AS v, CAST(keep_alive AS INTEGER) AS k' : 'CAST(visible AS SIGNED) AS v, CAST(keep_alive AS SIGNED) AS k';
         $row = Db::table($conn, 'system_menu')->where('id', '=', $id)->field(new Raw($cast))->find();
         self::assertSame(['v' => 1, 'k' => 0], $row);
         $raw = Db::table($conn, 'system_menu')->where('id', '=', $id)->field('visible, keep_alive')->find();
@@ -79,7 +96,8 @@ final class DatabaseBehaviourTest extends IntegrationTestCase
         $row = Db::table($conn, 'system_menu')->where('id', '=', $id)->field('creator, updater, create_time, deleted')->find();
         self::assertIsArray($row);
         self::assertSame(['42', '42'], [$row['creator'], $row['updater']]);
-        self::assertSame($before->format('Y-m-d H:i:s'), $row['create_time']);
+        // SQL Server 的 datetime2 读成 7 位小数
+        self::assertSame($before->format('Y-m-d H:i:s') . (self::isSqlServer() ? '.0000000' : ''), $row['create_time']);
         $parsed = Db::parseTime((string) $row['create_time'], new \DateTimeZone('Asia/Shanghai'));
         self::assertSame($before->getTimestamp(), $parsed?->getTimestamp());
         if (self::isPostgres()) {

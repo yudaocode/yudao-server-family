@@ -156,7 +156,7 @@ final class FileServiceTest extends IntegrationTestCase
      */
     public function testUploadKeepsObjectWhenRecordInsertFails(): void
     {
-        $configId = $this->localConfig($this->temp . '/base', 'http://a.example/' . str_repeat('d', 1100));
+        $configId = $this->localConfig($this->temp . '/base', 'http://a.example/' . str_repeat('d', 2100));
         $this->withMaster($configId, function (): void {
             $directory = 'it-keep-' . self::suffix();
             $service = self::make(FileService::class);
@@ -174,7 +174,7 @@ final class FileServiceTest extends IntegrationTestCase
      */
     public function testFailedUploadKeepsObjectOfSameNameUploadAwaitingRecord(): void
     {
-        self::skipOnPostgres('并发顺序靠 MySQL 触发器里的 GET_LOCK 闸门与 PROCESSLIST 的 User lock 固定；上传与登记的顺序与数据库方言无关');
+        self::onlyMySql('并发顺序靠 MySQL 触发器里的 GET_LOCK 闸门与 PROCESSLIST 的 User lock 固定；上传与登记的顺序与数据库方言无关');
         $conn = self::conn();
         self::assertInstanceOf(PDOConnection::class, $conn);
         $configId = $this->localConfig($this->temp . '/base');
@@ -375,9 +375,13 @@ final class FileServiceTest extends IntegrationTestCase
      */
     private function contentRows(int $configId, string $path): array
     {
+        $sha = match (true) {
+            self::isPostgres() => "encode(sha256(content), 'hex')",
+            self::isSqlServer() => "LOWER(CONVERT(varchar(64), HASHBYTES('SHA2_256', content), 2))",
+            default => 'SHA2(content, 256)',
+        };
         $rows = Db::table(self::conn(), FileContentRepository::TABLE)->where('config_id', '=', $configId)->where('path', '=', $path)
-            ->field(new Raw(self::deletedAsInt() . ' AS d, creator, updater, '
-                . (self::isPostgres() ? "encode(sha256(content), 'hex')" : 'SHA2(content, 256)') . ' AS sha'))->order('id')->select()->toArray();
+            ->field(new Raw(self::deletedAsInt() . ' AS d, creator, updater, ' . $sha . ' AS sha'))->order('id')->select()->toArray();
 
         return array_values(array_map(
             static fn(array $row): array => array_map(static fn(mixed $v): ?string => $v === null ? null : (string) $v, $row),

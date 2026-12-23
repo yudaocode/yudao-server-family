@@ -74,6 +74,9 @@ final class SmsCodeLockTest extends IntegrationTestCase
             )[0]['c'];
             self::assertSame(1, $held($key($current)));
             self::assertSame(0, $held($key($current . '_other')));
+        } elseif (self::isSqlServer()) {
+            // 应用锁本身按库隔离，namedLockHeld 只查当前库
+            self::assertTrue(self::namedLockHeld('yudao:sms_code_send:', $mobile));
         } else {
             $used = static fn(string $database): mixed => $a->query(
                 "SELECT IS_USED_LOCK(CONCAT('yudao:sms_code_send:', SHA1(CONCAT(?, ':', ?)))) IS NOT NULL AS used",
