@@ -79,6 +79,23 @@ public class OAuth2OpenHttpTests(ServerFixture fixture)
 
     private static string CodeOf(string redirect) => redirect.Split("code=")[1].Split('&')[0];
 
+    /// <summary>库里有两行同编号的客户端时按系统异常（Java selectByClientId 是 selectOne），不任取一行签发。</summary>
+    [Fact]
+    public async Task DuplicatedClientIsSystemError()
+    {
+        var admin = await AdminSeed.AdminTokenAsync(fixture);
+        var clientId = await CreateClientAsync(admin);
+        var other = await CreateClientAsync(admin);
+        var form = new Dictionary<string, string> { ["grant_type"] = "client_credentials", ["scope"] = "user.read" };
+        Assert.Equal(1, await AdminSeed.ExecuteAsync(fixture, "UPDATE system_oauth2_client SET client_id = @clientId WHERE client_id = @other",
+            new { clientId, other }));
+
+        AdminSeed.AssertSystemError(await OpenAsync(HttpMethod.Post, "/token", clientId, form));
+
+        Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_oauth2_access_token WHERE client_id = @clientId",
+            new { clientId }));
+    }
+
     [Fact]
     public async Task AuthorizationCodeIsExchangedOnce()
     {

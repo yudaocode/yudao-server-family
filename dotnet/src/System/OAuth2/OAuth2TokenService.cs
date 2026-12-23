@@ -115,7 +115,7 @@ internal sealed partial class OAuth2TokenService(
             {
                 // Java 先判过期：删除该组令牌并提交，再返回 401（与用户是否停用无关）。两处都是 deleteById，
                 // 填充 update_time 与 updater（匿名刷新为 NULL，带有效访问令牌时为其用户）
-                var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, refreshToken, null, operatorId).ConfigureAwait(false);
+                var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, refreshToken, operatorId).ConfigureAwait(false);
                 if (await repository.DeleteRefreshTokenByIdAsync(tx, ownedScope, locked.Id, clock.Now(), operatorId).ConfigureAwait(false))
                 {
                     tokens.Add(refreshToken);
@@ -194,7 +194,7 @@ internal sealed partial class OAuth2TokenService(
         }
         var removed = await dbFactory.InTransactionAsync(async tx =>
         {
-            var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, found.RefreshToken, found, operatorId).ConfigureAwait(false);
+            var tokens = await RemoveAccessTokensByRefreshTokenAsync(tx, ownedScope, found.RefreshToken, operatorId).ConfigureAwait(false);
             var refreshDeleted = await repository.DeleteRefreshTokenAsync(tx, ownedScope, found.RefreshToken).ConfigureAwait(false);
             if (tokens.Count == 0 && !refreshDeleted)
             {
@@ -404,18 +404,14 @@ internal sealed partial class OAuth2TokenService(
     /// 锁序：先锁刷新令牌行，等并发的刷新签发提交并挡住之后的签发；再加锁读取该组访问令牌。
     /// </summary>
     private async Task<List<string>> RemoveAccessTokensByRefreshTokenAsync(ISqlSugarClient tx, TenantScope scope, string refreshToken,
-        OAuth2AccessTokenDO? current, long? operatorId)
+        long? operatorId)
     {
         await repository.SelectRefreshTokenForUpdateAsync(tx, scope, refreshToken).ConfigureAwait(false);
         var tokens = await repository.SelectAccessTokensByRefreshTokenForUpdateAsync(tx, scope, refreshToken).ConfigureAwait(false);
-        if (current is not null && tokens.All(token => token.Id != current.Id))
-        {
-            tokens.Add(current);
-        }
         var removed = new List<string>();
         var now = clock.Now();
         // Java deleteAccessTokens：按主键升序逐个 deleteById
-        foreach (var token in tokens.OrderBy(it => it.Id))
+        foreach (var token in tokens)
         {
             if (await repository.DeleteAccessTokenByIdAsync(tx, scope, token.Id, now, operatorId).ConfigureAwait(false))
             {

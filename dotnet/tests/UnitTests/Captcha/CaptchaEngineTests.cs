@@ -137,9 +137,9 @@ public class CaptchaEngineTests
         (string message, bool passed) = await engine.VerificationAsync(ticket, Ct);
         Assert.False(passed);
         Assert.Equal(CaptchaEngine.CaptchaInvalid, message);
-        (string blankMessage, bool blankPassed) = await engine.VerificationAsync("  ", Ct);
-        Assert.False(blankPassed);
-        Assert.Equal("captchaVerification不能为空", blankMessage);
+        // Java 用 StringUtils.isEmpty 判断：空白串照常查票据，按失效处理
+        Assert.Equal(("captchaVerification不能为空", false), await engine.VerificationAsync("", Ct));
+        Assert.Equal((CaptchaEngine.CaptchaInvalid, false), await engine.VerificationAsync("  ", Ct));
     }
 
     [Fact]
@@ -251,6 +251,19 @@ public class CaptchaEngineTests
         store.Put(CaptchaEngine.KeyPrefix + TestToken, stored);
         string ok = CaptchaCodec.Encrypt("""[{"x":22,"y":31},{"x":79,"y":45},{"x":150,"y":60}]""", key);
         Assert.Null(await engine.CheckAsync(TestToken, ok, Ct));
+    }
+
+    /// <summary>第一个字的 x 最小为 13，容差 25：落在图片左侧以外、仍在容差内的点 Java 判为通过，超出容差的不通过。</summary>
+    [Theory]
+    [InlineData(-5, true)]
+    [InlineData(-6, false)]
+    public async Task ClickWordToleranceReachesOutsideTheImage(int x, bool passed)
+    {
+        (CaptchaEngine engine, MemoryCaptchaStore store) = NewEngine(CaptchaType.ClickWord);
+        string key = CaptchaCodec.GenerateKey();
+        store.Put(CaptchaEngine.KeyPrefix + TestToken, "[" + new CaptchaPoint(key, 20, 30).ToJson() + "]");
+        CaptchaRepError? rep = await engine.CheckAsync(TestToken, CaptchaCodec.Encrypt("[" + $$"""{"x":{{x}},"y":30}""" + "]", key), Ct);
+        Assert.Equal(passed ? null : "6111", rep?.RepCode);
     }
 
     [Fact]

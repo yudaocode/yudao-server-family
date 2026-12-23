@@ -187,6 +187,22 @@ public sealed class AuthHttpTests(ServerFixture fixture)
         Assert.True(Http.AssertSuccess(await Http.PostAsync(Client, Logout)).GetBoolean());
     }
 
+    /// <summary>用户行已删除、令牌还在时登出：照常删除令牌并记登出日志，账号为空（Java 的 username 没有非空约束）。</summary>
+    [Fact]
+    public async Task LogoutOfDeletedUserRemovesTokensAndLogs()
+    {
+        var (userId, _, token) = await AdminSeed.GrantedUserAsync(fixture, 1, []);
+        // 只改用户行：删除接口会同时吊销令牌
+        Assert.Equal(1, await AdminSeed.ExecuteAsync(fixture, "UPDATE system_users SET deleted = b'1' WHERE id = @userId", new { userId }));
+
+        Assert.True(Http.AssertSuccess(await Http.PostAsync(Client, Logout, token: token)).GetBoolean());
+
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM system_oauth2_access_token WHERE user_id = @userId AND deleted = b'0'", new { userId }));
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM system_oauth2_refresh_token WHERE user_id = @userId AND deleted = b'0'", new { userId }));
+        Assert.Equal(1, await CountAsync(
+            "SELECT COUNT(*) FROM system_login_log WHERE user_id = @userId AND log_type = 200 AND result = 0 AND username = ''", new { userId }));
+    }
+
     [Fact]
     public async Task CaptchaRequiredWhenEnabled()
     {
@@ -197,6 +213,12 @@ public sealed class AuthHttpTests(ServerFixture fixture)
         var bad = await Http.PostAsync(client, Login, new { username = "admin", password = "admin123", captchaVerification = "bogus" });
         Assert.Equal(1_002_000_004, bad.GetProperty("code").GetInt32());
         Assert.StartsWith("验证码不正确，原因：", bad.GetProperty("msg").GetString(), StringComparison.Ordinal);
+        // 空白票据不是空串：同 Java 查票据后按失效处理，并记验证码错误的登录日志
+        const string CaptchaErrorLogs = "SELECT COUNT(*) FROM system_login_log WHERE username = 'admin' AND result = 31";
+        var logsBefore = await CountAsync(CaptchaErrorLogs, new { });
+        Http.AssertError(await Http.PostAsync(client, Login, new { username = "admin", password = "admin123", captchaVerification = "  " }),
+            1_002_000_004, "验证码不正确，原因：验证码已失效，请重新获取");
+        Assert.Equal(logsBefore + 1, await CountAsync(CaptchaErrorLogs, new { }));
 
         // 读取 Redis 里本轮验证码的答案，按前端的方式加密坐标，走完 get → check → login
         var got = await Http.PostAsync(client, "/admin-api/system/captcha/get", new { captchaType = "blockPuzzle" }, tenantId: null);

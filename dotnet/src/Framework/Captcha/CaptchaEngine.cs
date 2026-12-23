@@ -11,7 +11,7 @@ namespace Yudao.Framework.Captcha;
 /// 键格式与 Java 一致：一级 `RUNNING:CAPTCHA:{token}`（120 秒），二级 `RUNNING:CAPTCHA:second-{AES(token---明文)}`
 /// （180 秒，值为 token）。与 AJ 不同的防御性处理（响应格式不变）：一级挑战与二级票据都用原子的取出并删除，
 /// 并发请求只有一个能通过；token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替；
-/// 坐标按 long 比较并限制在 310×155 的图片内；文字点选的点数必须与挑战一致。
+/// 坐标按 long 比较，不会溢出；文字点选的点数必须与挑战一致。
 /// 未实现 AJ 的请求频率限制（Java 基线 req-frequency-limit-enable: false）。
 /// 一次部署一种类型；HTTP 接口、配置和登录时的二次校验在业务模块。
 /// </summary>
@@ -24,8 +24,6 @@ public sealed class CaptchaEngine
 
     internal const string KeyPrefix = "RUNNING:CAPTCHA:";
     internal const string SecondKeyPrefix = "RUNNING:CAPTCHA:second-";
-    internal const int ImageWidth = 310;
-    internal const int ImageHeight = 155;
 
     private static readonly TimeSpan Expires = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan SecondExpires = TimeSpan.FromSeconds(180);
@@ -355,7 +353,7 @@ public sealed class CaptchaEngine
     }
 
     /// <summary>
-    /// 坐标在图片范围内，且与挑战的差值不超过容差（long 计算，不会溢出）。
+    /// 坐标与挑战的差值不超过容差（long 计算，不会溢出）；同 AJ，不另外限制在图片范围内。
     /// </summary>
     internal static bool PointMatches(CaptchaType type, CaptchaPoint actual, CaptchaPoint expected, long tolerance)
     {
@@ -363,10 +361,6 @@ public sealed class CaptchaEngine
         long y = actual.Y;
         long ex = expected.X;
         long ey = expected.Y;
-        if (x < 0 || x > ImageWidth || y < 0 || y > ImageHeight)
-        {
-            return false;
-        }
         if (type == CaptchaType.BlockPuzzle)
         {
             return Math.Abs(x - ex) <= tolerance && y == ey;
@@ -380,7 +374,7 @@ public sealed class CaptchaEngine
     /// </summary>
     public async Task<(string Message, bool Passed)> VerificationAsync(string captchaVerification, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(captchaVerification))
+        if (string.IsNullOrEmpty(captchaVerification))
         {
             return ("captchaVerification不能为空", false);
         }
