@@ -11,12 +11,12 @@ export interface SseMessage {
   readonly connectionId: string | null;
   readonly userType: number | null;
   readonly userId: bigint | null;
-  readonly messageType: string;
+  readonly messageType: string | null;
   readonly messageContent: string | null;
-  readonly eventId: string;
+  readonly eventId: string | null;
   /** 为 null 表示系统级消息，不按租户过滤。 */
   readonly tenantId: bigint | null;
-  readonly timestamp: number;
+  readonly timestamp: number | null;
 }
 
 export const EVENT_CONNECTED = 'connected';
@@ -73,6 +73,6 @@ function dataLines(data: string): string {
 }
 
 /** 去掉 id、event 字段里的换行，避免注入额外的字段。 */
-function sanitizeField(value: string): string {
-  return value.replace(/[\r\n]/g, '');
+function sanitizeField(value: string | null): string {
+  return value?.replace(/[\r\n]/g, '') ?? '';
 }

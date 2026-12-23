@@ -31,7 +31,7 @@ function message(eventId: string): Push {
 }
 
 let bus: Bus | undefined;
-let received: string[] = [];
+let received: Array<string | null> = [];
 
 async function open(type: 'rabbitmq' | 'kafka', address: string): Promise<SenderConfig> {
   const name = `it-${randomBytes(4).toString('hex')}`;

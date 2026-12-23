@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
 
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
 
 import { exception, GlobalErrorCodes, ServiceException } from '../common/exception/service-exception.js';
 import type { ConnectionCredential, ConnectionUser } from '../security/connection-user.js';
 import type { LoginUser } from '../security/login-user.js';
 import type { SecurityBackend } from '../security/security-backend.js';
+import { initRequestState } from '../web/request-state.js';
 import { encodeClose, encodeConnected, encodeHeartbeat, encodeMessage } from './sse-encoder.js';
 import { SseCloseReason } from './enums/sse-close-reason.js';
 import { SseHub, type SseOptions } from './sse-hub.js';
@@ -115,6 +116,23 @@ describe('SSE 连接与管理', () => {
     expect(manager.all()).toEqual([]);
     expect(next.response.chunks.at(-1)).toBe(encodeClose(SseCloseReason.SHUTDOWN));
     expect(manager.register(sseConnection(owner).connection)).toBe(false);
+  });
+
+  it('写不出 connected 首帧（客户端已断开）时不注册连接', () => {
+    const manager = new SseSessionManager();
+    const hub = new SseHub(manager, sseOptions);
+    const connect = (destroyed: boolean) => {
+      const request = { headers: {}, method: 'GET', originalUrl: '/infra/sse/connect', httpVersionMajor: 1 } as unknown as Request;
+      initRequestState(request, {
+        tenantId: 1n, tenantIgnore: false, loginUser: { ...user(1n), scopes: [] } as unknown as LoginUser,
+        backend: backend(() => Promise.resolve(user(1n))), pendingPermissions: null, body: null, formParams: null,
+      });
+      hub.connect(request, Object.assign(new FakeResponse(), { destroyed, setHeader: () => undefined }) as unknown as Response);
+      return manager.all().length;
+    };
+    expect(connect(true)).toBe(0);
+    expect(connect(false)).toBe(1);
+    manager.shutdown();
   });
 
   it('只能关闭自己的连接；投递按租户过滤；跳过累计到上限后移除', async () => {

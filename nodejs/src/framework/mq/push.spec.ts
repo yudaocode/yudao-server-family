@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RedisClient } from '../redis/redis.js';
+import { encodeMessage, type SseMessage } from '../sse/sse-encoder.js';
 import { decode, encode, subscribe, type Push, type SenderConfig } from './push.js';
 import { within } from './within.js';
 
@@ -29,6 +30,18 @@ describe('Java 推送消息', () => {
     expect(() => decode('websocket', false, body, 'bad')).toThrow();
     expect(() => decode('websocket', false, Buffer.from('{"messageType":"x","userId":1.2}'))).toThrow();
   });
+  it('缺少的字段都是 null，照常投递（WebSocketPushMessage、SseMessage 的字段没有必填）', () => {
+    const body = Buffer.from('{"userType":2,"userId":1,"timestamp":null}');
+    expect(decode('websocket', false, body)).toEqual({
+      sessionId: null, userType: 2, userId: 1n, messageType: null, messageContent: null, eventId: null, tenantId: null, timestamp: null,
+    });
+    expect(encodeMessage(decode('sse', false, body) as SseMessage)).toBe(
+      'event:message\ndata:{"type":null,"content":null,"eventId":null,"timestamp":null}\n\n',
+    );
+  });
+  it('会话编号为空串时同没有（StrUtil.isNotEmpty）', () => {
+    expect(decode('websocket', false, Buffer.from('{"sessionId":"","userType":2}')).sessionId).toBe('');
+  });
   it('无效消息不投递；一次投递出错不影响后续消息', async () => {
     let receive!: (body: Buffer) => void;
     const redis = {
@@ -41,7 +54,7 @@ describe('Java 推送消息', () => {
         },
       }),
     } as unknown as RedisClient;
-    const delivered: string[] = [];
+    const delivered: Array<string | null> = [];
     await subscribe('websocket', { type: 'redis' } as SenderConfig, redis, ({ messageType }: Push) => {
       delivered.push(messageType);
       if (messageType === 'bad') {

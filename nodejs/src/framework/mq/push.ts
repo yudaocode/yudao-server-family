@@ -19,11 +19,11 @@ export interface Push {
   connectionId?: string | null;
   userType: number | null;
   userId: bigint | null;
-  messageType: string;
+  messageType: string | null;
   messageContent: string | null;
-  eventId: string;
+  eventId: string | null;
   tenantId: bigint | null;
-  timestamp: number;
+  timestamp: number | null;
 }
 
 type Protocol = 'websocket' | 'sse';
@@ -68,23 +68,16 @@ export function decode(protocol: Protocol, redis: boolean, body: Buffer, tenant?
   if (ws && tenantId === null) {
     tenantId = long(outer.headers == null ? tenant : requireObject(outer.headers)['tenant-id']);
   }
-  const messageType = text(m.messageType);
-  if (messageType === null) {
-    throw new Error('缺少推送消息类型');
-  }
   const target = text(ws ? m.sessionId : m.connectionId);
-  if (target === '') {
-    throw new Error('推送连接编号为空');
-  }
   return {
     ...(ws ? { sessionId: target } : { connectionId: target }),
     userType: m.userType == null ? null : Number(long(m.userType)),
     userId: long(m.userId),
-    messageType,
+    messageType: text(m.messageType),
     messageContent: text(m.messageContent),
-    eventId: text(m.eventId) ?? '',
+    eventId: text(m.eventId),
     tenantId,
-    timestamp: Number(long(m.timestamp)),
+    timestamp: m.timestamp == null ? null : Number(long(m.timestamp)),
   };
 }
 

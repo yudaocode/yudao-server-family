@@ -54,7 +54,7 @@ export class WebSocketMessageSender {
     return eventId;
   }
 
-  private deliver(target: WebSocketTarget, messageType: string, messageContent: string | null, eventId: string): void {
+  private deliver(target: WebSocketTarget, messageType: string | null, messageContent: string | null, eventId: string | null): void {
     const sessions = this.sessionsOf(target);
     if (sessions.length === 0) {
       logger.debug({ eventId, messageType }, 'WebSocket 消息未匹配到会话');

@@ -101,7 +101,13 @@ export class SseHub {
       response.setHeader('Connection', 'keep-alive');
     }
     // 同一事件循环里写出首帧再注册，注册之后投递的业务事件都排在 connected 之后
-    connection.send(encodeConnected(connection.connectionId, this.options.heartbeatIntervalMs, this.options.retryIntervalMs, Date.now()));
+    const connected = encodeConnected(connection.connectionId, this.options.heartbeatIntervalMs, this.options.retryIntervalMs, Date.now());
+    if (connection.send(connected) !== 'SUCCESS') {
+      // 认证期间客户端已断开，不会再有 close 事件；Java 返回的 503 同样送不到
+      connection.markClosed();
+      connection.complete();
+      return;
+    }
     this.manager.register(connection);
     logger.info(
       { connection: connection.connectionId, user: connection.userKey, clientId: connection.clientId, lastEventId: request.headers['last-event-id'] ?? null },
@@ -141,13 +147,14 @@ export class SseHub {
 
   /** 发送消息内容（JSON 文本），返回事件编号。 */
   async send(target: SseTarget, messageType: string, messageContent: string | null): Promise<string> {
+    const eventId = fastSimpleUuid();
     const message: SseMessage = {
       connectionId: target.connectionId ?? null,
       userType: target.userType ?? null,
       userId: target.userId ?? null,
       messageType,
       messageContent,
-      eventId: fastSimpleUuid(),
+      eventId,
       tenantId: target.tenantId,
       timestamp: Date.now(),
     };
@@ -156,7 +163,7 @@ export class SseHub {
     } else {
       this.deliver(message);
     }
-    return message.eventId;
+    return eventId;
   }
 
   /** sendObject：内容按 Jackson 序列化成 JSON 文本。 */
