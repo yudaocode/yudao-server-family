@@ -305,13 +305,21 @@ final class OAuth2TokenService
     }
 
     /**
-     * 提交后清理令牌缓存：失败只记日志（账号变更已提交）。
+     * removeAdminUserTokens 提交后清理令牌缓存（Java afterCompletion）：失败时重试一次，仍失败只记日志（账号变更已提交）。
      *
      * @param list<string> $tokens
      */
     public function uncacheAfterCommit(array $tokens): void
     {
-        $this->uncache($tokens);
+        if ($tokens === []) {
+            return;
+        }
+        try {
+            $this->deleteCache($tokens);
+        } catch (\Throwable $e) {
+            $this->logger->warning('清理访问令牌缓存失败，重试一次', ['count' => count($tokens), 'error' => $e->getMessage()]);
+            $this->uncache($tokens);
+        }
     }
 
     /**
@@ -534,10 +542,18 @@ final class OAuth2TokenService
             return;
         }
         try {
-            $keys = array_map(static fn(string $token): string => self::REDIS_KEY_PREFIX . $token, $tokens);
-            $this->redis->run(static fn(\Redis $redis): mixed => $redis->del($keys));
+            $this->deleteCache($tokens);
         } catch (\Throwable $e) {
             $this->logger->error('清理访问令牌缓存失败', ['count' => count($tokens), 'error' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * @param list<string> $tokens
+     */
+    private function deleteCache(array $tokens): void
+    {
+        $keys = array_map(static fn(string $token): string => self::REDIS_KEY_PREFIX . $token, $tokens);
+        $this->redis->run(static fn(\Redis $redis): mixed => $redis->del($keys));
     }
 }
