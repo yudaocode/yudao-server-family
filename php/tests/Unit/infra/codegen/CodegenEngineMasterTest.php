@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\Unit\infra\codegen;
 
+use app\framework\common\exception\ServiceException;
 use app\infra\codegen\CodegenColumnDO;
 use app\infra\codegen\CodegenTableDO;
 use app\infra\codegen\engine\CodegenEngine;
@@ -253,6 +254,30 @@ final class CodegenEngineMasterTest extends TestCase
         self::assertStringContainsString('private function updateInfraDemoGrade(', $service);
         self::assertStringContainsString("public const string TABLE = 'yudao_demo01_contact';", $files[$dir . 'Demo01ContactDO.php']);
         self::assertStringNotContainsString('demoCourseNotExists', $files[$dir . 'Demo01ContactErrorCode.php']);
+    }
+
+    /** 子表列表里的 null 成员绑定时照留：参数校验先报错，查过主表后才由 Service 按系统异常处理。 */
+    public function testNullSubMemberDoesNotFailBinding(): void
+    {
+        [$fixtures] = self::load();
+        $files = self::files($fixtures, 'master-normal');
+        $dir = 'php/app/infra/demo01contact/';
+        foreach (['DemoCourseSaveReqVO.php', 'Demo01ContactSaveReqVO.php'] as $name) {
+            $path = (string) tempnam(sys_get_temp_dir(), 'codegen');
+            file_put_contents($path, $files[$dir . $name]);
+            require $path;
+            unlink($path);
+        }
+        $bind = ['app\infra\demo01contact\Demo01ContactSaveReqVO', 'fromJson'];
+        self::assertIsCallable($bind);
+        try {
+            $bind((object) ['demoCourses' => [null]]);
+            self::fail('缺少必填参数');
+        } catch (\RuntimeException $e) {
+            self::assertInstanceOf(ServiceException::class, $e, $e->getMessage());
+            self::assertSame(400, $e->errorCode);
+        }
+        self::assertSame(2, substr_count($files[$dir . 'Demo01ContactService.php'], "(\$item ?? throw new \\RuntimeException('demoCourses' . ' 里有 null 成员'))->toRow();"));
     }
 
     public function testSharedPrimaryKeyIsBoundBeforeChildUpdate(): void

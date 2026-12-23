@@ -55,16 +55,18 @@ final class <?= $ctx->php->name ?>Repository
         return $this->query($conn, $tenant)->where(<?= $ctx->treeParentColumn->php->columnLiteral ?>, '=', $id)->count() > 0;
     }
 
-    public function hasSibling(ConnectionInterface $conn, TenantScope $tenant, ?int $id, <?= $ctx->php->name ?>SaveReqVO $req): bool
+    /** 同一父级下同名的一行（selectOne），查到多行时按系统异常。条件值为 null 时是 `= NULL`，不命中。 */
+    public function selectByParentAndName(ConnectionInterface $conn, TenantScope $tenant, <?= $ctx->php->name ?>SaveReqVO $req): ?<?= $ctx->php->name ?>DO
     {
+        if ($req-><?= $ctx->treeParentColumn->php->prop ?> === null || $req-><?= $ctx->treeNameColumn->php->prop ?> === null) {
+            return null;
+        }
         $query = $this->query($conn, $tenant)
             ->where(<?= $ctx->treeParentColumn->php->columnLiteral ?>, '=', $req-><?= $ctx->treeParentColumn->php->prop ?>)
             ->where(<?= $ctx->treeNameColumn->php->columnLiteral ?>, '=', $req-><?= $ctx->treeNameColumn->php->prop ?>);
-        if ($id !== null) {
-            $query = $query->where(<?= $ctx->php->pkColumnLiteral ?>, '<>', $id);
-        }
+        $row = Db::one($query->limit(2)->select()->toArray());
 
-        return $query->count() > 0;
+        return $row === null ? null : <?= $ctx->php->name ?>DO::fromRow($row, $this->config->zone());
     }
 
 <?php elseif ($ctx->master === null): ?>

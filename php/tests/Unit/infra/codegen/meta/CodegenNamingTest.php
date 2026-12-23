@@ -134,6 +134,17 @@ final class CodegenNamingTest extends TestCase
         (new DatabaseTableReader(static fn(string $sql, array $binds): array => [], 'oci'))->listTables();
     }
 
+    /** 导入的表名：null、空串同列表取第一张，逗号拆分，只有逗号时不过滤（系统表也在内）。 */
+    public function testGetTableNames(): void
+    {
+        $reader = new DatabaseTableReader(static fn(string $sql, array $binds): array => str_contains($sql, 'information_schema.TABLES')
+            ? [['name' => 'b_t', 'comment' => 'B'], ['name' => 'act_x', 'comment' => 'x'], ['name' => 'c_t', 'comment' => 'C']]
+            : [], 'mysql');
+        foreach ([['', 'b_t'], [',', 'act_x'], [',,', 'act_x'], ['c_t,b_t', 'b_t'], [',c_t', 'c_t'], ['c_t,', 'c_t'], ['none,', null], [null, 'b_t']] as [$name, $want]) {
+            self::assertSame($want, $reader->getTable($name)?->name, json_encode($name, JSON_THROW_ON_ERROR));
+        }
+    }
+
     public function testBuilder(): void
     {
         $table = CodegenBuilder::buildTable(new DbTableInfo('yudao_demo01_contact', '示例"联系人"表'));

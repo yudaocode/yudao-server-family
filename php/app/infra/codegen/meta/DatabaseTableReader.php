@@ -56,18 +56,26 @@ final class DatabaseTableReader
 
     /**
      * DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 null。
-     * Generator 以小写列名为键收集字段，忽略大小写重名时后一列覆盖前一列（位置不变）。
+     * 名字为 null 或空串时同列表，取排除系统表后的第一张；StrategyConfig#addInclude 按逗号拆开，拆完没有名字（如 `,`）
+     * 时不过滤。Generator 以小写列名为键收集字段，忽略大小写重名时后一列覆盖前一列（位置不变）。
      */
-    public function getTable(string $name): ?DbTableInfo
+    public function getTable(?string $name): ?DbTableInfo
     {
-        $matched = array_values(array_filter(
-            $this->allTables(),
-            static fn(DbTableInfo $table): bool => self::tableNameMatches($name, $table->name),
-        ));
+        if ($name === null || $name === '') {
+            $matched = $this->listTables();
+        } else {
+            // Java split 去掉末尾的空串，中间的空串匹配不到表
+            $names = array_filter(explode(',', $name), static fn(string $part): bool => $part !== '');
+            $matched = self::sortByName(array_values(array_filter(
+                $this->allTables(),
+                static fn(DbTableInfo $table): bool => $names === []
+                    || array_any($names, static fn(string $part): bool => self::tableNameMatches($part, $table->name)),
+            )));
+        }
         if ($matched === []) {
             return null;
         }
-        $table = self::sortByName($matched)[0];
+        $table = $matched[0];
         $fields = [];
         $positions = [];
         $columns = match ($this->driver) {

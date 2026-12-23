@@ -185,7 +185,8 @@ final class <?= $ctx->php->name ?>Service
                 }
             }
         }
-        if ($this->repository->hasSibling($this->conn, $tenant, $id, $req)) {
+        $sibling = $this->repository->selectByParentAndName($this->conn, $tenant, $req);
+        if ($sibling !== null && $sibling-><?= $ctx->php->pkProp ?> !== $id) {
             throw ServiceException::of(<?= $ctx->php->name ?>ErrorCode::nameDuplicate());
         }
     }
@@ -289,24 +290,24 @@ final class <?= $ctx->php->name ?>Service
     }
 
     /**
-     * 新增主表时插入子表：空列表（或 null）什么都不做，每一条的关联字段设为主表编号。
+     * 新增主表时插入子表：空列表（或 null）什么都不做，每一条的关联字段设为主表编号。成员为 null 时 Java 空指针，按系统异常。
      *
-     * @param list<<?= $s->php->name ?>SaveReqVO>|null $list
+     * @param list<<?= $s->php->name ?>SaveReqVO|null>|null $list
      */
     private function create<?= $s->php->name ?>List(ConnectionInterface $conn, TenantScope $tenant, ?int $operator, int $masterId, ?array $list): void
     {
         foreach ($list ?? [] as $item) {
-            $row = $item->toRow();
+            $row = ($item ?? throw new \RuntimeException(<?= $s->fieldLiteral ?> . ' 里有 null 成员'))->toRow();
             $row[<?= $s->php->joinColumnLiteral ?>] = $masterId;
             <?= $repo ?>->insert($conn, $tenant, self::withoutNulls($row), $operator);
         }
     }
 
     /**
-     * 修改主表时按编号对比子表（diffList）：编号相同的更新，新的插入，不在请求里的删除。列表为 null 时 Java 空指针，
-     * 按系统异常。
+     * 修改主表时按编号对比子表（diffList）：编号相同的更新，新的插入，不在请求里的删除。列表或成员为 null 时
+     * Java 空指针，按系统异常。
      *
-     * @param list<<?= $s->php->name ?>SaveReqVO>|null $list
+     * @param list<<?= $s->php->name ?>SaveReqVO|null>|null $list
      */
     private function update<?= $s->php->name ?>List(ConnectionInterface $conn, TenantScope $tenant, ?int $operator, int $masterId, ?array $list): void
     {
@@ -319,7 +320,7 @@ final class <?= $ctx->php->name ?>Service
         }
         $kept = [];
         foreach ($list as $item) {
-            $row = $item->toRow();
+            $row = ($item ?? throw new \RuntimeException(<?= $s->fieldLiteral ?> . ' 里有 null 成员'))->toRow();
             $row[<?= $s->php->joinColumnLiteral ?>] = $masterId;
             $id = $row[<?= $s->php->pkColumnLiteral ?>];
             if (<?= $idGiven ?>isset($old[$id])) {

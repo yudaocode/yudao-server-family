@@ -144,9 +144,6 @@ final class CodegenService
             $reader = $this->reader($req->dataSourceConfigId);
             foreach ($req->tableNames as $tableName) {
                 try {
-                    if ($tableName === null) {
-                        throw new \RuntimeException('导入的表名为 null（tableNameMatches 空指针）');
-                    }
                     $reads[] = [$reader->getTable($tableName), null];
                 } catch (\Throwable $e) {
                     $reads[] = [null, $e];

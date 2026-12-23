@@ -49,7 +49,7 @@ final readonly class <?= $ctx->php->name ?>SaveReqVO
 <?php endforeach ?>
 <?php foreach ($subFields as $s): ?>
 <?php if ($s->many): ?>
-     * @param list<<?= $s->php->name ?>SaveReqVO>|null $<?= $s->fieldProp ?><?= "\n" ?>
+     * @param list<<?= $s->php->name ?>SaveReqVO|null>|null $<?= $s->fieldProp ?><?= "\n" ?>
 <?php endif ?>
 <?php endforeach ?>
      */
@@ -75,7 +75,7 @@ final readonly class <?= $ctx->php->name ?>SaveReqVO
 <?php foreach ($subFields as $s): ?>
 <?php if ($s->many): ?>
         $<?= $s->fieldProp ?> = $data[<?= $s->fieldLiteral ?>] === null ? null : array_map(
-            static fn(mixed $item): <?= $s->php->name ?>SaveReqVO => <?= $s->php->name ?>SaveReqVO::fromJson(self::subObject(<?= $s->fieldLiteral ?>, $item)),
+            static fn(mixed $item): ?<?= $s->php->name ?>SaveReqVO => $item === null ? null : <?= $s->php->name ?>SaveReqVO::fromJson(self::subObject(<?= $s->fieldLiteral ?>, $item)),
             self::subList(<?= $s->fieldLiteral ?>, $data[<?= $s->fieldLiteral ?>]),
         );
 <?php else: ?>
@@ -140,13 +140,10 @@ final readonly class <?= $ctx->php->name ?>SaveReqVO
 <?php if ($subFields): ?>
 
     /**
-     * 子表的值必须是对象；数组里的 null 成员 Java 绑定成 null，Service 设置关联字段时空指针，按系统异常。
+     * 子表的值必须是对象。数组里的 null 成员照留，由 Service 在查过主表后按系统异常处理。
      */
     private static function subObject(string $field, mixed $value): \stdClass
     {
-        if ($value === null) {
-            throw new \RuntimeException($field . ' 里有 null 成员');
-        }
         if (!$value instanceof \stdClass) {
             throw ServiceException::typeMismatch($field);
         }

@@ -200,6 +200,10 @@ final class CodegenEngineTest extends TestCase
         self::assertStringNotContainsString('delete-list', $files['Demo01ContactRoutes.php']);
         self::assertStringContainsString('parentIsChild()', $files['Demo01ContactService.php']);
         self::assertStringContainsString('hasChildren(', $files['Demo01ContactService.php']);
+        // 同级重名同 Java selectOne：多于一行按系统异常，由 Db::one 判断；条件值为 null 时不命中
+        self::assertStringContainsString('if ($req->parentId === null || $req->name === null) {', $files['Demo01ContactRepository.php']);
+        self::assertStringContainsString('$row = Db::one($query->limit(2)->select()->toArray());', $files['Demo01ContactRepository.php']);
+        self::assertStringContainsString('if ($sibling !== null && $sibling->id !== $id) {', $files['Demo01ContactService.php']);
     }
 
     public function testUnsupportedTemplates(): void
