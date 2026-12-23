@@ -292,16 +292,20 @@ class FileRecordTest(unittest.TestCase):
 
     def test_delete_list_stops_at_invalid_path(self):
         # deleteFileList 逐个校验路径并删存储内容，全部成功后才删记录：遇到不合法的路径即报错，之前处理的内容已删除，记录都保留。
-        # selectByIds 不指定排序，所以把不合法的记录放在中间：按编号升序或降序处理，都恰好删掉前后两条之一的内容
-        paths = [test_url_path(config_call("GET", "/test", id=_STATE["db"])["data"], _STATE["db"]) for _ in range(2)]
-        before = insert_file(_STATE["db"], paths[0], name="erweima.jpg")
-        bad = insert_file(_STATE["db"], "../b.txt", name="b.txt")
-        after = insert_file(_STATE["db"], paths[1], name="erweima.jpg")
-        ids = [before, bad, after]
-        self.assertEqual(ids, sorted(ids))
-        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{before},{bad},{after}"), FILE_PATH_INVALID)
-        self.assertEqual([file_row(file_id)[0] for file_id in ids], ["0", "0", "0"])
-        self.assertCountEqual([contents(_STATE["db"], path)[0][0] for path in paths], [0, 1])
+        # selectByIds 不指定排序，不合法的记录可能最先（内容都在）或最后（内容都已删）取出，单独一批定不了结果。
+        # 逐轮新建一批，直到已删、保留的内容都出现：先全部校验再删的实现不会有已删的，报错后继续删的不会有保留的
+        seen = set()
+        for _ in range(10):
+            paths = [test_url_path(config_call("GET", "/test", id=_STATE["db"])["data"], _STATE["db"]) for _ in range(2)]
+            before = insert_file(_STATE["db"], paths[0], name="erweima.jpg")
+            bad = insert_file(_STATE["db"], "../b.txt", name="b.txt")
+            after = insert_file(_STATE["db"], paths[1], name="erweima.jpg")
+            self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{before},{bad},{after}"), FILE_PATH_INVALID)
+            self.assertEqual([file_row(file_id)[0] for file_id in (before, bad, after)], ["0", "0", "0"])
+            seen |= {contents(_STATE["db"], path)[0][0] for path in paths}
+            if len(seen) == 2:
+                break
+        self.assertEqual(seen, {0, 1})
         self.assertEqual(file_call("DELETE", "/delete", id=bad), FILE_PATH_INVALID)
 
     def test_delete_rejections_keep_record(self):

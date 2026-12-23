@@ -321,12 +321,15 @@ class FileUploadTest(unittest.TestCase):
         # 单个部分超过 16 MiB（spring.servlet.multipart.max-file-size）
         self.assertEqual(upload("big.bin", b"\0" * (16 * 1024 * 1024 + 1)), error(400, "上传文件过大，请调整后重试"))
 
-    def test_db_record_failure_leaves_no_content(self):
-        # 文件名超出 infra_file.name 的 varchar(256)：登记失败按系统异常。DB 存储器的内容与记录在同一事务里回滚，
-        # 不留内容行（Java 分两次提交，内容行留在库里）
+    def test_db_record_failure_keeps_content(self):
+        # 文件名超出 infra_file.name 的 varchar(256)：登记失败按系统异常。FileServiceImpl#createFile 没有事务，
+        # 先写内容再登记，已写入的内容留在库里，没有文件记录
         directory = unique_dir()
+        self.addCleanup(run_sql, f"DELETE FROM infra_file_content WHERE path LIKE '{directory}/%';")
         self.assertEqual(upload("a" * 300 + ".txt", TEXT, directory), SYSTEM_ERROR)
-        self.assertEqual(run_sql(f"SELECT COUNT(*) FROM infra_file_content WHERE path LIKE '{directory}/%';")[-1][0], "0")
+        counts = [run_sql(f"SELECT COUNT(*) FROM {table} WHERE path LIKE '{directory}/%' AND deleted = b'0';")[-1][0]
+                  for table in ("infra_file_content", "infra_file")]
+        self.assertEqual(counts, ["1", "0"])
 
     def test_download_errors(self):
         db = _STATE["db"]
@@ -430,9 +433,8 @@ class FileRecordTest(unittest.TestCase):
         self.assertEqual(file_call("DELETE", "/delete", id=s3_record), SYSTEM_ERROR)
         self.assertEqual(file_call("GET", "/get", id=s3_record)["data"]["id"], s3_record)
 
-    def test_deleted_config_fails_immediately(self):
-        # 经管理端正常流程删除用过的非主配置：每次查库建客户端，该配置下文件的下载与删除立即按系统异常，记录保留。
-        # Java 的客户端工厂不移除已建的实例，本进程用过的配置删除后仍能下载、删除，直到重启（各端 AGENTS.md 第 13 节）
+    def test_deleted_config_keeps_used_client(self):
+        # FileClientFactoryImpl 的客户端只增不减：本进程用过的配置删除后，已有的文件仍能下载、删除
         config = create_config("e2e 待删 " + tag(), 1, {"domain": env("E2E_BASE_URL")})
         use_master(config)
         try:
@@ -442,25 +444,44 @@ class FileRecordTest(unittest.TestCase):
         self.assertEqual(download(url)[:3:2], (200, TEXT))
         row = file_rows(url)[0]
         self.assertEqual(config_call("DELETE", "/delete", id=config), ok(True))
-        self.assertEqual(request("GET", url[len(env("E2E_BASE_URL")):]), SYSTEM_ERROR)
-        self.assertEqual(file_call("DELETE", "/delete", id=row[0]), SYSTEM_ERROR)
-        self.assertEqual(file_rows(url), [row])
+        self.assertEqual(config_call("GET", "/get", id=config), ok(None))
+        self.assertEqual(download(url)[:3:2], (200, TEXT))
+        self.assertEqual(file_call("DELETE", "/delete", id=row[0]), ok(True))
+        self.assertEqual(file_rows(url), [])
+        self.assertEqual(run_sql(f"SELECT deleted + 0 FROM infra_file_content WHERE config_id = {config};"), [["1"]])
+        self.assertEqual(download(url)[:3:2], (404, b""))
+
+    def test_deleted_config_without_client_fails(self):
+        # 从没用过的配置没有客户端，删除后（用过的在重启后同样）下载与删除都按系统异常，记录保留
+        config = create_config("e2e 待删 " + tag(), 1, {"domain": env("E2E_BASE_URL")})
+        path = f"e2e/rec-{tag()}/a.png"
+        file_id = self.record(configId=config, path=path)["data"]
+        self.assertEqual(config_call("DELETE", "/delete", id=config), ok(True))
+        self.assertEqual(request("GET", f"/admin-api/infra/file/{config}/get/{path}"), SYSTEM_ERROR)
+        self.assertEqual(file_call("DELETE", "/delete", id=file_id), SYSTEM_ERROR)
+        self.assertEqual(file_call("GET", "/get", id=file_id)["data"]["id"], file_id)
 
     def test_batch_delete_stops_at_invalid_path(self):
         # deleteFileList 逐个校验路径并删存储内容，全部成功后才删记录：遇到不合法的路径即报错，之前处理的内容已删除，记录都保留。
-        # selectByIds 不指定排序，所以把不合法的记录放在中间：按编号升序或降序处理，都恰好删掉前后两条之一的内容
-        first = upload("a.txt", TEXT, unique_dir())["data"]
-        bad_url = f"http://cdn.example/{tag()}/b.txt"
-        bad = int(run_sql("INSERT INTO infra_file (config_id, name, path, url, type, size) "
-                          f"VALUES ({_STATE['db']}, 'b.txt', '../b.txt', '{bad_url}', 'text/plain', 1); "
-                          "SELECT LAST_INSERT_ID();")[-1][0])
-        last = upload("c.txt", TEXT, unique_dir())["data"]
-        ids = [file_rows(first)[0][0], bad, file_rows(last)[0][0]]
-        self.assertEqual(ids, sorted(ids))
-        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{ids[0]},{bad},{ids[2]}"), FILE_PATH_INVALID)
-        self.assertCountEqual([download(first)[:3:2], download(last)[:3:2]], [(200, TEXT), (404, b"")])
-        self.assertEqual([[row[0] for row in file_rows(url)] for url in (first, bad_url, last)],
-                         [[file_id] for file_id in ids])
+        # selectByIds 不指定排序，不合法的记录可能最先（内容都在）或最后（内容都已删）取出，单独一批定不了结果。
+        # 逐轮新建一批，直到已删、保留的内容都出现：先全部校验再删的实现不会有已删的，报错后继续删的不会有保留的
+        kept, removed, seen = (200, TEXT), (404, b""), set()
+        for _ in range(10):
+            first = upload("a.txt", TEXT, unique_dir())["data"]
+            bad_url = f"http://cdn.example/{tag()}/b.txt"
+            bad = int(run_sql("INSERT INTO infra_file (config_id, name, path, url, type, size) "
+                              f"VALUES ({_STATE['db']}, 'b.txt', '../b.txt', '{bad_url}', 'text/plain', 1); "
+                              "SELECT LAST_INSERT_ID();")[-1][0])
+            last = upload("c.txt", TEXT, unique_dir())["data"]
+            ids = [file_rows(first)[0][0], bad, file_rows(last)[0][0]]
+            self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{ids[0]},{bad},{ids[2]}"), FILE_PATH_INVALID)
+            self.assertEqual([[row[0] for row in file_rows(url)] for url in (first, bad_url, last)],
+                             [[file_id] for file_id in ids])
+            seen |= {download(first)[:3:2], download(last)[:3:2]}
+            self.assertLessEqual(seen, {kept, removed})
+            if len(seen) == 2:
+                break
+        self.assertEqual(seen, {kept, removed})
 
     def test_local_storage(self):
         try:
