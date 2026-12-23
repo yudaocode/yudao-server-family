@@ -36,7 +36,7 @@ func query(ctx context.Context, gdb *gorm.DB, scope tenant.Scope) *gorm.DB {
 }
 
 // CreateOperateLogs 写入操作日志（OperateLogServiceImpl#createOperateLog）。trace_id 为空串（未接入链路追踪）；
-// 审计字段 creator、updater 取操作人（Java 异步线程里取不到登录用户，取列默认值；这里同样不写）。
+// 审计字段 creator、updater 取操作人（Java 的异步线程沿用请求的登录用户；实跑：output/opus56-go/oplog-probe）。
 func (s *Service) CreateOperateLogs(ctx context.Context, tenantID int64, request frameworklog.Request, records []frameworklog.Record) error {
 	for _, record := range records {
 		row := model.OperateLog{
@@ -46,7 +46,7 @@ func (s *Service) CreateOperateLogs(ctx context.Context, tenantID int64, request
 			UserIP: ptr(truncate(request.UserIP, 50)), UserAgent: ptr(truncate(request.UserAgent, 512)),
 			TenantID: tenantID,
 		}
-		if err := db.InsertRow(s.db.WithContext(ctx), model.TableOperateLog, &row, nil); err != nil {
+		if err := db.InsertRow(s.db.WithContext(ctx), model.TableOperateLog, &row, request.Operator()); err != nil {
 			return err
 		}
 	}
