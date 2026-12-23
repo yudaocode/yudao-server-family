@@ -301,10 +301,16 @@ async def test_resume_fires_once_for_time_passed_while_paused(resumed: int) -> N
     await bench.scheduler.stop()
 
 
+@pytest.mark.parametrize("registered", [True, False])
 @pytest.mark.parametrize(("synced", "total"), [(-10, 1), (10, 0)])
-async def test_sync_replans_paused_job(synced: int, total: int, monkeypatch: pytest.MonkeyPatch) -> None:
-    """「同步」同 Java 删除后重新加入再暂停：恢复时只补同步之后错过的。"""
+async def test_sync_replans_paused_job(
+    synced: int, total: int, registered: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """「同步」同 Java 删除后重新加入再暂停：恢复时只补同步之后错过的。处理器没有登记的任务同样重算，到点写失败
+    日志。"""
     bench = Bench("0 0 12 1 1 ?", -30)
+    if not registered:
+        bench.scheduler._handlers.clear()
     bench.release.set()
     bench.status(1)
     bench.status(2)
@@ -318,27 +324,54 @@ async def test_sync_replans_paused_job(synced: int, total: int, monkeypatch: pyt
     await bench.scheduler.stop()
 
 
+class SyncRedis:
+    """只存「同步」标记的替身。"""
+
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+
+    async def set(self, key: str, value: str) -> None:
+        self.data[key] = value
+
+    async def get(self, key: str) -> str | None:
+        return self.data.get(key)
+
+
+async def test_sync_is_followed_after_redis_data_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redis 数据清空前后各「同步」一次，另一个实例两次都跟上。"""
+    redis = SyncRedis()
+    nodes = [Bench("0 0 12 1 1 ?", -30) for _ in range(2)]
+    row = {**nodes[0].row, "status": 2}
+    monkeypatch.setattr("app.infra.job.service.repository.select_all", AsyncMock(return_value=[row]))
+    for node in nodes:
+        node.scheduler.cluster = JobCluster(cast(Redis, redis), unchanged, node.service.refresh)
+    synced, other = nodes
+    await synced.service.sync_job()
+    await other.service.refresh()
+    assert other.scheduler._paused[1].planned == NOON
+    redis.data.clear()
+    await other.service.refresh()
+    for node in nodes:
+        node.at(10)
+    await synced.service.sync_job()
+    await other.service.refresh()
+    assert other.scheduler._paused[1].planned > NOON
+    for node in nodes:
+        await node.scheduler.stop()
+
+
 @pytest.mark.parametrize("by_status", [False, True])
 async def test_sync_on_other_instance_replans_paused_job(monkeypatch: pytest.MonkeyPatch, by_status: bool) -> None:
     """两个实例都留着暂停前的计划时刻，其中一个点「同步」：另一个经每秒的刷新或直接恢复任务时，都不再补同步之前错过
     的触发；没有新的同步时留下的计划时刻不动。"""
-    versions: list[str] = []
-
-    class SyncRedis:
-        async def incr(self, _: str) -> int:
-            versions.append(str(len(versions) + 1))
-            return len(versions)
-
-        async def get(self, _: str) -> str | None:
-            return versions[-1] if versions else None
-
     nodes = [Bench("0 0 12 1 1 ?", -30) for _ in range(2)]
+    redis = cast(Redis, SyncRedis())
     row = nodes[0].row
     monkeypatch.setattr("app.infra.job.service.repository.select_all", AsyncMock(return_value=[row]))
     for node in nodes:
         node.row = row
         node.release.set()
-        node.scheduler.cluster = JobCluster(cast(Redis, SyncRedis()), unchanged, node.service.refresh)
+        node.scheduler.cluster = JobCluster(redis, unchanged, node.service.refresh)
         node.status(1)
         node.status(2)
         node.at(10)

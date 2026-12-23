@@ -124,7 +124,7 @@ class JobService:
         self._scheduler = scheduler
         self._post_commit = post_commit
         self._lock = asyncio.Lock()
-        self._sync_version: str | None = None  # 本实例已跟上的「同步」序号（集群）
+        self._sync_version: str | None = None  # 本实例已跟上的「同步」标记（集群）
 
     # ---- 启动与同步 ----
 
@@ -213,11 +213,12 @@ class JobService:
 
     def _apply(self, row: Mapping[Any, Any] | None, *, schedule_unknown: bool, restart: bool = False) -> bool:
         """按任务的当前状态替换调度：开启的调度，暂停的停止调度（排队中的手动触发保留）。恢复的任务从暂停时留下的计划时刻
-        接着算；restart（启动、「同步」）时都从当前时刻重算，暂停的同 Java 先加入调度再暂停。"""
+        接着算；restart（启动、「同步」）时都从当前时刻重算，暂停的同 Java 先加入调度再暂停；「同步」不看处理器是否
+        登记。"""
         if row is None:
             return False
         if row["status"] != JOB_STATUS_NORMAL:
-            if restart and self._scheduler.has_handler(row["handler_name"]):
+            if restart and (schedule_unknown or self._scheduler.has_handler(row["handler_name"])):
                 self._scheduler.schedule(_definition_of(row))
             self._scheduler.unschedule(row["id"])
             return False
