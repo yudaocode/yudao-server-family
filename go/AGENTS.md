@@ -389,15 +389,14 @@ P1-B 文件（第 9 节）的差异：
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。
 - HEAD 的响应头细节没有对照 Tomcat：Go 由 net/http 丢弃响应体，处理器写出的内容不超过缓冲（2 KiB）时 `Content-Length` 与 GET 相同，更长的不带 `Content-Length`；Tomcat 的 HEAD（Servlet 6 `HttpServlet#doHead` 的无响应体包装）何时给出 `Content-Length` 没有实跑。HEAD 的状态码、权限、`Content-Type`、`Content-Disposition` 等由处理器决定的头与 GET 一致（单元测试与 E2E 覆盖）；文件下载的 HEAD 与 GET 一样会读取存储里的内容。
 - multipart 里有多个 `file` 部件时取第一个，Java 数据绑定按多文件处理；单个文件与 Java 相同。
-- 下载路径不经过 Spring Security `StrictHttpFirewall`：Java 在进入控制器前拒绝含 `..` 段、`//`、编码的 `/`、`\`、`%`、`;` 等的请求，Go 按解码后的路径校验（多数返回「文件路径不正确」或 404）。没有逐项对照 Java 的拒绝响应。
-- `/admin-api/infra/file/{configId}/get`（`get` 之后没有 `/`）不匹配路由，按未匹配路由返回 401；Java 匹配 `/get/**` 后因路径为空返回系统异常。Java 的路径放行不限方法，匿名的 POST、PUT、DELETE 等到达下载路径时 Java 返回 405，Go 只对 GET、HEAD 放行，其它方法按未登录返回 401（`RouteGroup.NoMethod` 不看路径规则）。
+- 请求路径含 `..` 段、`//`、`;`、编码的 `/`、`\`、`%` 等时，由 `web.Firewall` 返回 400、空响应体，对应 Tomcat 的编码斜杠检查与 Spring Security `StrictHttpFirewall`。Java 对其中不含编码斜杠的请求可能写一条访问日志，Go 不写。
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 经 Tomcat 输出时是否追加 charset 没有实跑核对。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 - 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑对照）。小数沿用 `Double#toString` 的已知差异（`1e23` 写成 `1.0E+23`，Java 为 `9.999999999999999E+22`）。请求里的 `config` 是普通 Map，经 `encoding/json` 读取，不检查 Jackson `StreamReadConstraints` 的长度与深度上限，Java 超限时按系统异常。
 
 P1-C 通知公告与站内信的差异：
 
-- 逻辑删除照 MyBatis-Plus 3.5.18.1 对 BaseDO 的 `deleteById`、`deleteByIds` 同时写 `updater`、`update_time`（`db.MarkDeletedBy`）：公告与站内信模板已照写（E2E 覆盖）。P1-A 各模块与参数配置、文件配置、文件记录的删除仍只写 `deleted`（`db.MarkDeleted`），这些实体同样继承 BaseDO，排在后续修订。
+- 逻辑删除照 MyBatis-Plus 3.5.18.1 对 BaseDO 的 `deleteById`、`deleteByIds` 同时写 `updater`、`update_time`（`db.MarkDeletedBy`）。Java 用条件构造器删除的（文件内容、关联表、按令牌删除等）不填充，只写 `deleted`（`db.MarkDeleted`）。
 - 站内信发送按编码取模板时每次查库，不经 Java 的 Redis 缓存（`@Cacheable` `notify_template`）。Java 在模板修改、删除时清空整个缓存，经接口读写的结果相同；直接改库时 Java 在缓存失效前沿用旧模板，Go 立即生效。按编码命中多个未删除的模板时与 Java 一样报错（系统异常）。
 - JSON 请求体只有 `json.Value` 字段按 Jackson `StreamReadConstraints` 检查读取上限（第 4 节）；其它字段与未知成员经 `encoding/json` 解析，不检查属性名字节数、数字位数、嵌套深度与字符串长度，Jackson 超限时按系统异常，Go 照常处理（嵌套超过 10000 层时 `encoding/json` 报错，同为系统异常）。
 - 模板参数里的 Double 与公告、API 日志相同，按最短十进制输出（`1e23` 与 JDK 17 不同，第 13 节上文）；JSON 请求体字符串里落单的代理项（`\ud800` 这类转义）一律读成 U+FFFD（`encoding/json` 与 `common/util/json` 相同），Java 留下落单的代理项、写库时成为 `?`。

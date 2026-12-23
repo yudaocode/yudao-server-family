@@ -201,19 +201,13 @@ func (c localClient) upload(_ context.Context, content io.Reader, path, _ string
 // createTemp 在目标文件的目录里独占创建临时文件 `.upload.{随机}.tmp`，与目标同一文件系统，改名是原子替换。临时名
 // 长度固定（28 字节），不随目标文件名变长，目标名本身能建的（常见上限 255 字节）临时名一定能建。
 func createTemp(root *os.Root, rel string) (string, *os.File, error) {
-	for range 10 {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return "", nil, err
-		}
-		name := filepath.Join(filepath.Dir(rel), ".upload."+hex.EncodeToString(random[:])+".tmp")
-		file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		return name, file, err
+	var random [8]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", nil, err
 	}
-	return "", nil, errors.New("无法创建临时文件")
+	name := filepath.Join(filepath.Dir(rel), ".upload."+hex.EncodeToString(random[:])+".tmp")
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	return name, file, err
 }
 
 // delete hutool FileUtil.del：文件或目录（递归）都删除，不存在时不报错。
