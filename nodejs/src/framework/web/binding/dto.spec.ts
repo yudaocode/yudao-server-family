@@ -24,4 +24,23 @@ describe('Bean Validation 规则', () => {
     }
     expect(email('x').test(null)).toBe(true);
   });
+
+  it('@Email 的 IP 域名与引号写法同 Hibernate Validator 8.0.3 实跑结果', () => {
+    const valid = [
+      ...['[1.2.3.4]', '[999.1.1.1]', '[IPv6:::1]', '[ipv6:2001:DB8::1]', '[IPv6:1:2:3:4:5:6:7:8]', '[IPv6:::]', '[IPv6:1:2:3::5:6:7:8]'],
+      ...['[IPv6:::ffff:1.2.3.4]', '[IPv6:64:ff9b::1.2.3.4]', '[IPv6:fe80::1%eth0]'],
+    ].map((domain) => `a@${domain}`);
+    const invalid = [
+      ...['[1234.1.1.1]', '[1.2.3]', '[1.2.3.4.5]', '[::1]', '[2001:db8::1]', '[1]', '[a]', '[]', '[IPv6:]', '[IPv6::1]'],
+      ...['[IPv6:1:2:3:4:5:6:7]', '[IPv6:1::2::3]', '[IPv6:12345::1]', '[IPv6:::ffff:999.2.3.4]'],
+    ].map((domain) => `a@${domain}`);
+    valid.push(String.raw`"a\\b"@c`, String.raw`"a\"b"@c`);
+    invalid.push('"a"b"@c', String.raw`"a\b"@c`, '""@c');
+    for (const value of valid) {
+      expect(isEmail(value), value).toBe(true);
+    }
+    for (const value of invalid) {
+      expect(isEmail(value), value).toBe(false);
+    }
+  });
 });
