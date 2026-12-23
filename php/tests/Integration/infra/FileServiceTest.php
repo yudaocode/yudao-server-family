@@ -18,7 +18,7 @@ use think\db\PDOConnection;
 use think\db\Raw;
 
 /**
- * DB 存储器的字节读写，与文件删除的事务边界（php/AGENTS.md 第 13 节的收紧）。只建本用例的行，结束时逻辑删除；LOCAL
+ * DB 存储器的字节读写，与文件删除的顺序。只建本用例的行，结束时逻辑删除；LOCAL
  * 存储只用本用例的临时目录。
  *
  * - DBFileClient：insert 一行内容；getContent 取编号最大的一行；delete 为 deleteByConfigIdAndPath（不填 updater）
@@ -95,59 +95,70 @@ final class FileServiceTest extends IntegrationTestCase
         self::assertSame('7', $rows[0]['creator']);
     }
 
-    public function testDeleteRollsBackDatabaseWhenStorageDeleteFails(): void
+    /** 中途删除内容失败：前面的内容已删、后面的不动，记录全部保留。 */
+    public function testDeleteListStopsWhenStorageDeleteFails(): void
     {
         $dbConfig = $this->dbConfig();
-        $dbPath = $this->prefix . '/db.txt';
-        self::make(FileConfigService::class)->getFileClient($dbConfig)->upload('x', $dbPath, 'text/plain', 7);
-        $dbFile = $this->insertFile($dbConfig, $dbPath);
-        // LOCAL：记录的路径经 basePath 里的符号链接指向外部，删除时按系统异常拒绝（在 DB 部分之后执行）
+        [$first, $firstFile] = $this->storedFile($dbConfig, 'first.txt');
+        // LOCAL：记录的路径经 basePath 里的符号链接指向外部，删除时按系统异常拒绝
         self::assertTrue(mkdir($this->temp . '/base', 0o755, true) && mkdir($this->temp . '/outside'));
         file_put_contents($this->temp . '/outside/x.txt', 'keep');
         self::assertTrue(symlink($this->temp . '/outside', $this->temp . '/base/link'));
         $localFile = $this->insertFile($this->localConfig($this->temp . '/base'), 'link/x.txt');
-        try {
-            self::make(FileService::class)->deleteFileList(9, new LongList([$dbFile, $localFile]));
-            self::fail('LOCAL 删除失败应按系统异常');
-        } catch (ServiceException $e) {
-            self::fail('应按系统异常，得到业务异常 ' . $e->errorMsg);
-        } catch (\RuntimeException) {
-            $this->addToAssertionCount(1);
-        }
-        // 记录与 DB 内容一起回滚，外部文件没有被删
-        self::assertSame(['0', '0'], [$this->fileRow($dbFile)['d'], $this->fileRow($localFile)['d']]);
-        self::assertSame(['0'], array_column($this->contentRows($dbConfig, $dbPath), 'd'));
+        [$last, $lastFile] = $this->storedFile($dbConfig, 'last.txt');
+        $service = self::make(FileService::class);
+
+        $e = self::failure(static fn() => $service->deleteFileList(9, new LongList([$firstFile, $localFile, $lastFile])));
+        self::assertSame('本地存储路径越出 basePath', $e->getMessage());
+        self::assertSame(['0', '0', '0'], array_map(fn(int $id): ?string => $this->fileRow($id)['d'], [$firstFile, $localFile, $lastFile]));
+        self::assertSame(['1'], array_column($this->contentRows($dbConfig, $first), 'd'));
+        self::assertSame(['0'], array_column($this->contentRows($dbConfig, $last), 'd'));
+
+        // 单个删除失败同样保留记录，外部文件没有被删
+        self::assertSame('本地存储路径越出 basePath', self::failure(static fn() => $service->deleteFile(9, $localFile))->getMessage());
+        self::assertSame('0', $this->fileRow($localFile)['d']);
         self::assertSame('keep', file_get_contents($this->temp . '/outside/x.txt'));
     }
 
-    public function testDeleteChecksAllFilesFirst(): void
+    /** 逐个校验：后一条路径不合法时，前一条的内容已删，记录全部保留；去掉不合法的记录后可以再删。 */
+    public function testDeleteListStopsAtInvalidPath(): void
     {
         $configId = $this->dbConfig();
-        $path = $this->prefix . '/a.txt';
-        self::make(FileConfigService::class)->getFileClient($configId)->upload('x', $path, 'text/plain', 7);
-        $good = $this->insertFile($configId, $path);
-        $bad = $this->insertFile($configId, '../a.txt');
+        [$good, $goodFile] = $this->storedFile($configId, 'good.txt');
+        $badFile = $this->insertFile($configId, '../a.txt');
+        [$last, $lastFile] = $this->storedFile($configId, 'last.txt');
         $service = self::make(FileService::class);
-        try {
-            $service->deleteFileList(9, new LongList([$good, $bad]));
-            self::fail('后一条路径不合法应整体拒绝');
-        } catch (ServiceException $e) {
-            self::assertSame(1_001_003_003, $e->errorCode);
-        }
-        self::assertSame('0', $this->fileRow($good)['d']);
-        self::assertSame(['0'], array_column($this->contentRows($configId, $path), 'd'));
 
-        // 合法的部分：记录填 updater，内容逻辑删除
-        $service->deleteFile(9, $good);
-        $row = $this->fileRow($good);
-        self::assertSame(['1', '9'], [$row['d'], $row['updater']]);
-        self::assertSame(['1'], array_column($this->contentRows($configId, $path), 'd'));
-        try {
-            $service->deleteFile(9, $good);
-            self::fail('已删除的文件应报不存在');
-        } catch (ServiceException $e) {
-            self::assertSame(1_001_003_001, $e->errorCode);
+        $e = self::failure(static fn() => $service->deleteFileList(9, new LongList([$goodFile, $badFile, $lastFile])));
+        self::assertInstanceOf(ServiceException::class, $e);
+        self::assertSame(1_001_003_003, $e->errorCode);
+        self::assertSame(['0', '0', '0'], array_map(fn(int $id): ?string => $this->fileRow($id)['d'], [$goodFile, $badFile, $lastFile]));
+        self::assertSame(['1'], array_column($this->contentRows($configId, $good), 'd'));
+        self::assertSame(['0'], array_column($this->contentRows($configId, $last), 'd'));
+
+        // 全部成功后才删记录，填 updater；内容已经删过的也算成功
+        $service->deleteFileList(9, new LongList([$goodFile, $lastFile]));
+        foreach ([$goodFile, $lastFile] as $id) {
+            $row = $this->fileRow($id);
+            self::assertSame(['1', '9'], [$row['d'], $row['updater']]);
         }
+        self::assertSame(['1'], array_column($this->contentRows($configId, $last), 'd'));
+        $e = self::failure(static fn() => $service->deleteFile(9, $goodFile));
+        self::assertInstanceOf(ServiceException::class, $e);
+        self::assertSame(1_001_003_001, $e->errorCode);
+    }
+
+    /**
+     * 在 DB 存储器写入内容并登记记录。
+     *
+     * @return array{0: string, 1: int} 路径与记录编号
+     */
+    private function storedFile(int $configId, string $name): array
+    {
+        $path = $this->prefix . '/' . $name;
+        self::make(FileConfigService::class)->getFileClient($configId)->upload('x', $path, 'text/plain', 7);
+
+        return [$path, $this->insertFile($configId, $path)];
     }
 
     /**

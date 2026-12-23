@@ -24,7 +24,7 @@ final readonly class DbFileClient implements FileClient
     ) {}
 
     /**
-     * 用调用方事务的连接读写：内容与文件记录在同一个库，一起提交或回滚（FileService 的删除）。
+     * 用调用方事务的连接读写：内容与文件记录在同一个库，一起提交或回滚（FileService 的上传）。
      */
     public function withConnection(ConnectionInterface $conn): self
     {

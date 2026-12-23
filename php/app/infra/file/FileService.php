@@ -25,12 +25,7 @@ use think\db\ConnectionInterface;
  * 可能已覆盖写入、尚未登记（其它 FPM 进程、其它实例，或 S3 预签名直传），按路径删除会让它登记成功的记录失效。所以
  * 不做补偿删除，留下的孤儿对象可由同名上传覆盖或按记录对账回收。
  *
- * 删除的一致性收紧（同 Go，php/AGENTS.md 第 13 节）：
- * - 先按顺序校验全部文件的路径与配置、取得各自的存储器，任一不通过时什么都不删；错误与 Java 逐个删除时第一个出错的
- *   文件相同。Java 逐个删到出错为止，已删的存储内容不恢复，记录全部保留。
- * - 在一个事务里逻辑删除记录：DB 存储器的内容行同在事务里，一起提交或回滚（Java 两者分开提交）；其它存储器（LOCAL、
- *   FTP、SFTP、S3）的内容在库里的部分都成功后、提交前逐个删除，删除失败时库里的改动回滚、已删的对象不恢复；提交失败
- *   时对象已删而记录保留（跨资源，没有原子性）。
+ * 删除同 Java，没有事务：逐个校验路径、取存储器并删除内容，任一失败即停止，已删的内容不恢复；全部成功后才逻辑删除记录。
  */
 final class FileService
 {
@@ -170,35 +165,34 @@ final class FileService
     }
 
     /**
-     * FileServiceImpl#deleteFile：校验存在与路径（避免误删存储器里的其他文件），删除存储器里的内容与记录。
+     * FileServiceImpl#deleteFile：校验存在与路径（避免误删存储器里的其他文件），先删除存储器里的内容，再删除记录。
      */
     public function deleteFile(?int $operator, int $id): void
     {
-        $file = $this->validateFileExists($id);
-        $this->deleteFiles($operator, [$file], $this->contentClients([$file]), [$id]);
+        $this->deleteContents([$this->validateFileExists($id)]);
+        $this->files->deleteByIds($this->conn, [$id], $operator);
     }
 
     /**
      * FileServiceImpl#deleteFileList：先 selectByIds（空集合时 MyBatis 拼出 `IN ()` 报错，按系统异常；null 成员匹配
-     * 不到行），删除存储器里的内容，再批量逻辑删除；不存在的编号忽略。
+     * 不到行），逐个删除存储器里的内容，再批量逻辑删除；不存在的编号忽略。
      */
     public function deleteFileList(?int $operator, LongList $ids): void
     {
         if ($ids->values === [] && !$ids->hasNull()) {
             throw new \RuntimeException('selectByIds 的编号集合为空（MyBatis 拼出 IN ()）');
         }
-        $files = $ids->values === [] ? [] : $this->files->selectByIds($this->conn, $ids->values);
-        $this->deleteFiles($operator, $files, $this->contentClients($files), $ids->values);
+        $this->deleteContents($ids->values === [] ? [] : $this->files->selectByIds($this->conn, $ids->values));
+        $this->files->deleteByIds($this->conn, $ids->values, $operator);
     }
 
     /**
-     * 按顺序校验每个文件的路径与配置编号，取各自配置的存储器（同一配置只取一次）。记录没有配置编号时 Java 以 null
-     * 取缓存的客户端，按系统异常。
+     * 逐个校验路径、取存储器（同一配置只取一次）并删除内容，出错即停止。记录没有配置编号时 Java 以 null 取缓存的客户端，
+     * 按系统异常。
      *
      * @param list<FileDO> $files
-     * @return array<int, FileClient>
      */
-    private function contentClients(array $files): array
+    private function deleteContents(array $files): void
     {
         $clients = [];
         foreach ($files as $file) {
@@ -207,33 +201,8 @@ final class FileService
                 throw new \RuntimeException('文件记录 ' . $file->id . ' 没有配置编号');
             }
             $clients[$file->configId] ??= $this->configs->getFileClient($file->configId);
+            $clients[$file->configId]->delete($file->path);
         }
-
-        return $clients;
-    }
-
-    /**
-     * @param list<FileDO> $files
-     * @param array<int, FileClient> $clients
-     * @param list<int> $ids
-     */
-    private function deleteFiles(?int $operator, array $files, array $clients, array $ids): void
-    {
-        Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $files, $clients, $ids): void {
-            $this->files->deleteByIds($conn, $ids, $operator);
-            $external = [];
-            foreach ($files as $file) {
-                $client = $clients[(int) $file->configId];
-                if ($client instanceof DbFileClient) {
-                    $client->withConnection($conn)->delete($file->path);
-                } else {
-                    $external[] = [$client, $file->path];
-                }
-            }
-            foreach ($external as [$client, $path]) {
-                $client->delete($path);
-            }
-        });
     }
 
     private function validateFileExists(int $id): FileDO
