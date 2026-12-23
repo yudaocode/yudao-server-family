@@ -18,14 +18,19 @@ from urllib.parse import unquote, urlsplit
 import pytest
 
 from app.framework.common.exception import ServiceException
-from app.framework.db import POSTGRESQL
+from app.framework.db import MYSQL, POSTGRESQL
 from app.framework.web.params import LongList
 from app.infra.codegen import repository
 from app.infra.codegen.meta import DbTableInfo, MetaReader
 from app.infra.codegen.service import DataSourceNotFoundError
 from app.infra.datasource.schemas import DataSourceConfigSaveReqVO
 from app.infra.datasource.service import master_config
-from app.infra.enums import CODEGEN_IMPORT_TABLE_NULL, CODEGEN_SUB_COLUMN_NOT_EXISTS, CODEGEN_TABLE_NOT_EXISTS
+from app.infra.enums import (
+    CODEGEN_IMPORT_TABLE_NULL,
+    CODEGEN_SUB_COLUMN_NOT_EXISTS,
+    CODEGEN_TABLE_EXISTS,
+    CODEGEN_TABLE_NOT_EXISTS,
+)
 
 from .conftest import Env
 from .test_infra_codegen_generated import _codegen
@@ -34,6 +39,13 @@ from .test_system_admin import granted_user, super_admin
 pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 
 WAIT = 15
+
+# 当前库的普通表名
+_TABLE_NAMES = {
+    MYSQL: "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_TYPE = 'BASE TABLE'",
+    POSTGRESQL: "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = current_schema()",
+}
 
 
 class Gate:
@@ -52,7 +64,7 @@ def pause_after_read(monkeypatch: pytest.MonkeyPatch, table_name: str, gates: li
     """读完指定表的表结构后（写事务开始前）依次在 gates 上暂停，用完后不再暂停。"""
     original = MetaReader.get_table
 
-    async def get_table(self: MetaReader, name: str) -> DbTableInfo | None:
+    async def get_table(self: MetaReader, name: str | None) -> DbTableInfo | None:
         info = await original(self, name)
         if name == table_name and gates:
             await gates.pop(0).pause()
@@ -225,7 +237,7 @@ def pause_before_read(monkeypatch: pytest.MonkeyPatch, table_name: str, gate: Ga
     original = MetaReader.get_table
     paused = False
 
-    async def get_table(self: MetaReader, name: str) -> DbTableInfo | None:
+    async def get_table(self: MetaReader, name: str | None) -> DbTableInfo | None:
         nonlocal paused
         if name == table_name and not paused:
             paused = True
@@ -382,18 +394,33 @@ async def test_stale_editor_save_after_sync_like_java(env: Env, tables: Callable
 
 
 async def test_import_table_name_contract(env: Env, tables: Callable[..., Awaitable[str]]) -> None:
-    """导入的表名按逗号拆开、忽略大小写字面比较（不当正则），多张匹配时取排序后的第一张；空串、只有逗号、前后带空白、
-    正则写法都按导入的表不存在。"""
+    """导入的表名按逗号拆开、忽略大小写字面比较（不当正则），多张匹配时取排序后的第一张；前后带空白、正则写法按导入的
+    表不存在；null 与空串排除系统表后取第一张，只有逗号时不过滤（同 Java getTableList0）。"""
     codegen = _codegen(env)
     base = "cg_it_" + secrets.token_hex(4)
     first, second = await tables(name=base + "_a"), await tables(name=base + "_b")
-    for name in ["", ",", ",,", f" {first}", base + "_.*", base + "_[ab]"]:
+    for name in [f" {first}", base + "_.*", base + "_[ab]"]:
         with pytest.raises(ServiceException) as caught:
             await codegen.create_codegen_list(1, "it", 0, [name])
         assert error_code(caught) == CODEGEN_IMPORT_TABLE_NULL.code, name
     [table_id] = await codegen.create_codegen_list(1, "it", 0, [f"{second.upper()},{first},"])
     [[stored]] = await env.sql("SELECT table_name FROM infra_codegen_table WHERE id = :t", t=table_id)
     assert stored == first
+    # 排在本库所有表之前的一张；经 HTTP 分别以 null、空串、只有逗号导入，取到的都是它；重复导入报已存在
+    head = await tables(name="a0_it_" + secrets.token_hex(4))
+    names = [row[0] for row in await env.sql(_TABLE_NAMES[env.db.kind])]
+    assert min(names) == head, sorted(names)[:3]
+    admin = await super_admin(env)
+    for name in (None, "", ","):
+        body = {"dataSourceConfigId": 0, "tableNames": [name]}
+        created = await admin.call("POST", "/infra/codegen/create-list", body)
+        assert created["code"] == 0, (name, created)
+        [table_id] = created["data"]
+        [[stored]] = await env.sql("SELECT table_name FROM infra_codegen_table WHERE id = :t", t=table_id)
+        assert stored == head, name
+        again = await admin.call("POST", "/infra/codegen/create-list", body)
+        assert again["code"] == CODEGEN_TABLE_EXISTS.code, (name, again)
+        await codegen.delete_codegen(1, table_id)
 
 
 async def test_postgres_primary_key_include_columns_are_not_keys(

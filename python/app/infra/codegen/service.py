@@ -155,7 +155,7 @@ class CodegenService:
         ]
 
     async def create_codegen_list(
-        self, operator: int | None, author: str | None, data_source_config_id: int, table_names: Sequence[str]
+        self, operator: int | None, author: str | None, data_source_config_id: int, table_names: Sequence[str | None]
     ) -> list[int]:
         """CodegenServiceImpl#createCodegenList：整个请求一个事务，逐张导入，任一张失败全部回滚。表结构先在事务外读完
         （主库与本服务共用连接池，单连接时事务内再取连接会互相等待），按原顺序处理时再报读取错误。"""

@@ -358,10 +358,16 @@ async def test_get_table_by_comma_names_and_empty() -> None:
     info = await reader.get_table("t_c,T_A")
     assert info is not None and info.name == "t_a"
     queries.clear()
-    for name in ("", ",", "t_.*"):
-        assert await reader.get_table(name) is None
-    # 空串与只有逗号不查库；正则写法查表名后按字面匹配不到
+    # 正则写法查表名后按字面匹配不到，不再读字段
+    assert await reader.get_table("t_.*") is None
     assert len(queries) == 1
+    # 没有表名时排除系统表后取第一张；只有逗号时 Generator 不过滤，系统表也在内（同 Java getTableList0）
+    tables.append(("ACT_X", "工作流"))
+    for name, want in ((None, "t_a"), ("", "t_a"), (",", "ACT_X"), (",,", "ACT_X"), (" ", None)):
+        info = await reader.get_table(name)
+        assert (info and info.name) == want, name
+    tables[:] = [("ACT_X", "工作流")]
+    assert await reader.get_table("") is None
 
 
 def _field(name: str, prop: str, java_type: str, key: bool) -> DbField:

@@ -74,8 +74,7 @@ def table_name_matches(pattern: str, table: str) -> bool:
 
 def include_names(name: str) -> list[str]:
     """导入、同步时的表名 → StrategyConfig.Builder#addInclude(String)（MyBatis-Plus 3.5.18.1）：按逗号拆开，同 Java
-    `String#split(",")`（去掉末尾的空串，不去空白）。空串与只有逗号时得到空列表，调用方按表不存在处理（有意差异，见
-    python/AGENTS.md 第 13 节；Java 空串不加 include、导入排除规则过滤后排序的第一张表，只有逗号时不加任何过滤）。"""
+    `String#split(",")`（去掉末尾的空串，不去空白）；只有逗号时为空列表。"""
     parts = name.split(",")
     while parts and parts[-1] == "":
         parts.pop()
@@ -242,6 +241,18 @@ def sort_by_name(tables: Sequence[DbTable]) -> list[DbTable]:
     return sorted(tables, key=lambda table: java_sort_key(table.name))
 
 
+def select_tables(tables: Sequence[DbTable], name: str | None) -> list[DbTable]:
+    """DatabaseTableServiceImpl#getTableList0 的过滤与排序：没有表名（null、空串）时排除系统表；有表名时取与任一名字匹配
+    的表；只有逗号时 include、exclude 都为空，Generator 不过滤，系统表也在内。"""
+    if not name:
+        kept = [t for t in tables if not any(table_name_matches(p, t.name) for p in EXCLUDE_TABLES)]
+    elif names := include_names(name):
+        kept = [t for t in tables if include_matches(names, t.name)]
+    else:
+        kept = list(tables)
+    return sort_by_name(kept)
+
+
 # 执行一条只读查询，返回各行（元组）。参数按方言的占位符：MySQL `%s`、PostgreSQL `$1`
 Fetch = Callable[[str, Sequence[Any]], Awaitable[list[tuple[Any, ...]]]]
 
@@ -294,20 +305,14 @@ class MetaReader:
 
     async def list_tables(self) -> list[DbTable]:
         """DatabaseTableServiceImpl#getTableList0(id, null)：排除系统表后按表名排序（不读取字段）。"""
-        tables = await self.all_tables()
-        kept = [t for t in tables if not any(table_name_matches(p, t.name) for p in EXCLUDE_TABLES)]
-        return sort_by_name(kept)
+        return select_tables(await self.all_tables(), None)
 
-    async def get_table(self, name: str) -> DbTableInfo | None:
-        """DatabaseTableServiceImpl#getTable：表名按逗号拆开（include_names），与任一名字忽略大小写相等的表排序后取第一
-        张，没有（含空串、只有逗号）时为 None。"""
-        names = include_names(name)
-        if not names:
+    async def get_table(self, name: str | None) -> DbTableInfo | None:
+        """DatabaseTableServiceImpl#getTable：按表名过滤（select_tables）后取排序的第一张，没有时为 None。"""
+        tables = select_tables(await self.all_tables(), name)
+        if not tables:
             return None
-        matched = [table for table in await self.all_tables() if include_matches(names, table.name)]
-        if not matched:
-            return None
-        table = sort_by_name(matched)[0]
+        table = tables[0]
         columns = await (self._postgres_fields if self.kind == POSTGRESQL else self._mysql_fields)(table.name)
         # Generator 以小写列名为键收集字段，忽略大小写重名时后一列覆盖前一列（位置不变）
         fields: list[DbField] = []

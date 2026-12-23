@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from sqlalchemy import RowMapping
 
-from app.framework.web.request import Int32, Int64, ReqModel, StringList
+from app.framework.web.request import Int32, Int64, NullableStringList, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import NotNull, Pattern, assert_true
 
@@ -19,10 +19,10 @@ class DatabaseTableRespVO(RespModel):
 
 
 class CodegenCreateListReqVO(ReqModel):
-    """tableNames 含 null 成员时按系统异常拒绝（Java 的 null 名称让表名过滤不生效，导入排序后的第一张表）。"""
+    """tableNames 的 null 成员同空串：排除系统表后导入排序的第一张表（DatabaseTableServiceImpl#getTableList0）。"""
 
     data_source_config_id: Annotated[int | None, Int64, NotNull("数据源配置的编号不能为空")] = None
-    table_names: Annotated[list[str] | None, StringList, NotNull("表名数组不能为空")] = None
+    table_names: Annotated[list[str | None] | None, NullableStringList, NotNull("表名数组不能为空")] = None
 
 
 class CodegenTableSaveReqVO(ReqModel):
