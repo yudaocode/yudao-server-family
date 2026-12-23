@@ -285,6 +285,142 @@ async fn rabbitmq_sender_spans_instances() {
     }
 }
 
+/// 发布以 Broker 的确认为准：队列拒收、Broker 无响应都返回错误，恢复后继续可用。
+#[cfg(feature = "mq-rabbitmq")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "需要 YUDAO_TEST_RABBITMQ_URL 指向本地 RabbitMQ"]
+async fn rabbitmq_publish_requires_confirm() {
+    use lapin::options::{QueueBindOptions, QueueDeclareOptions, QueueDeleteOptions};
+    use lapin::types::{AMQPValue, FieldTable, LongString, ShortString};
+
+    let url = std::env::var("YUDAO_TEST_RABBITMQ_URL").unwrap();
+    let unique = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let names = mq_test_names(unique, "confirm");
+    let (received, mut inbox) = mpsc::unbounded_channel();
+    let receive: crate::mq::Receive =
+        std::sync::Arc::new(move |payload: &[u8], _: Option<&str>| {
+            let _ = received.send(String::from_utf8_lossy(payload).into_owned());
+        });
+    let publisher =
+        crate::mq::rabbitmq::connect(Some(&url), &names.exchange, &names.queue, "it", receive)
+            .await
+            .unwrap();
+    let publish = async |payload: &str| {
+        let message = crate::mq::Outgoing {
+            payload: payload.to_owned(),
+            type_id: Kind::WebSocket.rabbitmq_type_id(),
+            tenant_id: None,
+            event_id: None,
+        };
+        let started = std::time::Instant::now();
+        (publisher.publish(&message).await, started.elapsed())
+    };
+    publish("first").await.0.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(10), inbox.recv()).await;
+    assert_eq!(first.unwrap().as_deref(), Some("first"));
+
+    // 同一交换机上再绑一个只放得下一条、满了就拒收的队列：第二条被 Broker 以 nack 拒绝
+    let connection = lapin::Connection::connect(&url, lapin::ConnectionProperties::default())
+        .await
+        .unwrap();
+    let channel = connection.create_channel().await.unwrap();
+    let full = format!("{}-full", names.queue);
+    let mut limits = FieldTable::default();
+    limits.insert(ShortString::from("x-max-length"), AMQPValue::LongInt(1));
+    limits.insert(
+        ShortString::from("x-overflow"),
+        AMQPValue::LongString(LongString::from("reject-publish")),
+    );
+    channel
+        .queue_declare(
+            ShortString::from(full.as_str()),
+            QueueDeclareOptions {
+                exclusive: true,
+                ..QueueDeclareOptions::default()
+            },
+            limits,
+        )
+        .await
+        .unwrap();
+    channel
+        .queue_bind(
+            ShortString::from(full.as_str()),
+            ShortString::from(names.exchange.as_str()),
+            ShortString::from(""),
+            QueueBindOptions::default(),
+            FieldTable::default(),
+        )
+        .await
+        .unwrap();
+    publish("fills").await.0.unwrap();
+    let error = publish("rejected")
+        .await
+        .0
+        .expect_err("Broker 拒收却返回成功");
+    assert!(error.to_string().contains("未确认"), "{error}");
+    channel
+        .queue_delete(
+            ShortString::from(full.as_str()),
+            QueueDeleteOptions::default(),
+        )
+        .await
+        .unwrap();
+    publish("accepted").await.0.unwrap();
+    drop((channel, connection));
+
+    let Ok(container) = std::env::var("YUDAO_TEST_RABBITMQ_CONTAINER") else {
+        return;
+    };
+    // Broker 暂停：第一次在原连接上等不到确认，第二次重连没有回音，都在 5 秒的期限返回错误
+    docker(&["pause", &container]);
+    let outcomes = [publish("paused").await, publish("paused").await];
+    docker(&["unpause", &container]);
+    for (result, elapsed) in outcomes {
+        assert!(result.is_err(), "Broker 无响应却返回成功");
+        assert!(
+            (Duration::from_secs(4)..Duration::from_secs(7)).contains(&elapsed),
+            "{elapsed:?}"
+        );
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let mut recovered = false;
+    while !recovered && tokio::time::Instant::now() < deadline {
+        let _ = publish("recovered").await;
+        while let Ok(Some(text)) = tokio::time::timeout(Duration::from_secs(1), inbox.recv()).await
+        {
+            recovered |= text == "recovered";
+        }
+    }
+    assert!(recovered, "恢复后发布或订阅没有继续");
+}
+
+/// 端口能连上但协议没有回音时，启动在 10 秒的期限返回错误。
+#[cfg(feature = "mq-rabbitmq")]
+#[tokio::test]
+#[ignore = "需等待 10 秒的启动超时"]
+async fn rabbitmq_start_fails_when_broker_is_silent() {
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = silent.local_addr().unwrap();
+    let brokers = SenderBrokers {
+        rabbitmq_url: Some(format!("amqp://{address}/%2f")),
+        ..SenderBrokers::default()
+    };
+    assert_start_fails(SenderType::RabbitMq, &brokers, 15).await;
+}
+
+/// 启动必须在 `seconds` 秒内返回错误。
+#[cfg(any(feature = "mq-kafka", feature = "mq-rabbitmq"))]
+async fn assert_start_fails(sender: SenderType, brokers: &SenderBrokers, seconds: u64) {
+    let config = WebSocketConfig {
+        sender,
+        names: mq_test_names("down", "websocket"),
+        ..WebSocketConfig::default()
+    };
+    let sender = WebSocketMessageSender::new(config, Vec::new());
+    let started = tokio::time::timeout(Duration::from_secs(seconds), sender.start(brokers)).await;
+    assert!(started.expect("启动一直等待").is_err());
+}
+
 #[cfg(feature = "mq-kafka")]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "需要 YUDAO_TEST_KAFKA_BOOTSTRAP_SERVERS 指向本地 Kafka"]
@@ -346,7 +482,7 @@ async fn kafka_sender_spans_instances() {
     }
 }
 
-/// Broker 连不上时启动返回错误，不无限等待。
+/// Broker 连不上或没有回音时启动返回错误，不无限等待。
 #[cfg(feature = "mq-kafka")]
 #[tokio::test]
 #[ignore = "需等待 30 秒的启动超时"]
@@ -356,18 +492,16 @@ async fn kafka_start_fails_when_broker_is_down() {
         .local_addr()
         .unwrap()
         .port();
-    let brokers = SenderBrokers {
-        kafka_bootstrap_servers: Some(format!("127.0.0.1:{port}")),
-        ..SenderBrokers::default()
-    };
-    let config = WebSocketConfig {
-        sender: SenderType::Kafka,
-        names: mq_test_names("down", "websocket"),
-        ..WebSocketConfig::default()
-    };
-    let sender = WebSocketMessageSender::new(config, Vec::new());
-    let started = tokio::time::timeout(Duration::from_secs(40), sender.start(&brokers)).await;
-    assert!(started.expect("启动一直等待").is_err());
+    // 端口能连上但协议没有回音
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    for port in [port, silent_port] {
+        let brokers = SenderBrokers {
+            kafka_bootstrap_servers: Some(format!("127.0.0.1:{port}")),
+            ..SenderBrokers::default()
+        };
+        assert_start_fails(SenderType::Kafka, &brokers, 40).await;
+    }
 }
 
 #[cfg(feature = "mq-rocketmq")]
