@@ -57,7 +57,7 @@ var errPasswordNull = errors.New("密码为 null")
 // errNicknameNull system_users.nickname 为 NOT NULL，Java 插入 null 时写库失败，按系统异常返回。
 var errNicknameNull = errors.New("system_users.nickname 不能为 null")
 
-// errUserIDNull 修改用户时 id 为 null，Java 插入用户岗位或比较昵称、头像时抛异常，按系统异常返回。
+// errUserIDNull 修改用户时 id 为 null，Java 比较昵称、头像时抛异常，按系统异常返回。
 var errUserIDNull = errors.New("修改用户的编号为 null")
 
 // errProfileUserMissing 个人中心取不到登录用户时 Java NPE，按系统异常返回。
@@ -275,10 +275,15 @@ func (s *Service) UpdateUser(ctx context.Context, op operatelog.Request, ts tena
 			return err
 		}
 		if req.ID == nil {
-			// MyBatis-Plus updateById 的 id 为 null 时不更新；之后插入 user_id 为 null 的用户岗位违反 NOT NULL，
-			// publishUserProfileUpdatedIfChanged 比较非 null 的昵称、头像时旧用户为 null 而 NPE；三者都没有时没有效果
-			// （取不到修改前的用户，mzt 不记录日志）
-			if len(req.PostIDs) > 0 || req.Nickname != nil || req.Avatar != nil {
+			// MyBatis-Plus updateById 的 id 为 null 时不更新。插入用户岗位时省略为 null 的 user_id，落到列默认值 0；按
+			// user_id 为 null 查不到已有的行，所以每次都插入。publishUserProfileUpdatedIfChanged 比较非 null 的昵称、头像时
+			// 旧用户为 null 而 NPE，岗位一起回滚。取不到修改前的用户，mzt 不记录日志
+			if len(req.PostIDs) > 0 {
+				if err := s.deps.Posts.InsertUserPosts(ctx, tx, ts, op.Operator(), 0, db.HashSetOrder(req.PostIDs)); err != nil {
+					return err
+				}
+			}
+			if req.Nickname != nil || req.Avatar != nil {
 				return errUserIDNull
 			}
 			return nil
