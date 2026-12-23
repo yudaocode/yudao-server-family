@@ -12,6 +12,9 @@
  * SQL Server 上 Java 改用 Generator 的 SQLQuery：读系统视图，Java 类型按列的类型名换算（{@link sqlServerJavaType}）。其它 JDBC 地址
  * 连不上（nodejs/AGENTS.md 第 13 节）。
  */
+import { Script } from 'node:vm';
+
+import { SystemError } from '../../../framework/common/exception/service-exception.js';
 import { isJavaWhitespace } from '../../../framework/common/util/string/string.js';
 import { underlineToCamel } from './naming.js';
 
@@ -67,15 +70,21 @@ export function formatComment(comment: string | null): string {
   return comment.replaceAll('\r\n', '\t');
 }
 
-/** StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；不是合法正则时按不匹配处理。 */
+/** StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；不是合法正则时抛错。 */
 export function tableNameMatches(pattern: string, table: string): boolean {
-  if (pattern.toLowerCase() === table.toLowerCase()) {
-    return true;
-  }
+  return pattern.toLowerCase() === table.toLowerCase() || new RegExp(`^(?:${pattern})$`).test(table);
+}
+
+/** 按请求里的表名匹配的总时限。Java 不限时，但只占住该请求的线程；这里回溯过多会占住整个进程。 */
+const MATCH_TIMEOUT_MS = 1_000;
+const MATCH = new Script('tables.filter((table) => patterns.some((pattern) => matches(pattern, table.name)))');
+
+/** StrategyConfig#matchIncludeTable：匹配任一名字的表。名字不是合法正则（PatternSyntaxException）或匹配超时按系统异常。 */
+function includeTables(tables: DbTable[], patterns: readonly string[]): DbTable[] {
   try {
-    return new RegExp(`^(?:${pattern})$`).test(table);
-  } catch {
-    return false;
+    return MATCH.runInNewContext({ tables, patterns, matches: tableNameMatches }, { timeout: MATCH_TIMEOUT_MS }) as DbTable[];
+  } catch (error) {
+    throw new SystemError('导入的表名无法按正则匹配', { cause: error });
   }
 }
 
@@ -381,10 +390,14 @@ export class MetaReader {
     return sortByName(all.filter((table) => !EXCLUDE_TABLES.some((pattern) => tableNameMatches(pattern, table.name))));
   }
 
-  /** DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 null。 */
-  async getTable(name: string): Promise<DbTableInfo | null> {
-    const matched = sortByName((await this.allTables()).filter((table) => tableNameMatches(name, table.name)));
-    const table = matched[0];
+  /**
+   * DatabaseTableServiceImpl#getTable：按名匹配（忽略大小写相等或正则全匹配）后排序取第一张，没有时为 null。名字为空时同列表，
+   * 排除系统表；Generator 的 addInclude 按逗号把名字分成多个，一个也没有时不过滤。
+   */
+  async getTable(name: string | null): Promise<DbTableInfo | null> {
+    const patterns = (name ?? '').split(',').filter((pattern) => pattern !== '');
+    const all = name === null || name === '' ? await this.listTables() : await this.allTables();
+    const table = sortByName(patterns.length === 0 ? all : includeTables(all, patterns))[0];
     if (table === undefined) {
       return null;
     }

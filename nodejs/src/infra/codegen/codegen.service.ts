@@ -147,9 +147,6 @@ export class CodegenService {
       await this.withReader(dataSourceConfigId, async (reader) => {
         for (const tableName of tableNames) {
           try {
-            if (tableName === null) {
-              throw new SystemError('导入的表名为 null');
-            }
             reads.push({ info: await reader.getTable(tableName), error: null });
           } catch (error) {
             reads.push({ info: null, error });

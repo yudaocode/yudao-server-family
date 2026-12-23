@@ -16,6 +16,7 @@ import {
   EXCLUDE_TABLES,
   formatComment,
   javaTypeOf,
+  MetaReader,
   mysqlJdbcType,
   sortByName,
   sqlServerJavaType,
@@ -189,6 +190,34 @@ describe('表结构读取（对照 MyBatis Plus Generator、Connector/J）', () 
       expect(tableNameMatches(pattern, table), `${pattern} ~ ${table}`).toBe(want);
     }
     expect(sortByName([{ name: 'b' }, { name: 'B' }, { name: 'a_b' }, { name: 'a' }]).map((table) => table.name)).toEqual(['B', 'a', 'a_b', 'b']);
+  });
+
+  describe('getTable 的表名', () => {
+    const reader = (...names: string[]) =>
+      new MetaReader((sql) => Promise.resolve(sql.includes('information_schema.TABLES') ? names.map((name) => ({ name, comment: '表' })) : []));
+    const tables = ['b_second', 'a_first', 'ACT_flow', 'c$tmp'];
+
+    it.each([
+      [null, 'a_first'],
+      ['', 'a_first'],
+      [',', 'ACT_flow'],
+      ['zzz,b_second', 'b_second'],
+      ['b_second,A_FIRST', 'a_first'],
+      [',b_second,', 'b_second'],
+      ['[ab]_.*', 'a_first'],
+      ['zzz', null],
+      ['^zzz.*$', null],
+    ])('%s → %s：空名字排除系统表，逗号分成多个，分完没有名字时不过滤，都取排序后的第一张', async (name, want) => {
+      expect((await reader(...tables).getTable(name))?.name ?? null).toBe(want);
+    });
+
+    it('不是合法正则时 Java 抛 PatternSyntaxException，按系统异常', async () => {
+      await expect(reader(...tables).getTable('[')).rejects.toBeInstanceOf(SystemError);
+    });
+
+    it('回溯过多的正则超过 1 秒就打断，按系统异常，不一直占住事件循环', async () => {
+      await expect(reader('a'.repeat(60)).getTable('(.*)*X')).rejects.toBeInstanceOf(SystemError);
+    });
   });
 });
 
