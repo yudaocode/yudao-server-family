@@ -446,17 +446,21 @@ class FileRecordTest(unittest.TestCase):
         self.assertEqual(file_call("DELETE", "/delete", id=row[0]), SYSTEM_ERROR)
         self.assertEqual(file_rows(url), [row])
 
-    def test_batch_delete_checks_all_before_deleting(self):
-        # 先校验全部文件的路径与配置再删：编号在后的记录路径不合法时什么都不删（Java 逐个删，先删掉前一条的存储内容再报错）
-        url = upload("a.txt", TEXT, unique_dir())["data"]
-        good = file_rows(url)[0][0]
+    def test_batch_delete_stops_at_invalid_path(self):
+        # deleteFileList 逐个校验路径并删存储内容，全部成功后才删记录：遇到不合法的路径即报错，之前处理的内容已删除，记录都保留。
+        # selectByIds 不指定排序，所以把不合法的记录放在中间：按编号升序或降序处理，都恰好删掉前后两条之一的内容
+        first = upload("a.txt", TEXT, unique_dir())["data"]
+        bad_url = f"http://cdn.example/{tag()}/b.txt"
         bad = int(run_sql("INSERT INTO infra_file (config_id, name, path, url, type, size) "
-                          f"VALUES ({_STATE['db']}, 'b.txt', '../b.txt', 'http://cdn.example/b.txt', 'text/plain', 1); "
+                          f"VALUES ({_STATE['db']}, 'b.txt', '../b.txt', '{bad_url}', 'text/plain', 1); "
                           "SELECT LAST_INSERT_ID();")[-1][0])
-        self.assertLess(good, bad)
-        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{good},{bad}"), FILE_PATH_INVALID)
-        self.assertEqual(download(url)[:3:2], (200, TEXT))
-        self.assertEqual([row[0] for row in file_rows(url)], [good])
+        last = upload("c.txt", TEXT, unique_dir())["data"]
+        ids = [file_rows(first)[0][0], bad, file_rows(last)[0][0]]
+        self.assertEqual(ids, sorted(ids))
+        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{ids[0]},{bad},{ids[2]}"), FILE_PATH_INVALID)
+        self.assertCountEqual([download(first)[:3:2], download(last)[:3:2]], [(200, TEXT), (404, b"")])
+        self.assertEqual([[row[0] for row in file_rows(url)] for url in (first, bad_url, last)],
+                         [[file_id] for file_id in ids])
 
     def test_local_storage(self):
         try:

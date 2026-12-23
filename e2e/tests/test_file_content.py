@@ -290,15 +290,18 @@ class FileRecordTest(unittest.TestCase):
         self.assertEqual(file_call("DELETE", "/delete-list", ids=""), SYSTEM_ERROR)
         self.assertEqual(file_call("DELETE", "/delete-list", ids=","), ok(True))
 
-    def test_delete_list_checks_all_before_deleting(self):
-        # 编号在后的记录路径不合法：什么都不删（Java 逐个删，先删掉前一条的存储内容再报错）
-        path = test_url_path(config_call("GET", "/test", id=_STATE["db"])["data"], _STATE["db"])
-        good = insert_file(_STATE["db"], path, name="erweima.jpg")
+    def test_delete_list_stops_at_invalid_path(self):
+        # deleteFileList 逐个校验路径并删存储内容，全部成功后才删记录：遇到不合法的路径即报错，之前处理的内容已删除，记录都保留。
+        # selectByIds 不指定排序，所以把不合法的记录放在中间：按编号升序或降序处理，都恰好删掉前后两条之一的内容
+        paths = [test_url_path(config_call("GET", "/test", id=_STATE["db"])["data"], _STATE["db"]) for _ in range(2)]
+        before = insert_file(_STATE["db"], paths[0], name="erweima.jpg")
         bad = insert_file(_STATE["db"], "../b.txt", name="b.txt")
-        self.assertLess(good, bad)
-        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{good},{bad}"), FILE_PATH_INVALID)
-        self.assertEqual(file_row(good)[0], "0")
-        self.assertEqual(contents(_STATE["db"], path)[0][0], 0)
+        after = insert_file(_STATE["db"], paths[1], name="erweima.jpg")
+        ids = [before, bad, after]
+        self.assertEqual(ids, sorted(ids))
+        self.assertEqual(file_call("DELETE", "/delete-list", ids=f"{before},{bad},{after}"), FILE_PATH_INVALID)
+        self.assertEqual([file_row(file_id)[0] for file_id in ids], ["0", "0", "0"])
+        self.assertCountEqual([contents(_STATE["db"], path)[0][0] for path in paths], [0, 1])
         self.assertEqual(file_call("DELETE", "/delete", id=bad), FILE_PATH_INVALID)
 
     def test_delete_rejections_keep_record(self):
