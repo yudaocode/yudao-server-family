@@ -108,11 +108,12 @@ def test_year_bound_matches_quartz() -> None:
         sample_id, zone, start_text, expression_hex = fields[:4]
         want = "\t".join(fields[4:])
         expression = bytes.fromhex(expression_hex).decode("utf-8", errors="replace")
-        began = time.perf_counter()
+        # 限的是计算量，按本线程的 CPU 时间计，不受主机负载影响
+        began = time.thread_time()
         got = probe(expression, int(start_text), ZoneInfo(zone))
-        elapsed = time.perf_counter() - began
+        elapsed = time.thread_time() - began
         if got != want or elapsed > 2:
-            failures.append(f"{sample_id} {zone} {expression!r}：期望 {want}，实际 {got}，耗时 {elapsed:.2f} 秒")
+            failures.append(f"{sample_id} {zone} {expression!r}：期望 {want}，实际 {got}，CPU 耗时 {elapsed:.2f} 秒")
     assert not failures, "\n".join(failures[:20])
 
 
