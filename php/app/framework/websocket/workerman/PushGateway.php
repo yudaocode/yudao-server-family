@@ -54,6 +54,13 @@ final class PushGateway implements WebSocketMessageSender
     private const int SSE_TIMEOUT_MILLIS = 1_800_000;
     /** 超过几个心跳周期写不出数据就断开（SseHeartbeatScheduler.ZOMBIE_HEARTBEAT_TIMES）。 */
     private const int ZOMBIE_HEARTBEAT_TIMES = 3;
+    /**
+     * 关闭时缓冲一直写不出去的等待秒数，取 Tomcat 默认值：HTTP（含 SSE）是 connectionTimeout；WebSocket 状态码 1000 是
+     * BLOCKING_SEND_TIMEOUT，其它状态码是 ABNORMAL_SESSION_CLOSE_SEND_TIMEOUT。
+     */
+    private const float HTTP_CLOSE_TIMEOUT = 60;
+    private const float WS_NORMAL_CLOSE_TIMEOUT = 20;
+    private const float WS_ABNORMAL_CLOSE_TIMEOUT = 0.05;
     private const int WS_TOKEN_INVALID = 4401;
 
     /** @var array<int, GatewayConnection> TCP 连接编号 → 状态 */
@@ -326,7 +333,10 @@ final class PushGateway implements WebSocketMessageSender
                 case WebSocketFrames::OP_CLOSE:
                     $this->forget($state);
                     $state->mode = GatewayConnection::CLOSED;
-                    $state->connection->close(WebSocketFrames::encode(WebSocketFrames::OP_CLOSE, substr($payload, 0, 2)));
+                    $code = substr($payload, 0, 2);
+                    // 不带状态码时 Tomcat 按 1000 处理
+                    $timeout = $code === '' || $code === "\x03\xe8" ? self::WS_NORMAL_CLOSE_TIMEOUT : self::WS_ABNORMAL_CLOSE_TIMEOUT;
+                    $this->close($state->connection, WebSocketFrames::encode(WebSocketFrames::OP_CLOSE, $code), $timeout);
 
                     return;
                 case WebSocketFrames::OP_BINARY:
@@ -563,11 +573,11 @@ final class PushGateway implements WebSocketMessageSender
             // 仅凭帧头就能判定超限。此时立即断开会因未读完的 TCP 数据触发 RST，客户端收不到关闭帧。
             // CLOSED 状态丢弃剩余数据，等对端断开，最多保留一秒。
             $state->connection->send($frame);
-            Timer::add(1, $state->connection->close(...), [], false);
+            Timer::add(1, fn() => $this->close($state->connection, null, self::WS_ABNORMAL_CLOSE_TIMEOUT), [], false);
 
             return;
         }
-        $state->connection->close($frame);
+        $this->close($state->connection, $frame, self::WS_ABNORMAL_CLOSE_TIMEOUT);
     }
 
     private function closeSse(PushSession $session, SseCloseReason $reason): void
@@ -583,13 +593,42 @@ final class PushGateway implements WebSocketMessageSender
         }
         $this->forget($state);
         $state->mode = GatewayConnection::CLOSED;
-        $state->connection->close($last . RawHttp::lastChunk());
+        $this->close($state->connection, $last . RawHttp::lastChunk(), self::HTTP_CLOSE_TIMEOUT);
     }
 
     private function respond(GatewayConnection $state, string $response): void
     {
         $state->mode = GatewayConnection::CLOSED;
-        $state->connection->close($response);
+        $this->close($state->connection, $response, self::HTTP_CLOSE_TIMEOUT);
+    }
+
+    /**
+     * 写完缓冲里的数据再断开。Workerman 会一直等到写完，对端不读数据时连接不释放，所以连续 $timeout 秒
+     * 一个字节都没写出去就直接断开；还在写出的继续等。
+     */
+    private function close(TcpConnection $connection, ?string $last, float $timeout): void
+    {
+        $connection->close($last);
+        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING) {
+            $this->destroyWhenStalled($connection, $timeout);
+        }
+    }
+
+    private function destroyWhenStalled(TcpConnection $connection, float $timeout): void
+    {
+        $written = $connection->bytesWritten;
+        Timer::add($timeout, function () use ($connection, $timeout, $written): void {
+            if ($connection->getStatus() !== TcpConnection::STATUS_CLOSING) {
+                return;
+            }
+            if ($connection->bytesWritten !== $written) {
+                $this->destroyWhenStalled($connection, $timeout);
+
+                return;
+            }
+            $this->logger->warning('关闭连接时数据写不出去，直接断开', ['connection' => $connection->id]);
+            $connection->destroy();
+        }, [], false);
     }
 
     private function forget(GatewayConnection $state): void

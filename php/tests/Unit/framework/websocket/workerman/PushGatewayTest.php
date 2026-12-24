@@ -11,6 +11,8 @@ use app\framework\websocket\workerman\PushGateway;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Workerman\Connection\TcpConnection;
+use Workerman\Events\EventInterface;
+use Workerman\Timer;
 
 final class PushGatewayTest extends TestCase
 {
@@ -34,6 +36,64 @@ final class PushGatewayTest extends TestCase
         usleep(10_000);
         $heartbeat->invoke($gateway);
         self::assertSame(1, $destroyed, '发送缓冲一直没有写出');
+    }
+
+    /** 关闭时缓冲写不出去：这段时间写出过数据就继续等，一个字节都没写出才断开；已经关闭的不再处理。 */
+    public function testCloseGivesUpWhenPeerStopsReading(): void
+    {
+        $cases = [
+            'SSE 停机' => ['/infra/sse/connect', null, 60.0],
+            'WebSocket 停机 1001' => ['/infra/ws', null, 0.05],
+            'WebSocket 客户端关闭 1000' => ['/infra/ws', "\x88\x82\0\0\0\0\x03\xe8", 20.0],
+            'WebSocket 客户端关闭，不带状态码' => ['/infra/ws', "\x88\x80\0\0\0\0", 20.0],
+            'WebSocket 客户端关闭 1001' => ['/infra/ws', "\x88\x82\0\0\0\0\x03\xe9", 0.05],
+        ];
+        try {
+            foreach ($cases as $name => [$path, $frame, $timeout]) {
+                $timers = [];
+                $event = $this->createStub(EventInterface::class);
+                $event->method('add')->willReturnCallback(static function (mixed $seconds, mixed $flag, callable $callback) use (&$timers): int {
+                    $timers[] = [$seconds, $callback];
+
+                    return count($timers);
+                });
+                Timer::init($event);
+                $gateway = new PushGateway($this->backend(), new NullLogger(), true, 1000, 1000, []);
+                $status = TcpConnection::STATUS_ESTABLISHED;
+                $destroyed = 0;
+                $connection = $this->createStub(TcpConnection::class);
+                $connection->method('getStatus')->willReturnCallback(static function () use (&$status): int {
+                    return $status;
+                });
+                $connection->method('close')->willReturnCallback(static function () use (&$status): void {
+                    $status = TcpConnection::STATUS_CLOSING;
+                });
+                $connection->method('destroy')->willReturnCallback(static function () use (&$destroyed, &$status): void {
+                    ++$destroyed;
+                    $status = TcpConnection::STATUS_CLOSED;
+                });
+                $gateway->onConnect($connection);
+                $gateway->onMessage($connection, $this->head($path, true));
+                if ($frame === null) {
+                    $gateway->shutdown();
+                } else {
+                    $gateway->onMessage($connection, $frame);
+                }
+                self::assertSame([$timeout], array_column($timers, 0), $name);
+
+                $connection->bytesWritten = 1;
+                $timers[0][1]();
+                self::assertSame(0, $destroyed, "{$name}：还在写出");
+                self::assertSame([$timeout, $timeout], array_column($timers, 0));
+                $timers[1][1]();
+                self::assertSame(1, $destroyed, "{$name}：一直写不出去");
+                $timers[1][1]();
+                self::assertSame(1, $destroyed, "{$name}：已经关闭");
+                self::assertCount(2, $timers);
+            }
+        } finally {
+            (new \ReflectionProperty(Timer::class, '_event'))->setValue(null, null);
+        }
     }
 
     /** yudao.websocket.enable=false：/infra/ws 没有登记，匿名 401，已登录 404。 */
