@@ -23,6 +23,7 @@ const firewallUnencoded = "\"#<>[\\]^`{|}"
 // Firewall 对应 Tomcat 连接器与 Spring Security StrictHttpFirewall 对请求方法和 URI 的检查：命中时直接返回 HTTP 400、空响应体，
 // 不进入路由。检查项（Java 9be291b8 的依赖实跑：testdata/firewall_java_probe.tsv，只比较状态）：
 //   - 方法不是 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT，区分大小写；CONNECT 是 501；
+//   - 请求目标以 `/` 开头，或是 http、https 的绝对形式（只取路径）；
 //   - firewallRejectedFragments 里的片段；
 //   - 路径不是规范形式：含 `//`、`/./`、`/../`，或以 `/.`、`/..` 结尾（StrictHttpFirewall#isNormalized）；
 //   - 路径解码后不是 UTF-8（不完整的百分号编码由 net/http 先返回 400）；
@@ -48,6 +49,18 @@ func Firewall() gin.HandlerFunc {
 func firewallRejects(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodDelete, http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPatch, http.MethodPost, http.MethodPut:
+	default:
+		return true
+	}
+	switch r.URL.Scheme {
+	case "":
+		if !strings.HasPrefix(r.URL.Path, "/") {
+			return true
+		}
+	case "http", "https":
+		if r.URL.Host == "" {
+			return true
+		}
 	default:
 		return true
 	}

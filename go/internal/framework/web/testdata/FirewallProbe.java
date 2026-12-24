@@ -70,6 +70,12 @@ public class FirewallProbe {
                 "LOCK", "SEARCH", "PURGE", "FOO", "get", "trace")) {
             send(port, method, ascii("/p/ab"));
         }
+        // 不以 / 开头的请求目标：*、绝对形式、其它协议
+        send(port, "OPTIONS", ascii("*"));
+        for (String target : List.of("*", "http://localhost/p/ab", "HTTP://localhost/p/ab?q=1", "https://localhost/p/ab", "http://localhost",
+                "http://localhost/p/./ab", "http://localhost/../ab", "http:/p/ab", "ws://localhost/p/ab", "ftp://localhost/p/ab", "p/ab")) {
+            send(port, "GET", ascii(target));
+        }
         server.stop();
         System.exit(0);
     }
