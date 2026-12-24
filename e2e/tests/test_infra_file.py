@@ -6,7 +6,8 @@ S3 / FTP / SFTP 的真实读写在 test_infra_file_storage.py（需要本轮专�
 
 断言来源（Java 基线 yudao-boot-mini master-jdk17 @ 9be291b8）：
 - FileConfigController、FileConfigServiceImpl（创建 master=false；updateFileConfigMaster 先全部置否再置是；
-  删除与批量删除拒绝主配置；testFileConfig 上传 public/{uuid}.jpg；getMasterFileClient 为 selectOne）
+  删除与批量删除拒绝主配置；三者都先查后写、不加锁，并发时按各自查到的结果继续写；testFileConfig 上传
+  public/{uuid}.jpg；getMasterFileClient 为 selectOne）
 - FileClientConfig 各实现的校验文案（DBFileClientConfig、LocalFileClientConfig、S3FileClientConfig）
 - FileController（upload 只需登录；`/{configId}/get/**` 免登录、忽略租户，文件不存在 HTTP 404）
 - FileServiceImpl（validateFileName、validateContentType、appendExtension、generateUploadPath、createFile 登记时
@@ -20,10 +21,20 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import unittest
 import urllib.parse
 
-from e2e_support import create_tenant, env, is_postgres, json_long, request, root_admin, run_sql
+from e2e_support import (
+    create_tenant,
+    env,
+    is_postgres,
+    json_long,
+    request,
+    root_admin,
+    run_sql,
+    wait_blocked_update,
+)
 from file_fixtures import (
     _STATE,
     ALL_BYTES,
@@ -45,7 +56,6 @@ from file_fixtures import (
     download,
     file_call,
     file_rows,
-    hold_sql,
     master_ids,
     multipart,
     setup_files,
@@ -56,7 +66,17 @@ from file_fixtures import (
     use_master,
 )
 from test_auth_login import UNAUTHORIZED, bearer
-from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, tag
+from test_system_admin import (
+    FORBIDDEN,
+    GatedSession,
+    api,
+    error,
+    granted_user,
+    invalid,
+    login_token,
+    ok,
+    tag,
+)
 
 __all__ = [
     "FILE_PATH_INVALID", "PNG", "SVG", "SYSTEM_ERROR", "TEXT", "config_call", "create_config", "download",
@@ -167,32 +187,62 @@ class FileConfigTest(unittest.TestCase):
             use_master(_STATE["db"])
         self.assertEqual(master_ids(), [_STATE["db"]])
 
-    def test_master_switch_waits_for_concurrent_delete(self):
-        # 删除目标的事务先持锁：切换等它提交后发现目标已删，整体回滚，原主配置不变（Java 会清掉所有主标记）
+    def overlap(self, before, after, send):
+        """另一个会话的事务执行 before 后停在闸门处，此时发出请求：观察到请求已读完、写入正被这个事务挡住，才放行它
+        执行 after 并提交。返回请求结果；没有观察到等锁即失败，不会退化成先后到达。"""
+        gated = GatedSession(before, after)
+        self.addCleanup(gated.close)
+        gated.wait_at_gate()
+        outcome = []
+        thread = threading.Thread(target=lambda: outcome.append(send()), daemon=True)
+        thread.start()
+        try:
+            wait_blocked_update("infra_file_config", holder=gated.connection)
+            self.assertEqual(outcome, [], "请求应在等锁，不应已返回")
+            self.assertTrue(gated.sleeping(), "持锁事务应仍停在闸门处")
+        finally:
+            gated.open()
+        thread.join(30)
+        gated.join()
+        self.assertEqual(len(outcome), 1, "放行后请求应返回")
+        return outcome[0]
+
+    def config_flags(self, config_id):
+        """(是否删除, 是否主配置)，直接读库。"""
+        [[deleted, master]] = run_sql(
+            "SELECT CASE WHEN deleted = b'1' THEN 1 ELSE 0 END, CASE WHEN master = b'1' THEN 1 ELSE 0 END "
+            f"FROM infra_file_config WHERE id = {config_id};")
+        return deleted, master
+
+    def test_master_switch_overlaps_delete(self):
+        # 切换查到目标还在，写入时目标已被并发删除：Java 不加锁也不看更新行数，照样成功；原主配置已置否、目标没有
+        # 置是，结果没有主配置
         try:
             target = create_config("e2e 并发主配置 " + tag(), 1, {"domain": "http://a.example"})
-            thread = hold_sql(f"BEGIN; SELECT id FROM infra_file_config WHERE id = {target} FOR UPDATE; DO SLEEP(3); "
-                              f"UPDATE infra_file_config SET deleted = b'1' WHERE id = {target}; COMMIT;")
-            out = config_call("PUT", "/update-master", id=target)
-            thread.join()
-            self.assertEqual(out, CONFIG_NOT_EXISTS)
-            self.assertEqual(master_ids(), [_STATE["db"]])
+            out = self.overlap(f"SELECT id FROM infra_file_config WHERE id = {target} FOR UPDATE",
+                               f"UPDATE infra_file_config SET deleted = b'1' WHERE id = {target}",
+                               lambda: config_call("PUT", "/update-master", id=target))
+            self.assertEqual(out, ok(True))
+            self.assertEqual(self.config_flags(target), ("1", "0"))
+            self.assertEqual(self.config_flags(_STATE["db"]), ("0", "0"))
+            self.assertEqual(master_ids(), [])
         finally:
             use_master(_STATE["db"])
+        self.assertEqual(master_ids(), [_STATE["db"]])
 
-    def test_master_delete_waits_for_concurrent_switch(self):
-        # 切换主配置的事务先持锁：单删、批删等它提交后看到目标已是主配置，拒绝删除（Java 会删掉主配置）
+    def test_master_delete_overlaps_switch(self):
+        # 单删、批删查到目标不是主配置，写入时目标已被并发切成主配置：Java 照样删除，结果没有主配置
         try:
             for endpoint, query in (("/delete", "id"), ("/delete-list", "ids")):
                 with self.subTest(endpoint=endpoint):
                     target = create_config("e2e 并发主配置 " + tag(), 1, {"domain": "http://a.example"})
-                    thread = hold_sql("BEGIN; SELECT id FROM infra_file_config WHERE deleted = b'0' FOR UPDATE; DO SLEEP(3); "
-                                      "UPDATE infra_file_config SET master = b'0' WHERE deleted = b'0'; "
-                                      f"UPDATE infra_file_config SET master = b'1' WHERE id = {target}; COMMIT;")
-                    out = config_call("DELETE", endpoint, **{query: target})
-                    thread.join()
-                    self.assertEqual(out, CONFIG_DELETE_MASTER)
-                    self.assertEqual(master_ids(), [target])
+                    out = self.overlap("SELECT id FROM infra_file_config WHERE deleted = b'0' FOR UPDATE",
+                                       "UPDATE infra_file_config SET master = b'0' WHERE deleted = b'0'; "
+                                       f"UPDATE infra_file_config SET master = b'1' WHERE id = {target}",
+                                       lambda: config_call("DELETE", endpoint, **{query: target}))
+                    self.assertEqual(out, ok(True))
+                    self.assertEqual(self.config_flags(target), ("1", "1"))
+                    self.assertEqual(master_ids(), [])
                     use_master(_STATE["db"])
         finally:
             use_master(_STATE["db"])
