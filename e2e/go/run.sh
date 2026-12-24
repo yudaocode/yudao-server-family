@@ -26,7 +26,7 @@ usage() {
   --server-bin PATH       已构建的服务可执行文件；不传时现场构建
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
-                          opengauss、mogdb、gaussdb 或 vastbase
+                          opengauss、mogdb、gaussdb、vastbase 或 sqlserver
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --tidb-image IMAGE      TiDB 镜像，默认 pingcap/tidb:v8.5.8，使用 MySQL 初始化脚本
