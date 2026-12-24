@@ -463,6 +463,7 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
   - Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。不完整的百分号编码由 net/http 先返回 400，响应体是它自己的文案。
   - 不查请求头与参数名。
   - 绝对形式的请求目标（`http://主机/路径`）里主机、端口与 `Host` 头不一致（不区分大小写）时，Go 以地址里的为准、照常处理，Java 返回 400。用户信息里有不完整的百分号编码（`http://us%zz@主机/`）时，net/http 先返回 400，Java 不解码、照常处理。`OPTIONS *?q=1` 这类带查询串的 `*` 也先返回 400，Java 与 `OPTIONS *` 相同。这几处都是实跑，都在进入处理器之前由 net/http 决定，没有另写解析。
+  - `Host` 头的字符都合法、写法不对时，如 `a_b`、`-a`、`a..b`、`localhost:8a`、`[::1`，Java 返回 400，Go 照常处理（Java 是实跑；Go 按 1.27.4 的源码判断，没有实跑）：net/http 只逐个检查字符，`web.Firewall` 也不看 `Host`。含 `{`、`@`、`/` 等不允许的字符时，net/http 先返回 400，状态码同 Java。
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 - 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑对照）。小数沿用 `Double#toString` 的已知差异（`1e23` 写成 `1.0E+23`，Java 为 `9.999999999999999E+22`）。请求里的 `config` 是普通 Map，经 `encoding/json` 读取，不检查 Jackson `StreamReadConstraints` 的长度与深度上限，Java 超限时按系统异常。
