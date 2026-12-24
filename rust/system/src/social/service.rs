@@ -148,7 +148,6 @@ pub(super) async fn create_social_client<C: ConnectionTrait>(
         create_time: Set(now),
         update_time: Set(now),
         tenant_id: Set(tenant.insert_id()?),
-        ..Default::default()
     };
     yudao_framework::db::insert_get_id(db, model).await
 }

@@ -91,7 +91,6 @@ pub(super) async fn create_mail_account<C: ConnectionTrait>(
         updater: Set(operator),
         create_time: Set(now),
         update_time: Set(now),
-        ..Default::default()
     };
     yudao_framework::db::insert_get_id(db, model).await
 }
@@ -293,7 +292,6 @@ pub(super) async fn create_mail_template<C: ConnectionTrait>(
         updater: Set(operator),
         create_time: Set(now),
         update_time: Set(now),
-        ..Default::default()
     };
     yudao_framework::db::insert_get_id(db, model).await
 }

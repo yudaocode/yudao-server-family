@@ -66,7 +66,6 @@ pub(super) async fn create_data_source_config(
         updater: Set(operator),
         create_time: Set(now),
         update_time: Set(now),
-        ..Default::default()
     };
     yudao_framework::db::insert_get_id(&ctx.db, model).await
 }
