@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Globalization;
 using System.Text;
 using Microsoft.Data.SqlClient;
 using MySqlConnector;
@@ -16,6 +17,9 @@ namespace Yudao.Framework.Db;
 public sealed class DbFactory
 {
     private readonly string _connectionString;
+
+    /// <summary>MySQL 协议主库的 VERSION()，首次用到时查询（<see cref="IsOceanBaseAsync"/>）。</summary>
+    private volatile string? _mySqlVersion;
 
     public DbFactory(string connectionString, DbDialect dialect = DbDialect.MySql)
     {
@@ -175,9 +179,15 @@ public sealed class DbFactory
     /// 在一个事务里执行：任一步抛出都整体回滚。事务句柄作为参数传给内层 Service 与 Repository，不放进环境上下文。
     /// 返回即表示已提交，调用方在这之后执行清缓存、日志、推送等提交后的副作用。work 抛出时回滚后原样抛出；回滚本身失败（多半是连接已断开）时
     /// 仍抛出 work 的原始异常，未提交的写入由数据库随会话结束回滚。
+    /// 不指定隔离级别时 MySqlConnector 固定下发 REPEATABLE READ；Java 不下发，用数据库默认级别，OceanBase 的默认是 READ COMMITTED，在它上面用可重复读
+    /// 会在更新「快照之后被别的事务改过的行」时报 6235，所以 OceanBase 改用 READ COMMITTED。
     /// </summary>
     public async Task<T> InTransactionAsync<T>(Func<ISqlSugarClient, Task<T>> work, IsolationLevel isolationLevel = IsolationLevel.Unspecified)
     {
+        if (isolationLevel == IsolationLevel.Unspecified && await IsOceanBaseAsync().ConfigureAwait(false))
+        {
+            isolationLevel = IsolationLevel.ReadCommitted;
+        }
         var db = Create();
         try
         {
@@ -206,6 +216,30 @@ public sealed class DbFactory
         {
             Release(db);
         }
+    }
+
+    /// <summary>主库是否为 OceanBase（MySQL 协议，VERSION() 含 OceanBase）。查到后不再重查，查询失败时抛出、下次再查。</summary>
+    internal async Task<bool> IsOceanBaseAsync()
+    {
+        if (Dialect != DbDialect.MySql)
+        {
+            return false;
+        }
+        if (_mySqlVersion is null)
+        {
+            var connection = CreateConnection();
+            await using (connection.ConfigureAwait(false))
+            {
+                await connection.OpenAsync().ConfigureAwait(false);
+                var command = connection.CreateCommand();
+                await using (command.ConfigureAwait(false))
+                {
+                    command.CommandText = "SELECT VERSION()";
+                    _mySqlVersion = Convert.ToString(await command.ExecuteScalarAsync().ConfigureAwait(false), CultureInfo.InvariantCulture) ?? "";
+                }
+            }
+        }
+        return _mySqlVersion.Contains("OceanBase", StringComparison.Ordinal);
     }
 
     /// <summary>

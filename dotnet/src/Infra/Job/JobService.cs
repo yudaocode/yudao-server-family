@@ -77,6 +77,8 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
     /// <summary>集群模式下等待其它实例释放同名处理器锁的时限。</summary>
     private static readonly TimeSpan HandlerLockTimeout = TimeSpan.FromSeconds(5);
 
+    internal static readonly DbLockRow HandlerLockRow = new("infra_job", "name", "status", "handler_name", "cron_expression");
+
     /// <summary>
     /// 最近一次修改没有传 handlerParam 的任务编号。库里保留原参数，而 Java 的 Cron 触发器（存在 qrtz_*）改为 null，两者不同，另存在 Redis，
     /// 重启后与其它实例都能读到；「同步」按库里的参数重建触发器，清空整个集合。
@@ -673,7 +675,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
         {
             try
             {
-                return await DbNamedLock.InLockedTransactionAsync(dbFactory, "infra_job:" + handlerName, work,
+                return await DbNamedLock.InLockedTransactionAsync(dbFactory, "infra_job:" + handlerName, HandlerLockRow, work,
                     () => new HandlerLockBusyException()).ConfigureAwait(false);
             }
             catch (HandlerLockBusyException) when (Stopwatch.GetElapsedTime(started) < HandlerLockTimeout)

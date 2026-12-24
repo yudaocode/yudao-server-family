@@ -1,5 +1,9 @@
+using System.Buffers.Binary;
 using System.Data;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using MySqlConnector;
 using Npgsql;
 using SqlSugar;
 
@@ -13,6 +17,8 @@ namespace Yudao.Framework.Db;
 /// <item>MySQL：<c>GET_LOCK(SHA1(CONCAT(DATABASE(), ':', 名称)), 0)</c>，锁属于整个服务器，锁名带上当前库名，同一服务器上的其它应用库互不影响
 /// （40 个字符，不超过 64 的上限）。取锁、事务和业务语句都在一条不进连接池的独占连接上（<see cref="DbFactory.CreateUnpooled"/>），
 /// 提交或回滚后关闭连接、结束会话，锁随之释放；MySqlConnector 归还池中连接时不重置会话，这条连接不能进池。</item>
+/// <item>OceanBase：同一名称首次被并发申请时，GET_LOCK 可能对几个会话都返回 1，取到后还要在事务里占用 <see cref="DbLockRow"/> 的占位行
+/// （<see cref="LockRowAsync"/>）。</item>
 /// <item>PostgreSQL：事务内 <c>pg_try_advisory_xact_lock(hashtextextended(名称, 0))</c>，锁本来按库隔离，事务结束（提交、回滚或会话断开）
 /// 自动释放，用连接池里的连接（<see cref="DbFactory.InTransactionAsync{T}"/>）。</item>
 /// <item>SQL Server：事务内 <c>sp_getapplock</c>（所有者为事务、不等待），同样按库隔离、随事务结束释放。</item>
@@ -40,9 +46,10 @@ public static class DbNamedLock
 
     /// <summary>
     /// 持有命名锁 name 时在一个读已提交事务里执行 work：work 只应使用传入的句柄。返回即已提交；work 抛出时回滚后原样抛出；锁被占用时不执行 work，
-    /// 抛出 busy 生成的异常。
+    /// 抛出 busy 生成的异常。row 是 OceanBase 上占位行所在的表，其它数据库不用。
     /// </summary>
-    public static async Task<T> InLockedTransactionAsync<T>(DbFactory factory, string name, Func<ISqlSugarClient, Task<T>> work, Func<Exception> busy)
+    public static async Task<T> InLockedTransactionAsync<T>(DbFactory factory, string name, DbLockRow row, Func<ISqlSugarClient, Task<T>> work,
+        Func<Exception> busy)
     {
         if (factory.Dialect is DbDialect.PostgreSql or DbDialect.SqlServer)
         {
@@ -61,6 +68,7 @@ public static class DbNamedLock
             }, IsolationLevel.ReadCommitted).ConfigureAwait(false);
         }
 
+        var oceanBase = await factory.IsOceanBaseAsync().ConfigureAwait(false);
         var db = factory.CreateUnpooled();
         try
         {
@@ -69,6 +77,10 @@ public static class DbNamedLock
             T result;
             try
             {
+                if (oceanBase)
+                {
+                    await LockRowAsync(db, name, row, busy).ConfigureAwait(false);
+                }
                 result = await work(db).ConfigureAwait(false);
             }
             catch
@@ -92,6 +104,34 @@ public static class DbNamedLock
             await db.Ado.CloseAsync().ConfigureAwait(false);
             db.Dispose();
         }
+    }
+
+    /// <summary>
+    /// 在当前事务里占用由 name 算出的负数主键：插入后马上删除，行锁保留到事务结束，不留行。同名的另一个事务在插入时等待，前一个结束后才继续，
+    /// 之后的查询（读已提交）读得到它提交的行；等锁超时（1205）按锁忙。不同名称算出同一主键时只会多等。只用于 OceanBase：InnoDB 上几个事务
+    /// 这样争同一主键可能死锁。
+    /// </summary>
+    private static async Task LockRowAsync(ISqlSugarClient db, string name, DbLockRow row, Func<Exception> busy)
+    {
+        var id = LockRowId(name);
+        try
+        {
+            await db.Ado.ExecuteCommandAsync(row.InsertSql, new { id }).ConfigureAwait(false);
+        }
+        catch (MySqlException exception) when (exception.ErrorCode == MySqlErrorCode.LockWaitTimeout)
+        {
+            throw busy();
+        }
+        await db.Ado.ExecuteCommandAsync(row.DeleteSql, new { id }).ConfigureAwait(false);
+    }
+
+    /// <summary>占位行的主键：名称 SHA-1 的前 52 位取负再减 1，总是负数。</summary>
+    internal static long LockRowId(string name)
+    {
+#pragma warning disable CA5350 // 只用来把名称散列成主键，不涉及安全
+        var hash = SHA1.HashData(Encoding.UTF8.GetBytes(name));
+#pragma warning restore CA5350
+        return -(long)(BinaryPrimitives.ReadUInt64BigEndian(hash) >> 12) - 1;
     }
 
     /// <summary>

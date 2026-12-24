@@ -138,7 +138,7 @@ internal sealed partial class SmsCodeService(
             {
                 throw ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast);
             }
-            return await DbNamedLock.InLockedTransactionAsync(dbFactory, lockKey,
+            return await DbNamedLock.InLockedTransactionAsync(dbFactory, lockKey, SendLockRow,
                 db => CreateSmsCodeLockedAsync(db, database, operatorId, tenantId, mobile, scene, ip),
                 () => ServiceException.Of(ErrorCodeConstants.SmsCodeSendTooFast)).ConfigureAwait(false);
         }
@@ -147,6 +147,8 @@ internal sealed partial class SmsCodeService(
             await ReleaseSendLockAsync(database, lockKey, token).ConfigureAwait(false);
         }
     }
+
+    internal static readonly DbLockRow SendLockRow = new("system_sms_code", "mobile", "code", "create_ip", "scene", "today_index", "used");
 
     /// <summary>同一手机号的签发锁名（Redis 键与数据库命名锁同名）。</summary>
     internal static string SendLockKey(string mobile) => "sms_code_send_lock:" + mobile;

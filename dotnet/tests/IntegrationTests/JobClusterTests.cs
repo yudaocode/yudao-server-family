@@ -224,7 +224,7 @@ public sealed class JobClusterTests(ServerFixture fixture)
         Node[] nodes = [new(fixture, handlers)];
         try
         {
-            await DbNamedLock.InLockedTransactionAsync(fixture.Db, "infra_job:" + handlers[0], async _ =>
+            await DbNamedLock.InLockedTransactionAsync(fixture.Db, "infra_job:" + handlers[0], JobService.HandlerLockRow, async _ =>
             {
                 var started = Stopwatch.GetTimestamp();
                 await Assert.ThrowsAnyAsync<TimeoutException>(() => nodes[0].Service.CreateJobAsync(null, Request(handlers[0]), Http.Ct));

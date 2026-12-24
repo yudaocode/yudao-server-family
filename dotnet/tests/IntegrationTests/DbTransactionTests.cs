@@ -5,6 +5,7 @@ using Xunit;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
+using Yudao.Module.System.Sms;
 
 namespace Yudao.IntegrationTests;
 
@@ -69,7 +70,7 @@ public sealed class DbTransactionTests(ServerFixture fixture)
     {
         var mobile = NewMobile();
         var name = "it_named_lock:" + mobile;
-        var error = await Assert.ThrowsAsync<ArithmeticException>(() => DbNamedLock.InLockedTransactionAsync<int>(Db, name, async db =>
+        var error = await Assert.ThrowsAsync<ArithmeticException>(() => DbNamedLock.InLockedTransactionAsync<int>(Db, name, SmsCodeService.SendLockRow, async db =>
         {
             await InsertCodeAsync(db, mobile);
             var holder = await NamedLockProbe.HolderAsync(Db, name);
@@ -80,7 +81,7 @@ public sealed class DbTransactionTests(ServerFixture fixture)
         Assert.Equal("synthetic", error.Message);
         Assert.Equal(0, await CodeCountAsync(mobile));
         await NamedLockProbe.WaitReleasedAsync(Db, name);
-        await DbNamedLock.InLockedTransactionAsync(Db, name, async db =>
+        await DbNamedLock.InLockedTransactionAsync(Db, name, SmsCodeService.SendLockRow, async db =>
         {
             await InsertCodeAsync(db, mobile);
             return 0;

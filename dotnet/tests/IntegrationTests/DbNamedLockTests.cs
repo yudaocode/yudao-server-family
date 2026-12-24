@@ -5,6 +5,7 @@ using Xunit;
 using Yudao.Framework.Db;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
+using Yudao.Module.System.Sms;
 
 namespace Yudao.IntegrationTests;
 
@@ -28,7 +29,7 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
         var name = "it_named_lock:" + mobile;
         var inserted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var running = Task.Run(() => DbNamedLock.InLockedTransactionAsync(Db, name, async db =>
+        var running = Task.Run(() => DbNamedLock.InLockedTransactionAsync(Db, name, SmsCodeService.SendLockRow, async db =>
         {
             await InsertCodeAsync(db, mobile);
             inserted.SetResult();
@@ -53,7 +54,7 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
         Assert.Equal(0, await CodeCountAsync(mobile));
         await NamedLockProbe.WaitReleasedAsync(Db, name);
 
-        await DbNamedLock.InLockedTransactionAsync(Db, name, async db =>
+        await DbNamedLock.InLockedTransactionAsync(Db, name, SmsCodeService.SendLockRow, async db =>
         {
             await InsertCodeAsync(db, mobile);
             return 0;
@@ -72,23 +73,23 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
         var mobile = NewMobile();
         var name = "it_named_lock:" + mobile;
         var nestedRan = false;
-        await DbNamedLock.InLockedTransactionAsync(Db, name, async db =>
+        await DbNamedLock.InLockedTransactionAsync(Db, name, SmsCodeService.SendLockRow, async db =>
         {
             Assert.NotNull(await NamedLockProbe.HolderAsync(Db, name));
-            var busy = await Assert.ThrowsAsync<TimeoutException>(() => DbNamedLock.InLockedTransactionAsync(Db, name, _ =>
+            var busy = await Assert.ThrowsAsync<TimeoutException>(() => DbNamedLock.InLockedTransactionAsync(Db, name, SmsCodeService.SendLockRow, _ =>
             {
                 nestedRan = true;
                 return Task.FromResult(0);
             }, () => new TimeoutException("busy")));
             Assert.Equal("busy", busy.Message);
-            Assert.Equal(1, await DbNamedLock.InLockedTransactionAsync(Db, name + ":other", _ => Task.FromResult(1),
+            Assert.Equal(1, await DbNamedLock.InLockedTransactionAsync(Db, name + ":other", SmsCodeService.SendLockRow, _ => Task.FromResult(1),
                 () => new TimeoutException("busy")));
             return 0;
         }, () => new TimeoutException("busy"));
         Assert.False(nestedRan);
         Assert.Null(await NamedLockProbe.HolderAsync(Db, name));
 
-        var failure = await Assert.ThrowsAsync<ArithmeticException>(() => DbNamedLock.InLockedTransactionAsync<int>(Db, name, async db =>
+        var failure = await Assert.ThrowsAsync<ArithmeticException>(() => DbNamedLock.InLockedTransactionAsync<int>(Db, name, SmsCodeService.SendLockRow, async db =>
         {
             await InsertCodeAsync(db, mobile);
             throw new ArithmeticException("synthetic");
@@ -96,6 +97,38 @@ public sealed class DbNamedLockTests(ServerFixture fixture)
         Assert.Equal("synthetic", failure.Message);
         Assert.Equal(0, await CodeCountAsync(mobile));
         Assert.Null(await NamedLockProbe.HolderAsync(Db, name));
+    }
+
+    /// <summary>几个会话同时首次申请同一名称：同一时刻只有一个在执行 work，其余等它结束或报锁忙，占位行不留在表里。每轮换新名称。</summary>
+    [Fact]
+    public async Task FirstConcurrentAcquireRunsOneAtATime()
+    {
+        for (var round = 0; round < 10; round++)
+        {
+            var name = "it_named_lock:" + NewMobile();
+            var inside = 0;
+            var overlapped = false;
+            var ran = 0;
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+            {
+                try
+                {
+                    await DbNamedLock.InLockedTransactionAsync(Db, name, SmsCodeService.SendLockRow, async _ =>
+                    {
+                        overlapped |= Interlocked.Increment(ref inside) > 1;
+                        Interlocked.Increment(ref ran);
+                        await Task.Delay(20, Ct);
+                        return Interlocked.Decrement(ref inside);
+                    }, () => new TimeoutException("busy"));
+                }
+                catch (TimeoutException exception) when (exception.Message == "busy")
+                {
+                }
+            }, Ct)));
+            Assert.False(overlapped, "同名锁的两个会话同时在执行");
+            Assert.True(ran > 0);
+        }
+        Assert.Equal(0, await Db.Create().Ado.GetIntAsync("SELECT COUNT(*) FROM system_sms_code WHERE id < 0"));
     }
 
     /// <summary>
