@@ -346,9 +346,7 @@ internal sealed partial class SocialService(
         var avatar = user.Avatar is { } a ? Clip(a, AvatarMaxChars) : null;
         var openid = user.Uuid;
         var now = clock.Now();
-        // SocialUserMapper#selectByTypeAndOpenid 是 selectOne：多行按系统异常
-        var existing = await db.TenantQueryable<SocialUserDO>(scope).Where(it => it.Type == socialType && it.Openid == openid)
-            .OrderBy(it => it.Id).SelectOneAsync("社交用户 type + openid").ConfigureAwait(false);
+        var existing = await SelectSocialUserAsync(db, scope, socialType, openid).ConfigureAwait(false);
         long id;
         if (existing is not null)
         {
@@ -388,6 +386,14 @@ internal sealed partial class SocialService(
         }
         var rows = await db.TenantQueryable<SocialUserDO>(scope).Where(it => it.Id == id).Take(1).ToListAsync().ConfigureAwait(false);
         return rows.Count == 0 ? throw new InvalidOperationException("社交用户不能为空") : rows[0];
+    }
+
+    /// <summary>SocialUserMapper#selectByTypeAndOpenid（selectFirstOne）：库里有多行时取一行、不报错，这里取编号最小的一行。</summary>
+    private static async Task<SocialUserDO?> SelectSocialUserAsync(ISqlSugarClient db, TenantScope scope, int socialType, string openid)
+    {
+        var rows = await db.TenantQueryable<SocialUserDO>(scope).Where(it => it.Type == socialType && it.Openid == openid).OrderBy(it => it.Id)
+            .Take(1).ToListAsync().ConfigureAwait(false);
+        return rows.Count == 0 ? null : rows[0];
     }
 
     /// <summary>接续记录的值：换码得到的社交用户与当时社交客户端的凭据指纹。</summary>
@@ -503,7 +509,7 @@ internal sealed partial class SocialService(
     }
 
     /// <summary>
-    /// Java unbindSocialUser：按 type + openid 找社交用户（selectOne，多行按系统异常），找不到报 1_002_018_001；删除本人在该平台的全部绑定
+    /// Java unbindSocialUser：按 type + openid 找社交用户，找不到报 1_002_018_001；删除本人在该平台的全部绑定
     /// （同 Java）。type 或 openid 为 null 时同样找不到。
     /// </summary>
     public async Task UnbindSocialUserAsync(TenantScope scope, long userId, int userType, SocialUserUnbindReqVO request)
@@ -513,8 +519,8 @@ internal sealed partial class SocialService(
             throw ServiceException.Of(ErrorCodeConstants.SocialUserNotFound);
         }
         var db = dbFactory.Create();
-        var found = await db.TenantQueryable<SocialUserDO>(scope).Where(it => it.Type == type && it.Openid == openid).OrderBy(it => it.Id)
-            .SelectOneAsync("社交用户 type + openid").ConfigureAwait(false) ?? throw ServiceException.Of(ErrorCodeConstants.SocialUserNotFound);
+        var found = await SelectSocialUserAsync(db, scope, type, openid).ConfigureAwait(false)
+            ?? throw ServiceException.Of(ErrorCodeConstants.SocialUserNotFound);
         var socialType = found.Type;
         await db.TenantUpdateable<SocialUserBindDO>(scope)
             .Where(it => it.UserType == userType && it.UserId == userId && it.SocialType == socialType)

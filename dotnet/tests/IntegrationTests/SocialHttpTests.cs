@@ -171,6 +171,30 @@ public sealed class SocialHttpTests(ServerFixture fixture)
         }
     }
 
+    /// <summary>同一 type + openid 有多行时解绑不报错（Java selectFirstOne），删除本人在该平台的绑定，社交用户都保留。</summary>
+    [Fact]
+    public async Task UnbindWithDuplicateSocialUsers()
+    {
+        var (userId, _, token) = await AdminSeed.GrantedUserAsync(fixture, 1, ["system:post:query"]);
+        var openid = "it-openid-" + AdminSeed.Tag();
+        var socialUserId = 0L;
+        for (var i = 0; i < 2; i++)
+        {
+            socialUserId = await AdminSeed.InsertAsync(fixture,
+                "INSERT INTO system_social_user (type, openid, raw_token_info, nickname, raw_user_info, code, tenant_id) VALUES (20, @openid, '{}', 'it', '{}', '', 1)",
+                new { openid });
+        }
+        await AdminSeed.InsertAsync(fixture,
+            "INSERT INTO system_social_user_bind (user_id, user_type, social_type, social_user_id, tenant_id) VALUES (@userId, 2, 20, @socialUserId, 1)",
+            new { userId, socialUserId });
+
+        Assert.True(Http.AssertSuccess(await CallAsync(HttpMethod.Delete, "/system/social-user/unbind", token, new { type = 20, openid })).GetBoolean());
+        Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_social_user_bind WHERE user_id = @userId AND deleted = b'0'",
+            new { userId }));
+        Assert.Equal(2, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_social_user WHERE openid = @openid AND deleted = b'0'",
+            new { openid }));
+    }
+
     /// <summary>社交快捷登录与绑定的参数校验在请求平台之前（授权码、state 长度上限 256 个字符）。</summary>
     [Fact]
     public async Task SocialLoginValidation()

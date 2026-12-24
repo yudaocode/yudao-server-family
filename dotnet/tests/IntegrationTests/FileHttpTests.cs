@@ -37,7 +37,9 @@ public sealed class FileHttpTests(ServerFixture fixture)
         using var form = new MultipartFormDataContent();
         var part = new ByteArrayContent(content);
         part.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        form.Add(part, "file", filename);
+        // 只写 filename：Add(part, name, fileName) 会同时写 filename*，长文件名因此超过部分头 512 字节的上限
+        part.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = filename };
+        form.Add(part);
         if (directory is not null)
         {
             form.Add(new StringContent(directory), "directory");

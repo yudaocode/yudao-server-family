@@ -374,6 +374,16 @@ public sealed class ReviewRegressionHttpTests(ServerFixture fixture)
         Assert.Equal("1|[7]", await ScopeAsync(builtIn));
     }
 
+    /// <summary>自定义数据范围含 null（Java 拼部门条件时拆箱失败）：用户分页按系统异常；个人中心关闭了数据权限，照常返回。</summary>
+    [Fact]
+    public async Task NullDeptInDataScopeFailsScopedQueries()
+    {
+        var (userId, roleId, token) = await AdminSeed.GrantedUserAsync(fixture, 1, ["system:user:query"], dataScope: 2);
+        await AdminSeed.ExecuteAsync(fixture, "UPDATE system_role SET data_scope_dept_ids = '[null]' WHERE id = @roleId", new { roleId });
+        AdminSeed.AssertSystemError(await CallAsync(HttpMethod.Get, "/system/user/page?pageNo=1&pageSize=10", token));
+        Assert.Equal(userId, Http.AssertSuccess(await CallAsync(HttpMethod.Get, "/system/user/profile/get", token)).GetProperty("id").GetInt64());
+    }
+
     [Fact]
     public async Task WritesWorkOnSingleConnectionPool()
     {

@@ -428,7 +428,9 @@ internal sealed class UserService(
                     continue;
                 }
                 var username = importUser.Username!;
-                var exist = await SelectFirstAsync(tx, tenant, dataScope, it => it.Username == username).ConfigureAwait(false);
+                // AdminUserMapper#selectByUsername 是 selectOne：多行按系统异常，整批回滚
+                var exist = await Query(tx, tenant, dataScope).Where(it => it.Username == username).OrderBy(it => it.Id)
+                    .SelectOneAsync("用户账号").ConfigureAwait(false);
                 if (exist is null)
                 {
                     var row = new AdminUserDO

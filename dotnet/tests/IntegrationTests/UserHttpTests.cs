@@ -56,6 +56,27 @@ public sealed class UserHttpTests(ServerFixture fixture)
         Assert.Equal(username, (await ImportAsync("?updateSupport=1", "false")).GetProperty("updateUsernames")[0].GetString());
     }
 
+    /// <summary>导入的账号在库里已有多行时按系统异常（Java selectOne），同一批里先插入的用户一并回滚。</summary>
+    [Fact]
+    public async Task ImportRollsBackWhenTheUsernameIsDuplicated()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        var suffix = AdminSeed.Tag();
+        var (created, duplicated) = ("xic" + suffix, "xid" + suffix);
+        for (var i = 0; i < 2; i++)
+        {
+            await AdminSeed.InsertAsync(fixture, "INSERT INTO system_users (username, password, nickname, status, tenant_id) VALUES (@duplicated, '', '重名', 0, 1)",
+                new { duplicated });
+        }
+        var book = XlsxWriter.Write("用户列表", ["登录名称", "用户名称"],
+            [[ExcelCell.OfText(created), ExcelCell.OfText("新用户")], [ExcelCell.OfText(duplicated), ExcelCell.OfText("改名")]]);
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(book), "file", "users.xlsx" }, { new StringContent("true"), "updateSupport" } };
+        AdminSeed.AssertSystemError(await Http.SendAsync(fixture.Client, HttpMethod.Post, "/admin-api/system/user/import", form, 1, token));
+        Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_users WHERE username = @created", new { created }));
+        Assert.Equal(2, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_users WHERE username = @duplicated AND nickname = '重名'",
+            new { duplicated }));
+    }
+
     [Fact]
     public async Task CrudSyncsPostsAndWritesOperateLogsAfterCommit()
     {
