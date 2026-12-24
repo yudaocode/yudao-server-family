@@ -23,7 +23,7 @@ import { connectRedis } from './framework/redis/redis.js';
 import type { SseHub } from './framework/sse/sse-hub.js';
 import { registerOpenAPI } from './framework/web/openapi.js';
 import { apiLogMiddleware } from './framework/web/api-log.js';
-import { httpFirewallMiddleware } from './framework/web/http-firewall.js';
+import { connectorMiddleware } from './framework/web/http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './framework/web/http-middleware.js';
 import type { WebSocketMessageSender } from './framework/websocket/websocket-sender.js';
 import { WEBSOCKET_SENDER } from './infra/api/websocket-sender.api.js';
@@ -82,7 +82,7 @@ async function bootstrap(): Promise<void> {
     new ExpressAdapter(server),
     { bodyParser: false, logger: new NestPinoLogger() },
   );
-  app.use(httpFirewallMiddleware());
+  app.use(connectorMiddleware());
   app.use(corsMiddleware());
   app.use(apiLogMiddleware({ dispatcher: app.get(ApiLogDispatcher), accessLogEnable: config.accessLogEnable }));
   app.use(rawBodyMiddleware());

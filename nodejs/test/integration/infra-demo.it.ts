@@ -21,7 +21,7 @@ import { configureLogger } from '../../src/framework/config/logger.js';
 import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from '../../src/framework/db/encryptor.js';
 import { RedisCaptchaStore } from '../../src/framework/redis/captcha-store.js';
 import { apiLogMiddleware } from '../../src/framework/web/api-log.js';
-import { httpFirewallMiddleware } from '../../src/framework/web/http-firewall.js';
+import { connectorMiddleware } from '../../src/framework/web/http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from '../../src/framework/web/http-middleware.js';
 import { SystemSecurityBackend } from '../../src/system/security/system-security.backend.js';
 import { defaultSmsCodeConfig } from '../../src/system/sms/code/sms-code.config.js';
@@ -203,7 +203,7 @@ beforeAll(async () => {
     new ExpressAdapter(server),
     { bodyParser: false, logger: false },
   );
-  app.use(httpFirewallMiddleware());
+  app.use(connectorMiddleware());
   app.use(corsMiddleware());
   app.use(apiLogMiddleware({ dispatcher: app.get(ApiLogDispatcher), accessLogEnable: true }));
   app.use(rawBodyMiddleware());

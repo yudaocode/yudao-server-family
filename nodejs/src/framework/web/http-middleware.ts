@@ -1,6 +1,6 @@
 /**
  * 路由之前的 Express 中间件，顺序对应 Java 的过滤器链：CorsFilter → 读取请求体 → TenantContextWebFilter +
- * TokenAuthenticationFilter（解析租户头与令牌，令牌无效按匿名）。
+ * Spring Security（防火墙检查，再由 TokenAuthenticationFilter 解析令牌，令牌无效按匿名）。
  */
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 
@@ -9,6 +9,7 @@ import { obtainAuthorization, TENANT_ID_HEADER, TOKEN_HEADER, TOKEN_PARAMETER } 
 import { UserType } from '../common/enums/user-type.js';
 import type { SecurityBackend } from '../security/security-backend.js';
 import { FORM_MAX_POST_SIZE, parameter } from './binding/params.js';
+import { rejectRequest } from './http-firewall.js';
 import { initRequestState } from './request-state.js';
 import { writeError } from './respond.js';
 
@@ -17,18 +18,18 @@ export const MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024;
 
 /**
  * Java YudaoWebAutoConfiguration#corsFilterBean（Spring CorsFilter + DefaultCorsProcessor）：允许任意来源模式、
- * 任意请求头与方法，携带凭据，不设置 Max-Age。预检请求直接返回 200 空响应体，多个值用 `,` 连接。
+ * 任意请求头与方法，携带凭据，不设置 Max-Age。预检请求直接返回 200 空响应体，多个值用 `,` 连接。不是跨域的请求也带 Vary。
  */
 export function corsMiddleware(): RequestHandler {
   return (request: Request, response: Response, next: NextFunction) => {
+    response.append('Vary', 'Origin');
+    response.append('Vary', 'Access-Control-Request-Method');
+    response.append('Vary', 'Access-Control-Request-Headers');
     const origin = request.headers.origin;
     if (origin === undefined || isSameOrigin(request, origin)) {
       next();
       return;
     }
-    response.append('Vary', 'Origin');
-    response.append('Vary', 'Access-Control-Request-Method');
-    response.append('Vary', 'Access-Control-Request-Headers');
     const requestMethod = request.headers['access-control-request-method'];
     const preflight = request.method === 'OPTIONS' && typeof requestMethod === 'string' && requestMethod !== '';
     response.setHeader('Access-Control-Allow-Origin', origin);
@@ -145,7 +146,7 @@ export function obtainRequestAuthorization(request: Request): string {
 }
 
 /**
- * TenantContextWebFilter + TokenAuthenticationFilter：解析 tenant-id 请求头与访问令牌。令牌不存在或过期按匿名处理，
+ * TenantContextWebFilter + 防火墙检查 + TokenAuthenticationFilter：解析 tenant-id 请求头与访问令牌。令牌不存在或过期按匿名处理，
  * 受保护的接口由守卫返回 401；管理端路径只接受管理员令牌，类型不符时 403。
  */
 export function authenticateMiddleware(backend: SecurityBackend): RequestHandler {
@@ -160,6 +161,9 @@ export function authenticateMiddleware(backend: SecurityBackend): RequestHandler
       formParams: null,
     });
     bodyHolder.delete(request);
+    if (rejectRequest(request, response)) {
+      return;
+    }
     const token = obtainRequestAuthorization(request);
     if (token !== '') {
       try {

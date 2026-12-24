@@ -1,94 +1,144 @@
 import { once } from 'node:events';
-import { request as httpRequest, type IncomingMessage } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
 
 import express from 'express';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { httpFirewallMiddleware, rejectsPath } from './http-firewall.js';
+import type { ApiLogDispatcher } from '../apilog/dispatcher.js';
+import type { SecurityBackend } from '../security/security-backend.js';
+import { apiLogMiddleware } from './api-log.js';
+import { connectorMiddleware, rejectedByConnector, rejectedByFirewall } from './http-firewall.js';
+import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './http-middleware.js';
 
-describe('StrictHttpFirewall 与 Tomcat 拒绝的请求路径', () => {
+const FILE = '/admin-api/infra/file/1/get/';
+
+describe('请求地址的检查', () => {
   it('规范路径与按段编码的文件名放行', () => {
-    for (const path of [
-      '/admin-api/infra/file/1/get/a.png',
-      '/admin-api/infra/file/1/get/e2e/20261221/%E4%B8%AD%20%23.png',
-      '/admin-api/infra/file/1/get/a..b/x.png',
-      '/admin-api/infra/file/1/get/a%E2%80%A7%C2%85%F0%9F%98%80.png',
-      '/admin-api/infra/file/1/get/.hidden',
-      '/admin-api/infra/file/1/get',
-      '/admin-api/infra/file/1/get/',
+    for (const url of [
+      ...['a.png', 'e2e/20261221/%E4%B8%AD%20%23.png', 'a..b/x.png', 'a%E2%80%A7%C2%85%F0%9F%98%80.png', '.hidden', ''].map((name) => FILE + name),
       '/',
+      '/a?q=%e2%80%a8;//%2f%25%zz',
+      '/a?ids%5B%5D=1',
     ]) {
-      expect(rejectsPath(path), path).toBe(false);
+      expect([rejectedByConnector(url), rejectedByFirewall(url)], url).toEqual([false, false]);
     }
   });
 
-  it('非规范路径、编码斜杠与其它禁用写法返回 400', () => {
-    for (const path of [
-      '/admin-api/infra/file/1/get/a/./x.png',
-      '/admin-api/infra/file/1/get/a/../x.png',
-      '/admin-api/infra/file/1/get/..%2Fx.png',
-      '/admin-api/infra/file/1/get/..%2fx.png',
-      '/admin-api/infra/file/1/get//x.png',
-      '/admin-api/infra/file/1/get/a/.',
-      '/admin-api/infra/file/1/get/a/..',
-      '/admin-api/infra/file/1/get/a;b.png',
-      '/admin-api/infra/file/1/get/a%3Bb.png',
-      '/admin-api/infra/file/1/get/%2E%2E/x.png',
-      '/admin-api/infra/file/1/get/a%25b.png',
-      '/admin-api/infra/file/1/get/a%5Cb.png',
-      '/admin-api/infra/file/1/get/a\\b.png',
-      '/admin-api/infra/file/1/get/a%00.png',
-      '/admin-api/infra/file/1/get/a%0A.png',
-      '/admin-api/infra/file/1/get/a%0d.png',
-      '/admin-api/infra/file/1/get/中.png',
-      '/admin-api/infra/file/1/get/a\tb.png',
-      '/admin-api/infra/file/1/get/a%E2%80%A8.png',
-      '/admin-api/infra/file/1/get/a%e2%80%a9.png',
-      '/admin-api/infra/file/1/get/a%.png',
-      '/admin-api/infra/file/1/get/a%zz.png',
-      '/admin-api/infra/file/1/get/a%80.png',
-      '/admin-api/infra/file/1/get/a%C0%AE.png',
-      '/admin-api/infra/file/1/get/a%ED%A0%80.png',
-    ]) {
-      expect(rejectsPath(path), path).toBe(true);
+  it('Tomcat 连接器拒绝', () => {
+    for (const name of ['..%2Fx', '..%2fx', 'a%5Cb', 'a\\b', 'a%00', '中', 'a\tb', 'a%', 'a%zz', 'a%80', 'a%C0%AE', 'a%ED%A0%80']) {
+      expect(rejectedByConnector(FILE + name), name).toBe(true);
+    }
+    for (const char of ['"', '#', '<', '>', '[', '\\', ']', '^', '`', '{', '|', '}', 'ä']) {
+      expect(rejectedByConnector(`/a${char}b`), char).toBe(true);
+      expect(rejectedByConnector(`/a?q=${char}`), char).toBe(true);
+      expect(rejectedByConnector(`/a?q=${encodeURIComponent(char)}`), char).toBe(false);
     }
   });
 
-  it('真实 HTTP：标准方法放行，其它方法与被拒绝的路径返回 400、空响应体，查询串只检查未编码的字符', async () => {
-    const app = express();
-    app.use(httpFirewallMiddleware());
+  it('StrictHttpFirewall 拒绝', () => {
+    const names = ['a/./x', 'a/../x', '/x', 'a/.', 'a/..', 'a;b', 'a%3Bb', '%2E%2E/x', 'a%25b', 'a%0A', 'a%0d', 'a%E2%80%A8', 'a%e2%80%a9'];
+    for (const name of names) {
+      expect([rejectedByConnector(FILE + name), rejectedByFirewall(FILE + name)], name).toEqual([false, true]);
+    }
+  });
+});
+
+describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实跑）', () => {
+  const PAGE = '/admin-api/system/user/page';
+  const ORIGIN = 'http://admin.example.com';
+  const UNAUTHORIZED = { code: 401, msg: '账号未登录', data: null };
+  const VARY = 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers';
+  const app = express();
+  const logs: Array<Record<string, unknown>> = [];
+  let checks = 0;
+  let server: ReturnType<typeof app.listen>;
+
+  beforeAll(async () => {
+    const dispatcher = { submitAccess: (row: Record<string, unknown>) => logs.push(row) } as unknown as ApiLogDispatcher;
+    const backend = { checkAccessToken: () => Promise.reject(new Error(`不应校验令牌 ${++checks}`)) } as unknown as SecurityBackend;
+    app.use(connectorMiddleware());
+    app.use(corsMiddleware());
+    app.use(apiLogMiddleware({ dispatcher, accessLogEnable: true }));
+    app.use(rawBodyMiddleware());
+    app.use(authenticateMiddleware(backend));
     app.use((_request, response) => void response.status(200).send('ok'));
-    const server = app.listen(0, '127.0.0.1');
+    server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
+  });
+
+  beforeEach(() => {
+    logs.length = 0;
+  });
+
+  afterAll(() => {
+    server.close();
+  });
+
+  const send = async (method: string, path: string, headers: OutgoingHttpHeaders = {}) => {
     const { port } = server.address() as AddressInfo;
-    const send = async (method: string, path: string): Promise<[number | undefined, string]> => {
-      const outgoing = httpRequest({ host: '127.0.0.1', port, method, path, agent: false }).end();
-      const [response] = (await once(outgoing, 'response')) as [IncomingMessage];
-      let body = '';
-      for await (const chunk of response) {
-        body += String(chunk);
-      }
-      return [response.statusCode, body];
-    };
-    try {
-      for (const method of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
-        expect(await send(method, '/a'), method).toEqual([200, 'ok']);
-      }
-      expect(await send('HEAD', '/a')).toEqual([200, '']);
-      for (const method of ['TRACE', 'PROPFIND', 'LOCK', 'SEARCH']) {
-        expect(await send(method, '/a'), method).toEqual([400, '']);
-      }
-      expect(await send('GET', '/a%e2%80%a8')).toEqual([400, '']);
-      expect(await send('GET', '/a%zz')).toEqual([400, '']);
-      expect(await send('GET', '/a?q=%e2%80%a8;//')).toEqual([200, 'ok']);
-      for (const char of ['"', '#', '<', '>', '[', '\\', ']', '^', '`', '{', '|', '}']) {
-        expect(await send('GET', `/a${char}b`), char).toEqual([400, '']);
-        expect(await send('GET', `/a?q=${char}`), char).toEqual([400, '']);
-        expect(await send('GET', `/a?q=${encodeURIComponent(char)}`), char).toEqual([200, 'ok']);
-      }
-    } finally {
-      server.close();
+    const outgoing = httpRequest({ host: '127.0.0.1', port, method, path, headers, agent: false }).end();
+    const [response] = (await once(outgoing, 'response')) as [IncomingMessage];
+    let body = '';
+    for await (const chunk of response) {
+      body += String(chunk);
     }
+    return { status: response.statusCode, headers: response.headers, body };
+  };
+
+  it('标准方法放行，没有 Origin 时也带 Vary', async () => {
+    for (const method of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+      const got = await send(method, PAGE);
+      expect([got.status, got.body, got.headers.vary], method).toEqual([200, 'ok', VARY]);
+    }
+    expect(await send('HEAD', PAGE)).toMatchObject({ status: 200, body: '' });
+  });
+
+  it('连接器拒绝：响应体为空，没有 CORS 头，不写访问日志，预检也一样', async () => {
+    for (const path of [`${PAGE}%2F`, `${PAGE}%5C`, `${PAGE}%00`, `${PAGE}%80`, `${PAGE}%zz`, `${PAGE}{b}`, `${PAGE}?q={`, `${PAGE}?ids[]=1`]) {
+      for (const method of ['GET', 'OPTIONS']) {
+        const got = await send(method, path, { origin: ORIGIN, 'access-control-request-method': 'GET' });
+        expect([got.status, got.body, got.headers.vary, got.headers['access-control-allow-origin']], path).toEqual([400, '', undefined, undefined]);
+      }
+    }
+    const trace = await send('TRACE', PAGE, { origin: ORIGIN });
+    expect([trace.status, trace.body, trace.headers.allow, trace.headers.vary]).toEqual([400, '', 'HEAD, DELETE, POST, GET, OPTIONS, PUT', undefined]);
+    expect(logs).toEqual([]);
+  });
+
+  it('查询串里未编码的非 ASCII 字节同样拒绝', async () => {
+    const socket = connect((server.address() as AddressInfo).port, '127.0.0.1');
+    socket.write(Buffer.from(`GET ${PAGE}?q=\u00e4\u00b8\u00ad HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`, 'latin1'));
+    const [chunk] = (await once(socket, 'data')) as [Buffer];
+    socket.destroy();
+    expect(chunk.toString('latin1')).toMatch(/^HTTP\/1\.1 400 /);
+  });
+
+  it('防火墙拒绝路径：HTTP 400、未登录的 JSON，带 CORS 头，不校验令牌', async () => {
+    for (const path of ['/admin-api/system/./user/page', '/admin-api//system/user/page', `${PAGE};a=b`, `${PAGE}%2e`, `${PAGE}%25`, `${PAGE}%E2%80%A8`]) {
+      const got = await send('GET', path, { origin: ORIGIN, authorization: 'Bearer x', 'tenant-id': '7' });
+      expect([got.status, JSON.parse(got.body), got.headers['content-type']], path).toEqual([400, UNAUTHORIZED, 'application/json; charset=utf-8']);
+      expect([got.headers.vary, got.headers['access-control-allow-origin'], got.headers['access-control-allow-credentials']]).toEqual([VARY, ORIGIN, 'true']);
+    }
+    expect((await send('GET', '/x/./y')).status).toBe(400);
+    expect(checks).toBe(0);
+  });
+
+  it('防火墙拒绝非标准方法：响应体为空，带 CORS 头', async () => {
+    for (const method of ['PROPFIND', 'LOCK', 'SEARCH']) {
+      const got = await send(method, PAGE, { origin: ORIGIN });
+      expect([got.status, got.body, got.headers['access-control-allow-origin']], method).toEqual([400, '', ORIGIN]);
+    }
+  });
+
+  it('路径会被防火墙拒绝的预检请求由 CORS 返回 200', async () => {
+    const got = await send('OPTIONS', '/admin-api/system/./user/page', { origin: ORIGIN, 'access-control-request-method': 'GET' });
+    expect([got.status, got.body, got.headers['access-control-allow-methods']]).toEqual([200, '', 'GET']);
+  });
+
+  it('防火墙拒绝的请求写访问日志：结果码 0、没有用户，租户取请求头（按 ApiAccessLogFilter 源码）', async () => {
+    await send('GET', '/admin-api/system/./user/page?a=1', { 'tenant-id': '7' });
+    await expect.poll(() => logs.length).toBe(1);
+    expect(logs[0]).toMatchObject({ requestUrl: '/admin-api/system/./user/page', resultCode: 0, resultMsg: '', userId: 0n, tenantId: 7n, operateModule: null });
   });
 });
