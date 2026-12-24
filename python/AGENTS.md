@@ -468,7 +468,7 @@ Go 第 13 节「短信」各条同样适用（不缓存渠道客户端与模板�
 
 ### 代码生成
 
-Go 第 13 节「代码生成」中关于表定义管理的前三条同样适用（只读 MySQL、PostgreSQL 的表结构；导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出，事务只写本库；`tableNames` 含 null 成员按系统异常）。Python 自己的几处：
+Go 第 13 节「代码生成」中关于表定义管理的前三条同样适用（外部数据源只读 MySQL、PostgreSQL 的表结构，主库另支持 Oracle，见第 6 节；导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出，事务只写本库；`tableNames` 含 null 成员按系统异常）。Python 自己的几处：
 
 - 修改请求的 `table`、`columns` 按文档顺序逐次出现绑定（`body.iter_object`），同时有类型错误时报先出现的那个（同 Jackson）；顶层重复出现时前一次的类型错误先报出，后一次覆盖前一次、为 null 时重置为 null（同 Jackson 的流式反序列化）。`columns` 的 null 成员同 Java 9be291b8：`@Valid` 跳过，绑定后先过权限、表存在性（子表模板再过主表存在性，关联字段查找先遇到 null 成员时按 `CollUtil.findOne` 的 NPE 为系统异常），之后随 `BeanUtils.toBean` 与 `convertList` 的非空过滤跳过，其余照常更新并成功。
 - 导入、同步的表名同 Java `addInclude` 按逗号拆开（去掉空段，不去前后空白），与表名忽略大小写相等即匹配，多张匹配时取排序后的第一张。忽略大小写按 Java 17 `String#equalsIgnoreCase`：UTF-16 长度相同，逐字符先比大写、再比大写转小写（`…_I` 匹配 `…_ı` 与 `…_i`，`ß` 等于 `ẞ`、不等于 `SS`）。生成用到的 hutool `equalsIgnoreCase`、`endWithIgnoreCase` 用同一套映射。
