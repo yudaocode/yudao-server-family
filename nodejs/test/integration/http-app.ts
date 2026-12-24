@@ -12,7 +12,7 @@ import { CaptchaEngine } from '../../src/framework/captcha/captcha-engine.js';
 import { DEFAULT_ENCRYPTOR_PASSWORD, Encryptor } from '../../src/framework/db/encryptor.js';
 import { RedisCaptchaStore } from '../../src/framework/redis/captcha-store.js';
 import { apiLogMiddleware } from '../../src/framework/web/api-log.js';
-import { connectorMiddleware } from '../../src/framework/web/http-firewall.js';
+import { installConnector } from '../../src/framework/web/http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from '../../src/framework/web/http-middleware.js';
 import { SystemSecurityBackend } from '../../src/system/security/system-security.backend.js';
 import { defaultSmsCodeConfig } from '../../src/system/sms/code/sms-code.config.js';
@@ -50,7 +50,7 @@ export async function startHttpApp(resources: Awaited<ReturnType<typeof connect>
     new ExpressAdapter(server),
     { bodyParser: false, logger: false },
   );
-  nest.use(connectorMiddleware());
+  installConnector(nest.getHttpServer(), server);
   nest.use(corsMiddleware());
   nest.use(apiLogMiddleware({ dispatcher: nest.get(ApiLogDispatcher), accessLogEnable: false }));
   nest.use(rawBodyMiddleware());

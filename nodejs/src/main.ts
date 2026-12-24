@@ -23,7 +23,7 @@ import { connectRedis } from './framework/redis/redis.js';
 import type { SseHub } from './framework/sse/sse-hub.js';
 import { registerOpenAPI } from './framework/web/openapi.js';
 import { apiLogMiddleware } from './framework/web/api-log.js';
-import { connectorMiddleware } from './framework/web/http-firewall.js';
+import { installConnector } from './framework/web/http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './framework/web/http-middleware.js';
 import type { WebSocketMessageSender } from './framework/websocket/websocket-sender.js';
 import { WEBSOCKET_SENDER } from './infra/api/websocket-sender.api.js';
@@ -82,7 +82,8 @@ async function bootstrap(): Promise<void> {
     new ExpressAdapter(server),
     { bodyParser: false, logger: new NestPinoLogger() },
   );
-  app.use(connectorMiddleware());
+  const httpServer = app.getHttpServer() as Server;
+  const listener = installConnector(httpServer, server);
   app.use(corsMiddleware());
   app.use(apiLogMiddleware({ dispatcher: app.get(ApiLogDispatcher), accessLogEnable: config.accessLogEnable }));
   app.use(rawBodyMiddleware());
@@ -91,7 +92,7 @@ async function bootstrap(): Promise<void> {
   const webSocketHub = app.get<WebSocketHub | null>(WEBSOCKET_HUB);
   if (webSocketHub !== null) {
     app.use(webSocketHub.middleware());
-    webSocketHub.attach(app.getHttpServer() as Server, server);
+    webSocketHub.attach(httpServer, listener);
   }
   if (config.openAPIEnable) {
     registerOpenAPI(app, server, webSocketHub !== null);

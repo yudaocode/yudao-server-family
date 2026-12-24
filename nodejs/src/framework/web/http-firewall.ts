@@ -1,7 +1,7 @@
 /**
  * 请求方法与地址的两道检查，被拒的请求都返回 HTTP 400：
  *
- * - {@link connectorMiddleware} 对应 Tomcat 10.1 连接器，最先挂载，不带 CORS 响应头，也不写访问日志：路径与查询串里未编码的双引号、井号、
+ * - {@link installConnector} 对应 Tomcat 10.1 连接器，在 Express 之前执行，不带 CORS 响应头，也不写访问日志：路径与查询串里未编码的双引号、井号、
  *   尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，以及 ASCII 可打印字符以外的字节；路径里的编码斜杠 `%2F`（encodedSolidusHandling
  *   默认 reject）、编码反斜杠 `%5C`、空字符 `%00`，不能按 UTF-8 解码的百分号编码（`%zz`、`%80`），不以 `/` 开头，`..` 越过根目录；
  *   `TRACE` 方法。路径参数（`;` 到下一个 `/`）先去掉再看编码与 `..`，所以 `/a;%zz` 留给下面的防火墙拒绝。
@@ -12,9 +12,10 @@
  *
  * 状态码、响应头与响应体以 Java 9be291b8 完整服务的实跑为准。
  */
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, RequestListener, Server } from 'node:http';
+import { isIPv6 } from 'node:net';
 
-import type { Request, RequestHandler, Response } from 'express';
+import type { Request, Response } from 'express';
 
 import { GlobalErrorCodes } from '../common/exception/service-exception.js';
 import { error as errorResult } from '../common/pojo/common-result.js';
@@ -24,6 +25,9 @@ const UNENCODED = /[^\x20-\x7e]|["#<>[\\\]^`{|}]/;
 
 /** 绝对形式的请求目标：用户信息、主机（含端口）、其余部分。 */
 const ABSOLUTE_FORM = /^https?:\/\/(?:([^/?@]*)@)?([^/?@]*)(.*)$/is;
+
+/** 主机与端口：域名或 IPv4 每段以字母、数字开头和结尾，末尾可以有句点；IPv6 写在方括号里；端口可以为空。 */
+const HOST = /^(?:[a-z\d]+(?:-+[a-z\d]+)*(?:\.[a-z\d]+(?:-+[a-z\d]+)*)*\.?|\[([\da-f:.]+)\])(?::\d*)?$/i;
 
 /** 路径参数：`;` 到下一个 `/` 之前。 */
 const PATH_PARAMETER = /;[^/]*/g;
@@ -71,9 +75,15 @@ function pathOf(url: string): string {
   return query < 0 ? url : url.slice(0, query);
 }
 
+/** 绝对形式里的主机能否被 Tomcat 接受（HttpParser#readHostDomainName、readHostIPv6），主机可以为空。 */
+function acceptableHost(host: string): boolean {
+  const match = HOST.exec(host);
+  return host === '' || (match !== null && (match[1] === undefined || isIPv6(match[1])));
+}
+
 /**
  * 去掉绝对形式请求目标（`http://主机/路径`，也接受 https）的协议、用户信息与主机，其它写法原样返回（Http11Processor#prepareRequest）。
- * HTTP/1.1 的主机与端口须同 Host 头一致，不一致或用户信息里有未编码的字符时返回 null，按 400 拒绝。
+ * HTTP/1.1 的主机与端口须同 Host 头一致；不一致、主机写法不合法或用户信息里有未编码的字符时返回 null，按 400 拒绝。
  */
 export function originFormOf(request: IncomingMessage): string | null {
   const url = request.url ?? '';
@@ -83,7 +93,7 @@ export function originFormOf(request: IncomingMessage): string | null {
   }
   const [, userInfo = '', host = '', rest = ''] = match;
   const sameHost = request.httpVersion === '1.0' || host.toLowerCase() === request.headers.host?.toLowerCase();
-  if (!sameHost || UNENCODED.test(userInfo)) {
+  if (!sameHost || !acceptableHost(host) || UNENCODED.test(userInfo)) {
     return null;
   }
   return rest === '' || rest.startsWith('?') ? `/${rest}` : rest;
@@ -102,26 +112,32 @@ export function rejectedByFirewall(url: string): boolean {
   return FIREWALL_REJECTED.test(path) || path.includes('//') || path.split('/').some((segment) => segment === '.' || segment === '..');
 }
 
-/** Tomcat 连接器的检查，最先挂载。后面的中间件与路由看到的都是以 `/` 开头的地址。 */
-export function connectorMiddleware(): RequestHandler {
-  return (request, response, next) => {
+/**
+ * 在 server 与 Express 应用之间装上 Tomcat 连接器的检查，返回检查后再交给应用的处理函数（WebSocket 升级请求也用它）。应用看到的都是以 `/` 开头的地址。
+ * 不能写成 Express 中间件：Express 在第一个中间件之前就用 `url.parse` 解析请求目标，`http://a%zz@主机/` 解析失败，直接返回 404。
+ */
+export function installConnector(server: Server, app: RequestListener): RequestListener {
+  const listener: RequestListener = (request, response) => {
     const url = originFormOf(request);
     if (request.method === 'OPTIONS' && url !== null && pathOf(url) === '*' && !UNENCODED.test(url)) {
-      response.status(200).setHeader('Allow', 'GET, HEAD, POST, PUT, DELETE, OPTIONS').end();
+      response.setHeader('Allow', 'GET, HEAD, POST, PUT, DELETE, OPTIONS').end();
       return;
     }
     if (url === null || rejectedByConnector(url)) {
-      response.status(400).end();
+      response.statusCode = 400;
+      response.end();
       return;
     }
     if (request.method === 'TRACE') {
-      response.status(400).setHeader('Allow', 'HEAD, DELETE, POST, GET, OPTIONS, PUT').end();
+      response.statusCode = 400;
+      response.setHeader('Allow', 'HEAD, DELETE, POST, GET, OPTIONS, PUT').end();
       return;
     }
     request.url = url;
-    request.originalUrl = url;
-    next();
+    app(request, response);
   };
+  server.removeAllListeners('request').on('request', listener);
+  return listener;
 }
 
 /** StrictHttpFirewall 的检查：被拒时写出响应并返回 true。先查方法，再查路径。 */

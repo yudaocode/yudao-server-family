@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ApiLogDispatcher } from '../apilog/dispatcher.js';
 import type { SecurityBackend } from '../security/security-backend.js';
 import { apiLogMiddleware } from './api-log.js';
-import { connectorMiddleware, originFormOf, rejectedByConnector, rejectedByFirewall } from './http-firewall.js';
+import { installConnector, originFormOf, rejectedByConnector, rejectedByFirewall } from './http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './http-middleware.js';
 
 const FILE = '/admin-api/infra/file/1/get/';
@@ -103,6 +103,15 @@ describe('绝对形式的请求目标（Tomcat 10.1.55 实跑）', () => {
     expect(of('http://other/p', undefined, '1.0')).toBe('/p');
   });
 
+  it('主机按 Tomcat 的规则检查，HTTP/1.0 也一样', () => {
+    for (const host of ['', 'localhost:', 'localhost:99999', 'a.', 'a--b.c-1', '999.1.1.1', 'xn--a', '[::1]:', '[::ffff:1.2.3.4]']) {
+      expect([of(`http://${host}/p`, host), of(`http://${host}/p`, undefined, '1.0')], host).toEqual(['/p', '/p']);
+    }
+    for (const host of ['localhost:8a', 'a_b', '-a', 'a-.b', 'a..b', 'xn--', 'a%41', 'a!b', '[::1', '[::g]', '[::1]x', '[1::2::3]']) {
+      expect([of(`http://${host}/p`, host), of(`http://${host}/p`, undefined, '1.0')], host).toEqual([null, null]);
+    }
+  });
+
   it('其它写法原样返回，由连接器的检查拒绝', () => {
     for (const url of ['http:/p', 'httpx://localhost/p', 'ws://localhost/p', 'ftp://localhost/p', '*']) {
       expect(of(url, 'localhost'), url).toBe(url);
@@ -125,13 +134,13 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
   beforeAll(async () => {
     const dispatcher = { submitAccess: (row: Record<string, unknown>) => logs.push(row) } as unknown as ApiLogDispatcher;
     const backend = { checkAccessToken: () => Promise.reject(new Error(`不应校验令牌 ${++checks}`)) } as unknown as SecurityBackend;
-    app.use(connectorMiddleware());
     app.use(corsMiddleware());
     app.use(apiLogMiddleware({ dispatcher, accessLogEnable: true }));
     app.use(rawBodyMiddleware());
     app.use(authenticateMiddleware(backend));
     app.use((_request, response) => void response.status(200).send('ok'));
     server = app.listen(0, '127.0.0.1');
+    installConnector(server, app);
     await once(server, 'listening');
   });
 
@@ -197,6 +206,36 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
       const got = await send('GET', target, { origin: ORIGIN });
       expect([got.status, got.body, got.headers.vary], target).toEqual([400, '', undefined]);
     }
+  });
+
+  it('绝对形式里 Express 解析不了的用户信息与主机：合法的照常处理，不合法的返回 400，都不是 404', async () => {
+    const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const [target, hostHeader] of [
+      [`http://us%zzer@${host}`, host],
+      [`http://%80:%4@${host}`, host],
+      ['http://xn--a', 'xn--a'],
+    ] as const) {
+      const passed = await send('GET', `${target}${PAGE}?a=1`, { origin: ORIGIN, host: hostHeader });
+      expect([passed.status, passed.body, passed.headers['access-control-allow-origin']], target).toEqual([200, 'ok', ORIGIN]);
+      const rejected = await send('GET', `${target}/admin-api/a/./b`, { origin: ORIGIN, host: hostHeader });
+      expect([rejected.status, JSON.parse(rejected.body)], target).toEqual([400, UNAUTHORIZED]);
+    }
+    await expect.poll(() => logs.length).toBe(6);
+    expect(new Set(logs.map((log) => log.requestUrl))).toEqual(new Set([PAGE, '/admin-api/a/./b']));
+    for (const [target, hostHeader] of [
+      [`http://us%zzer@other.example.com${PAGE}`, host],
+      [`http://us%zzer@${host}/../x`, host],
+      [`http://us%zzer@${host}/a%2Fb`, host],
+      [`http://xn--${PAGE}`, 'xn--'],
+      [`http://[::1${PAGE}`, '[::1'],
+      [`http://[::1]x${PAGE}`, '[::1]x'],
+    ] as const) {
+      const got = await send('GET', target, { origin: ORIGIN, host: hostHeader });
+      expect([got.status, got.body, got.headers.vary], target).toEqual([400, '', undefined]);
+    }
+    const trace = await send('TRACE', `http://us%zzer@${host}${PAGE}`);
+    expect([trace.status, trace.headers.allow]).toEqual([400, 'HEAD, DELETE, POST, GET, OPTIONS, PUT']);
+    expect(logs).toHaveLength(6);
   });
 
   it('查询串里未编码的非 ASCII 字节同样拒绝', async () => {
