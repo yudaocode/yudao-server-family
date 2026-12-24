@@ -73,4 +73,56 @@ public sealed class MessageBusTests
             Assert.Equal(sse ? null : 5L, received[1].TenantId);
         }
     }
+
+    /// <summary>
+    /// 租户头不是整数时不投递，消息体带租户也一样（TenantRedisMessageInterceptor、InvocableHandlerMethod#parseTenantId）。Redis 的空串当作没有头，
+    /// Kafka、RabbitMQ 的空串抛错。RocketMQ 客户端吞掉钩子异常，照常投递；WebSocket 消息体没有租户时 Java 会成为系统级广播，这里不投递。
+    /// </summary>
+    [Theory]
+    [InlineData("redis", true, "oops", null, false)]
+    [InlineData("redis", true, "oops", "1", false)]
+    [InlineData("redis", true, " 5", null, false)]
+    [InlineData("redis", true, "", null, true)]
+    [InlineData("redis", true, "5", null, true)]
+    [InlineData("redis", false, "oops", null, false)]
+    [InlineData("redis", false, "oops", "1", false)]
+    [InlineData("redis", false, " 5", null, false)]
+    [InlineData("redis", false, "", "1", true)]
+    [InlineData("kafka", true, "oops", null, false)]
+    [InlineData("kafka", true, "", null, false)]
+    [InlineData("kafka", false, "oops", "1", false)]
+    [InlineData("kafka", false, "", null, false)]
+    [InlineData("rabbitmq", true, "oops", null, false)]
+    [InlineData("rabbitmq", true, "", null, false)]
+    [InlineData("rabbitmq", false, "oops", "1", false)]
+    [InlineData("rabbitmq", false, "", null, false)]
+    [InlineData("rocketmq", true, "oops", null, true)]
+    [InlineData("rocketmq", false, "oops", "1", true)]
+    [InlineData("rocketmq", false, "oops", null, false)]
+    public async Task TenantHeaderAsync(string kind, bool sse, string header, string? tenantId, bool delivered)
+    {
+        var received = await ReceiveAsync(kind, sse, "\"" + header + "\"", header, tenantId);
+        Assert.Equal(delivered ? 1 : 0, received.Count);
+        // SSE 只看消息体的租户，合法的头也不用来补
+        if (delivered) Assert.Equal(tenantId is null ? null : 1L, received[0].TenantId);
+    }
+
+    /// <summary>Jackson 把数字读进字符串字段，SSE 外层的数字头照常投递。</summary>
+    [Fact]
+    public async Task RedisSseNumericTenantHeaderAsync() =>
+        Assert.Single(await ReceiveAsync("redis", true, "5", null, "1"));
+
+    private static async Task<List<BusMessage>> ReceiveAsync(string kind, bool sse, string jsonHeader, string? mqHeader, string? tenantId)
+    {
+        var channel = new Broadcast();
+        var received = new List<BusMessage>();
+        await using var bus = new MessageBus(kind, sse, channel, JsonWire.Create(new AppClock(TimeZoneInfo.Utc)),
+            item => { received.Add(item); return Task.CompletedTask; }, NullLogger.Instance);
+        await bus.StartAsync(TestContext.Current.CancellationToken);
+        var fields = "\"userType\":2,\"messageType\":\"x\",\"messageContent\":\"1\",\"tenantId\":" + (tenantId ?? "null") + "}";
+        var headers = "{\"headers\":{\"tenant-id\":" + jsonHeader + "},";
+        var body = kind != "redis" ? "{" + fields : sse ? headers + "\"message\":{" + fields + "}" : headers + fields;
+        await channel.Receive(Encoding.UTF8.GetBytes(body), kind == "redis" ? null : mqHeader);
+        return received;
+    }
 }

@@ -57,15 +57,28 @@ internal sealed partial class MessageBus(string kind, bool sse, IBroadcast broad
         BusMessage message;
         try
         {
-            var body = kind == "redis" && sse
-                ? JsonSerializer.Deserialize<RedisSse>(payload, json)?.Message
-                : JsonSerializer.Deserialize<Wire>(payload, json);
+            Wire? body;
+            string? header;
+            if (kind == "redis" && sse)
+            {
+                var envelope = JsonSerializer.Deserialize<RedisSse>(payload, json);
+                body = envelope?.Message;
+                header = envelope?.Headers?.GetValueOrDefault("tenant-id").ToString();
+            }
+            else
+            {
+                body = JsonSerializer.Deserialize<Wire>(payload, json);
+                header = body?.Headers?.GetValueOrDefault("tenant-id") ?? tenant;
+            }
             if (body is null) throw new JsonException();
             var tenantId = body.TenantId;
-            if (!sse && tenantId is null)
+            var fallback = !sse && tenantId is null;
+            // Java 在消费前解析租户头，不是整数就不投递，与消息体有没有租户无关；Kafka、RabbitMQ 的空串同样抛错。
+            // RocketMQ 客户端吞掉钩子的异常，只在需要用头补租户时解析。
+            if (header is not null && (fallback || kind != "rocketmq") && (header.Length > 0 || kind is "kafka" or "rabbitmq"))
             {
-                var header = body.Headers?.GetValueOrDefault("tenant-id") ?? tenant;
-                if (!string.IsNullOrEmpty(header)) tenantId = long.Parse(header, CultureInfo.InvariantCulture);
+                var parsed = long.Parse(header, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+                if (fallback) tenantId = parsed;
             }
             message = new BusMessage(sse ? body.ConnectionId : body.SessionId, body.UserType, body.UserId, body.MessageType,
                 body.MessageContent, body.EventId ?? "", tenantId, body.Timestamp ?? 0);
@@ -78,7 +91,7 @@ internal sealed partial class MessageBus(string kind, bool sse, IBroadcast broad
         await deliver(message).ConfigureAwait(false);
     }
 
-    private sealed record RedisSse(Wire? Message);
+    private sealed record RedisSse(Wire? Message, Dictionary<string, JsonElement>? Headers);
     private sealed record Wire(string? SessionId, string? ConnectionId,
         [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] int? UserType, long? UserId,
         string? MessageType, string? MessageContent, string? EventId, long? TenantId, long? Timestamp,
