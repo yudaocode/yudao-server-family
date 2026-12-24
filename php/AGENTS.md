@@ -526,6 +526,10 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - WebSocket 入站消息上限 64 KiB；文本消息解码后超过 8192 个 UTF-16 码元以 1009 关闭、非法 UTF-8 以 1007 关闭，原因用 Tomcat 原文。每条连接的发送缓冲超过 1 MiB 时断开；Java 用 `ConcurrentWebSocketSessionDecorator`（5 秒、100 KB）。
 - WebSocket 关闭时的 `/infra/ws`，SSE 关闭时的 `/infra/sse/connect`、`/infra/sse/close`，已登录访问由网关直接返回 404，不经过切换租户的权限校验；匿名访问为 401。
 - 停机时 SSE 发 `close` SHUTDOWN 后结束，WebSocket 以 1001 关闭。
+- 主动关闭连接都走 `PushGateway::close()`：先写完发送缓冲再断开，对端一直不读时按下面的时限释放。Workerman 自己的 `close()` 没有时限，不能直接调用。
+  - 时限取 Tomcat 的默认值：HTTP 响应和 SSE 是 60 秒；WebSocket 状态码为 1000 或对端的关闭帧不带状态码时是 20 秒，其它状态码是 50 毫秒。以 1009 关闭时先保留连接一秒，再按 50 毫秒计。Java 的 60 秒和 50 毫秒已实跑，20 秒只核对过 Tomcat 10.1.55 源码。
+  - Tomcat 发送 WebSocket 关闭帧按总时限计算。PHP 是整个时限内一个字节都没写出才断开，还在写出就继续等，所以从最后一次写出到释放最长接近两个时限。
+  - 以 50 毫秒这一档关闭时（如 4401、4001、1001），缓冲有积压而客户端没有及时读取，剩余数据和关闭码都可能收不到，客户端不能只靠关闭码判断断开原因。Java 的时限同样是 50 毫秒。
 
 ### OAuth2 客户端与令牌管理
 
