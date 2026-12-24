@@ -22,7 +22,8 @@ public interface IOperateLogService
 
 /// <summary>
 /// <see cref="IOperateLogService"/> 与 <see cref="IOperateLogWriter"/> 的实现。trace_id 为空串（未接入链路追踪）；审计字段
-/// creator、updater 为操作人（Java 的异步任务带着登录用户）；各列按列宽截断，避免超长的 User-Agent 让写入失败（Java 不截断，这条日志丢失）。
+/// creator、updater 为操作人（Java 的异步任务带着登录用户）；各列原样写入、不截断，
+/// 超过列宽时写库失败，只丢这条日志，业务照常成功（同 Java）。
 /// 分页的 userName 按租户查用户昵称、不套数据权限（Java 翻译时数据权限不生效）。
 /// </summary>
 internal sealed class OperateLogService(DbFactory dbFactory, AppClock clock) : IOperateLogService, IOperateLogWriter
@@ -37,15 +38,15 @@ internal sealed class OperateLogService(DbFactory dbFactory, AppClock clock) : I
                 TraceId = "",
                 UserId = request.UserId ?? 0,
                 UserType = request.UserType,
-                Type = StringUtils.Truncate(record.Type, 50),
-                SubType = StringUtils.Truncate(record.SubType, 50),
+                Type = record.Type,
+                SubType = record.SubType,
                 BizId = record.BizId,
-                Action = StringUtils.Truncate(record.Action, 2000),
-                Extra = StringUtils.Truncate(record.Extra, 2000),
-                RequestMethod = StringUtils.Truncate(request.Method, 16),
-                RequestUrl = StringUtils.Truncate(request.Url, 255),
-                UserIp = StringUtils.Truncate(request.UserIp, 50),
-                UserAgent = StringUtils.Truncate(request.UserAgent, 512),
+                Action = record.Action,
+                Extra = record.Extra,
+                RequestMethod = request.Method,
+                RequestUrl = request.Url,
+                UserIp = request.UserIp,
+                UserAgent = request.UserAgent,
                 TenantId = tenantId,
             };
             await db.InsertAsync(row, clock.Now(), request.UserId).ConfigureAwait(false);

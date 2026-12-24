@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using Xunit;
 
@@ -101,6 +102,35 @@ public sealed class RolePermissionHttpTests(ServerFixture fixture)
         var detail = Http.AssertSuccess(await CallAsync(HttpMethod.Get, $"/system/operate-log/get?id={list[0].GetProperty("id").GetInt64()}", token));
         Assert.Equal(JsonValueKind.Null, detail.GetProperty("userName").ValueKind);
         Assert.Equal(roleId, detail.GetProperty("bizId").GetInt64());
+    }
+
+    /// <summary>
+    /// 操作日志不截断（Java 9be291b8 实跑）：User-Agent 正好等于列宽 512 时原样写入；513 时写库失败，只丢操作日志，角色照常创建。
+    /// </summary>
+    [Theory]
+    [InlineData(512, 1)]
+    [InlineData(513, 0)]
+    public async Task OversizedUserAgentLosesOnlyTheOperateLog(int length, long logs)
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        var suffix = AdminSeed.Tag();
+        var agent = suffix + new string('a', length - suffix.Length);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/admin-api/system/role/create")
+        {
+            Content = JsonContent.Create(new { name = "it 角色 " + suffix, code = "it_ua_" + suffix, sort = 1, status = 0 }),
+        };
+        request.Headers.Add("tenant-id", "1");
+        request.Headers.Add("Authorization", "Bearer " + token);
+        Assert.True(request.Headers.TryAddWithoutValidation("User-Agent", agent));
+        using var response = await fixture.Client.SendAsync(request, Http.Ct);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Http.Ct));
+        var roleId = Http.AssertSuccess(document.RootElement).GetInt64();
+
+        Assert.Equal(1, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_role WHERE id = @roleId", new { roleId }));
+        Assert.Equal(logs, await AdminSeed.ScalarAsync(fixture,
+            "SELECT COUNT(*) FROM system_operate_log WHERE type = 'SYSTEM 角色' AND biz_id = @roleId", new { roleId }));
+        Assert.Equal(logs, await AdminSeed.ScalarAsync(fixture,
+            "SELECT COUNT(*) FROM system_operate_log WHERE biz_id = @roleId AND user_agent = @agent", new { roleId, agent }));
     }
 
     [Fact]

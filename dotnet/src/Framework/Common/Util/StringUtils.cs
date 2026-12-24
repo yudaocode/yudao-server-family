@@ -172,27 +172,4 @@ public static class StringUtils
         }
         return builder.ToString();
     }
-
-    /// <summary>
-    /// 按 Unicode 码位截断到最多 limit 个字符（MySQL varchar 列宽按字符计），不拆开代理对。
-    /// </summary>
-    public static string Truncate(string? text, int limit)
-    {
-        if (text is null)
-        {
-            return "";
-        }
-        if (text.Length <= limit)
-        {
-            return text;
-        }
-        var count = 0;
-        var index = 0;
-        while (index < text.Length && count < limit)
-        {
-            index += char.IsSurrogatePair(text, index) ? 2 : 1;
-            count++;
-        }
-        return text[..index];
-    }
 }
