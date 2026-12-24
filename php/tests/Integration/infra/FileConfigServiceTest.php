@@ -6,7 +6,6 @@ namespace tests\Integration\infra;
 
 use app\framework\common\exception\ServiceException;
 use app\framework\db\Db;
-use app\framework\db\Transactions;
 use app\framework\web\binding\LongList;
 use app\framework\web\PageParam;
 use app\infra\file\FileConfigDO;
@@ -14,13 +13,11 @@ use app\infra\file\FileConfigRepository;
 use app\infra\file\FileConfigSaveReqVO;
 use app\infra\file\FileConfigService;
 use tests\Integration\IntegrationTestCase;
-use think\db\ConnectionInterface;
 
 /**
- * 文件配置的批删锁定范围与空白历史配置（第九阶段独立评审 P2、P3）。只建本用例的行，结束时逻辑删除，不改已有行。
+ * 文件配置的批删范围与空白历史配置（第九阶段独立评审 P2、P3）。只建本用例的行，结束时逻辑删除，不改已有行。
  *
- * - FileConfigServiceImpl#deleteFileConfigList：selectByIds 后任一主配置整体拒绝，不存在的编号忽略；PHP 在同一 READ
- *   COMMITTED 事务里锁住全部未删除行后，只对锁集合里的请求编号判定与删除。
+ * - FileConfigServiceImpl#deleteFileConfigList：selectByIds 后任一主配置整体拒绝，不存在的编号忽略。
  * - MyBatis-Plus 3.5.18.1 AbstractJsonTypeHandler：`StringUtils.isBlank(json) ? null : parse(json)`。
  */
 final class FileConfigServiceTest extends IntegrationTestCase
@@ -38,7 +35,7 @@ final class FileConfigServiceTest extends IntegrationTestCase
         }
     }
 
-    public function testDeleteListActsOnLockedExistingRows(): void
+    public function testDeleteListActsOnExistingRows(): void
     {
         $conn = self::conn();
         $repository = self::make(FileConfigRepository::class);
@@ -51,16 +48,7 @@ final class FileConfigServiceTest extends IntegrationTestCase
         $deletedBefore = $this->row($deleted);
         $missing = (int) Db::table($conn, FileConfigRepository::TABLE)->max('id') + 100_000;
 
-        // 锁集合：全部未删除的行（含空白历史配置的行），不含已删除与不存在的编号
-        $locked = Transactions::run($conn, static fn(ConnectionInterface $c): array => $repository->lockAll($c), Transactions::READ_COMMITTED);
-        self::assertArrayHasKey($first, $locked);
-        self::assertArrayHasKey($blank, $locked);
-        self::assertArrayNotHasKey($deleted, $locked);
-        self::assertArrayNotHasKey($missing, $locked);
-        $request = [$missing, $first, $deleted, $blank, $first];
-        self::assertSame([$first, $blank], FileConfigService::lockedTargets($locked, $request));
-
-        $service->deleteFileConfigList(9, new LongList($request));
+        $service->deleteFileConfigList(9, new LongList([$missing, $first, $deleted, $blank, $first]));
         foreach ([$first, $blank] as $id) {
             $row = $this->row($id);
             self::assertTrue(Db::bit($row['deleted']), (string) $id);
@@ -69,7 +57,7 @@ final class FileConfigServiceTest extends IntegrationTestCase
         // 已删除的行不再被改写，不存在的编号没有写出行
         self::assertSame($deletedBefore, $this->row($deleted));
         self::assertNull(Db::table($conn, FileConfigRepository::TABLE)->where('id', '=', $missing)->find());
-        // 全部编号都不在锁集合里：成功、无写入
+        // 全部编号都不存在或已删除：成功、无写入
         $service->deleteFileConfigList(9, new LongList([$missing, $deleted]));
         self::assertSame($deletedBefore, $this->row($deleted));
     }

@@ -9,7 +9,6 @@ use app\framework\web\json\JsonBody;
 use app\infra\file\client\FileClientConfig;
 use app\infra\file\FileConfigDO;
 use app\infra\file\FileConfigSaveReqVO;
-use app\infra\file\FileConfigService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -211,15 +210,6 @@ final class FileClientConfigTest extends TestCase
             }
         }
         self::assertSame('d', FileConfigDO::parseConfig(" {\"@class\":\"old.DBFileClientConfig\",\"domain\":\"d\"}\n")?->string('domain'));
-    }
-
-    public function testLockedTargetsKeepOnlyLockedIdsOnce(): void
-    {
-        $locked = [3 => false, 5 => true, 9 => false];
-
-        self::assertSame([5, 3], FileConfigService::lockedTargets($locked, [7, 5, 3, 5, 11, 3]));
-        self::assertSame([], FileConfigService::lockedTargets($locked, [1, 2]));
-        self::assertSame([], FileConfigService::lockedTargets([], [3]));
     }
 
     public function testSaveReqVOKeepsConfigObject(): void

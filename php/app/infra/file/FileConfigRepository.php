@@ -57,21 +57,6 @@ final class FileConfigRepository
     }
 
     /**
-     * 在调用方事务里按编号顺序锁住全部未删除的配置行（FOR UPDATE），返回编号 → 是否主配置。
-     *
-     * @return array<int, bool>
-     */
-    public function lockAll(ConnectionInterface $conn): array
-    {
-        $locked = [];
-        foreach ($this->query($conn)->field('id, master')->order('id')->lock(true)->select()->toArray() as $row) {
-            $locked[(int) $row['id']] = Db::bit($row['master']);
-        }
-
-        return $locked;
-    }
-
-    /**
      * FileConfigMapper#selectPage：name 模糊、storage 精确、create_time 区间，按 id 倒序。
      *
      * @param array{0: ?\DateTimeImmutable, 1: ?\DateTimeImmutable} $createTime

@@ -26,9 +26,6 @@ use think\db\ConnectionInterface;
  * 与 Java 的差异（同 Go，php/AGENTS.md 第 13 节）：
  * - Java 用 Guava 本地缓存（10 秒刷新）保存各配置的客户端；这里每次按库里的配置构造，不缓存。配置删除后，本实例
  *   构造过的仍可用（LoadedFileClients）；修改后没再用过就删除的不可用，Java 会沿用修改前的客户端。
- * - 切换主配置、删除、批量删除在 READ COMMITTED 事务里先按编号顺序锁住全部未删除的配置行，再在锁内判断目标是否存在、
- *   是否主配置，三者彼此串行，始终恰好留一条主配置。Java 在事务外判断：切换时目标被并发删除会让所有配置都不是主配置，
- *   删除时目标被并发设为主配置会删掉主配置。校验的顺序与错误码不变。
  */
 final class FileConfigService
 {
@@ -84,12 +81,9 @@ final class FileConfigService
     {
         $this->validateFileConfigExists($id);
         Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $id): void {
-            if (!array_key_exists($id, $this->repository->lockAll($conn))) {
-                throw ServiceException::of(ErrorCode::fileConfigNotExists());
-            }
             $this->repository->updateAll($conn, ['master' => 0], $operator);
             $this->repository->updateById($conn, $id, ['master' => 1], $operator);
-        }, Transactions::READ_COMMITTED);
+        });
     }
 
     /**
@@ -97,25 +91,15 @@ final class FileConfigService
      */
     public function deleteFileConfig(?int $operator, int $id): void
     {
-        $this->validateFileConfigExists($id);
-        Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $id): void {
-            $locked = $this->repository->lockAll($conn);
-            if (!array_key_exists($id, $locked)) {
-                throw ServiceException::of(ErrorCode::fileConfigNotExists());
-            }
-            if ($locked[$id]) {
-                throw ServiceException::of(ErrorCode::fileConfigDeleteFailMaster());
-            }
-            $this->repository->deleteByIds($conn, [$id], $operator);
-        }, Transactions::READ_COMMITTED);
+        if ($this->validateFileConfigExists($id)->master) {
+            throw ServiceException::of(ErrorCode::fileConfigDeleteFailMaster());
+        }
+        $this->repository->deleteByIds($this->conn, [$id], $operator);
     }
 
     /**
      * FileConfigServiceImpl#deleteFileConfigList：先 selectByIds（空集合时 MyBatis 报错，按系统异常；读出的每一行都解析
      * config），任一为主配置时整体拒绝；不存在的编号忽略；null 成员匹配不到行（`ids=,` 成功）。
-     *
-     * 判定与删除只针对同一事务里已锁住的现存行（lockedTargets）：锁之后其它事务才提交的新行（例如按请求里的编号显式
-     * 创建的配置）不在锁集合里，既不参与主配置判定，也不会被这次批删删掉。
      */
     public function deleteFileConfigList(?int $operator, LongList $ids): void
     {
@@ -125,30 +109,12 @@ final class FileConfigService
         if ($ids->values === []) {
             return;
         }
-        Transactions::run($this->conn, function (ConnectionInterface $conn) use ($operator, $ids): void {
-            $targets = self::lockedTargets($this->repository->lockAll($conn), $ids->values);
-            if ($targets === []) {
-                return;
+        foreach ($this->repository->selectByIds($this->conn, $ids->values) as $config) {
+            if ($config->master) {
+                throw ServiceException::of(ErrorCode::fileConfigDeleteFailMaster());
             }
-            foreach ($this->repository->selectByIds($conn, $targets) as $config) {
-                if ($config->master) {
-                    throw ServiceException::of(ErrorCode::fileConfigDeleteFailMaster());
-                }
-            }
-            $this->repository->deleteByIds($conn, $targets, $operator);
-        }, Transactions::READ_COMMITTED);
-    }
-
-    /**
-     * 请求编号里已锁住的那些（去重，按请求顺序）。
-     *
-     * @param array<int, bool> $locked 编号 → 是否主配置（lockAll 的结果）
-     * @param list<int> $ids
-     * @return list<int>
-     */
-    public static function lockedTargets(array $locked, array $ids): array
-    {
-        return array_values(array_unique(array_filter($ids, static fn(int $id): bool => array_key_exists($id, $locked))));
+        }
+        $this->repository->deleteByIds($this->conn, $ids->values, $operator);
     }
 
     public function getFileConfig(int $id): ?FileConfigDO
