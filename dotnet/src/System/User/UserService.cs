@@ -207,11 +207,17 @@ internal sealed class UserService(
             var old = await ValidateUserForCreateOrUpdateAsync(tx, tenant, request.Id, request).ConfigureAwait(false);
             if (request.Id is not { } id || old is null)
             {
-                // id 为 null：updateById 不更新任何行；之后按 user_id 为 null 插入用户岗位违反 NOT NULL，昵称或头像不为 null 时
-                // publishUserProfileUpdatedIfChanged 读修改前用户的字段 NPE，都按系统异常；否则没有效果，也不记日志
-                if (request.PostIds is { Count: > 0 } || request.Nickname is not null || request.Avatar is not null)
+                // id 为 null：updateById 不更新任何行；岗位按 user_id = NULL 查不到已有的行，每次都全部插入，插入时省略为 null 的 user_id，
+                // 落到列的默认值 0。之后昵称或头像不为 null 时 publishUserProfileUpdatedIfChanged 读修改前用户的字段 NPE，连同岗位回滚。不记日志
+                var insertTime = clock.Now();
+                foreach (var postId in PostIdsOf(request) ?? [])
                 {
-                    throw new InvalidOperationException("修改用户的 id 为 null（Java 插入 user_id 为 null 的岗位或读取 null 用户失败）");
+                    await tx.InsertAsync(new UserPostDO { UserId = 0, PostId = postId, TenantId = tenant.InsertId }, insertTime, operation.UserId)
+                        .ConfigureAwait(false);
+                }
+                if (request.Nickname is not null || request.Avatar is not null)
+                {
+                    throw new InvalidOperationException("修改用户的 id 为 null（Java 读取修改前的用户 NPE）");
                 }
                 return null;
             }

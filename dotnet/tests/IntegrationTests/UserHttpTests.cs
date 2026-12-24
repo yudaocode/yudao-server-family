@@ -154,8 +154,8 @@ public sealed class UserHttpTests(ServerFixture fixture)
     }
 
     /// <summary>
-    /// 修改用户不带 id（Java AdminUserServiceImpl#updateUser，VO 的 id 没有 @NotNull，但要求带密码）：账号已被占用时报已存在；岗位非空、
-    /// 昵称或头像不为 null 时按系统异常；其余返回成功、没有写入。
+    /// 修改用户不带 id（Java AdminUserServiceImpl#updateUser，VO 的 id 没有 @NotNull，但要求带密码）：账号已被占用时报已存在；只带岗位时
+    /// 每次都写入 user_id 为 0 的关联行并返回成功；昵称或头像不为 null 时按系统异常，岗位一起回滚；其余返回成功、没有写入。都没有操作日志。
     /// </summary>
     [Fact]
     public async Task UpdateWithoutIdFollowsJava()
@@ -163,18 +163,37 @@ public sealed class UserHttpTests(ServerFixture fixture)
         var token = await AdminSeed.AdminTokenAsync(fixture);
         var suffix = AdminSeed.Tag();
         var username = "itni" + suffix;
-        var postId = await CreatePostAsync(1, "it 无编号 " + suffix);
+        var postA = await CreatePostAsync(1, "it 无编号A " + suffix);
+        var postB = await CreatePostAsync(1, "it 无编号B " + suffix);
         Task<JsonElement> UpdateAsync(object json) => CallAsync(HttpMethod.Put, "/system/user/update", token, json);
 
         AdminSeed.AssertInvalid(await UpdateAsync(new { username }), "密码不能为空");
         Http.AssertError(await UpdateAsync(new { username = "admin", password = "pass1234" }), 1_002_003_000, "用户账号已经存在");
-        AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", postIds = new[] { postId } }));
-        AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", nickname = "无编号" }));
-        AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", avatar = "" }));
-        Assert.True(Http.AssertSuccess(await UpdateAsync(new { username, password = "pass1234" })).GetBoolean());
-        Assert.Equal(0, await AdminSeed.ScalarAsync(fixture,
-            "SELECT (SELECT COUNT(*) FROM system_users WHERE username = @username) + (SELECT COUNT(*) FROM system_user_post WHERE post_id = @postId)",
-            new { username, postId }));
+        Task<long> PostRowsAsync() => AdminSeed.ScalarAsync(fixture,
+            "SELECT COUNT(*) FROM system_user_post WHERE user_id = 0 AND post_id IN (@postA, @postB) AND creator = '1' AND tenant_id = 1 AND deleted = b'0'",
+            new { postA, postB });
+        try
+        {
+            foreach (var rows in new[] { 2, 4 })
+            {
+                Assert.True(Http.AssertSuccess(await UpdateAsync(new { username, password = "pass1234", postIds = new[] { postB, postA } })).GetBoolean());
+                Assert.Equal(rows, await PostRowsAsync());
+            }
+            AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", postIds = new[] { postA }, nickname = "无编号" }));
+            AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", postIds = new[] { postA }, avatar = "" }));
+            AdminSeed.AssertSystemError(await UpdateAsync(new { username, password = "pass1234", nickname = "" }));
+            Assert.True(Http.AssertSuccess(await UpdateAsync(new { username, password = "pass1234", postIds = Array.Empty<long>() })).GetBoolean());
+            Assert.True(Http.AssertSuccess(await UpdateAsync(new { username, password = "pass1234" })).GetBoolean());
+            // 岗位的全部关联行都是 user_id 为 0 的那 4 行：失败的请求没有留下行，空岗位也没有删除
+            Assert.Equal(4, await PostRowsAsync());
+            Assert.Equal(4, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_user_post WHERE post_id IN (@postA, @postB)", new { postA, postB }));
+            Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM system_users WHERE username = @username", new { username }));
+            Assert.Empty(await OperateLogsAsync(1, 0));
+        }
+        finally
+        {
+            await AdminSeed.ExecuteAsync(fixture, "DELETE FROM system_user_post WHERE post_id IN (@postA, @postB)", new { postA, postB });
+        }
     }
 
     [Fact]
