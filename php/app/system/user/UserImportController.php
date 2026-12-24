@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace app\system\user;
 
-use app\framework\common\exception\ServiceException;
 use app\framework\dict\DictLookup;
 use app\framework\excel\Cell;
 use app\framework\excel\DictConvert;
@@ -54,7 +53,8 @@ final class UserImportController
     }
 
     /**
-     * UserController#importExcel：file 必填，updateSupport 缺省为 false。
+     * UserController#importExcel：file 必填，updateSupport 缺省为 false。缺少文件部件时 Java 抛
+     * MissingServletRequestPartException，没有对应的处理器，按系统异常。
      */
     #[OA\Parameter(name: 'updateSupport', in: 'query', required: false, schema: new OA\Schema(type: 'boolean'))]
     #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(required: ['file'], properties: [
@@ -64,7 +64,7 @@ final class UserImportController
     #[ResponseVO('array{createUsernames: list<string>, updateUsernames: list<string>, failureUsernames: array<string, string>}')]
     public function importExcel(HttpRequest $request): Response
     {
-        $file = $request->multipartForm()?->file('file') ?? throw ServiceException::missingParam('file');
+        $file = $request->multipartForm()?->file('file') ?? throw new \RuntimeException('缺少文件部件 file');
         $updateSupport = $request->parameters()->optionalBool('updateSupport') ?? false;
         $tenant = WebSecurity::tenantScope($request);
         $data = WebSecurity::dataPermission($request);
