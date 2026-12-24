@@ -117,7 +117,8 @@ final class DemoJobTest extends IntegrationTestCase
         $conn = self::newConnection();
         // 锁等待很快超时：每个租户的统计都报普通的数据库异常。SQL Server 的 SET 经预处理执行时返回后即失效，直接执行
         $conn->connect()->exec(match (true) {
-            self::isPostgres() => "SET lock_timeout = '200ms'",
+            // openGauss 没有 lock_timeout；只有等锁的统计语句会超过 1 秒
+            self::isPostgres() => "SET statement_timeout = '1s'",
             self::isSqlServer() => 'SET LOCK_TIMEOUT 200',
             default => 'SET SESSION lock_wait_timeout = 1',
         });
@@ -211,7 +212,9 @@ final class DemoJobTest extends IntegrationTestCase
     private static function waitForLockWait(string $table): bool
     {
         $sql = match (true) {
-            self::isPostgres() => "SELECT query FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query ILIKE ?",
+            // openGauss 的 pg_stat_activity 没有 wait_event_type，按没有授予的锁查
+            self::isPostgres() => 'SELECT a.query FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid '
+                . 'WHERE a.datname = current_database() AND a.pid <> pg_backend_pid() AND NOT l.granted AND a.query ILIKE ?',
             self::isSqlServer() => 'SELECT t.text FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t '
                 . "WHERE r.database_id = DB_ID() AND r.session_id <> @@SPID AND r.wait_type LIKE 'LCK%' AND t.text LIKE ?",
             default => "SELECT INFO FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND STATE LIKE 'Waiting%lock%' AND INFO LIKE ?",

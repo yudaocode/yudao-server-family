@@ -161,11 +161,13 @@ final class JobServiceTest extends IntegrationTestCase
         $trigger = 'it_job_unlock_' . self::suffix();
         if (self::isPostgres()) {
             $lockKey = sprintf(str_replace('?', '%s', NamedLock::postgresKey(self::pdo())), "'yudao:job_handler:'", 'NEW.handler_name');
-            self::pdo()->execute('CREATE FUNCTION ' . $trigger . "() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN IF NEW.name IN ('it-job-unlock', 'it-job-unlock-改') THEN "
+            // openGauss 不允许普通用户在 public 下建函数，放在单独的 schema
+            self::pdo()->execute('CREATE SCHEMA ' . $trigger);
+            self::pdo()->execute('CREATE FUNCTION ' . $trigger . ".unlock() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN IF NEW.name IN ('it-job-unlock', 'it-job-unlock-改') THEN "
                 . "PERFORM pg_advisory_unlock($lockKey); "
                 . 'END IF; RETURN NEW; END $$');
-            self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_i AFTER INSERT ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
-            self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_u AFTER UPDATE ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE FUNCTION ' . $trigger . '()');
+            self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_i AFTER INSERT ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE PROCEDURE ' . $trigger . '.unlock()');
+            self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_u AFTER UPDATE ON ' . JobRepository::TABLE . ' FOR EACH ROW EXECUTE PROCEDURE ' . $trigger . '.unlock()');
         } elseif (self::isSqlServer()) {
             foreach (['i' => ['INSERT', 'it-job-unlock'], 'u' => ['UPDATE', 'it-job-unlock-改']] as $suffix => [$event, $name]) {
                 self::pdo()->execute('CREATE TRIGGER ' . $trigger . '_' . $suffix . ' ON ' . JobRepository::TABLE . ' AFTER ' . $event . ' AS BEGIN SET NOCOUNT ON; '
@@ -202,7 +204,7 @@ final class JobServiceTest extends IntegrationTestCase
             if (self::isPostgres()) {
                 self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_i ON ' . JobRepository::TABLE);
                 self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_u ON ' . JobRepository::TABLE);
-                self::pdo()->execute('DROP FUNCTION IF EXISTS ' . $trigger . '()');
+                self::pdo()->execute('DROP SCHEMA IF EXISTS ' . $trigger . ' CASCADE');
             } elseif (self::isSqlServer()) {
                 self::pdo()->execute('DROP TRIGGER IF EXISTS ' . $trigger . '_i, ' . $trigger . '_u');
             } else {

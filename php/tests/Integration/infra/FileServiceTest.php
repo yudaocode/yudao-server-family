@@ -407,12 +407,16 @@ final class FileServiceTest extends IntegrationTestCase
     private function contentRows(int $configId, string $path): array
     {
         $sha = match (true) {
-            self::isPostgres() => "encode(sha256(content), 'hex')",
+            self::isPostgres() => "encode(content, 'hex')",
             self::isSqlServer() => "LOWER(CONVERT(varchar(64), HASHBYTES('SHA2_256', content), 2))",
             default => 'SHA2(content, 256)',
         };
         $rows = Db::table(self::conn(), FileContentRepository::TABLE)->where('config_id', '=', $configId)->where('path', '=', $path)
             ->field(new Raw(self::deletedAsInt() . ' AS d, creator, updater, ' . $sha . ' AS sha'))->order('id')->select()->toArray();
+        if (self::isPostgres()) {
+            // openGauss 没有 sha256(bytea)，取回原文在这里算
+            $rows = array_map(static fn(array $row): array => ['sha' => hash('sha256', (string) hex2bin((string) $row['sha']))] + $row, $rows);
+        }
 
         return array_values(array_map(
             static fn(array $row): array => array_map(static fn(mixed $v): ?string => $v === null ? null : (string) $v, $row),

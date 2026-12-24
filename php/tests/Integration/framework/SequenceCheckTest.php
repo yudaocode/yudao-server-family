@@ -27,11 +27,10 @@ final class SequenceCheckTest extends IntegrationTestCase
         }
         $suffix = self::suffix();
         $this->schema = 'it_seqcheck_' . $suffix;
-        $this->role = 'it_seqcheck_' . $suffix;
         $admin = self::admin();
+        $canCreateRole = $admin->query('SELECT 1 AS ok FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolcreaterole)') !== [];
+        $this->role = $canCreateRole ? 'it_seqcheck_' . $suffix : '';
         $admin->execute("CREATE SCHEMA {$this->schema}");
-        $admin->execute("CREATE ROLE {$this->role} NOLOGIN");
-        $admin->execute("GRANT USAGE ON SCHEMA {$this->schema} TO {$this->role}");
         foreach (['system_tenant (id BIGINT)', 'system_role (tenant_id BIGINT)', 'system_users (tenant_id INT)',
             'system_oauth2_access_token (id BIGINT)', 'system_oauth2_refresh_token (id BIGINT)'] as $table) {
             $admin->execute("CREATE TABLE {$this->schema}.{$table}");
@@ -44,7 +43,11 @@ final class SequenceCheckTest extends IntegrationTestCase
         $admin->execute("CREATE SEQUENCE {$this->schema}.system_tenant_seq");
         $admin->execute("SELECT setval('{$this->schema}.system_tenant_seq', 172)");
         $admin->execute("CREATE SEQUENCE {$this->schema}.system_oauth2_access_token_seq START 10");
-        $admin->execute("GRANT SELECT ON ALL TABLES IN SCHEMA {$this->schema} TO {$this->role}");
+        if ($this->role !== '') {
+            $admin->execute("CREATE ROLE {$this->role} NOLOGIN");
+            $admin->execute("GRANT USAGE ON SCHEMA {$this->schema} TO {$this->role}");
+            $admin->execute("GRANT SELECT ON ALL TABLES IN SCHEMA {$this->schema} TO {$this->role}");
+        }
     }
 
     protected function tearDown(): void
@@ -54,14 +57,25 @@ final class SequenceCheckTest extends IntegrationTestCase
         }
         $admin = self::admin();
         $admin->execute("DROP SCHEMA {$this->schema} CASCADE");
-        $admin->execute("DROP OWNED BY {$this->role}");
-        $admin->execute("DROP ROLE {$this->role}");
+        if ($this->role !== '') {
+            $admin->execute("DROP OWNED BY {$this->role}");
+            $admin->execute("DROP ROLE {$this->role}");
+        }
     }
 
     private static function requirePostgres(): void
     {
         if (!self::isPostgres()) {
             self::markTestSkipped('MySQL 不运行：MySQL 用自增列，没有序列（检查返回空见 testMysqlHasNothingToCheck）');
+        }
+    }
+
+    /** 受限账号的用例要另建角色；PG 兼容库的测试账号没有这个权限。 */
+    private function requireRole(): void
+    {
+        self::requirePostgres();
+        if ($this->role === '') {
+            self::markTestSkipped('测试账号没有 CREATEROLE 权限，建不了受限角色');
         }
     }
 
@@ -142,7 +156,7 @@ final class SequenceCheckTest extends IntegrationTestCase
 
     public function testTenantPartitionWithRootOutsideCurrentSchema(): void
     {
-        self::requirePostgres();
+        $this->requireRole();
         $admin = self::admin();
         $other = $this->schema . '_other';
         $admin->execute("CREATE SCHEMA {$other}");
@@ -162,7 +176,7 @@ final class SequenceCheckTest extends IntegrationTestCase
 
     public function testUnreadableTableDoesNotAbortTheOtherChecks(): void
     {
-        self::requirePostgres();
+        $this->requireRole();
         self::admin()->execute("REVOKE SELECT ON {$this->schema}.system_role FROM {$this->role}");
         self::admin()->execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA {$this->schema} TO {$this->role}");
 
@@ -181,7 +195,7 @@ final class SequenceCheckTest extends IntegrationTestCase
 
     public function testCalledSequenceWithoutAnyPrivilegeIsNotReportedAsUncalled(): void
     {
-        self::requirePostgres();
+        $this->requireRole();
         self::admin()->execute("SELECT setval('{$this->schema}.system_tenant_seq', 200)");
 
         $tenant = $this->inspect()['system_tenant_seq'];
@@ -197,7 +211,7 @@ final class SequenceCheckTest extends IntegrationTestCase
 
     public function testUncalledSequenceWithUsageOnlyIsUndetermined(): void
     {
-        self::requirePostgres();
+        $this->requireRole();
         self::admin()->execute("GRANT USAGE ON SEQUENCE {$this->schema}.system_oauth2_access_token_seq TO {$this->role}");
 
         $token = $this->inspect()['system_oauth2_access_token_seq'];
@@ -208,7 +222,7 @@ final class SequenceCheckTest extends IntegrationTestCase
 
     public function testLaggingUnderRowSecurityStillNamesHiddenTables(): void
     {
-        self::requirePostgres();
+        $this->requireRole();
         $admin = self::admin();
         $admin->execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA {$this->schema} TO {$this->role}");
         $admin->execute("ALTER TABLE {$this->schema}.system_role ENABLE ROW LEVEL SECURITY");
@@ -235,7 +249,7 @@ final class SequenceCheckTest extends IntegrationTestCase
 
     public function testNonDefaultStepIsUndetermined(): void
     {
-        self::requirePostgres();
+        $this->requireRole();
         $admin = self::admin();
         $admin->execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA {$this->schema} TO {$this->role}");
         foreach ([5, -1] as $step) {

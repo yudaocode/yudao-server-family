@@ -34,7 +34,7 @@ final class DatabaseBehaviourTest extends IntegrationTestCase
             . "create_time {$time}, update_time {$time})");
         try {
             if (self::isPostgres()) {
-                $conn->execute("CREATE TEMPORARY SEQUENCE {$table}_seq");
+                $conn->execute("CREATE SEQUENCE {$table}_seq");
             }
             $now = new \DateTimeImmutable();
             if (self::isSqlServer()) {
@@ -60,6 +60,9 @@ final class DatabaseBehaviourTest extends IntegrationTestCase
             self::assertSame(2, Db::jsonContainsIfPresent(Db::table($conn, $table), 'tags', null)->count());
         } finally {
             $conn->execute("DROP TABLE {$table}");
+            if (self::isPostgres()) {
+                $conn->execute("DROP SEQUENCE IF EXISTS {$table}_seq");
+            }
         }
     }
 
