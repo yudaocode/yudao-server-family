@@ -363,12 +363,13 @@ JAVA_HOME=<JDK17> JAVA_SERVER_JAR=<jar> bash test/excel-compat/run.sh
 - 请求防火墙（`framework/web/http-firewall.ts`）照固定 Java 分两段，被拒绝的请求都返回 HTTP 400：
   - `connectorMiddleware` 对应 Tomcat 连接器，最先执行，拒绝时不带 CORS 响应头，不写访问日志，响应体为空（Java 是 Tomcat 的 HTML 错误页）。拒绝的情况：
     - 路径或查询串里有未编码的双引号、`#`、尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，或 ASCII 可打印字符以外的字节。编码后的写法放行，如 `ids%5B%5D=`。
-    - 路径含 `%2f`、`%5c`、`%00`，或不能按 UTF-8 解码（如 `%zz`、`%80`）。
+    - 路径含 `%2f`、`%5c`、`%00`，不能按 UTF-8 解码（如 `%zz`、`%80`），不以 `/` 开头（如 `GET *`），或解码后 `..` 越过根目录（如 `/../x`、`/%2e%2e/x`）。
+      检查前先去掉路径参数（`;` 到下一个 `/`），所以 `/a;%zz` 由下一段拒绝。
     - 方法是 `TRACE`。
   - `rejectRequest` 对应 `StrictHttpFirewall`，在 CORS、访问日志之后，解析令牌之前执行。先查方法，再查路径：
     - 方法不是 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 时，响应体为空。
     - 路径不规范（`//`、`.` 或 `..` 段），或含分号、`%3b`、`%2e`、`%25`、`%0a`、`%0d`、编码的 U+2028、U+2029 时，响应体是 401「账号未登录」的 JSON。
-  - 与 Java 的差异：`GET *` 这种请求目标 Java 返回 400，这里没有处理。
+  - 与 Java 的差异：`CONNECT` 请求 Java 返回 501；这里没有监听 `connect` 事件，Node.js 直接断开连接，不返回响应。
 - Java `HashSet` 遍历顺序按桶与链表顺序模拟，未模拟链表树化（单桶 8 个以上冲突）。
 
 ### API 访问日志与错误日志
