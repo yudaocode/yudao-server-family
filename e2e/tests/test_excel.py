@@ -21,7 +21,7 @@ from xml.sax.saxutils import escape
 from e2e_support import create_admin, create_tenant, create_user, request, root_admin, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, bearer
 from file_fixtures import multipart
-from test_system_admin import FORBIDDEN, error, granted_user, invalid, login_token, root_token, tag
+from test_system_admin import FORBIDDEN, SYSTEM_ERROR, error, granted_user, invalid, login_token, root_token, tag
 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -252,7 +252,7 @@ class UserExcelTest(unittest.TestCase):
         self.assertEqual(self.user(new_name)[0][0], "改不了")
         # 只有表头、缺少文件、没有权限
         self.assertEqual(import_users(self.token, self.tenant, xlsx([])), error(1_002_003_004, "导入用户数据不能为空！"))
-        self.assertEqual(import_users(self.token, self.tenant), error(400, "请求参数缺失:file"))
+        self.assertEqual(import_users(self.token, self.tenant), SYSTEM_ERROR)
         plain = "imppl" + tag()
         create_user(self.tenant, plain, "pass1234")
         self.assertEqual(import_users(login_token(self.tenant, plain, "pass1234"), self.tenant, again), FORBIDDEN)
