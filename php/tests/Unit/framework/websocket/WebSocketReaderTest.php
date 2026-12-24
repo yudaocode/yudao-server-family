@@ -143,7 +143,8 @@ final class WebSocketReaderTest extends TestCase
         self::assertSame([405, ['Allow' => 'GET,CONNECT'], ''], WebSocketHandshake::reject('POST', 'h2c', 'keep-alive', '8', ''));
         self::assertSame([400, [], 'Can "Upgrade" only to "WebSocket".'], WebSocketHandshake::reject('GET', 'h2c', 'keep-alive', '8', ''));
         self::assertSame([400, [], '"Connection" must be "upgrade".'], WebSocketHandshake::reject('GET', 'WebSocket', 'keep-alive', '8', ''));
-        self::assertSame([426, ['Sec-WebSocket-Version' => '13'], ''], WebSocketHandshake::reject('GET', 'websocket', 'keep-alive, Upgrade', '8', ''));
+        self::assertSame([400, [], ''], WebSocketHandshake::reject('GET', 'websocket', 'keep-alive, Upgrade', '8', ''));
+        self::assertSame([426, ['Sec-WebSocket-Version' => '13'], ''], WebSocketHandshake::reject('GET', 'websocket', 'keep-alive, Upgrade', '8', $key));
         self::assertSame([400, [], ''], WebSocketHandshake::reject('GET', 'websocket', 'Upgrade', '13', ''));
         self::assertNull(WebSocketHandshake::reject('GET', 'websocket', 'Upgrade', '13', $key));
         // RFC 6455 第 1.3 节的示例

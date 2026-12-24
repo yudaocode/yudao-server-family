@@ -29,7 +29,7 @@ use Workerman\Timer;
  * `/infra/sse/close`）长连接，接收 Channel 转来的 PushMessage 并按 Java 的租户、用户规则投递。
  *
  * 处理顺序同 Java：先按令牌认证（Authorization 请求头优先，再取 token 参数；无效令牌按匿名），
- * - `/infra/ws`：没有登录用户时不升级（LoginUserHandshakeInterceptor 返回 false：HTTP 200、无响应体），再按
+ * - `/infra/ws`：WebSocket 关闭时同没有登记的地址；没有登录用户时不升级（LoginUserHandshakeInterceptor 返回 false：HTTP 200、无响应体），再按
  *   WebSocketHandshake 的顺序校验，升级后同用户同 clientId 同租户的旧连接以 4001 REPLACED 关闭；
  * - `/infra/sse/*`：未登录 401 结果；SSE 关闭时 404（没有 SseController）；方法不匹配 405；之后同 Java SseController。
  *
@@ -52,6 +52,8 @@ final class PushGateway implements WebSocketMessageSender
     private const int MAX_SEND_BUFFER_BYTES = 1048576;
     /** SSE 连接最长 30 分钟（Java emitterTimeout），到期结束、不发 close。 */
     private const int SSE_TIMEOUT_MILLIS = 1_800_000;
+    /** 超过几个心跳周期写不出数据就断开（SseHeartbeatScheduler.ZOMBIE_HEARTBEAT_TIMES）。 */
+    private const int ZOMBIE_HEARTBEAT_TIMES = 3;
     private const int WS_TOKEN_INVALID = 4401;
 
     /** @var array<int, GatewayConnection> TCP 连接编号 → 状态 */
@@ -74,6 +76,7 @@ final class PushGateway implements WebSocketMessageSender
         private readonly int $recheckMillis,
         array $listeners,
         private readonly bool $webSocketBus = false,
+        private readonly bool $webSocketEnabled = true,
     ) {
         foreach ($listeners as $listener) {
             $this->listeners[$listener->type()] = $listener;
@@ -211,7 +214,11 @@ final class PushGateway implements WebSocketMessageSender
         }
         switch ($head->path) {
             case self::WS_PATH:
-                $this->handshake($state, $head, $user, $token);
+                if ($this->webSocketEnabled) {
+                    $this->handshake($state, $head, $user, $token);
+                } else {
+                    $this->notFound($state, $head, $user);
+                }
                 break;
             case self::SSE_CONNECT_PATH:
                 $this->sseConnect($state, $head, $user, $token);
@@ -484,16 +491,25 @@ final class PushGateway implements WebSocketMessageSender
     }
 
     /**
-     * SseHeartbeatScheduler：令牌到期时间已过发 close TOKEN_INVALID；超过 30 分钟结束；否则发心跳注释。
+     * SseHeartbeatScheduler：令牌到期时间已过发 close TOKEN_INVALID；超过 30 分钟结束；超过 3 个心跳周期没有写出过
+     * 数据时直接断开；否则发心跳注释。写失败时 Workerman 会断开连接，经 onClose 移除会话。
      */
     private function heartbeat(): void
     {
         $now = self::nowMillis();
         foreach ($this->sseSessions as $session) {
+            $written = $session->state->connection->bytesWritten;
+            if ($written !== $session->writtenBytes) {
+                $session->writtenBytes = $written;
+                $session->activeMillis = $now;
+            }
             if ($now > Json::epochMillis($session->user->expiresTime)) {
                 $this->closeSse($session, SseCloseReason::TOKEN_INVALID);
             } elseif ($now - $session->createdMillis >= self::SSE_TIMEOUT_MILLIS) {
                 $this->endSse($session, '');
+            } elseif ($now - $session->activeMillis > $this->heartbeatMillis * self::ZOMBIE_HEARTBEAT_TIMES) {
+                $this->logger->warning('SSE 连接长时间写不出数据，断开', ['userId' => $session->user->id]);
+                $session->state->connection->destroy();
             } else {
                 $session->state->connection->send(RawHttp::chunk(SseEncoder::heartbeat($now)));
             }

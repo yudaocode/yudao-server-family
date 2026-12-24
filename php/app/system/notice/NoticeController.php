@@ -107,8 +107,8 @@ final class NoticeController
 
     /**
      * NoticeController#push：先查公告（不存在时 Assert.notNull 按系统异常，即使推送方式不合法），再按 transport
-     * （默认 WEBSOCKET，区分大小写）经 Channel 发给请求租户的全部管理员。没有事务，查到即发送；SSE 关闭时
-     * SseSenderApi 不发送，仍返回 true。发布失败只记日志（尽力交付，php/AGENTS.md 第 7 节）。
+     * （默认 WEBSOCKET，区分大小写）经 Channel 发给请求租户的全部管理员。没有事务，查到即发送；对应的
+     * WebSocket 或 SSE 关闭时不发送，仍返回 true。发布失败只记日志（尽力交付，php/AGENTS.md 第 7 节）。
      */
     #[OA\Parameter(name: 'id', in: 'query', required: true, schema: new OA\Schema(type: 'integer'))]
     #[OA\Parameter(name: 'transport', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
@@ -128,7 +128,7 @@ final class NoticeController
             self::TRANSPORT_WEBSOCKET => PushMessage::TRANSPORT_WEBSOCKET,
             default => throw ServiceException::raw(400, '推送方式必须是 WEBSOCKET 或 SSE'),
         };
-        if ($channel === PushMessage::TRANSPORT_WEBSOCKET || $this->config->sseEnable) {
+        if ($channel === PushMessage::TRANSPORT_WEBSOCKET ? $this->config->webSocketEnable : $this->config->sseEnable) {
             $this->publisher->publish(PushMessage::create(
                 $channel,
                 $request->context()->tenantId,

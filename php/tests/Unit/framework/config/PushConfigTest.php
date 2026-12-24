@@ -18,6 +18,7 @@ final class PushConfigTest extends TestCase
     {
         $config = YudaoConfig::fromEnv(self::BASE);
 
+        self::assertTrue($config->webSocketEnable);
         self::assertFalse($config->sseEnable);
         self::assertSame(25000, $config->sseHeartbeatIntervalMillis);
         self::assertSame(25000, $config->pushRecheckIntervalMillis);
@@ -29,6 +30,7 @@ final class PushConfigTest extends TestCase
     public function testOverrides(): void
     {
         $config = YudaoConfig::fromEnv(self::BASE + [
+            'YUDAO_WEBSOCKET_ENABLE' => 'false',
             'YUDAO_SSE_ENABLE' => 'true',
             'YUDAO_SSE_HEARTBEAT_INTERVAL' => '1s',
             'YUDAO_PUSH_RECHECK_INTERVAL' => '1500',
@@ -36,6 +38,7 @@ final class PushConfigTest extends TestCase
             'YUDAO_CHANNEL_PORT' => '2300',
         ]);
 
+        self::assertFalse($config->webSocketEnable);
         self::assertTrue($config->sseEnable);
         self::assertSame(1000, $config->sseHeartbeatIntervalMillis);
         self::assertSame(1500, $config->pushRecheckIntervalMillis);

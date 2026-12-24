@@ -31,7 +31,7 @@ $config = Container::getInstance()->make(YudaoConfig::class);
 assert($config instanceof YudaoConfig);
 if ($config->openapiEnable) {
     $route->get('v3/api-docs', static function () use ($admin, $config): \think\Response {
-        $document = OpenApiDocument::create($admin, $config->sseEnable);
+        $document = OpenApiDocument::create($admin, $config->sseEnable, $config->webSocketEnable);
 
         return \think\Response::create($document->toJson(JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))->contentType('application/json');
     })->middleware(Guard::class, Access::permitAllTenantIgnore())->completeMatch(true);

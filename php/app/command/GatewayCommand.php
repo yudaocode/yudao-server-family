@@ -51,7 +51,7 @@ final class GatewayCommand extends Command
 
         new ChannelServer($config->channelListenHost, $config->channelPort);
 
-        $buses = PushBus::enabled($config->sseEnable);
+        $buses = PushBus::enabled($config->webSocketEnable, $config->sseEnable);
         foreach ($buses as $bus) {
             $bus->start($config, $logger);
         }
@@ -70,6 +70,7 @@ final class GatewayCommand extends Command
                 $config->pushRecheckIntervalMillis,
                 [new DemoWebSocketMessageListener()],
                 isset($buses['websocket']),
+                $config->webSocketEnable,
             );
             $worker->onConnect = [$gateway, 'onConnect'];
             $worker->onMessage = static function (TcpConnection $connection, mixed $data) use ($gateway): void {
@@ -91,6 +92,7 @@ final class GatewayCommand extends Command
             $gateway->startTimers();
             $logger->info('推送网关已启动', [
                 'listen' => $config->gatewayListen,
+                'webSocketEnabled' => $config->webSocketEnable,
                 'sseEnabled' => $config->sseEnable,
                 'heartbeatMillis' => $config->sseHeartbeatIntervalMillis,
                 'recheckMillis' => $config->pushRecheckIntervalMillis,

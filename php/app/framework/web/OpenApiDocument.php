@@ -14,18 +14,18 @@ final class OpenApiDocument
 {
     private const string VERSION = '3.1.0';
 
-    public static function create(RouteTable $table, bool $sseEnabled): OA\OpenApi
+    public static function create(RouteTable $table, bool $sseEnabled, bool $webSocketEnabled = true): OA\OpenApi
     {
         // 标注不经 swagger-php 扫描，版本要由上下文给出，否则可空字段按 3.0 的 nullable 输出
         Generator::$context = new Context(['version' => self::VERSION]);
         try {
-            return self::build($table, $sseEnabled);
+            return self::build($table, $sseEnabled, $webSocketEnabled);
         } finally {
             Generator::$context = null;
         }
     }
 
-    private static function build(RouteTable $table, bool $sseEnabled): OA\OpenApi
+    private static function build(RouteTable $table, bool $sseEnabled, bool $webSocketEnabled): OA\OpenApi
     {
         $security = [['bearerAuth' => []], ['queryToken' => []]];
         $paths = [];
@@ -84,11 +84,13 @@ final class OpenApiDocument
         }
 
         // Workerman 在独立网关登记握手和 SSE，不经过 ThinkPHP 的 RouteTable。
-        $paths[] = new OA\PathItem(path: '/infra/ws', get: new OA\Get(
-            summary: 'WebSocket 握手',
-            security: $security,
-            responses: [new OA\Response(response: 101, description: '切换协议')],
-        ));
+        if ($webSocketEnabled) {
+            $paths[] = new OA\PathItem(path: '/infra/ws', get: new OA\Get(
+                summary: 'WebSocket 握手',
+                security: $security,
+                responses: [new OA\Response(response: 101, description: '切换协议')],
+            ));
+        }
         if ($sseEnabled) {
             $paths[] = new OA\PathItem(path: '/infra/sse/connect', get: new OA\Get(
                 summary: '建立 SSE 连接',

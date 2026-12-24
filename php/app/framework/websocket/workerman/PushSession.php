@@ -12,6 +12,10 @@ use app\framework\security\LoginUser;
  */
 final class PushSession
 {
+    /** 最近一次确认写出过数据的时间（毫秒），与当时的累计字节数。 */
+    public int $activeMillis;
+    public int $writtenBytes = 0;
+
     public function __construct(
         public readonly string $id,
         public readonly GatewayConnection $state,
@@ -19,7 +23,9 @@ final class PushSession
         public readonly string $token,
         public readonly ?string $clientId,
         public readonly int $createdMillis,
-    ) {}
+    ) {
+        $this->activeMillis = $createdMillis;
+    }
 
     /**
      * 同一用户（租户、用户类型、用户编号）且同一非空 clientId。

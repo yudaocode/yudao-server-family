@@ -41,7 +41,7 @@ final class SseController
             'ssePath' => $enabled ? self::SSE_PATH : null,
             'sseHeartbeatInterval' => $enabled ? $this->config->sseHeartbeatIntervalMillis : null,
             'sseRetryInterval' => $enabled ? SseEncoder::RETRY_MILLIS : null,
-            'websocketEnabled' => true,
+            'websocketEnabled' => $this->config->webSocketEnable,
         ]);
     }
 

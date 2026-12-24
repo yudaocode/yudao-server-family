@@ -40,6 +40,7 @@ final readonly class YudaoConfig
         public int $jobReconcileIntervalMillis = 1000,
         public bool $jobClusterEnable = false,
         public bool $openapiEnable = false,
+        public bool $webSocketEnable = true,
     ) {}
 
     /**
@@ -86,6 +87,7 @@ final readonly class YudaoConfig
             logLevel: $logLevel,
             channelHost: $get('YUDAO_CHANNEL_HOST', '127.0.0.1'),
             channelPort: self::parsePort('YUDAO_CHANNEL_PORT', $get('YUDAO_CHANNEL_PORT', '2206')),
+            webSocketEnable: self::parseBool('YUDAO_WEBSOCKET_ENABLE', $get('YUDAO_WEBSOCKET_ENABLE'), true),
             sseEnable: self::parseBool('YUDAO_SSE_ENABLE', $get('YUDAO_SSE_ENABLE'), false),
             sseHeartbeatIntervalMillis: self::parseDurationMillis('YUDAO_SSE_HEARTBEAT_INTERVAL', $get('YUDAO_SSE_HEARTBEAT_INTERVAL'), 25000),
             pushRecheckIntervalMillis: self::parseDurationMillis('YUDAO_PUSH_RECHECK_INTERVAL', $get('YUDAO_PUSH_RECHECK_INTERVAL'), 25000),

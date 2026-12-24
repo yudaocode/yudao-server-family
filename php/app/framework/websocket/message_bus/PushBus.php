@@ -24,10 +24,10 @@ final readonly class PushBus
     public function __construct(private string $protocol, private string $type) {}
 
     /** @return array<string, self> */
-    public static function enabled(bool $sse): array
+    public static function enabled(bool $webSocket, bool $sse): array
     {
         $buses = [];
-        foreach ($sse ? ['websocket', 'sse'] : ['websocket'] as $protocol) {
+        foreach (array_keys(array_filter(['websocket' => $webSocket, 'sse' => $sse])) as $protocol) {
             $type = strtolower(getenv('YUDAO_' . strtoupper($protocol) . '_SENDER_TYPE') ?: 'local');
             if ($type === 'local') {
                 continue;

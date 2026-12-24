@@ -7,7 +7,7 @@ namespace app\framework\websocket;
 /**
  * WebSocket 握手的校验，顺序同 Spring 6.2 AbstractHandshakeHandler#doHandshake（拦截器之后）：
  * 方法不是 GET 405（Allow: GET,CONNECT）→ Upgrade 不是 websocket 400 → Connection 不含 upgrade 400 →
- * 版本不是 13 426（Sec-WebSocket-Version: 13）→ 缺 Sec-WebSocket-Key 400。允许的来源与 Java 一样不限制。
+ * 缺 Sec-WebSocket-Key 400 → 版本不是 13 426（Sec-WebSocket-Version: 13）。允许的来源与 Java 一样不限制。
  */
 final class WebSocketHandshake
 {
@@ -31,11 +31,11 @@ final class WebSocketHandshake
         if (!in_array('upgrade', $tokens, true)) {
             return [400, [], '"Connection" must be "upgrade".'];
         }
-        if (trim($version) !== '13') {
-            return [426, ['Sec-WebSocket-Version' => '13'], ''];
-        }
         if (trim($key) === '') {
             return [400, [], ''];
+        }
+        if (trim($version) !== '13') {
+            return [426, ['Sec-WebSocket-Version' => '13'], ''];
         }
 
         return null;
