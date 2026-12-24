@@ -380,7 +380,10 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
   - 路径含 `%2f`、分号与编码分号、编码的 `.`、编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029，或不是规范路径（`//`、`.` 与 `..` 段）。
   - 单测 `RequestFirewallTests`、集成 `SecurityHttpTests.FirewallRejectsBeforeAuthentication`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。
 - 请求防火墙与 Java 的差异：
-  - 这里排在 CORS 之后、API 访问日志之前，被拒绝的跨域请求带 CORS 头，都不写访问日志；`%00` 由 Kestrel 先以 400 空响应拒绝，到不了这个中间件。Java 分两段（实跑）：Tomcat 拒绝的（未编码的字符、不能解码、`%2f`、`%5c`、`%00`、`TRACE`）不带 CORS 头、不写访问日志，除 `TRACE` 外响应体是 Tomcat 的错误页；Spring Security 拒绝的带 CORS 头、写访问日志，方法不允许时响应体为空，路径被拒时是 401「账号未登录」的 JSON。
+  - 这里排在 CORS 之后、API 访问日志之前，被拒绝的跨域请求带 CORS 头，都不写访问日志；`%00` 由 Kestrel 先以 400 空响应拒绝，到不了这个中间件。Java 分两段（实跑）：Tomcat 拒绝的（未编码的字符、不能解码、`%2f`、`%5c`、`%00`、`..` 越过根目录如 `/../x`、不以 `/` 开头也不是绝对形式、`TRACE`）不带 CORS 头、不写访问日志，除 `TRACE` 外响应体是 Tomcat 的错误页；Spring Security 拒绝的带 CORS 头、写访问日志，方法不允许时响应体为空，路径被拒时是 401「账号未登录」的 JSON。没有越过根目录的 `.`、`..` 段属于后一种。
+  - 请求目标不以 `/` 开头、也不是绝对形式时，Java 返回 400（`GET *`、`GET p`、`GET p/ab` 实跑）。这里由 Kestrel 先拒绝，到不了这个中间件，响应体为空、不带 CORS 头。状态码分两种（按 ASP.NET Core 10.0.15 源码判断，没有实跑）：
+    - 405：`OPTIONS` 以外的方法请求 `*`，`CONNECT` 以外的方法请求只含字母、数字和 `:.-[]@` 的目标（如 `GET p`、`GET localhost:80`）。
+    - 400：其余写法，如 `GET p/ab`，状态码同 Java。
   - `CONNECT`：Java 返回 501（实跑）；这里按方法不允许返回 400（按源码判断，没有实跑）。
   - `OPTIONS *`：Java 返回 200、空响应体和 `Allow` 头，不进应用（实跑）；这里中间件放行，继续进入后面的中间件与路由（按源码判断，Kestrel 上的响应没有实跑）。
 - LOCAL 读取时不存在或是目录返回 404；命名管道等特殊文件没有单独处理，打开时会阻塞（Go 按打开后的句柄判断，只读普通文件）。
