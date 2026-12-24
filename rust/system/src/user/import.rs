@@ -277,8 +277,9 @@ pub(super) async fn import_users(
             }
         }
     }
-    // Java 缺少文件部件时由默认异常处理返回 500；这里按缺少参数报 400（见 rust/DIFF.md）
-    let content = file.ok_or_else(|| Error::missing_param("file"))?;
+    // 缺少文件部件（`MissingServletRequestPartException`）或不是 multipart（`MultipartException`）时，Java 由默认异常
+    // 处理返回系统异常；先于 updateSupport 的转换与权限校验
+    let content = file.ok_or_else(|| Error::internal("Required part 'file' is not present."))?;
     let update_support = params.optional_bool("updateSupport")?.unwrap_or(false);
     // Spring 先绑定 file、updateSupport，再走 @PreAuthorize
     auth.has_permission("system:user:import").await?;

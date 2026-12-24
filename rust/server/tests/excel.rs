@@ -385,7 +385,7 @@ async fn exports_and_user_import_round_trip() {
         body["data"]["failureUsernames"]["rustimpa"],
         "用户账号已经存在"
     );
-    // 只有表头：导入数据为空；缺少文件：参数缺失；无权限：403
+    // 只有表头：导入数据为空；无权限：403
     let body = app
         .call(multipart(
             "/admin-api/system/user/import",
@@ -395,15 +395,6 @@ async fn exports_and_user_import_round_trip() {
         ))
         .await;
     assert_eq!(body["code"], 1_002_003_004, "{body}");
-    let body = app
-        .call(multipart(
-            "/admin-api/system/user/import",
-            &admin,
-            None,
-            &[],
-        ))
-        .await;
-    assert_eq!(body["msg"], "请求参数缺失:file", "{body}");
     let other = login(&app, tenant, "rustimpa", "123456").await;
     let body = app
         .call(multipart(
@@ -559,4 +550,95 @@ async fn exports_and_user_import_round_trip() {
     assert!(types.iter().all(|value| *value == json!(5)), "{types:?}");
 
     fixture.cleanup(&app.db).await;
+}
+
+/// 用户导入缺少文件部件：系统异常，先于 `updateSupport` 的转换与权限校验；匿名请求仍先被鉴权拒绝。
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn import_without_file_part() {
+    const URI: &str = "/admin-api/system/user/import";
+    let app = TestApp::new().await;
+    let fixture = Fixture::new("excpart");
+    fixture.cleanup(&app.db).await;
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    let admin_id = fixture
+        .user(&app.db, tenant, "rustexpadm", "pass1234", 0)
+        .await;
+    let role = fixture.role(&app.db, tenant, "super_admin", 0).await;
+    fixture.user_role(&app.db, tenant, admin_id, role).await;
+    fixture
+        .user(&app.db, tenant, "rustexppla", "pass1234", 0)
+        .await;
+    let admin = login(&app, tenant, "rustexpadm", "pass1234").await;
+    let plain = login(&app, tenant, "rustexppla", "pass1234").await;
+    let anonymous = Session {
+        tenant: tenant.to_string(),
+        auth: String::new(),
+    };
+    let other = [("other", "x")];
+    let mut renamed = Request::builder().method(Method::POST).uri(URI).header(
+        header::CONTENT_TYPE,
+        "multipart/form-data; boundary=rust-it-part",
+    );
+    for (name, value) in admin.headers() {
+        renamed = renamed.header(name, value);
+    }
+    let renamed = renamed
+        .body(Body::from(
+            "--rust-it-part\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.xlsx\"\r\n\r\nx\r\n\
+             --rust-it-part--\r\n",
+        ))
+        .unwrap();
+    let mut differences = Vec::new();
+    for (name, request, expected) in [
+        ("只有文本部件", multipart(URI, &admin, None, &other), 500),
+        (
+            "file 没有文件名",
+            multipart(URI, &admin, None, &[("file", "x")]),
+            500,
+        ),
+        ("文件部件叫别的名字", renamed, 500),
+        (
+            "JSON 请求体",
+            common::build(Method::POST, URI, &admin.headers(), Some(&json!({}))),
+            500,
+        ),
+        (
+            "缺文件且 updateSupport 不合法",
+            multipart(
+                "/admin-api/system/user/import?updateSupport=bad",
+                &admin,
+                None,
+                &other,
+            ),
+            500,
+        ),
+        (
+            "没有权限且缺文件",
+            multipart(URI, &plain, None, &other),
+            500,
+        ),
+        (
+            "没有权限且有文件",
+            multipart(URI, &plain, Some(&import_file(&[])), &[]),
+            403,
+        ),
+        (
+            "匿名且缺文件",
+            multipart(URI, &anonymous, None, &other),
+            401,
+        ),
+    ] {
+        let body = app.call(request).await;
+        if body["code"] != expected {
+            differences.push(format!("{name}：{body}，应为 {expected}"));
+        }
+    }
+    fixture.cleanup(&app.db).await;
+    assert!(
+        differences.is_empty(),
+        "与 Java 不同，共 {} 处：\n{}",
+        differences.len(),
+        differences.join("\n")
+    );
 }
