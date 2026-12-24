@@ -47,13 +47,19 @@ class DataSourceConfig:
 
 def master_config(raw: str) -> DataSourceConfig | None:
     """本服务的 `mysql://用户:密码@主机:端口/库名?参数` 转成 `jdbc:mysql://主机:端口/库名[?白名单参数]` 与用户名
-    （`postgres://`、`postgresql://` 同样转成 `jdbc:postgresql://…`）。Java 展示主库的原始 JDBC 地址与用户名。"""
+    （`postgres://`、`postgresql://` 同样转成 `jdbc:postgresql://…`，`oracle://` 转成 `jdbc:oracle:thin:@//…`）。Java
+    展示主库的原始 JDBC 地址与用户名。"""
     try:
         parts = urlsplit(raw)
     except ValueError:
         return None
     userinfo, _, host = parts.netloc.rpartition("@")
-    schemes = {"mysql": "jdbc:mysql://", "postgres": "jdbc:postgresql://", "postgresql": "jdbc:postgresql://"}
+    schemes = {
+        "mysql": "jdbc:mysql://",
+        "postgres": "jdbc:postgresql://",
+        "postgresql": "jdbc:postgresql://",
+        "oracle": "jdbc:oracle:thin:@//",
+    }
     if not host or parts.scheme not in schemes:
         return None
     jdbc = schemes[parts.scheme] + host + parts.path

@@ -5,6 +5,7 @@ MySQL 经 information_schema 读取当前库（DATABASE()）的普通表，JDBC 
 tinyInt1isBit=true、yearIsDateType=true）报告的一致，Java 类型按 Generator 的 TypeRegistry（DateType.TIME_PACK）换算。
 PostgreSQL 经 pg_catalog 读取当前 schema（current_schema()）的普通表与分区表，JDBC 类型名与 pgjdbc 42.7.14 getColumns
 报告的一致。对照样本是 Java 读取同一批表的实测（e2e/python/fixtures/codegen_*_meta.json）。
+Oracle 经 all_objects、all_tab_cols 读取当前 schema 的普通表，取数条件与 JDBC 类型照 ojdbc 23.7 驱动里的 SQL。
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from app.framework.db import MYSQL, POSTGRESQL
+from app.framework.db import MYSQL, ORACLE, POSTGRESQL
 from app.infra.codegen.meta.naming import equals_ignore_case, underline_to_camel
 
 # 列表时排除的表名（Java StrategyConfig.addExclude）：工作流、定时任务、Oracle 系统表与带 `$` 的表
@@ -223,6 +224,46 @@ def postgres_length(type_name: str, typmod: int) -> tuple[int, int]:
     return 0, 0
 
 
+_ORACLE_TYPES = {
+    "BLOB": "BLOB",
+    "BOOLEAN": "BOOLEAN",
+    "CHAR": "CHAR",
+    "CLOB": "CLOB",
+    "DATE": "TIMESTAMP",  # 驱动默认 mapDateToTimestamp=true
+    "FLOAT": "FLOAT",
+    "LONG": "LONGVARCHAR",
+    "LONG RAW": "LONGVARBINARY",
+    "NCHAR": "NCHAR",
+    "NCLOB": "NCLOB",
+    "NUMBER": "NUMERIC",
+    "NVARCHAR2": "NVARCHAR",
+    "RAW": "VARBINARY",
+    "ROWID": "ROWID",
+    "UROWID": "ROWID",
+    "VARCHAR2": "VARCHAR",
+    "XMLTYPE": "SQLXML",
+}
+
+
+def oracle_jdbc_type(data_type: str, typecode: str | None = None) -> str:
+    """Oracle 列的 JDBC 类型名（ojdbc 23.7 getColumns 的 DATA_TYPE）。BINARY_FLOAT、BINARY_DOUBLE、带时区的时间与
+    INTERVAL 是驱动私有的类型码，Generator 归为 OTHER；typecode 是自定义类型在 all_types 里的种类。"""
+    if data_type.startswith("TIMESTAMP"):
+        return "OTHER" if data_type.endswith("TIME ZONE") else "TIMESTAMP"
+    known = _ORACLE_TYPES.get(data_type)
+    if known is not None:
+        return known
+    return {"OBJECT": "STRUCT", "COLLECTION": "ARRAY"}.get(typecode or "", "OTHER")
+
+
+def oracle_length(precision: int | None, scale: int | None) -> tuple[int, int]:
+    """ojdbc 报告的 NUMBER 的 COLUMN_SIZE、DECIMAL_DIGITS：没有精度也没有小数位的 `NUMBER` 是 (0, -127)（驱动默认
+    J2EE13Compliant=false），所以 Java 类型是 Short；只没有精度的（`INTEGER`、`NUMBER(*,0)`）长度为 38。"""
+    if precision is None:
+        return (0, -127) if scale is None else (38, scale)
+    return precision, scale or 0
+
+
 def java_sort_key(name: str) -> tuple[int, ...]:
     """Java String#compareTo：按 UTF-16 码元比较。"""
     units: list[int] = []
@@ -253,7 +294,7 @@ def select_tables(tables: Sequence[DbTable], name: str | None) -> list[DbTable]:
     return sort_by_name(kept)
 
 
-# 执行一条只读查询，返回各行（元组）。参数按方言的占位符：MySQL `%s`、PostgreSQL `$1`
+# 执行一条只读查询，返回各行（元组）。参数按方言的占位符：MySQL `%s`、PostgreSQL `$1`、Oracle `:1`
 Fetch = Callable[[str, Sequence[Any]], Awaitable[list[tuple[Any, ...]]]]
 
 _MYSQL_TABLES = (
@@ -287,21 +328,39 @@ _POSTGRES_COLUMNS = (
     "WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped "
     "ORDER BY a.attnum"
 )
+# 同 ojdbc getTables、getColumns、getPrimaryKeys：只取 TABLE，列取用户定义的（含不可见列，不含系统生成的隐藏列）
+_ORACLE_TABLES = (
+    "SELECT o.object_name, c.comments FROM all_objects o "
+    "LEFT JOIN all_tab_comments c ON c.owner = o.owner AND c.table_name = o.object_name "
+    "WHERE o.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND o.object_type = 'TABLE'"
+)
+_ORACLE_COLUMNS = (
+    "SELECT t.column_name, t.data_type, t.data_precision, t.data_scale, t.nullable, c.comments, "
+    "(SELECT MAX(a.typecode) FROM all_types a WHERE a.owner = t.data_type_owner AND a.type_name = t.data_type), "
+    "CASE WHEN EXISTS (SELECT 1 FROM all_constraints k JOIN all_cons_columns p "
+    "ON p.owner = k.owner AND p.constraint_name = k.constraint_name AND p.table_name = k.table_name "
+    "WHERE k.owner = t.owner AND k.table_name = t.table_name AND k.constraint_type = 'P' "
+    "AND p.column_name = t.column_name) THEN 1 ELSE 0 END "
+    "FROM all_tab_cols t LEFT JOIN all_col_comments c "
+    "ON c.owner = t.owner AND c.table_name = t.table_name AND c.column_name = t.column_name "
+    "WHERE t.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND t.table_name = :1 AND t.user_generated = 'YES' "
+    "ORDER BY t.column_id"
+)
 
 
 class MetaReader:
     """一个数据源连接上的表结构读取。"""
 
     def __init__(self, kind: str, fetch: Fetch) -> None:
-        if kind not in (MYSQL, POSTGRESQL):
-            raise RuntimeError(f"代码生成只支持读取 MySQL、PostgreSQL 数据源的表结构（当前为 {kind}）")
+        if kind not in (MYSQL, POSTGRESQL, ORACLE):
+            raise RuntimeError(f"代码生成只支持读取 MySQL、PostgreSQL、Oracle 数据源的表结构（当前为 {kind}）")
         self.kind = kind
         self._fetch = fetch
 
     async def all_tables(self) -> list[DbTable]:
         """当前库的全部普通表，不排除任何表。"""
-        rows = await self._fetch(_POSTGRES_TABLES if self.kind == POSTGRESQL else _MYSQL_TABLES, ())
-        return [DbTable(str(row[0]), format_comment(row[1])) for row in rows]
+        sql = {MYSQL: _MYSQL_TABLES, POSTGRESQL: _POSTGRES_TABLES, ORACLE: _ORACLE_TABLES}[self.kind]
+        return [DbTable(str(row[0]), format_comment(row[1])) for row in await self._fetch(sql, ())]
 
     async def list_tables(self) -> list[DbTable]:
         """DatabaseTableServiceImpl#getTableList0(id, null)：排除系统表后按表名排序（不读取字段）。"""
@@ -313,7 +372,8 @@ class MetaReader:
         if not tables:
             return None
         table = tables[0]
-        columns = await (self._postgres_fields if self.kind == POSTGRESQL else self._mysql_fields)(table.name)
+        read = {MYSQL: self._mysql_fields, POSTGRESQL: self._postgres_fields, ORACLE: self._oracle_fields}[self.kind]
+        columns = await read(table.name)
         # Generator 以小写列名为键收集字段，忽略大小写重名时后一列覆盖前一列（位置不变）
         fields: list[DbField] = []
         positions: dict[str, int] = {}
@@ -364,6 +424,25 @@ class MetaReader:
                     java_type=java_type_of(jdbc_type, length, scale),
                     property_name=underline_to_camel(str(name)),
                     nullable=not not_null,
+                    key_flag=bool(key_flag),
+                    comment=format_comment(comment),
+                )
+            )
+        return fields
+
+    async def _oracle_fields(self, table: str) -> list[DbField]:
+        fields = []
+        for name, data_type, precision, scale, nullable, comment, typecode, key_flag in await self._fetch(
+            _ORACLE_COLUMNS, (table,)
+        ):
+            jdbc_type = oracle_jdbc_type(str(data_type), typecode)
+            fields.append(
+                DbField(
+                    name=str(name),
+                    jdbc_type=jdbc_type,
+                    java_type=java_type_of(jdbc_type, *oracle_length(precision, scale)),
+                    property_name=underline_to_camel(str(name)),
+                    nullable=nullable == "Y",
                     key_flag=bool(key_flag),
                     comment=format_comment(comment),
                 )

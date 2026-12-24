@@ -24,6 +24,8 @@ from app.infra.codegen.meta import (
     lower_first,
     mysql_jdbc_type,
     naming,
+    oracle_jdbc_type,
+    oracle_length,
     postgres_jdbc_type,
     postgres_length,
     remove_line_contains,
@@ -368,6 +370,60 @@ async def test_get_table_by_comma_names_and_empty() -> None:
         assert (info and info.name) == want, name
     tables[:] = [("ACT_X", "工作流")]
     assert await reader.get_table("") is None
+
+
+@pytest.mark.parametrize(
+    ("data_type", "precision", "scale", "jdbc_type", "java_type"),
+    [
+        ("NUMBER", None, None, "NUMERIC", "Short"),  # 不带精度：驱动报告长度 0、小数位 -127
+        ("NUMBER", None, 0, "NUMERIC", "BigDecimal"),  # INTEGER、NUMBER(*,0)：长度 38
+        ("NUMBER", 1, 0, "NUMERIC", "Short"),
+        ("NUMBER", 5, 0, "NUMERIC", "Integer"),
+        ("NUMBER", 5, -2, "NUMERIC", "Integer"),
+        ("NUMBER", 18, 0, "NUMERIC", "Long"),
+        ("NUMBER", 19, 0, "NUMERIC", "BigDecimal"),
+        ("NUMBER", 10, 2, "NUMERIC", "BigDecimal"),
+        ("FLOAT", 126, None, "FLOAT", "Double"),
+        ("BINARY_DOUBLE", None, None, "OTHER", "Object"),
+        ("DATE", None, None, "TIMESTAMP", "LocalDateTime"),
+        ("TIMESTAMP(6)", None, 6, "TIMESTAMP", "LocalDateTime"),
+        ("TIMESTAMP(6) WITH TIME ZONE", None, 6, "OTHER", "Object"),
+        ("TIMESTAMP(6) WITH LOCAL TIME ZONE", None, 6, "OTHER", "Object"),
+        ("INTERVAL DAY(2) TO SECOND(6)", 2, 6, "OTHER", "Object"),
+        ("VARCHAR2", None, None, "VARCHAR", "String"),
+        ("NVARCHAR2", None, None, "NVARCHAR", "String"),
+        ("CLOB", None, None, "CLOB", "String"),
+        ("BLOB", None, None, "BLOB", "byte[]"),
+        ("RAW", None, None, "VARBINARY", "byte[]"),
+        ("XMLTYPE", None, None, "SQLXML", "Object"),
+    ],
+)
+def test_oracle_types(data_type: str, precision: int | None, scale: int | None, jdbc_type: str, java_type: str) -> None:
+    """期望值按 ojdbc 23.7 getColumns 的 SQL 与 Generator TypeRegistry 推得。"""
+    assert oracle_jdbc_type(data_type) == jdbc_type
+    assert java_type_of(jdbc_type, *oracle_length(precision, scale)) == java_type
+
+
+async def test_oracle_tables_and_fields() -> None:
+    async def fetch(sql: str, params: object) -> list[tuple[object, ...]]:
+        if "all_objects" in sql:
+            return [("SYSTEM_POST", "岗位"), ("BIN$abc", None)]
+        assert params == ("SYSTEM_POST",)
+        return [
+            ("ID", "NUMBER", 19, 0, "N", "岗位编号", None, 1),
+            ("CREATE_TIME", "DATE", None, None, "N", None, None, 0),
+            ("ADDRESS", "T_ADDRESS", None, None, "Y", None, "OBJECT", 0),
+        ]
+
+    reader = MetaReader("oracle", fetch)
+    assert [table.name for table in await reader.list_tables()] == ["SYSTEM_POST"]
+    info = await reader.get_table("system_post")
+    assert info is not None and info.have_primary_key
+    assert [(f.name, f.property_name, f.jdbc_type, f.nullable, f.key_flag, f.comment) for f in info.fields] == [
+        ("ID", "id", "NUMERIC", False, True, "岗位编号"),
+        ("CREATE_TIME", "createTime", "TIMESTAMP", False, False, ""),
+        ("ADDRESS", "address", "STRUCT", True, False, ""),
+    ]
 
 
 def _field(name: str, prop: str, java_type: str, key: bool) -> DbField:

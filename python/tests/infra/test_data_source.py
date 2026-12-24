@@ -97,7 +97,10 @@ def test_master_config() -> None:
     config = master_config("postgresql://u:secret-pw@127.0.0.1:5432/yudao?sslmode=disable&password=leak")
     assert config is not None
     assert (config.username, config.url) == ("u", "jdbc:postgresql://127.0.0.1:5432/yudao?sslmode=disable")
-    for raw in ("", "redis://u:p@h/0", "mysql:///db", "postgres:///db", "::"):
+    config = master_config("oracle://u:secret-pw@h:1521/XEPDB1")
+    assert config is not None
+    assert (config.username, config.url) == ("u", "jdbc:oracle:thin:@//h:1521/XEPDB1")
+    for raw in ("", "redis://u:p@h/0", "mysql:///db", "postgres:///db", "oracle:///db", "::"):
         assert master_config(raw) is None
 
 

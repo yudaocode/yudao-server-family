@@ -392,6 +392,20 @@ def test_python_mysql_upper_case_fixed_columns() -> None:
     assert "scope.where" not in pg["repository.py"] and "delete(table)" in pg["repository.py"]
 
 
+def test_python_oracle_fixed_columns() -> None:
+    """Oracle 的列名默认全大写，读取表结构得到的就是 `TENANT_ID`、`DELETED`：同样要带租户条件与逻辑删除；混合大小写的
+    `"Deleted"` 是另一列。"""
+    case = {**EXTRA_CASES[4], "db_type": "ORACLE"}
+    columns = [{**column, "column_name": column["column_name"].upper()} for column in case["columns"]]
+    files = _python_files({**case, "columns": columns})
+    assert 'Column("TENANT_ID", BigInteger, key="tenant_id"),' in files["models.py"]
+    assert 'Column("DELETED", Deleted(), key="deleted"),' in files["models.py"]
+    assert "return [scope.where(table), not_deleted(table)]" in files["repository.py"]
+    assert '"tenant_id": scope.insert_id()' in files["repository.py"]
+    mixed = _python_files(case)["repository.py"]
+    assert "scope.where(table)" in mixed and "not_deleted(table)" not in mixed
+
+
 def test_python_attribute_collisions_keep_every_column() -> None:
     """生成属性重名：每个字段都进表映射与对应的 VO，重名或等于别的字段 JSON 名的属性加下划线后缀、JSON 名由 alias 保持
     原 Java 属性名。修订前 user_name2、业务主键表的 id、javaField 为 deleted 的 del_flag 被静默丢掉；creator 改名为

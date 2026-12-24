@@ -15,7 +15,7 @@ BaseDO 与租户的列（tenant_id、creator、create_time、updater、update_ti
 租户条件、逻辑删除与审计写入照旧（Java 生成的 DO 固定继承 BaseDO，租户拦截器按表名加条件，同样不随属性名变化）。
 MySQL 的列名不分大小写，`TENANT_ID`、`Deleted` 这样的物理列同样按固定列（Java 导入时 javaField 为 tenantId、deleted，
 SQL 里的 `tenant_id`、`deleted` 在 MySQL 上命中这些列），表映射里用物理列名、以标准名作 SQLAlchemy 的 key；PostgreSQL
-的带引号大写列与 `tenant_id` 是不同的列，只认完全相同的列名。
+的带引号大写列与 `tenant_id` 是不同的列，只认完全相同的列名；Oracle 的列名默认全大写，认全大写与全小写。
 
 每个字段的 Python 属性名不重复，也不等于别的字段的 JSON 名（VO 开着 populate_by_name，会按名字串值）：两个 Java 属性名
 归一化后相同（`userName` 与 `user_name`），或改名后与主键、其它固定列相同时加下划线后缀，JSON 名由 alias 保持原 Java
@@ -250,10 +250,10 @@ class PyColumn:
 def base_column_name(c: GenColumn, db_type: str) -> str:
     """BaseDO 与租户字段按物理列名判定，返回标准列名（不是固定列时为空串），不看可编辑的 Java 属性名：属性名只决定
     VO 的 JSON 名，租户条件与逻辑删除跟着表里实际的列走。MySQL 的列名不分大小写，按 ASCII 忽略大小写比较
-    （`TENANT_ID`、`Deleted`）；其它库要求完全相同（PostgreSQL 的 `"TENANT_ID"` 是另一列，Java 的 SQL 写
-    `tenant_id` 也命中不了它）。"""
+    （`TENANT_ID`、`Deleted`）；Oracle 把不带引号的名字转成大写，认全大写与全小写（生成的 SQL 都不带引号），混合大小写
+    是另一列；其它库要求完全相同（PostgreSQL 的 `"TENANT_ID"` 是另一列，Java 的 SQL 写 `tenant_id` 也命中不了它）。"""
     name = c.column_name
-    if db_type == "MYSQL" and name.isascii():
+    if name.isascii() and (db_type == "MYSQL" or (db_type == "ORACLE" and name.isupper())):
         name = name.lower()
     return name if name in BASE_COLUMN_TYPES else ""
 
