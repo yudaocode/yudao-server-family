@@ -6,8 +6,8 @@
 use sea_orm::DatabaseConnection;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, IsolationLevel, QueryFilter,
-    QueryOrder, QuerySelect, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
 use yudao_framework::common::util::str::has_text;
@@ -110,25 +110,13 @@ pub(super) async fn update_file_config<C: ConnectionTrait>(
     Ok(())
 }
 
-/// 事务内：全部置为非 master，再把目标置为 master。
+/// 事务内：全部置为非 master，再把目标置为 master。同 Java 不加锁：校验之后目标被并发删除时，结果没有主配置。
 pub(super) async fn update_file_config_master(
     db: &DatabaseConnection,
     operator: Option<String>,
     id: i64,
 ) -> Result<()> {
-    // 等待删除事务放锁后，配置存在性校验必须读到已提交的删除结果。
-    let tx = db
-        .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-        .await?;
-    // 按编号升序排他锁住全部存活行，与删除（锁目标行）的加锁顺序一致，避免死锁
-    alive()
-        .select_only()
-        .column(Column::Id)
-        .order_by_asc(Column::Id)
-        .lock_exclusive()
-        .into_tuple::<i64>()
-        .all(&tx)
-        .await?;
+    let tx = db.begin().await?;
     validate_exists(&tx, Some(id)).await?;
     let now = yudao_framework::common::util::time::now();
     Entity::update_many()
@@ -150,46 +138,33 @@ pub(super) async fn update_file_config_master(
     Ok(())
 }
 
-/// 事务内按编号升序排他锁住目标行再校验，与切换主配置（锁全部存活行）串行：切换先持锁时，删除等它提交后
-/// 看到目标已是主配置而拒绝（Java 没有加锁，会把刚切成主配置的行删掉）。
-pub(super) async fn delete_file_config(
-    db: &DatabaseConnection,
+/// 同 Java 没有事务和锁：校验之后目标被并发切成主配置时照样删除。
+pub(super) async fn delete_file_config<C: ConnectionTrait>(
+    db: &C,
     operator: Option<String>,
     id: i64,
 ) -> Result<()> {
-    let tx = db.begin().await?;
-    let config = alive()
-        .filter(Column::Id.eq(id))
-        .lock_exclusive()
-        .one(&tx)
-        .await?
-        .ok_or_else(|| Error::service(FILE_CONFIG_NOT_EXISTS))?;
-    check_model(&config)?;
-    if config.master {
+    if validate_exists(db, Some(id)).await?.master {
         return Err(Error::service(FILE_CONFIG_DELETE_FAIL_MASTER));
     }
     mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.eq(id))
-        .exec(&tx)
+        .exec(db)
         .await?;
-    tx.commit().await?;
     Ok(())
 }
 
-pub(super) async fn delete_file_config_list(
-    db: &DatabaseConnection,
+pub(super) async fn delete_file_config_list<C: ConnectionTrait>(
+    db: &C,
     operator: Option<String>,
     ids: &[i64],
 ) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    let tx = db.begin().await?;
     let configs = alive()
         .filter(Column::Id.is_in(ids.iter().copied()))
-        .order_by_asc(Column::Id)
-        .lock_exclusive()
-        .all(&tx)
+        .all(db)
         .await?;
     for config in &configs {
         check_model(config)?;
@@ -199,9 +174,8 @@ pub(super) async fn delete_file_config_list(
     }
     mark_deleted_by(Entity::update_many(), operator)
         .filter(Column::Id.is_in(ids.iter().copied()))
-        .exec(&tx)
+        .exec(db)
         .await?;
-    tx.commit().await?;
     Ok(())
 }
 
