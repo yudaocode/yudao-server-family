@@ -24,10 +24,10 @@ public sealed class RolePermissionHttpTests(ServerFixture fixture)
     {
         var rows = await fixture.Db.Create().Ado.SqlQueryAsync<OperateLogRow>(
             fixture.Sql("SELECT sub_type AS SubType, action AS Action, user_id AS UserId, request_method AS Method, request_url AS Url, " +
-            "creator AS Creator FROM system_operate_log WHERE tenant_id = @tenantId AND type = 'SYSTEM 角色' AND biz_id = @bizId ORDER BY id"),
+            "CONCAT(creator, '|', updater) AS Audit FROM system_operate_log WHERE tenant_id = @tenantId AND type = 'SYSTEM 角色' AND biz_id = @bizId ORDER BY id"),
             new { tenantId, bizId });
         return [.. rows.Select(row => new[] { row.SubType, row.Action, row.UserId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            row.Method ?? "", row.Url ?? "", row.Creator ?? "" })];
+            row.Method ?? "", row.Url ?? "", row.Audit ?? "" })];
     }
 
     private sealed class OperateLogRow
@@ -42,7 +42,7 @@ public sealed class RolePermissionHttpTests(ServerFixture fixture)
 
         public string? Url { get; set; }
 
-        public string? Creator { get; set; }
+        public string? Audit { get; set; }
     }
 
     private Task<long> CreateMenuAsync(string permission) =>
@@ -85,10 +85,10 @@ public sealed class RolePermissionHttpTests(ServerFixture fixture)
         const string Url = "/admin-api/system/role/";
         Assert.Equal(
             [
-                ["创建角色", $"创建了角色【{name}】", "1", "POST", Url + "create", ""],
+                ["创建角色", $"创建了角色【{name}】", "1", "POST", Url + "create", "1|1"],
                 ["更新角色", $"更新了角色【{name}】: 【角色名称】从【{name}】修改为【{renamed}】；删除了【备注】：【备注】；【显示顺序】从【1】修改为【2】",
-                    "1", "PUT", Url + "update", ""],
-                ["删除角色", $"删除了角色【{renamed}】", "1", "DELETE", Url + "delete", ""],
+                    "1", "PUT", Url + "update", "1|1"],
+                ["删除角色", $"删除了角色【{renamed}】", "1", "DELETE", Url + "delete", "1|1"],
             ],
             await OperateLogsAsync(1, roleId));
 

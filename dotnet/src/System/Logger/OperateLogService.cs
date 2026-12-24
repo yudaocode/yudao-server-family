@@ -22,7 +22,7 @@ public interface IOperateLogService
 
 /// <summary>
 /// <see cref="IOperateLogService"/> 与 <see cref="IOperateLogWriter"/> 的实现。trace_id 为空串（未接入链路追踪）；审计字段
-/// creator、updater 不写（Java 异步线程里取不到登录用户，取列默认值）；各列按列宽截断，避免超长的 User-Agent 让写入失败。
+/// creator、updater 为操作人（Java 的异步任务带着登录用户）；各列按列宽截断，避免超长的 User-Agent 让写入失败（Java 不截断，这条日志丢失）。
 /// 分页的 userName 按租户查用户昵称、不套数据权限（Java 翻译时数据权限不生效）。
 /// </summary>
 internal sealed class OperateLogService(DbFactory dbFactory, AppClock clock) : IOperateLogService, IOperateLogWriter
@@ -48,7 +48,7 @@ internal sealed class OperateLogService(DbFactory dbFactory, AppClock clock) : I
                 UserAgent = StringUtils.Truncate(request.UserAgent, 512),
                 TenantId = tenantId,
             };
-            await db.InsertAsync(row, clock.Now(), null).ConfigureAwait(false);
+            await db.InsertAsync(row, clock.Now(), request.UserId).ConfigureAwait(false);
         }
     }
 
