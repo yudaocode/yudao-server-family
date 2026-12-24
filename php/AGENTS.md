@@ -31,6 +31,7 @@ FPM、调度进程、网关读同一组环境变量，由 `app/framework/config/
 | `YUDAO_GATEWAY_LISTEN` | `127.0.0.1:9502` | 推送网关监听地址 |
 | `YUDAO_CHANNEL_LISTEN_HOST` | `127.0.0.1` | Channel 服务的监听地址 |
 | `YUDAO_CHANNEL_HOST`、`YUDAO_CHANNEL_PORT` | `127.0.0.1`、`2206` | FPM、执行进程连接 Channel 的地址 |
+| `YUDAO_WEBSOCKET_ENABLE` | `true` | WebSocket |
 | `YUDAO_SSE_ENABLE` | `false` | SSE |
 | `YUDAO_SSE_HEARTBEAT_INTERVAL` | `25s` | SSE 心跳间隔 |
 | `YUDAO_PUSH_RECHECK_INTERVAL` | `25s` | 长连接凭据的复核间隔 |
@@ -515,7 +516,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 ### 通知公告、站内信与 Redis 监控
 
 - 站内信模板按编码取时不缓存，同编码有多行未删除模板时发送按系统异常（同 Java）。模板参数与参数名列经 `system/notify/NotifyJson` 读写；请求体里少数小数写法（如 `1e23`）PHP 精确解析，与 Jackson 取值不同，文本随之不同。
-- 公告推送不在事务里，查到公告即发布，发布失败只记日志、接口照常返回 true；SSE 关闭时不发布。
+- 公告推送不在事务里，查到公告即发布，发布失败只记日志、接口照常返回 true；所选推送方式（WebSocket、SSE）关闭时不发布，同样返回 true。
 - Redis 监控与 Java 一致，info 的键顺序相同。
 
 ### WebSocket 与 SSE
@@ -523,7 +524,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 网关每隔 `YUDAO_PUSH_RECHECK_INTERVAL` 用建连时的令牌复核一次，令牌失效（登出、过期、刷新后作废）时 WebSocket 以 4401 `TOKEN_INVALID` 关闭、SSE 发 `close` TOKEN_INVALID 后结束；复核时数据库或 Redis 故障只记警告、保留连接。Java 的 WebSocket 只在握手时校验，SSE 只在心跳时检查令牌到期时间。
 - 复核只查令牌，不单独查用户状态。禁用、删除用户时令牌一并吊销，连接在下一次复核时断开。
 - WebSocket 入站消息上限 64 KiB；文本消息解码后超过 8192 个 UTF-16 码元以 1009 关闭、非法 UTF-8 以 1007 关闭，原因用 Tomcat 原文。每条连接的发送缓冲超过 1 MiB 时断开；Java 用 `ConcurrentWebSocketSessionDecorator`（5 秒、100 KB）。
-- SSE 关闭时，已登录访问 `/infra/sse/connect`、`/infra/sse/close` 由网关直接返回 404，不经过切换租户的权限校验。
+- WebSocket 关闭时的 `/infra/ws`，SSE 关闭时的 `/infra/sse/connect`、`/infra/sse/close`，已登录访问由网关直接返回 404，不经过切换租户的权限校验；匿名访问为 401。
 - 停机时 SSE 发 `close` SHUTDOWN 后结束，WebSocket 以 1001 关闭。
 
 ### OAuth2 客户端与令牌管理
