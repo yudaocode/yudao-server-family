@@ -1,9 +1,13 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using Xunit;
 using Yudao.Framework.Common.Util;
 using Yudao.Framework.Tenant;
 using Yudao.Module.System.Dal;
+using Yudao.Module.System.Mail;
+using Yudao.Module.System.Notify;
 using Yudao.Module.System.OAuth2;
+using Yudao.Module.System.Sms;
 using Yudao.Module.System.Tenant;
 
 namespace Yudao.UnitTests.SystemSemantics;
@@ -72,6 +76,39 @@ public class JavaSemanticsTests
         Assert.Equal(new long?[] { null, 1L }, JsonLongSet.ParseWithNulls("[null,1]")!);
         // 非 null 投影（授权、数据权限用）仍丢弃 null
         Assert.Equal([1L], JsonLongSet.Parse("[null,1]")!);
+    }
+
+    /// <summary>三种模板的精简列表只返回编号、名称、编码，params 列为 NULL、空串、数组时照常。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("[\"a\"]")]
+    [InlineData("[1,null]")]
+    public void TemplateSimpleListKeepsReadableRows(string? value)
+    {
+        var notify = NotifyTemplateSimpleRespVO.Of(new NotifyTemplateDO { Id = 1, Name = "名", Code = "c", Params = value });
+        var sms = SmsTemplateSimpleRespVO.Of(new SmsTemplateDO { Id = 2, Name = "名", Code = "c", Params = value });
+        var mail = MailTemplateSimpleRespVO.Of(new MailTemplateDO { Id = 3, Name = "名", Code = "c", Params = value });
+        Assert.Equal((1L, "名", "c"), (notify.Id, notify.Name, notify.Code));
+        Assert.Equal((2L, "名", "c"), (sms.Id, sms.Name, sms.Code));
+        Assert.Equal((3L, "名", "c"), (mail.Id, mail.Name, mail.Code));
+    }
+
+    /// <summary>Java 读整行：params 列不是字符串数组时整个精简列表失败（三个 Mapper 的 selectListByStatus 实跑）。</summary>
+    [Theory]
+    [InlineData("[{}]")]
+    [InlineData("{\"a\":1}")]
+    [InlineData("x")]
+    public void TemplateSimpleListFailsOnUnreadableParams(string value)
+    {
+        Action[] reads =
+        [
+            () => NotifyTemplateSimpleRespVO.Of(new NotifyTemplateDO { Params = value }),
+            () => SmsTemplateSimpleRespVO.Of(new SmsTemplateDO { Params = value }),
+            () => MailTemplateSimpleRespVO.Of(new MailTemplateDO { Params = value }),
+        ];
+        Assert.All(reads, read => Assert.True(Record.Exception(read) is InvalidOperationException or JsonException));
     }
 
     /// <summary>

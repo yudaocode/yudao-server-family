@@ -177,6 +177,13 @@ public sealed class MailTemplateSimpleRespVO
     public string Name { get; init; } = "";
 
     public string Code { get; init; } = "";
+
+    /// <summary>Java 的精简列表也读整行：params 列读不出时抛异常（按系统异常），不能跳过。</summary>
+    internal static MailTemplateSimpleRespVO Of(MailTemplateDO row)
+    {
+        _ = MailTemplateParams.Decode(row.Params);
+        return new() { Id = row.Id, Name = row.Name, Code = row.Code };
+    }
 }
 
 public sealed class MailTemplateSendReqVO

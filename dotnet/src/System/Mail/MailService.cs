@@ -211,7 +211,7 @@ internal sealed class MailService(
     public async Task<List<MailTemplateSimpleRespVO>> GetSimpleMailTemplateListAsync()
     {
         var rows = await repository.SelectTemplateListByStatusAsync(dbFactory.Create(), CommonStatus.Enable).ConfigureAwait(false);
-        return rows.Select(row => new MailTemplateSimpleRespVO { Id = row.Id, Name = row.Name, Code = row.Code }).ToList();
+        return rows.Select(MailTemplateSimpleRespVO.Of).ToList();
     }
 
     // ---------- 发送 ----------

@@ -287,7 +287,7 @@ internal sealed partial class SmsService(
     public async Task<List<SmsTemplateSimpleRespVO>> GetSimpleSmsTemplateListAsync()
     {
         var rows = await repository.SelectTemplateListByStatusAsync(dbFactory.Create(), CommonStatus.Enable).ConfigureAwait(false);
-        return rows.Select(row => new SmsTemplateSimpleRespVO { Id = row.Id, Name = row.Name, Code = row.Code }).ToList();
+        return rows.Select(SmsTemplateSimpleRespVO.Of).ToList();
     }
 
     /// <summary>SmsTemplateServiceImpl#validateSmsChannel：渠道不存在、或状态为关闭时报错。</summary>

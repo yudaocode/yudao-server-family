@@ -109,7 +109,7 @@ internal sealed class NotifyTemplateService(DbFactory dbFactory, NotifyTemplateR
     public async Task<List<NotifyTemplateSimpleRespVO>> GetEnabledNotifyTemplateListAsync()
     {
         var rows = await repository.SelectListByStatusAsync(dbFactory.Create(), CommonStatus.Enable).ConfigureAwait(false);
-        return rows.Select(row => new NotifyTemplateSimpleRespVO { Id = row.Id, Name = row.Name, Code = row.Code }).ToList();
+        return rows.Select(NotifyTemplateSimpleRespVO.Of).ToList();
     }
 
     /// <summary>
