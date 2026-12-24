@@ -661,6 +661,9 @@ public class CodegenTests
         {
             Assert.True(want == CodegenMetaReader.TableNameMatches(pattern, table), $"{pattern} / {table}");
         }
+        // 先比较名字，不相等才当正则；不是合法正则时 Java 抛 PatternSyntaxException
+        Assert.True(CodegenMetaReader.TableNameMatches("A[", "a["));
+        Assert.ThrowsAny<ArgumentException>(() => CodegenMetaReader.TableNameMatches("[", "probe_types"));
     }
 
     [Fact]

@@ -38,7 +38,7 @@ internal sealed class CodegenMetaReader(DbConnection connection, string kind)
     internal static string FormatComment(string? comment) =>
         comment is null || comment.Trim().Length == 0 ? "" : comment.Replace("\r\n", "\t", StringComparison.Ordinal);
 
-    /// <summary>StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；.NET 解析不了的写法按不匹配处理。</summary>
+    /// <summary>StrategyConfig#tableNameMatches：忽略大小写相等，或把配置的名字当 Java 正则全匹配；不是合法正则时抛 <see cref="ArgumentException"/>。</summary>
     internal static bool TableNameMatches(string pattern, string table)
     {
         if (CodegenNaming.EqualsIgnoreCase(pattern, table))
@@ -48,10 +48,6 @@ internal sealed class CodegenMetaReader(DbConnection connection, string kind)
         try
         {
             return Regex.IsMatch(table, "^(?:" + pattern + ")$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        }
-        catch (ArgumentException)
-        {
-            return false;
         }
         catch (RegexMatchTimeoutException)
         {
