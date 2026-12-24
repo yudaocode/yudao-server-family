@@ -61,6 +61,8 @@ func (c *rawConn) closedWithin(within time.Duration) bool {
 // 这条路径不经过包装，读取同样要受空闲超时约束，而正常发完请求体的长连接照常复用。
 func TestBodyReadTimeoutEarlyReturn(t *testing.T) {
 	const timeout = 200 * time.Millisecond
+	// 读取失败后有没有再续期只能靠用时分辨：续期会多等一个空闲周期。周期取长一些，不把高负载时的调度延迟当成续期
+	const failTimeout = 2 * time.Second
 	closeReturned := make(chan time.Duration, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -93,11 +95,15 @@ func TestBodyReadTimeoutEarlyReturn(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, "early")
 	})
-	server := httptest.NewUnstartedServer(WithBodyReadTimeout(handler, timeout))
-	server.Config.ReadHeaderTimeout = 10 * time.Second
-	server.Config.IdleTimeout = 10 * time.Second
-	server.Start()
-	defer server.Close()
+	start := func(timeout time.Duration) *httptest.Server {
+		server := httptest.NewUnstartedServer(WithBodyReadTimeout(handler, timeout))
+		server.Config.ReadHeaderTimeout = 10 * time.Second
+		server.Config.IdleTimeout = 10 * time.Second
+		server.Start()
+		t.Cleanup(server.Close)
+		return server
+	}
+	server, failServer := start(timeout), start(failTimeout)
 
 	t.Run("提前返回且请求体停顿", func(t *testing.T) {
 		conn := dialRaw(t, server)
@@ -142,12 +148,12 @@ func TestBodyReadTimeoutEarlyReturn(t *testing.T) {
 	})
 
 	t.Run("读取超时后返回不再续期", func(t *testing.T) {
-		conn := dialRaw(t, server)
+		conn := dialRaw(t, failServer)
 		start := time.Now()
 		conn.send("POST /readfail HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc")
-		response, body := conn.response(10 * timeout)
-		// 读取在约 timeout 时失败；处理器返回后若再续期，服务端读剩余部分还要再等一个 timeout
-		if elapsed := time.Since(start); body != "failed" || elapsed > timeout*3/2 {
+		response, body := conn.response(10 * failTimeout)
+		// 读取在约 failTimeout 时失败；处理器返回后若再续期，服务端读剩余部分还要再等一个 failTimeout
+		if elapsed := time.Since(start); body != "failed" || elapsed > failTimeout*3/2 {
 			t.Fatalf("正文 %q，用时 %s", body, elapsed)
 		}
 		if !response.Close {
@@ -156,17 +162,17 @@ func TestBodyReadTimeoutEarlyReturn(t *testing.T) {
 	})
 
 	t.Run("读取超时后关闭不再续期", func(t *testing.T) {
-		conn := dialRaw(t, server)
+		conn := dialRaw(t, failServer)
 		conn.send("POST /readfail-close HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc")
 		select {
 		case elapsed := <-closeReturned:
-			if elapsed > timeout/2 {
+			if elapsed > failTimeout/2 {
 				t.Fatalf("读取失败后 Close 用了 %s", elapsed)
 			}
-		case <-time.After(10 * timeout):
+		case <-time.After(10 * failTimeout):
 			t.Fatal("Close 没有返回")
 		}
-		if response, body := conn.response(10 * timeout); body != "failed" || !response.Close {
+		if response, body := conn.response(10 * failTimeout); body != "failed" || !response.Close {
 			t.Fatalf("正文 %q，关闭连接 %v", body, response.Close)
 		}
 	})
