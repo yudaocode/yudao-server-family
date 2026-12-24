@@ -361,18 +361,22 @@ JAVA_HOME=<JDK17> JAVA_SERVER_JAR=<jar> bash test/excel-compat/run.sh
   - `@RequestParam` 参数不经数据绑定，没有这套前缀。
 - 邮箱校验（`@Email`，`binding/dto.ts` 的 `isEmail`）按 Hibernate Validator 8.0.3 的规则移植，包括 `[IPv4]`、`[IPv6:…]` 域名。只有国际化域名不同：这里不转成 ASCII，长度按原文算；Java 用 `IDN.toASCII` 拒绝含未分配或禁用字符、从右到左文字与其它字符混排、`xn--` 标签不合法、转换后过长的域名，本端通过（实跑）。
 - 请求防火墙（`framework/web/http-firewall.ts`）照固定 Java 分两段，被拒绝的请求都返回 HTTP 400：
-  - `connectorMiddleware` 对应 Tomcat 连接器，最先执行，拒绝时不带 CORS 响应头，不写访问日志，响应体为空（Java 是 Tomcat 的 HTML 错误页）。拒绝的情况：
+  - `installConnector` 对应 Tomcat 连接器，装在 HTTP 服务与 Express 之间，WebSocket 升级请求也先经过它。不能写成 Express 中间件：Express 在第一个中间件之前就解析请求目标，`http://a%zz@主机/` 这类地址会直接得到 404。拒绝时不带 CORS 响应头，不写访问日志，响应体为空（Java 是 Tomcat 的 HTML 错误页）。拒绝的情况：
     - 路径或查询串里有未编码的双引号、`#`、尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，或 ASCII 可打印字符以外的字节。编码后的写法放行，如 `ids%5B%5D=`。
     - 路径含 `%2f`、`%5c`、`%00`，不能按 UTF-8 解码（如 `%zz`、`%80`），不以 `/` 开头（如 `GET *`），或解码后 `..` 越过根目录（如 `/../x`、`/%2e%2e/x`）。
       检查前先去掉路径参数（`;` 到下一个 `/`），所以 `/a;%zz` 由下一段拒绝。
     - 方法是 `TRACE`。
   - 连接器一段另处理两种请求目标：
     - `OPTIONS *` 返回 200、空响应体和 `Allow` 头，不带 CORS 响应头，不写访问日志。其它方法的 `*` 拒绝。
-    - 绝对形式（`http://主机/路径`，也接受 `https`）先去掉协议、用户信息与主机，再按上面的规则检查，后面的中间件与路由看到的都是以 `/` 开头的地址，WebSocket 升级同样接受。HTTP/1.1 的主机和端口与 `Host` 头不一致（不区分大小写），或用户信息里有未编码的特殊字符时拒绝。
+    - 绝对形式（`http://主机/路径`，也接受 `https`）先去掉协议、用户信息与主机，再按上面的规则检查，后面的中间件与路由看到的都是以 `/` 开头的地址，WebSocket 升级同样接受。下面三种情况拒绝：
+      - 主机写法不合法。域名或 IPv4 的每一段以字母、数字开头和结尾，中间可以有 `-`，末尾可以有一个句点；IPv6 写在方括号里；端口只能是数字，可以为空（`localhost:`）。
+      - 用户信息里有未编码的特殊字符。百分号编码不检查，`us%zzer` 放行。
+      - HTTP/1.1 的主机和端口与 `Host` 头不一致（不区分大小写）。
   - `rejectRequest` 对应 `StrictHttpFirewall`，在 CORS、访问日志之后，解析令牌之前执行。先查方法，再查路径：
     - 方法不是 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 时，响应体为空。
     - 路径不规范（`//`、`.` 或 `..` 段），或含分号、`%3b`、`%2e`、`%25`、`%0a`、`%0d`、编码的 U+2028、U+2029 时，响应体是 401「账号未登录」的 JSON。
   - 与 Java 的差异：
+    - 地址以 `/` 开头时不检查 `Host` 头的写法：`Host: a_b` 这类请求 Java 返回 400，这里照常处理（实跑）。
     - `CONNECT` 请求 Java 返回 501；这里没有监听 `connect` 事件，Node.js 直接断开连接，不返回响应。
     - Node.js 的 HTTP 解析器不认识的方法（如 `FOO`、小写的 `get`）在进入中间件之前就被拒绝。状态码和空响应体与 Java 相同，但不带 CORS、`Vary` 响应头，也不写访问日志（实跑）。
 - Java `HashSet` 遍历顺序按桶与链表顺序模拟，未模拟链表树化（单桶 8 个以上冲突）。
