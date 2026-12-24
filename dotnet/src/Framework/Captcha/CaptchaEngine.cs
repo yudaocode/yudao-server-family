@@ -11,7 +11,7 @@ namespace Yudao.Framework.Captcha;
 /// 键格式与 Java 一致：一级 `RUNNING:CAPTCHA:{token}`（120 秒），二级 `RUNNING:CAPTCHA:second-{AES(token---明文)}`
 /// （180 秒，值为 token）。与 AJ 不同的防御性处理（响应格式不变）：一级挑战与二级票据都用原子的取出并删除，
 /// 并发请求只有一个能通过；token 必须是本引擎生成的 32 位小写十六进制，一级与二级键不会互相顶替；
-/// 坐标按 long 比较，不会溢出；文字点选的点数必须与挑战一致。
+/// 坐标按 long 比较，不会溢出。
 /// 未实现 AJ 的请求频率限制（Java 基线 req-frequency-limit-enable: false）。
 /// 一次部署一种类型；HTTP 接口、配置和登录时的二次校验在业务模块。
 /// </summary>
@@ -307,20 +307,17 @@ public sealed class CaptchaEngine
                 return CaptchaRepError.Error(e.Message);
             }
             List<CaptchaOptionalPoint> actual = ParseAnswer(decrypted);
-            if (actual.Count != expected.Count)
-            {
-                return CaptchaRepError.Coordinate();
-            }
             long tolerance = Type == CaptchaType.BlockPuzzle ? SlipOffset : HanZiSize;
+            // 同 AJ，按挑战的点依次比较：多交的点不看；前面都对但少交时 Java 抛异常（越界，一个点都没交时是空指针），按系统异常
             for (int i = 0; i < expected.Count; i++)
             {
                 if (!expected[i].Ok)
                 {
                     throw new InvalidOperationException("验证码缓存格式不正确");
                 }
-                if (!actual[i].Ok)
+                if (i >= actual.Count || !actual[i].Ok)
                 {
-                    throw new InvalidOperationException("验证码坐标格式不正确");
+                    throw new InvalidOperationException("验证码坐标缺少或格式不正确");
                 }
                 if (!PointMatches(Type, actual[i].Point, expected[i].Point, tolerance))
                 {

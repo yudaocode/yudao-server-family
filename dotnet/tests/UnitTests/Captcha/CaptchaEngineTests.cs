@@ -230,27 +230,40 @@ public class CaptchaEngineTests
             () => engine.CheckAsync(TestToken, CaptchaCodec.Encrypt("""{"x":"a"}""", key), Ct));
     }
 
-    [Fact]
-    public async Task ClickWordRequiresExactPointCount()
+    /// <summary>
+    /// 点数同 AJ：按挑战的 3 个点依次比较，多交的点忽略（票据仍用提交的完整明文），先遇到错点为 6111，前面都对但少交按系统异常。
+    /// 通过与否挑战都已作废，没有通过时不写票据。
+    /// </summary>
+    [Theory]
+    [InlineData("""[{"x":22,"y":31},{"x":79,"y":45},{"x":150,"y":60}]""", "")]
+    [InlineData("""[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60},{"x":1,"y":1}]""", "")]
+    [InlineData("""[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60},{"x":"a"}]""", "")]
+    [InlineData("""[{"x":20,"y":30},{"x":80,"y":40}]""", "500")]
+    [InlineData("""[{"x":20,"y":30}]""", "500")]
+    [InlineData("[]", "500")]
+    [InlineData("""[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":86}]""", "6111")]
+    [InlineData("""[{"x":20,"y":56}]""", "6111")]
+    [InlineData("""[{"x":20,"y":30},{"x":80,"y":66}]""", "6111")]
+    [InlineData("""[{"x":20,"y":56},{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60}]""", "6111")]
+    public async Task ClickWordPointCount(string answer, string want)
     {
         (CaptchaEngine engine, MemoryCaptchaStore store) = NewEngine(CaptchaType.ClickWord);
         string key = CaptchaCodec.GenerateKey();
-        string stored = "[" + string.Join(',', new[] { (20, 30), (80, 40), (150, 60) }.Select(p => new CaptchaPoint(key, p.Item1, p.Item2).ToJson())) + "]";
-        string[] wrongAnswers =
-        [
-            """[{"x":20,"y":30},{"x":80,"y":40}]""",
-            """[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":60},{"x":1,"y":1}]""",
-            """[{"x":20,"y":30},{"x":80,"y":40},{"x":150,"y":86}]""",
-        ];
-        foreach (string answer in wrongAnswers)
+        store.Put(CaptchaEngine.KeyPrefix + TestToken,
+            "[" + string.Join(',', new[] { (20, 30), (80, 40), (150, 60) }.Select(p => new CaptchaPoint(key, p.Item1, p.Item2).ToJson())) + "]");
+        string pointJson = CaptchaCodec.Encrypt(answer, key);
+        if (want == "500")
         {
-            store.Put(CaptchaEngine.KeyPrefix + TestToken, stored);
-            CaptchaRepError? rep = await engine.CheckAsync(TestToken, CaptchaCodec.Encrypt(answer, key), Ct);
-            Assert.True(rep is { RepCode: "6111" }, answer);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => engine.CheckAsync(TestToken, pointJson, Ct));
         }
-        store.Put(CaptchaEngine.KeyPrefix + TestToken, stored);
-        string ok = CaptchaCodec.Encrypt("""[{"x":22,"y":31},{"x":79,"y":45},{"x":150,"y":60}]""", key);
-        Assert.Null(await engine.CheckAsync(TestToken, ok, Ct));
+        else
+        {
+            Assert.Equal(want, (await engine.CheckAsync(TestToken, pointJson, Ct))?.RepCode ?? "");
+        }
+        Assert.Equal("6110", (await engine.CheckAsync(TestToken, pointJson, Ct))?.RepCode);
+        string ticket = CaptchaCodec.Encrypt(TestToken + "---" + answer, key);
+        Assert.Equal(want.Length == 0, (await engine.VerificationAsync(ticket, Ct)).Passed);
+        Assert.Equal(0, store.Count);
     }
 
     /// <summary>第一个字的 x 最小为 13，容差 25：落在图片左侧以外、仍在容差内的点 Java 判为通过，超出容差的不通过。</summary>
