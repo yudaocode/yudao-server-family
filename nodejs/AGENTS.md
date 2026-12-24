@@ -337,8 +337,8 @@ JAVA_HOME=<JDK17> JAVA_SERVER_JAR=<jar> bash test/excel-compat/run.sh
 
 - 不缓存部门子树、字典、角色、菜单（Java Spring Cache），每次查库。
 - 管理侧唯一性校验（含定时任务的处理器名）都同 Java `selectOne`：已有多条未删除的同值记录时按系统异常、不写库。这些列没有唯一索引，重复行只会来自直接写库。
-- 操作日志在事务提交后同步写入，失败只记日志；Java 在方法返回后异步写入，外层回滚时日志可能已写入（创建租户配额不足时这里不留角色、用户的成功日志）。
-- 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java 不截断，超长时写库失败，只丢这条日志，业务结果不受影响（`user_agent` 超长已实跑）。
+- 操作日志在事务提交后逐条同步写入，失败只丢这一条并记应用日志；Java 在方法返回后异步写入，外层回滚时日志可能已写入（创建租户配额不足时这里不留角色、用户的成功日志）。
+- 操作日志写库前不截断：内容超出列宽时由数据库拒绝，只丢这条日志，业务结果不受影响。与 Java 一致（`user_agent` 超长已在 Java 上实跑）。
 - 集合字段的 null 成员（新写入）：分配用户角色、删除菜单与用户的 `ids` 含 null 按系统异常整体回滚、不部分写入（与 Java 一致）；分配用户角色的 `roleIds` 整体为 null 按空集合撤回全部角色（Java `CollUtil.subtract` 的结果）；数据范围 `dataScopeDeptIds` 与套餐 `menuIds` 的 null 成员照 Java 写进 JSON 列，构造实际部门权限条件时遇到 null 按 Java 拆箱失败返回系统异常；租户 `websites` 含 null 按 Java 写成文本 `null`；创建用户 `postIds` 含 null 报岗位不存在（同 Java）。
 - 历史数据的 null 成员（Java 已写入的 `[null]`、`[139,null]`）：角色 `data_scope_dept_ids`、套餐 `menu_ids` 照常读取，详情、分页、个人中心原样返回 null 成员（HashSet 顺序，null 在 0 号桶）；租户菜单范围只用有效编号（Java `contains` 匹配不到 null）。用含 null 的套餐创建租户或把租户换到该套餐时，授予租户管理员菜单按系统异常整体回滚（Java 插入 `menu_id` 为 NULL 的行违反 NOT NULL）；在这类租户里给角色分配菜单、请求的 `menuIds` 也含 null 时，null 成员通过租户菜单过滤后插入失败，同样按系统异常整体回滚，请求不含 null 时照常分配（同 Java）。
 - 创建部门、岗位、字典类型、字典数据、角色、菜单、用户、参数配置、租户、套餐时请求里的 id 照写（Java `BeanUtils.toBean` 后 insert；为 null 或 0 时自增），主键冲突按系统异常。PostgreSQL 上同 Java 的 `IdType.INPUT` + `@KeySequence`，请求里的 id 一律被序列值覆盖（第 6 节），E2E 的显式编号用例在 PostgreSQL 上断言这一点。
@@ -360,11 +360,15 @@ JAVA_HOME=<JDK17> JAVA_SERVER_JAR=<jar> bash test/excel-compat/run.sh
   - 带下标的 `!name[0]`、`_name[0]`：Node 忽略。Spring 在绑定前判断 `name[0]` 是否可写时，按 autoGrowNestedPaths 把 null 的数组建成空数组，随后因下标越界不可写而丢弃该参数，结果同样是空数组（与不传等价，Node 不区分 null 与空数组）；与 `name[1]` 同时出现时结果也一致。
   - `@RequestParam` 参数不经数据绑定，没有这套前缀。
 - 邮箱校验（`@Email`，`binding/dto.ts` 的 `isEmail`）按 Hibernate Validator 8.0.3 的规则移植，包括 `[IPv4]`、`[IPv6:…]` 域名。只有国际化域名不同：这里不转成 ASCII，长度按原文算；Java 用 `IDN.toASCII` 拒绝含未分配或禁用字符、从右到左文字与其它字符混排、`xn--` 标签不合法、转换后过长的域名，本端通过（实跑）。
-- 请求防火墙（`framework/web/http-firewall.ts`）最先执行，照固定 Java 的 Tomcat 与 StrictHttpFirewall 返回 HTTP 400、空响应体：
-  - 路径不规范（`//`、`.` 或 `..` 段），含分号、反斜杠、`%3b`、`%2e`、`%2f`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029，或不能按 UTF-8 解码（如 `%zz`、`%80`）。
-  - 路径或查询串里有未编码的双引号、`#`、尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线；编码后的写法放行，如 `ids%5B%5D=`。
-  - 请求方法不是 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT。
-  - 与 Java 的差异：`GET *` 这种请求目标 Java 返回 400，这里没有处理。Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON，拒绝 `TRACE`、`PROPFIND` 时为空（实跑），其它被拒绝的写法没有逐个对照响应体。被拒绝的请求不带 CORS 头、不写访问日志；Java 完整服务此时的 CORS 头和访问日志没有实跑。
+- 请求防火墙（`framework/web/http-firewall.ts`）照固定 Java 分两段，被拒绝的请求都返回 HTTP 400：
+  - `connectorMiddleware` 对应 Tomcat 连接器，最先执行，拒绝时不带 CORS 响应头，不写访问日志，响应体为空（Java 是 Tomcat 的 HTML 错误页）。拒绝的情况：
+    - 路径或查询串里有未编码的双引号、`#`、尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，或 ASCII 可打印字符以外的字节。编码后的写法放行，如 `ids%5B%5D=`。
+    - 路径含 `%2f`、`%5c`、`%00`，或不能按 UTF-8 解码（如 `%zz`、`%80`）。
+    - 方法是 `TRACE`。
+  - `rejectRequest` 对应 `StrictHttpFirewall`，在 CORS、访问日志之后，解析令牌之前执行。先查方法，再查路径：
+    - 方法不是 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 时，响应体为空。
+    - 路径不规范（`//`、`.` 或 `..` 段），或含分号、`%3b`、`%2e`、`%25`、`%0a`、`%0d`、编码的 U+2028、U+2029 时，响应体是 401「账号未登录」的 JSON。
+  - 与 Java 的差异：`GET *` 这种请求目标 Java 返回 400，这里没有处理。
 - Java `HashSet` 遍历顺序按桶与链表顺序模拟，未模拟链表树化（单桶 8 个以上冲突）。
 
 ### API 访问日志与错误日志
