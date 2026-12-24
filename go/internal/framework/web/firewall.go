@@ -112,7 +112,8 @@ func validHost(host string) bool {
 func validUnclosedIPv6(rest string) bool {
 	dot := strings.IndexByte(rest, '.')
 	start := strings.LastIndexByte(rest[:max(dot, 0)], ':') + 1
-	if addr, err := netip.ParseAddr(rest[:start] + "0.0.0.0"); err != nil || !addr.Is6() {
+	// netip 把 % 之后的内容当作 zone，Tomcat 不接受 %
+	if addr, err := netip.ParseAddr(rest[:start] + "0.0.0.0"); err != nil || !addr.Is6() || addr.Zone() != "" {
 		return false
 	}
 	// 读到第一个句点之前还是按 IPv6 的一段检查
