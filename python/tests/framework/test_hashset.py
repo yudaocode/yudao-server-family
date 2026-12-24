@@ -1,5 +1,8 @@
 """`Set<Long>` 的 HashSet 遍历顺序与 JSON 列读写（与 Go db.HashSetOrder 的用例一致）。"""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from app.framework.common.util.collection import dump_long_set, hash_set_order, parse_long_set, parse_long_set_keep_null
@@ -54,6 +57,25 @@ def test_parse_long_set_keep_null(text: str | None, expected: list[int | None] |
 def test_parse_rejects_non_array() -> None:
     with pytest.raises(ValueError, match="JSON 数组"):
         parse_long_set('{"a":1}')
+
+
+SAMPLES = (Path(__file__).parent / "fixtures" / "java_long_set_samples.tsv").read_text(encoding="ascii").splitlines()
+
+
+@pytest.mark.parametrize("line", SAMPLES)
+def test_parse_matches_java(line: str) -> None:
+    """样本是固定 Java 9be291b8 的 RoleMapper#selectById 在 H2 上读 data_scope_dept_ids 的结果（Jackson 2.21.4）；套餐
+    menu_ids、用户 post_ids 的结果逐条相同。报错时只比较都报错，不比较异常类型。"""
+    sample, java = line.split("\t")
+    text = json.loads(sample)
+    if java.startswith("error "):
+        for parse in (parse_long_set, parse_long_set_keep_null):
+            with pytest.raises(ValueError):
+                parse(text)
+        return
+    expected = json.loads(java)
+    assert parse_long_set_keep_null(text) == expected
+    assert parse_long_set(text) == (None if expected is None else [item for item in expected if item is not None])
 
 
 def test_dump_is_compact_in_hash_order() -> None:

@@ -113,7 +113,7 @@ READS: dict[str, Callable[[Env, TenantScope, int], Awaitable[Any]]] = {
 @pytest.mark.parametrize("name", READS)
 async def test_every_role_read_rejects_malformed_column(env: Env, name: str) -> None:
     read = READS[name]
-    for value in (None, "", "[]", "[3,null]"):
+    for value in (None, "", "[]", "[3,null]", "null", "[3] x"):
         await env.store(value)
         await read(env, SCOPE, ROLE)
     for value in ("[{}]", "{}", "not json"):

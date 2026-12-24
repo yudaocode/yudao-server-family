@@ -1,0 +1,119 @@
+"null"	null
+" null "	null
+"null x"	null
+"nullx"	error JsonParseException
+"null0"	error JsonParseException
+"null_"	error JsonParseException
+"null]"	null
+"null}"	null
+"null,1"	null
+"null null"	null
+"null[1]"	null
+"null 1"	null
+"nul"	error JsonParseException
+"NULL"	error JsonParseException
+"[]"	[]
+"[1]"	[1]
+"[2,1]"	[1,2]
+"[1] x"	[1]
+"[1]x"	[1]
+"[1]]"	[1]
+"[1]}"	[1]
+"[1],[2]"	[1]
+"[1] [2]"	[1]
+"[1]1"	[1]
+"[1]/*c*/"	[1]
+"[1] {bad"	[1]
+"[1]\u0000"	[1]
+"[]x"	[]
+"[null]x"	[null]
+"[{}] x"	error MismatchedInputException
+"[1,"	error JsonParseException
+"[1"	error JsonEOFException
+"[1,]"	error JsonParseException
+"[,1]"	error JsonParseException
+"[1 2]"	error JsonParseException
+"[1/*c*/]"	error JsonParseException
+" \t\n[1]\r\n "	[1]
+"\ufeff[1]"	error JsonParseException
+"\u00a0[1]"	error JsonParseException
+"\u000b[1]"	error JsonParseException
+"[1]\u00a0"	[1]
+"[\u00a01]"	error JsonParseException
+""	null
+" "	null
+"\t\n"	null
+"\u00a0"	error JsonParseException
+"\u3000"	null
+"\u001c"	null
+" "	null
+"\u0000"	error JsonParseException
+"[\"1\"]"	[1]
+"[\" 1 \"]"	[1]
+"[\"\\t1\\n\"]"	[1]
+"[\"\u00a01\"]"	error InvalidFormatException
+"[\"+1\"]"	[1]
+"[\"-1\"]"	[-1]
+"[\"01\"]"	[1]
+"[\"1.0\"]"	error InvalidFormatException
+"[\"1.5\"]"	error InvalidFormatException
+"[\"1.\"]"	error InvalidFormatException
+"[\"1e2\"]"	error InvalidFormatException
+"[\"1L\"]"	error InvalidFormatException
+"[\"0x10\"]"	error InvalidFormatException
+"[\"1_0\"]"	error InvalidFormatException
+"[\"\uff11\"]"	[1]
+"[\"\u0663\"]"	[3]
+"[\"\"]"	[null]
+"[\" \"]"	[null]
+"[\"null\"]"	[null]
+"[\"x\"]"	error InvalidFormatException
+"[\"9223372036854775807\"]"	[9223372036854775807]
+"[\"9223372036854775808\"]"	error InvalidFormatException
+"[1.0]"	[1]
+"[1.9]"	[1]
+"[-1.9]"	[-1]
+"[1e2]"	[100]
+"[1.5e1]"	[15]
+"[1e19]"	error InputCoercionException
+"[1e400]"	error InputCoercionException
+"[-0]"	[0]
+"[-0.5]"	[0]
+"[01]"	error JsonParseException
+"[+1]"	error JsonParseException
+"[.5]"	error JsonParseException
+"[1.]"	error JsonParseException
+"[0x10]"	error JsonParseException
+"[NaN]"	error JsonParseException
+"[Infinity]"	error JsonParseException
+"[9223372036854775807]"	[9223372036854775807]
+"[9223372036854775808]"	error InputCoercionException
+"[-9223372036854775808]"	[-9223372036854775808]
+"[-9223372036854775809]"	error InputCoercionException
+"[9223372036854775807.5]"	[9223372036854775807]
+"[9007199254740993.0]"	[9007199254740992]
+"[true]"	error MismatchedInputException
+"[false]"	error MismatchedInputException
+"[null]"	[null]
+"[null,null,1]"	[null,1]
+"[[1]]"	error MismatchedInputException
+"[[]]"	error MismatchedInputException
+"[{}]"	error MismatchedInputException
+"[1,\"1\",1.2]"	[1]
+"1"	error MismatchedInputException
+"1 x"	error MismatchedInputException
+"1.5"	error MismatchedInputException
+"\"\""	error MismatchedInputException
+"\" \""	error MismatchedInputException
+"\"1\""	error MismatchedInputException
+"\"[1]\""	error MismatchedInputException
+"\"x\""	error MismatchedInputException
+"\"\"x"	error MismatchedInputException
+"true"	error MismatchedInputException
+"false"	error MismatchedInputException
+"{}"	error MismatchedInputException
+"{\"a\":1}"	error MismatchedInputException
+"{"	error MismatchedInputException
+"'1'"	error JsonParseException
+"x"	error JsonParseException
+"]"	error JsonParseException
