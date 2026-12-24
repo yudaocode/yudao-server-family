@@ -6,7 +6,7 @@ using Yudao.Framework.Web;
 namespace Yudao.UnitTests.Web;
 
 /// <summary>
-/// <see cref="ConnectionCloseMiddleware"/>：HTTP/1.1 带 Connection: close 时整包写出并补 Content-Length（Tomcat 连接将关闭时不分块），
+/// <see cref="ConnectionCloseMiddleware"/>：HTTP/1.1 带 Connection: close 时整包写出并补 Content-Length，
 /// 其它请求原样流式写出；缓存期间 Response.Clear 能清掉已写内容；SSE 不缓存。
 /// </summary>
 public class ConnectionCloseMiddlewareTests

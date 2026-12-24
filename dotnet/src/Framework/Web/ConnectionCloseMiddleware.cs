@@ -4,9 +4,10 @@ using Microsoft.Net.Http.Headers;
 namespace Yudao.Framework.Web;
 
 /// <summary>
-/// HTTP/1.1 请求带 <c>Connection: close</c> 时不用分块传输：Tomcat Http11Processor#prepareResponse 在连接将要关闭时不加
-/// <c>Transfer-Encoding: chunked</c>，响应体以关闭连接为界；Kestrel 对 HTTP/1.1 没有 Content-Length 的响应总是分块。
-/// 这里把响应体先缓存在内存里，处理结束后补上 Content-Length 一次写出，客户端读到关闭为止得到的就是原始响应体。
+/// HTTP/1.1 请求带 <c>Connection: close</c> 时不用分块传输：Kestrel 对没有 Content-Length 的响应总是分块，
+/// 这里把响应体先缓存在内存里，处理结束后补上 Content-Length 一次写出，客户端读到关闭为止得到的就是原始响应体
+/// （公共 E2E test_auth_regressions 的 raw_post 这样读）。传输方式与 Java 不同，解析后的内容相同：
+/// 固定 Java 的 Tomcat 10.1.55 实跑对这样的请求照样分块。
 /// SSE（<c>text/event-stream</c>）与超过 <see cref="BufferLimit"/> 的响应改为直接写出（与不缓存时相同），WebSocket 握手不经过这里。
 /// </summary>
 internal sealed class ConnectionCloseMiddleware(RequestDelegate next)
