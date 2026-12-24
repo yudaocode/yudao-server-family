@@ -84,8 +84,9 @@ func TestWebSocketSwitch(t *testing.T) {
 	}
 }
 
-// TestServerOptions 正式服务对 `OPTIONS *` 的应答与 Tomcat 相同：200、空响应体、带 Allow，不带 CORS 响应头。
-func TestServerOptions(t *testing.T) {
+// TestServerConnector 正式服务在路由之外的应答与 Tomcat 连接器相同：`OPTIONS *` 为 200、空响应体、带 Allow，主机写法不合法为 400、
+// 空响应体，都不带 CORS 响应头（预检请求也一样）；合法的主机照常进入路由。
+func TestServerConnector(t *testing.T) {
 	infraModule := infra.New(nil, nil, infra.Config{})
 	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{}, false)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -95,21 +96,39 @@ func TestServerOptions(t *testing.T) {
 	server := newServer(router)
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
-	conn, err := net.Dial("tcp", listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := fmt.Fprint(conn, "OPTIONS * HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nConnection: close\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK || response.ContentLength != 0 || response.Header.Get("Allow") != "GET, HEAD, POST, PUT, DELETE, OPTIONS" ||
-		response.Header.Get("Access-Control-Allow-Origin") != "" {
-		t.Errorf("%d %v", response.StatusCode, response.Header)
+	for _, c := range []struct {
+		request, host string
+		status        int
+		allow         string
+		routed        bool
+	}{
+		{"OPTIONS *", "localhost", http.StatusOK, "GET, HEAD, POST, PUT, DELETE, OPTIONS", false},
+		{"OPTIONS *", "a_b", http.StatusBadRequest, "", false},
+		{"GET /", "a_b", http.StatusBadRequest, "", false},
+		{"GET /", "a..b", http.StatusBadRequest, "", false},
+		{"GET /", "localhost:8a", http.StatusBadRequest, "", false},
+		{"OPTIONS /", "a_b", http.StatusBadRequest, "", false},
+		{"GET /", "my-host.example.com:48080", http.StatusOK, "", true},
+		{"GET /", listener.Addr().String(), http.StatusOK, "", true},
+		{"GET /", "[::1]:48080", http.StatusOK, "", true},
+		{"OPTIONS /", "localhost", http.StatusOK, "", true},
+	} {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: %s\r\nOrigin: http://other\r\nAccess-Control-Request-Method: GET\r\nConnection: close\r\n\r\n",
+			c.request, c.host); err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = response.Body.Close(), conn.Close()
+		if response.StatusCode != c.status || response.Header.Get("Allow") != c.allow || !c.routed && response.ContentLength != 0 ||
+			(response.Header.Get("Access-Control-Allow-Origin") != "") != c.routed {
+			t.Errorf("%s Host %s：%d %v", c.request, c.host, response.StatusCode, response.Header)
+		}
 	}
 }

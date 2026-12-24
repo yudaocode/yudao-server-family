@@ -16,10 +16,11 @@ import (
 )
 
 // newServer 组装 HTTP 服务。不设 ReadTimeout/WriteTimeout：它们按整个请求计时，会切断执行较久的处理器和后续 SSE/WebSocket。
-// 请求体按单次读取的空闲时间限制，见 web.WithBodyReadTimeout；`OPTIONS *` 由 web.WithServerOptions 应答。
+// 请求体按单次读取的空闲时间限制，见 web.WithBodyReadTimeout；`OPTIONS *` 由 web.WithServerOptions 应答，
+// Host 头的写法由 web.WithHostCheck 检查。
 func newServer(router http.Handler) *http.Server {
 	return &http.Server{
-		Handler:                      web.WithServerOptions(web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout)),
+		Handler:                      web.WithHostCheck(web.WithServerOptions(web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout))),
 		DisableGeneralOptionsHandler: true,
 		ReadHeaderTimeout:            10 * time.Second,
 		IdleTimeout:                  web.BodyReadIdleTimeout,

@@ -49,6 +49,35 @@ func TestFirewallRejectsLikeTomcatAndSpring(t *testing.T) {
 //go:embed testdata/firewall_java_probe.tsv
 var firewallSamples string
 
+//go:embed testdata/firewall_java_host.tsv
+var hostSamples string
+
+// startFirewallServer 启动真实的 net/http 服务，返回按字节发送请求的函数。
+func startFirewallServer(t *testing.T) func(method string, target, host []byte) (*http.Response, error) {
+	router := gin.New()
+	router.Use(Firewall())
+	router.NoRoute(func(c *gin.Context) { c.String(http.StatusOK, "routed") })
+	server := httptest.NewUnstartedServer(WithHostCheck(WithServerOptions(router)))
+	server.Config.DisableGeneralOptionsHandler = true
+	server.Start()
+	t.Cleanup(server.Close)
+	return func(method string, target, host []byte) (*http.Response, error) {
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", method, target, host); err != nil {
+			return nil, err
+		}
+		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			return nil, err
+		}
+		return response, response.Body.Close()
+	}
+}
+
 // TestFirewallMatchesJava 按字节重放 Java 9be291b8 的 Tomcat 与 Spring Security 实跑过的请求（testdata/FirewallProbe.java 生成），
 // 经真实的 net/http 服务比较状态与 200 响应的 Allow：路径与查询串里每个字节的原样和编码写法、非法 UTF-8、规范路径、请求方法、
 // 绝对形式的主机与用户信息。
@@ -62,35 +91,14 @@ func TestFirewallMatchesJava(t *testing.T) {
 		"http://us%4@localhost/p/ab":    http.StatusBadRequest,
 		"*?q=1":                         http.StatusBadRequest,
 	}
-	router := gin.New()
-	router.Use(Firewall())
-	router.NoRoute(func(c *gin.Context) { c.String(http.StatusOK, "routed") })
-	server := httptest.NewUnstartedServer(WithServerOptions(router))
-	server.Config.DisableGeneralOptionsHandler = true
-	server.Start()
-	defer server.Close()
-	send := func(method string, target []byte) (*http.Response, error) {
-		conn, err := net.Dial("tcp", server.Listener.Addr().String())
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = conn.Close() }()
-		if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", method, target); err != nil {
-			return nil, err
-		}
-		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		if err != nil {
-			return nil, err
-		}
-		return response, response.Body.Close()
-	}
+	send := startFirewallServer(t)
 	for line := range strings.Lines(firewallSamples) {
 		fields := strings.Split(strings.TrimSpace(line), "\t")
 		target, err := hex.DecodeString(fields[1])
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := send(fields[0], target)
+		response, err := send(fields[0], target, []byte("localhost"))
 		if err != nil {
 			t.Fatalf("%s %q：%v", fields[0], target, err)
 		}
@@ -105,6 +113,31 @@ func TestFirewallMatchesJava(t *testing.T) {
 		}
 		if allow := strings.Join(fields[3:], ""); response.StatusCode == http.StatusOK && response.Header.Get("Allow") != allow {
 			t.Errorf("%s %q：Allow %q，Java 为 %q", fields[0], target, response.Header.Get("Allow"), allow)
+		}
+	}
+}
+
+// TestHostMatchesJava 重放 Java 9be291b8 的 Tomcat 实跑过的 Host 头写法：主机里的每个字节、域名、IPv4、IPv6 与端口的边界，
+// 以及其它请求方法和地址写法。
+func TestHostMatchesJava(t *testing.T) {
+	send := startFirewallServer(t)
+	for line := range strings.Lines(hostSamples) {
+		fields := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
+		target, targetErr := hex.DecodeString(fields[1])
+		host, hostErr := hex.DecodeString(fields[2])
+		if targetErr != nil || hostErr != nil {
+			t.Fatal(targetErr, hostErr)
+		}
+		response, err := send(fields[0], target, host)
+		if err != nil {
+			t.Fatalf("%s %q Host %q：%v", fields[0], target, host, err)
+		}
+		want := fields[3]
+		if string(host) == "[::1.2.3.4:" { // 缺右方括号，Tomcat 读完 IPv4 尾段后漏判为 200；Go 照样拒绝
+			want = "400"
+		}
+		if strconv.Itoa(response.StatusCode) != want {
+			t.Errorf("%s %q Host %q：%d，Java 为 %s", fields[0], target, host, response.StatusCode, want)
 		}
 	}
 }

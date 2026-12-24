@@ -3,6 +3,9 @@ package web
 import (
 	"cmp"
 	"net/http"
+	"net/netip"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -57,6 +60,43 @@ func WithServerOptions(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// hostPattern 主机与端口：域名每段以字母、数字开头和结尾，末尾可以有句点（IPv4 也符合）；IPv6 写在方括号里；端口可以为空。
+var hostPattern = regexp.MustCompile(`^(?:[0-9A-Za-z]+(?:-+[0-9A-Za-z]+)*(?:\.[0-9A-Za-z]+(?:-+[0-9A-Za-z]+)*)*\.?|\[([0-9A-Fa-f:.]+)\])(?::([0-9]*))?$`)
+
+// WithHostCheck 主机写法不合法时返回 400、空响应体（Java 9be291b8 的依赖实跑：testdata/firewall_java_host.tsv，只比较状态）。
+// Tomcat 在连接器里检查（AbstractProcessor#parseHost），早于 `OPTIONS *` 的应答和所有过滤器，所以放在最外层，不带 CORS 响应头、
+// 不写访问日志；CONNECT 不论主机都是 501，仍由 Firewall 应答。缺少或重复的 Host 由 net/http 先返回 400。
+func WithHostCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect && !validHost(r.Host) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// validHost 与 Tomcat 相同，允许空的 Host；端口按 int 读取，不限 65535。
+func validHost(host string) bool {
+	if host == "" {
+		return true
+	}
+	match := hostPattern.FindStringSubmatch(host)
+	if match == nil {
+		return false
+	}
+	if match[1] != "" {
+		if addr, err := netip.ParseAddr(match[1]); err != nil || !addr.Is6() {
+			return false
+		}
+	}
+	if match[2] == "" {
+		return true
+	}
+	_, err := strconv.ParseInt(match[2], 10, 32)
+	return err == nil
 }
 
 func firewallRejects(r *http.Request) bool {
