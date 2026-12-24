@@ -13,7 +13,7 @@
  * 状态码、响应头与响应体以 Java 9be291b8 完整服务的实跑为准。
  */
 import type { IncomingMessage, RequestListener, Server } from 'node:http';
-import { isIPv6 } from 'node:net';
+import { isIPv4, isIPv6 } from 'node:net';
 
 import type { Request, Response } from 'express';
 
@@ -28,6 +28,12 @@ const ABSOLUTE_FORM = /^https?:\/\/(?:([^/?@]*)@)?([^/?@]*)(.*)$/is;
 
 /** 主机与端口：域名或 IPv4 每段以字母、数字开头和结尾，末尾可以有句点；IPv6 写在方括号里；端口可以为空。 */
 const HOST = /^(?:[a-z\d]+(?:-+[a-z\d]+)*(?:\.[a-z\d]+(?:-+[a-z\d]+)*)*\.?|\[([\da-f:.]+)\])(?::(\d*))?$/i;
+
+/** 缺右方括号的 IPv6：IPv4 尾段之前的部分、尾段。尾段的第一个数先按 IPv6 的一组检查，最多四位。 */
+const UNCLOSED_IPV6 = /^\[([\da-f:]*:)([\da-f]{1,4}\..*)$/i;
+
+/** Tomcat 按 IPv4 读尾段时会停下的开头：若干个 0～255 的数之后，遇到冒号或超过 255 的数。 */
+const IPV4_STOP = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.)*(?:(?:0|[1-9]\d{0,2})?:|25[6-9]|2[6-9]\d|[3-9]\d\d|[1-9]\d{3})/;
 
 /** Tomcat 按 int 读端口，不限 65535，超出 int 才拒绝。 */
 const MAX_PORT = 0x7fffffff;
@@ -84,7 +90,23 @@ function acceptableHost(host: string): boolean {
     return true;
   }
   const match = HOST.exec(host);
-  return match !== null && (match[1] === undefined || isIPv6(match[1])) && Number(match[2] ?? '') <= MAX_PORT;
+  if (match === null) {
+    return acceptableUnclosedIPv6(host);
+  }
+  return (match[1] === undefined || isIPv6(match[1])) && Number(match[2] ?? '') <= MAX_PORT;
+}
+
+/**
+ * 缺右方括号的 IPv6 能否被 Tomcat 接受（HttpParser#readHostIPv4）：读 IPv4 尾段时遇到冒号或超过 255 的数就停下，不再要求右方括号。
+ * 停下时正好是完整的 IPv4，冒号后面不能再有内容；否则整个尾段改按域名加端口检查。例如 `[::1.2.3.4:`、`[::1.2.3:80`、`[::1.2.3.256` 都放行。
+ */
+function acceptableUnclosedIPv6(host: string): boolean {
+  const [, head = '', tail = ''] = UNCLOSED_IPV6.exec(host) ?? [];
+  if (!isIPv6(`${head}0.0.0.0`) || !IPV4_STOP.test(tail)) {
+    return false;
+  }
+  const [ipv4 = ''] = tail.split(':', 1);
+  return isIPv4(ipv4) ? tail === `${ipv4}:` : acceptableHost(tail);
 }
 
 /**

@@ -121,6 +121,22 @@ describe('绝对形式的请求目标（Tomcat 10.1.55 实跑）', () => {
     ]) {
       expect(all(host), host).toEqual([null, null, null, null]);
     }
+    // 缺右方括号的 IPv6：Tomcat 读 IPv4 尾段时遇到冒号或超过 255 的数就停下，不再要求右方括号
+    for (const host of [
+      ...['[::1.2.3.4:', '[::ffff:1.2.3.4:', '[1:2:3:4:5::1.2.3.4:', '[1:2:3:4:5:6:1.2.3.4:', '[::1.2.3:', '[::1.2.3.:', '[::1.2.3.4.5:80'],
+      ...['[::1.2.3:80', '[::1.2.3:2147483647', '[::1.2.3.256', '[::1.2.3.256.a-b.com:80', '[::256.1', '[::1234.com', '[::0.1:'],
+    ]) {
+      expect(all(host), host).toEqual(['/p', '/p', '/p', '/p']);
+    }
+    for (const host of [
+      ...['[::1.2.3.4', '[::1.2.3.4:80', '[::1.2.3.4::', '[::1.2.3.4:a', '[::1.2.3', '[::1.2.3:8a', '[::1.2.3:2147483648', '[::1.2.3-a:'],
+      ...['[::01.2.3.4:', '[::1.02:', '[::a.2.3.4:', '[1.2.3.4:', '[::1:', '[::.1:', '[1:2:3:4:1.2.3.4:', '[1:2:3:4:5:6::1.2.3.4:', '[1::2::1.2.3.4:'],
+      ...['[::12345.com', '[::999g.1', '[::1.2.3.256]', '[::1.2.3.256_'],
+      // 含 % 的一律拒绝，net.isIPv6 单独会放行带区域标识的写法
+      ...['[::1%en0:1.2.3.4:', '[fe80::1%25en0:1.2.3.256', '[::%1.2.3.4:', '[::1.2.3.4%en0:', '[::1.2.3.256%en0'],
+    ]) {
+      expect(all(host), host).toEqual([null, null, null, null]);
+    }
     // HTTP/1.0 可以没有 Host 头；绝对形式以请求目标里的主机为准
     expect([of('/p', undefined, '1.0'), of('http://localhost/p', 'a_b', '1.0')]).toEqual(['/p', '/p']);
   });
@@ -208,11 +224,11 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
   });
 
   it('Host 头不合法或重复：由连接器拒绝，没有 CORS 头，不写访问日志；合法的主机、端口与 IPv6 照常处理', async () => {
-    for (const host of ['admin.example.com', 'yudao-server:48080', '10.0.0.8:48080', '[::1]:48080']) {
+    for (const host of ['admin.example.com', 'yudao-server:48080', '10.0.0.8:48080', '[::1]:48080', '[::1.2.3.4:']) {
       const got = await send('GET', PAGE, { host });
       expect([got.status, got.body], host).toEqual([200, 'ok']);
     }
-    await expect.poll(() => logs.length).toBe(4);
+    await expect.poll(() => logs.length).toBe(5);
     for (const hosts of [['yudao_server'], ['localhost:8a'], ['[::g]'], ['localhost', 'localhost'], ['localhost', 'other']]) {
       // 对象写法不能发重复的 Host 头，改传原始头数组
       const raw = hosts.flatMap((host) => ['Host', host]);
@@ -225,7 +241,7 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
     }
     // 代理转发头不影响 Host 的检查
     expect((await send('GET', '/x', { 'x-forwarded-host': 'a_b' })).status).toBe(200);
-    expect(logs).toHaveLength(4);
+    expect(logs).toHaveLength(5);
   });
 
   it('绝对形式的请求目标：与普通路径走同一条链，访问日志记路径；主机与 Host 头不一致时拒绝', async () => {
