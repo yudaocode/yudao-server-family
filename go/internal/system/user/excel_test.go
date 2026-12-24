@@ -2,8 +2,11 @@ package user
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -52,6 +55,32 @@ func TestFailureMapKeepsFirstPosition(t *testing.T) {
 	empty, _ := json.Marshal(FailureMap{})
 	if string(empty) != "{}" {
 		t.Fatalf("empty = %s", empty)
+	}
+}
+
+// 缺少 file 文件部件时，先于权限判定按系统异常返回（Java 实跑：output/opus56-go/java-import）。
+func TestImportWithoutFile(t *testing.T) {
+	part := func(disposition string) string {
+		return "--b\r\nContent-Disposition: form-data; " + disposition + "\r\n\r\nx\r\n--b--\r\n"
+	}
+	for name, request := range map[string][2]string{
+		"只有文本部件":       {"multipart/form-data; boundary=b", part(`name="other"`)},
+		"file 没有文件名":   {"multipart/form-data; boundary=b", part(`name="file"`)},
+		"文件部件叫别的名字":    {"multipart/form-data; boundary=b", part(`name="files"; filename="a.xlsx"`)},
+		"不是 multipart": {"application/json", "{}"},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest("POST", "/admin-api/system/user/import", strings.NewReader(request[1]))
+		c.Request.Header.Set("Content-Type", request[0])
+		(&Handler{}).importExcel(c)
+		var body struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || recorder.Code != 200 || body.Code != 500 || body.Msg != "系统异常" {
+			t.Errorf("%s：HTTP %d %s，应为系统异常", name, recorder.Code, recorder.Body)
+		}
 	}
 }
 
