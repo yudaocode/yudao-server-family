@@ -191,7 +191,10 @@ public class OAuth2OpenHttpTests(ServerFixture fixture)
             check.GetProperty("tenant_id").GetInt64(), check.GetProperty("client_id").GetString()));
         Assert.InRange(check.GetProperty("exp").GetInt64() - DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1700, 1800);
 
-        // 其它客户端不能删除；删除后校验报未登录
+        // 其它租户、其它客户端不能删除；删除后校验报未登录
+        var tenantId = await AdminSeed.CreateTenantAsync(fixture);
+        Assert.False(Http.AssertSuccess(await OpenAsync(HttpMethod.Delete, "/token", clientId, new() { ["token"] = access }, tenantId: tenantId)).GetBoolean());
+        Http.AssertSuccess(await OpenAsync(HttpMethod.Post, "/check-token", clientId, new() { ["token"] = access }));
         var other = await CreateClientAsync(admin);
         Assert.False(Http.AssertSuccess(await OpenAsync(HttpMethod.Delete, "/token", other, new() { ["token"] = access })).GetBoolean());
         Assert.True(Http.AssertSuccess(await OpenAsync(HttpMethod.Delete, "/token", clientId, new() { ["token"] = access })).GetBoolean());

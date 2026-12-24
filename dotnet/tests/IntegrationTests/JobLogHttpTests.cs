@@ -7,7 +7,7 @@ namespace Yudao.IntegrationTests;
 /// 定时任务日志管理端的只读接口。断言来源（Java 9be291b8）：JobLogController（get、page 都要 infra:job:query，page 带 @Valid）、
 /// JobLogServiceImpl#getJobLog / getJobLogPage、JobLogMapper#selectPage（job_id、status 相等，handler_name 模糊，begin_time 不早于、
 /// end_time 不晚于，按 id 倒序）、JobLogPageReqVO（beginTime、endTime 为 @DateTimeFormat 的 LocalDateTime）、JobLogRespVO 的字段顺序、
-/// JobLogDO 的 @TenantIgnore。日志按调度执行器的写法直接写库（本服务的调度与执行器尚未实现），接口读的是库里已有的日志。
+/// JobLogDO 的 @TenantIgnore。日志按调度执行器的写法直接写库，接口读的是库里已有的日志。
 /// </summary>
 public sealed class JobLogHttpTests(ServerFixture fixture)
 {
