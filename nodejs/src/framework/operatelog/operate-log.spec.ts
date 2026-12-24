@@ -28,16 +28,20 @@ describe('dispatchOperateLogs', () => {
   const record = { type: 'T', subType: 'S', bizId: 1n, action: 'a' };
 
   it('匿名请求、没有租户或没有记录时不写', async () => {
-    const writer: OperateLogWriter = { createOperateLogs: vi.fn(() => Promise.resolve()) };
+    const writer: OperateLogWriter = { createOperateLog: vi.fn(() => Promise.resolve()) };
     await dispatchOperateLogs(writer, 1n, { ...request, userId: null }, record);
     await dispatchOperateLogs(writer, null, request, record);
     await dispatchOperateLogs(writer, 1n, request);
-    expect(writer.createOperateLogs).not.toHaveBeenCalled();
+    expect(writer.createOperateLog).not.toHaveBeenCalled();
   });
 
-  it('写入失败只记日志不抛出', async () => {
-    const writer: OperateLogWriter = { createOperateLogs: vi.fn(() => Promise.reject(new Error('down'))) };
-    await expect(dispatchOperateLogs(writer, 1n, request, record)).resolves.toBeUndefined();
-    expect(writer.createOperateLogs).toHaveBeenCalledWith(1n, request, [record]);
+  it('写入失败只丢这一条，不抛出，也不影响后面的记录', async () => {
+    const createOperateLog = vi.fn(() => Promise.resolve()).mockRejectedValueOnce(new Error('Data too long'));
+    const second = { ...record, bizId: 2n };
+    await expect(dispatchOperateLogs({ createOperateLog }, 1n, request, record, second)).resolves.toBeUndefined();
+    expect(createOperateLog.mock.calls).toEqual([
+      [1n, request, record],
+      [1n, request, second],
+    ]);
   });
 });

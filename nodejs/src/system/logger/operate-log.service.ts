@@ -67,12 +67,6 @@ export interface OperateLogPageQuery {
   createTime: TimeRange;
 }
 
-/** 按字符（码点）截断到列宽，用于提交后写入的操作日志。 */
-function truncateChars(value: string, limit: number): string {
-  const chars = Array.from(value);
-  return chars.length <= limit ? value : chars.slice(0, limit).join('');
-}
-
 @Injectable()
 export class OperateLogService implements OperateLogWriter {
   constructor(
@@ -82,27 +76,25 @@ export class OperateLogService implements OperateLogWriter {
 
   /**
    * OperateLogServiceImpl#createOperateLog：trace_id 为空串（未接入链路追踪）；creator、updater 写操作人（登录用户随
-   * TtlRunnable 传到 Java 的异步线程，由 DefaultDBFieldHandler 填充）。
+   * TtlRunnable 传到 Java 的异步线程，由 DefaultDBFieldHandler 填充）。超出列宽的内容不截断，由数据库拒绝，这条日志丢失
+   * （Java 9be291b8 实跑：User-Agent 超过 512 个字符时业务成功、没有操作日志）。
    */
-  async createOperateLogs(tenantId: bigint, request: OperateLogRequest, records: readonly OperateLogRecord[]): Promise<void> {
-    const now = this.clock.format(new Date());
-    for (const record of records) {
-      await insertRow(this.dataSource.manager, Tables.OPERATE_LOG, {
-        user_id: request.userId ?? 0n,
-        user_type: request.userType,
-        type: record.type,
-        sub_type: record.subType,
-        biz_id: record.bizId,
-        action: truncateChars(record.action, 2000),
-        extra: truncateChars(record.extra ?? '', 2000),
-        request_method: request.method,
-        request_url: truncateChars(request.url, 255),
-        user_ip: truncateChars(request.userIp, 50),
-        user_agent: truncateChars(request.userAgent, 512),
-        ...insertAudit(now, request.userId),
-        tenant_id: tenantId,
-      });
-    }
+  async createOperateLog(tenantId: bigint, request: OperateLogRequest, record: OperateLogRecord): Promise<void> {
+    await insertRow(this.dataSource.manager, Tables.OPERATE_LOG, {
+      user_id: request.userId ?? 0n,
+      user_type: request.userType,
+      type: record.type,
+      sub_type: record.subType,
+      biz_id: record.bizId,
+      action: record.action,
+      extra: record.extra ?? '',
+      request_method: request.method,
+      request_url: request.url,
+      user_ip: request.userIp,
+      user_agent: request.userAgent,
+      ...insertAudit(this.clock.format(new Date()), request.userId),
+      tenant_id: tenantId,
+    });
   }
 
   private query(scope: TenantScope): SelectQueryBuilder<ObjectLiteral> {

@@ -29,10 +29,13 @@ export interface OperateLogRequest {
 
 /** 写入操作日志，由 system 实现。 */
 export interface OperateLogWriter {
-  createOperateLogs(tenantId: bigint, request: OperateLogRequest, records: readonly OperateLogRecord[]): Promise<void>;
+  createOperateLog(tenantId: bigint, request: OperateLogRequest, record: OperateLogRecord): Promise<void>;
 }
 
-/** 写入操作日志：没有登录用户（Java 取不到操作人时不记录）或没有记录时跳过；写入失败只记日志，不影响业务结果。 */
+/**
+ * 写入操作日志：没有登录用户（Java 取不到操作人时不记录）或没有记录时跳过。每条各自写入（Java 逐条异步），写入失败只记日志、丢这一条，
+ * 不影响业务结果与其它各条。
+ */
 export async function dispatchOperateLogs(
   writer: OperateLogWriter,
   tenantId: bigint | null,
@@ -42,10 +45,12 @@ export async function dispatchOperateLogs(
   if (tenantId === null || records.length === 0 || request.userId === null) {
     return;
   }
-  try {
-    await writer.createOperateLogs(tenantId, request, records);
-  } catch (error) {
-    logger.error({ err: error, url: request.url, count: records.length }, '写入操作日志失败');
+  for (const record of records) {
+    try {
+      await writer.createOperateLog(tenantId, request, record);
+    } catch (error) {
+      logger.error({ err: error, url: request.url, type: record.type, subType: record.subType }, '写入操作日志失败');
+    }
   }
 }
 
