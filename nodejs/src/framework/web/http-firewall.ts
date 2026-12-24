@@ -3,7 +3,8 @@
  *
  * - {@link connectorMiddleware} 对应 Tomcat 10.1 连接器，最先挂载，不带 CORS 响应头，也不写访问日志：路径与查询串里未编码的双引号、井号、
  *   尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，以及 ASCII 可打印字符以外的字节；路径里的编码斜杠 `%2F`（encodedSolidusHandling
- *   默认 reject）、编码反斜杠 `%5C`、空字符 `%00`，以及不能按 UTF-8 解码的百分号编码（`%zz`、`%80`）；`TRACE` 方法。
+ *   默认 reject）、编码反斜杠 `%5C`、空字符 `%00`，不能按 UTF-8 解码的百分号编码（`%zz`、`%80`），不以 `/` 开头，`..` 越过根目录；
+ *   `TRACE` 方法。路径参数（`;` 到下一个 `/`）先去掉再看编码与 `..`，所以 `/a;%zz` 留给下面的防火墙拒绝。
  *   Java 的响应体是 Tomcat 的 HTML 错误页，这里为空。
  * - {@link rejectedByFirewall} 对应 Spring Security 6 默认的 StrictHttpFirewall，在 CORS、访问日志、租户上下文之后，认证之前：原始请求 URI
  *   不是规范路径（`//`、`/./`、`/../`、以 `/.` 或 `/..` 结尾），含分号、编码的句点或百分号、换行、回车与 U+2028、U+2029。
@@ -19,6 +20,9 @@ import { error as errorResult } from '../common/pojo/common-result.js';
 /** Tomcat 不接受的未编码字符，路径与查询串都检查；编码后的写法（`%5B`、`%7B`）放行。 */
 const UNENCODED = /[^\x20-\x7e]|["#<>[\\\]^`{|}]/;
 
+/** 路径参数：`;` 到下一个 `/` 之前。 */
+const PATH_PARAMETER = /;[^/]*/g;
+
 /** Tomcat 在路径里拒绝的编码写法（不区分编码字母大小写）。 */
 const CONNECTOR_REJECTED = /%(?:2f|5c|00)/i;
 
@@ -28,14 +32,32 @@ const FIREWALL_REJECTED = /;|%(?:3b|2e|25|0a|0d|e2%80%a[89])/i;
 /** StrictHttpFirewall 默认只放行的请求方法。 */
 const ALLOWED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT']);
 
-/** Tomcat 按 UTF-8 解码路径：百分号编码不完整，或解出的字节不是合法的 UTF-8 时拒绝。 */
-function isDecodable(path: string): boolean {
+/** 按 UTF-8 解码路径；百分号编码不完整，或解出的字节不是合法的 UTF-8 时返回 null。 */
+function decodePath(path: string): string | null {
   try {
-    decodeURIComponent(path);
-    return true;
+    return decodeURIComponent(path);
   } catch {
+    return null;
+  }
+}
+
+/** 解码后的路径以 `/` 开头，且逐段处理时 `..` 不越过根目录（CoyoteAdapter#normalize）。 */
+function staysUnderRoot(path: string): boolean {
+  if (!path.startsWith('/')) {
     return false;
   }
+  let depth = 0;
+  for (const segment of path.split('/')) {
+    if (segment === '..') {
+      depth -= 1;
+    } else if (segment !== '' && segment !== '.') {
+      depth += 1;
+    }
+    if (depth < 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** 原始请求 URI 里的路径，不含查询串。 */
@@ -46,8 +68,9 @@ function pathOf(url: string): string {
 
 /** Tomcat 连接器是否拒绝这个请求 URI（含查询串）。 */
 export function rejectedByConnector(url: string): boolean {
-  const path = pathOf(url);
-  return UNENCODED.test(url) || CONNECTOR_REJECTED.test(path) || !isDecodable(path);
+  const path = pathOf(url).replace(PATH_PARAMETER, '');
+  const decoded = decodePath(path);
+  return UNENCODED.test(url) || CONNECTOR_REJECTED.test(path) || decoded === null || !staysUnderRoot(decoded);
 }
 
 /** StrictHttpFirewall 是否拒绝这个请求 URI：含禁用写法，或 isNormalized 不成立（有空段、`.` 段、`..` 段）。 */

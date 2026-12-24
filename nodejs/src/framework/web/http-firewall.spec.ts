@@ -36,6 +36,30 @@ describe('请求地址的检查', () => {
     }
   });
 
+  it('越过根目录、不以 / 开头由 Tomcat 连接器拒绝', () => {
+    for (const url of [
+      ...['/..', '/../x', '/%2e%2e/x', '/p/../../x', '/p/%2e%2e/%2E%2E/x', '/p/..;a/../../x', '/p/../..', '/p/a/../../../x'],
+      ...['//../x', '/./../x', '/;a/../x', '/..;a/x', '/p;a/../../x', '*', 'p/ab'],
+    ]) {
+      expect(rejectedByConnector(url), url).toBe(true);
+    }
+    for (const url of ['/p/a/../../x', '/p/..', '/p;a/../x', '/.', '//', '/;', '/p/%252e']) {
+      expect([rejectedByConnector(url), rejectedByFirewall(url)], url).toEqual([false, true]);
+    }
+    for (const url of ['/...', '/..x']) {
+      expect([rejectedByConnector(url), rejectedByFirewall(url)], url).toEqual([false, false]);
+    }
+  });
+
+  it('路径参数里的编码不由 Tomcat 检查，留给 StrictHttpFirewall；未编码的字符仍由 Tomcat 拒绝', () => {
+    for (const url of ['/p/a;%zz', '/p/a;%2F', '/p/a;%80', '/p/a;%00/b']) {
+      expect([rejectedByConnector(url), rejectedByFirewall(url)], url).toEqual([false, true]);
+    }
+    for (const url of ['/p/a;{b}', '/p/a;b/%zz']) {
+      expect(rejectedByConnector(url), url).toBe(true);
+    }
+  });
+
   it('StrictHttpFirewall 拒绝', () => {
     const names = ['a/./x', 'a/../x', '/x', 'a/.', 'a/..', 'a;b', 'a%3Bb', '%2E%2E/x', 'a%25b', 'a%0A', 'a%0d', 'a%E2%80%A8', 'a%e2%80%a9'];
     for (const name of names) {
@@ -95,7 +119,10 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
   });
 
   it('连接器拒绝：响应体为空，没有 CORS 头，不写访问日志，预检也一样', async () => {
-    for (const path of [`${PAGE}%2F`, `${PAGE}%5C`, `${PAGE}%00`, `${PAGE}%80`, `${PAGE}%zz`, `${PAGE}{b}`, `${PAGE}?q={`, `${PAGE}?ids[]=1`]) {
+    for (const path of [
+      ...['%2F', '%5C', '%00', '%80', '%zz', '{b}', '?q={', '?ids[]=1'].map((suffix) => PAGE + suffix),
+      ...['/../x', '/a/%2e%2e/..;b/x'],
+    ]) {
       for (const method of ['GET', 'OPTIONS']) {
         const got = await send(method, path, { origin: ORIGIN, 'access-control-request-method': 'GET' });
         expect([got.status, got.body, got.headers.vary, got.headers['access-control-allow-origin']], path).toEqual([400, '', undefined, undefined]);
@@ -115,7 +142,10 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
   });
 
   it('防火墙拒绝路径：HTTP 400、未登录的 JSON，带 CORS 头，不校验令牌', async () => {
-    for (const path of ['/admin-api/system/./user/page', '/admin-api//system/user/page', `${PAGE};a=b`, `${PAGE}%2e`, `${PAGE}%25`, `${PAGE}%E2%80%A8`]) {
+    for (const path of [
+      ...['/admin-api/system/./user/page', '/admin-api//system/user/page'],
+      ...[';a=b', ';%zz', '/..', '%2e', '%25', '%E2%80%A8'].map((suffix) => PAGE + suffix),
+    ]) {
       const got = await send('GET', path, { origin: ORIGIN, authorization: 'Bearer x', 'tenant-id': '7' });
       expect([got.status, JSON.parse(got.body), got.headers['content-type']], path).toEqual([400, UNAUTHORIZED, 'application/json; charset=utf-8']);
       expect([got.headers.vary, got.headers['access-control-allow-origin'], got.headers['access-control-allow-credentials']]).toEqual([VARY, ORIGIN, 'true']);
