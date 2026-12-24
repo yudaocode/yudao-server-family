@@ -228,7 +228,7 @@ class PermissionService:
                     all_data = True
                 elif data_scope == DATA_SCOPE_DEPT_CUSTOM:
                     # 成员原样并入（含 null），由数据权限条件按 Java 的拆箱失败处理
-                    dept_ids.update(dict.fromkeys(parse_long_set_keep_null(role["data_scope_dept_ids"]) or []))
+                    dept_ids.update(dict.fromkeys(role["data_scope_dept_ids"] or []))
                     if (own := await own_dept()) is not None:
                         dept_ids[own] = None
                 elif data_scope == DATA_SCOPE_DEPT_ONLY:

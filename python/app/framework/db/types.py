@@ -1,19 +1,21 @@
-"""列类型：bit(1) 与 PostgreSQL bool、逻辑删除列、Java Double/Float、numeric(20,0) 主键，以及按配置时区读写的
-datetime（时区挂在方言上，由 `Database` 构造时设置）。
+"""列类型：bit(1) 与 PostgreSQL bool、逻辑删除列、Java Double/Float、numeric(20,0) 主键、`Set<Long>` 的 JSON 列，
+以及按配置时区读写的 datetime（时区挂在方言上，由 `Database` 构造时设置）。
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from datetime import datetime, tzinfo
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, Double, SmallInteger, TypeDecorator
+from sqlalchemy import BigInteger, Boolean, Double, SmallInteger, String, TypeDecorator
 from sqlalchemy.dialects.mysql import BIT
 from sqlalchemy.engine import Dialect
 from sqlalchemy.sql.operators import OperatorClass
 from sqlalchemy.types import DateTime, TypeEngine
 
+from app.framework.common.util.collection import dump_long_set, parse_long_set_keep_null
 from app.framework.common.util.number import float32_text, round_float32
 from app.framework.db.db_type import ORACLE, POSTGRESQL, SQLSERVER
 
@@ -126,6 +128,20 @@ class NumericId(TypeDecorator[int]):
 
     def process_result_value(self, value: Any, dialect: Dialect) -> int | None:
         return None if value is None else int(value)
+
+
+class LongSet(TypeDecorator[list[int | None]]):
+    """`Set<Long>` 的 JSON 文本列（Java `@TableField(typeHandler = JacksonTypeHandler.class)`）：读出整行时就解析，
+    内容不合法时整个查询失败，用不用到这一列都一样；成员按 HashSet 顺序，null 成员保留。写入为紧凑 JSON。"""
+
+    impl = String
+    cache_ok = True
+
+    def process_bind_param(self, value: Iterable[int | None] | None, dialect: Dialect) -> str | None:
+        return None if value is None else dump_long_set(value)
+
+    def process_result_value(self, value: str | None, dialect: Dialect) -> list[int | None] | None:
+        return parse_long_set_keep_null(value)
 
 
 class LocalDateTime(TypeDecorator[datetime]):

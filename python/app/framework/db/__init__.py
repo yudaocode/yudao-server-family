@@ -29,7 +29,7 @@ from app.framework.db.query import (
     sequence_name,
 )
 from app.framework.db.schema import SchemaCheckError, check_columns, columns
-from app.framework.db.types import Bit, Deleted, JavaDouble, JavaFloat, LocalDateTime, NumericId
+from app.framework.db.types import Bit, Deleted, JavaDouble, JavaFloat, LocalDateTime, LongSet, NumericId
 from app.framework.db.url import DatabaseUrl, DatabaseUrlError, parse_database_url, parse_mysql_url
 
 __all__ = [
@@ -49,6 +49,7 @@ __all__ = [
     "JavaFloat",
     "LocalDateTime",
     "LockRow",
+    "LongSet",
     "NamedLockBusyError",
     "NumericId",
     "SchemaCheckError",

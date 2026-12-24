@@ -7,7 +7,6 @@ from pydantic import Field
 from sqlalchemy import RowMapping
 
 from app.framework.common.enums import STATUS_VALUES
-from app.framework.common.util.collection import parse_long_set_keep_null
 from app.framework.web.request import Int32, Int64, Int64List, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import InEnum, NotBlank, NotNull, Size
@@ -49,7 +48,7 @@ class RoleRespVO(RespModel):
             remark=row["remark"],
             data_scope=row["data_scope"],
             # Java HashSet 原样返回 null 成员（在 0 号桶）
-            data_scope_dept_ids=parse_long_set_keep_null(row["data_scope_dept_ids"]),
+            data_scope_dept_ids=row["data_scope_dept_ids"],
             create_time=row["create_time"],
         )
 
@@ -60,7 +59,6 @@ class RoleSimpleRespVO(RespModel):
 
     @classmethod
     def of(cls, row: RowMapping) -> RoleSimpleRespVO:
-        parse_long_set_keep_null(row["data_scope_dept_ids"])  # Java 查询整行时就解析 JSON 列，内容不合法时报错
         return cls(id=row["id"], name=row["name"])
 
 

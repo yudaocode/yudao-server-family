@@ -33,7 +33,7 @@ class Store:
         return [11, 12]
 
 
-def _role(data_scope: int | None, dept_ids: str | None = None, status: int = 0) -> dict[str, Any]:
+def _role(data_scope: int | None, dept_ids: list[int | None] | None = None, status: int = 0) -> dict[str, Any]:
     return {"id": 1, "code": "r", "status": status, "data_scope": data_scope, "data_scope_dept_ids": dept_ids}
 
 
@@ -73,17 +73,17 @@ NOTHING = DeptDataPermission()
         ([_role(None)], DEPT, NOTHING, 0),
         ([_role(9)], DEPT, NOTHING, 0),
         # 自定义范围为空时仍含本部门；null 成员原样保留
-        ([_role(2, "[]")], DEPT, DeptDataPermission(dept_ids=(DEPT,)), 1),
+        ([_role(2, [])], DEPT, DeptDataPermission(dept_ids=(DEPT,)), 1),
         ([_role(2, None)], None, NOTHING, 1),
-        ([_role(2, "[20]")], None, DeptDataPermission(dept_ids=(20,)), 1),
-        ([_role(2, "[null]")], DEPT, DeptDataPermission(dept_ids=(None, DEPT)), 1),
+        ([_role(2, [20])], None, DeptDataPermission(dept_ids=(20,)), 1),
+        ([_role(2, [None])], DEPT, DeptDataPermission(dept_ids=(None, DEPT)), 1),
         # 用户没有部门：本部门、本部门及以下都不加部门
         ([_role(3), _role(4)], None, NOTHING, 1),
         ([_role(4)], DEPT, DeptDataPermission(dept_ids=(11, 12, DEPT)), 1),
         # 多个角色取并集，全部与仅本人并存时两个标记都在；用户只查一次
         ([_role(1), _role(5)], DEPT, DeptDataPermission(all=True, include_self=True), 0),
         (
-            [_role(5), _role(None), _role(3), _role(2, "[20]")],
+            [_role(5), _role(None), _role(3), _role(2, [20])],
             DEPT,
             DeptDataPermission(include_self=True, dept_ids=(DEPT, 20)),
             1,

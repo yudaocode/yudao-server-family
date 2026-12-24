@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.common.enums import STATUS_ENABLE
 from app.framework.common.exception import ServiceException
 from app.framework.common.pojo import PageParam, PageResult
-from app.framework.common.util.collection import dump_long_set
 from app.framework.common.util.text import has_text
 from app.framework.db import Database, auto_id
 from app.framework.operatelog import Diff, OperateLogWriter, OperateRecord, OperateRequest, dispatch
@@ -130,7 +129,7 @@ class RoleService:
             await self._validate_role_for_update(session, scope, role_id)
             values: dict[str, Any] = {"data_scope": data_scope}
             if dept_ids is not None:
-                values["data_scope_dept_ids"] = dump_long_set(dept_ids)
+                values["data_scope_dept_ids"] = dept_ids
             await repository.update_role(session, scope, role_id, values, self._db.now(), operator)
 
     async def delete_role(self, scope: TenantScope, request: OperateRequest, role_id: int) -> None:

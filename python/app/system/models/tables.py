@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from sqlalchemy import BigInteger, Column, Integer, MetaData, SmallInteger, String, Table, Text
 
-from app.framework.db import Bit, Deleted, LocalDateTime, NumericId
+from app.framework.db import Bit, Deleted, LocalDateTime, LongSet, NumericId
 
 metadata = MetaData()
 
@@ -181,7 +181,7 @@ role = Table(
     Column("code", String(100)),
     Column("sort", Integer),
     Column("data_scope", SmallInteger),
-    Column("data_scope_dept_ids", String(500)),
+    Column("data_scope_dept_ids", LongSet(500)),
     Column("status", SmallInteger),
     Column("type", SmallInteger),
     Column("remark", String(500)),
