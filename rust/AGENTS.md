@@ -235,7 +235,7 @@ src/permission/role/
 - 名称默认取 Java `application.yaml`（`yudao-server-websocket`、`-consumer`、`-exchange`、`-queue`，SSE 为 `yudao-server-sse` 前缀），可用 `YUDAO_WEBSOCKET_SENDER_TOPIC`/`_CONSUMER_GROUP`/`_EXCHANGE`/`_QUEUE`（SSE 为 `YUDAO_SSE_SENDER_*`）改。地址：Redis 复用 `YUDAO_REDIS_URL`，`YUDAO_KAFKA_BOOTSTRAP_SERVERS`（默认 `localhost:9092`）、`YUDAO_RABBITMQ_URL`（默认本机 5672 的 `guest` 账号）、`YUDAO_ROCKETMQ_NAME_SERVER`（默认 `127.0.0.1:9876`）。
 - 启动时连接并订阅，失败则启动失败；订阅在启动返回前生效，断开后每秒重连（RocketMQ 由客户端重连）。
 - Redis：Pub/Sub，`PUBLISH` 失败返回系统错误。
-- RabbitMQ：持久 Topic 交换机，每个实例声明 `{queue}-{UUID}` 持久、自动删除的队列，路由键空串，手动确认；发布等 Broker 确认，连同重连最长 5 秒，流控期间立即报错，发布通道断开后下次发送重连。
+- RabbitMQ：持久 Topic 交换机，每个实例声明 `{queue}-{UUID}` 持久、自动删除的队列，路由键空串，手动确认；发布等 Broker 确认，连同重连最长 5 秒，流控期间立即报错，发布通道断开后下次发送重连。每次连接（含声明与订阅）限 10 秒，启动时连不上则服务启动失败。
 - Kafka（`rskafka`）：主题不存在时建 1 分区；启动 30 秒内连不上则启动失败，发布最长 5 秒，断线重试间隔不超过 1 秒；每个实例从启动时的最新位置读各分区（不加入消费组，不重放历史，见 [DIFF.md](DIFF.md)），发送失败只记日志、接口照常成功（同 Java 捕获 `ExecutionException` 后记日志）。
 - RocketMQ（`rocketmq-client-rust`）：同步发送（3 秒超时），广播模式消费组，消费位置存在本机 `~/.rocketmq_offsets`（环境变量 `rocketmq.client.localOffsetStoreDir` 可改），首次从最新位置开始；主题要预先建好或开启 Broker 自动建主题，消费者只在启动与定时刷新路由时发现主题。
 
@@ -312,7 +312,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-- 单元测试写在被测模块旁的 `#[cfg(test)]` 里。跨模块的集成测试放在 crate 的 `tests/`，差分样本与 Java 探针放所属 crate 的 `tests/fixtures/`（R5、R23）。
+- 单元测试写在被测模块旁的 `#[cfg(test)]` 里。跨模块的集成测试放在 crate 的 `tests/`，差分样本与 Java 探针放所属 crate 的 `tests/fixtures/`（R5、R23）。`infra/src/job/testdata/` 与 `infra/src/file/filetype/testdata/` 放在模块旁是现有的例外，新样本不照搬。
 - 校验、数据范围计算、Cron（对照 `infra/src/job/testdata/` 的 Quartz 实跑样本）、验证码判定、字段差异、序列化这些纯逻辑，不连数据库就能测。
 - 改到可选 feature 下的代码时，带上该 feature 再跑一遍 clippy 和 test。改动依赖后，用 `cargo tree` 确认默认构建没有带进外部中间件的 SDK。
 - 用 `#[allow(...)]` 关掉 clippy 警告时写明原因。
@@ -356,9 +356,9 @@ cargo test --workspace
 
 | 主题 | 文件 |
 | --- | --- |
-| 登录、令牌、验证码 | `auth`、`auth_tenant_edges`、`auth_register_qrcode`、`captcha`、`token_tenant`、`token_cache_fault`、`oauth2_admin`、`oauth2_token_sequence` |
+| 登录、令牌、验证码 | `auth`、`auth_tenant_edges`、`auth_register_qrcode`、`captcha`、`token_tenant`、`token_cache_fault`、`token_cache_retry`、`oauth2_admin`、`oauth2_token_sequence` |
 | 租户、序列、表结构检查 | `tenant_pre_login`、`tenant_get_id_by_name`、`tenant_sequence`、`sequence_check`、`schema_check`、`explicit_id` |
-| System 管理端 | `system_admin`、`system_menu_post`、`mail`、`mail_failure_redaction`、`sms`、`sms_receipt_cleanup`、`social` |
+| System 管理端 | `system_admin`、`system_menu_post`、`mail`、`mail_failure_redaction`、`sms`、`sms_receipt_cleanup`、`social`、`config_id_and_blank_like` |
 | 公告、推送、任务 | `batch_c`、`push_lifecycle`、`push_cluster`、`sse_shutdown`、`job_reconcile` |
 | 地区、数据源、代码生成、Excel | `batch_d`、`codegen`、`excel` |
 | 文件与日志 | `file_storage`、`file_db_concurrency`、`file_upload_compensation`、`api_log_body`、`log_redaction` |
