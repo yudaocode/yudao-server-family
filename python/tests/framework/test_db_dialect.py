@@ -1,8 +1,12 @@
 """数据库方言差异（同 Go 参照 db 包）：连接串、bit(1)/bool、deleted int2、FIND_IN_SET。"""
 
+import asyncio
+import contextlib
 import hashlib
 import math
+from collections.abc import AsyncIterator
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
@@ -288,6 +292,105 @@ async def test_oceanbase_lock_row() -> None:
         conn.execute.side_effect = OperationalError("INSERT", {}, Exception(code, "x"))
         with pytest.raises(expected):
             await _lock_row(conn, SEND_LOCK_ROW, "a")
+
+
+class _LockServer:
+    """只模拟加锁的假 MySQL、OceanBase。exclusive 为假时 GET_LOCK 对谁都返回 1、RELEASE_LOCK 只认最后一个取到的会话
+    （OceanBase 首次并发申请同一锁名时会这样）；插入的主键被别的未结束事务占用时等它结束。"""
+
+    def __init__(self, version: str, *, exclusive: bool) -> None:
+        self.version, self.exclusive = version, exclusive
+        self.owners: dict[str, _LockConnection] = {}
+        self.rows: dict[int, asyncio.Lock] = {}
+        self.statements: list[str] = []
+        self.invalidated = 0
+
+    def database(self) -> Database:
+        db = Database(create_async_engine("mysql+asyncmy://u:p@127.0.0.1:1/d"), ZoneInfo("Asia/Shanghai"))
+        db.engine = SimpleNamespace(dialect=MY, connect=self.connect)  # type: ignore[assignment]
+        db._sessions = lambda bind: contextlib.nullcontext(Mock(info={}))  # type: ignore[assignment]
+        return db
+
+    @contextlib.asynccontextmanager
+    async def connect(self) -> AsyncIterator["_LockConnection"]:
+        yield _LockConnection(self)
+
+
+class _LockConnection:
+    def __init__(self, server: _LockServer) -> None:
+        self.server = server
+        self.held: list[asyncio.Lock] = []
+
+    async def execution_options(self, **_: Any) -> None: ...
+
+    async def commit(self) -> None: ...
+
+    async def invalidate(self) -> None:
+        self.server.invalidated += 1
+
+    @contextlib.asynccontextmanager
+    async def begin(self) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            while self.held:
+                self.held.pop().release()
+
+    async def execute(self, statement: Any, params: Any = None) -> Any:
+        sql, server, value = str(statement), self.server, None
+        server.statements.append(sql)
+        if "VERSION()" in sql:
+            value = server.version
+        elif "RELEASE_LOCK" in sql:
+            value = int(server.owners.get(params["key"]) is self)
+            if value:
+                del server.owners[params["key"]]
+        elif "GET_LOCK" in sql:
+            value = int(not server.exclusive or params["key"] not in server.owners)
+            if value:
+                server.owners[params["key"]] = self
+        elif sql.startswith("INSERT"):
+            row = server.rows.setdefault(params["id"], asyncio.Lock())
+            await row.acquire()
+            self.held.append(row)
+        return Mock(scalar_one=Mock(return_value=value))
+
+
+OCEANBASE_VERSION = "5.7.25-OceanBase_CE-v4.4.2.1"
+
+
+@pytest.mark.parametrize(("version", "row_statements"), [(OCEANBASE_VERSION, 2), ("8.4.0", 0)])
+async def test_named_lock_rejects_while_held(version: str, row_statements: int) -> None:
+    """持有者没结束时，第二个会话立即按锁忙返回，不去等占位行；只有 OceanBase 占用占位行。"""
+    server = _LockServer(version, exclusive=True)
+    db = server.database()
+    async with db.locked_transaction("sms_code_send", "13900000000", row=SEND_LOCK_ROW):
+        with pytest.raises(NamedLockBusyError):
+            async with asyncio.timeout(1), db.locked_transaction("sms_code_send", "13900000000", row=SEND_LOCK_ROW):
+                pass
+    assert len([sql for sql in server.statements if "system_sms_code" in sql]) == row_statements
+    assert server.owners == {} and server.invalidated == 0
+
+
+async def test_oceanbase_first_concurrent_get_lock() -> None:
+    """几个会话的 GET_LOCK 都返回 1 时，由占位行保证依次执行；没能按名字释放自己那把锁的连接作废，不还回连接池。"""
+    server = _LockServer(OCEANBASE_VERSION, exclusive=False)
+    db = server.database()
+    inside = most = finished = 0
+
+    async def send() -> None:
+        nonlocal inside, most, finished
+        async with db.locked_transaction("sms_code_send", "13900000000", row=SEND_LOCK_ROW):
+            inside += 1
+            most = max(most, inside)
+            await asyncio.sleep(0.01)
+            inside -= 1
+        finished += 1
+
+    async with asyncio.timeout(10):
+        await asyncio.gather(*(send() for _ in range(6)))
+    assert (most, finished) == (1, 6)
+    assert server.invalidated == 5
 
 
 def _sql(dialect: Dialect, stmt: Any) -> str:

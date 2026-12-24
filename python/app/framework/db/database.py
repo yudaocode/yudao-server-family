@@ -38,7 +38,7 @@ class NamedLockBusyError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class LockRow:
-    """OceanBase 上代替命名锁的占位行所在的表，与它没有默认值的非空列（除 id 外）。"""
+    """OceanBase 上与命名锁一起使用的占位行所在的表，与它没有默认值的非空列（除 id 外）。"""
 
     table: str
     columns: tuple[str, ...]
@@ -197,8 +197,8 @@ class Database:
         `命名空间:键`）的哈希，事务结束时自动释放；沿用旧版本的咨询锁名称时传入 `advisory_name`，新旧版本交叉运行时仍
         互斥；Oracle 用随事务释放的 `DBMS_LOCK`（`ORACLE_LOCK_SQL`），SQL Server 用随事务释放的 `sp_getapplock`
         （`SQL_SERVER_LOCK_SQL`），名称同 PostgreSQL。OceanBase 首次并发 `GET_LOCK` 同一名字时各会话可能各分配一个
-        锁编号、都返回成功（4.4.2 的 ObGetLockExecutor 先查后写），改用 row 表里的占位行（`_lock_row`），这时会等待
-        上一个持有者结束。事务固定
+        锁编号、都返回成功（4.4.2 的 ObGetLockExecutor 先查后写），所以取到锁后再占用 row 表里的占位行（`_lock_row`），
+        只有这种情况会等待上一个持有者结束，平时仍由 `GET_LOCK` 立即拒绝。事务固定
         READ COMMITTED：拿到锁之后的查询能看到上一个持有者已提交的写入（MySQL 默认的 REPEATABLE READ、部署把 PostgreSQL
         默认级别调高时，快照可能早于上一个持有者的提交）。拿不到锁时抛 NamedLockBusyError；`after_commit` 登记的回调在
         确认提交后立即调用。"""
@@ -206,16 +206,15 @@ class Database:
             raise ValueError(f"命名锁的命名空间须为 1–{_MAX_LOCK_NAMESPACE} 个字符")
         async with self.engine.connect() as conn:
             await conn.execution_options(isolation_level="READ COMMITTED")
-            if self.kind != MYSQL or await self._is_oceanbase(conn):
+            if self.kind != MYSQL:
                 async with conn.begin():
-                    if self.kind == MYSQL:
-                        await _lock_row(conn, row, f"{namespace}:{key}")
-                    elif not await _try_transaction_lock(conn, self.kind, advisory_name or f"{namespace}:{key}"):
+                    if not await _try_transaction_lock(conn, self.kind, advisory_name or f"{namespace}:{key}"):
                         raise NamedLockBusyError(namespace)
                     async with self._sessions(bind=conn) as session:
                         yield session
                 _run_after_commit(session)
                 return
+            oceanbase = await self._is_oceanbase(conn)
             lock = {"namespace": namespace, "key": key}
             try:
                 acquired = (await conn.execute(text(f"SELECT GET_LOCK({MYSQL_LOCK_NAME_SQL}, 0)"), lock)).scalar_one()
@@ -229,8 +228,11 @@ class Database:
             if acquired != 1:
                 raise NamedLockBusyError(namespace)
             try:
-                async with conn.begin(), self._sessions(bind=conn) as session:
-                    yield session
+                async with conn.begin():
+                    if oceanbase:
+                        await _lock_row(conn, row, f"{namespace}:{key}")
+                    async with self._sessions(bind=conn) as session:
+                        yield session
                 _run_after_commit(session)
             finally:
                 await self._release_mysql_lock(conn, lock)
@@ -245,10 +247,12 @@ class Database:
     @staticmethod
     async def _release_mysql_lock(conn: AsyncConnection, lock: Mapping[str, str]) -> None:
         """事务提交或回滚之后释放 MySQL 命名锁。释放失败不覆盖业务结果，作废连接让锁随连接关闭释放；被取消时同样作废
-        连接再继续取消。"""
+        连接再继续取消。没有返回 1 也算失败：OceanBase 上几个会话都取到同名锁时，按名字可能释放不到自己的那一把。"""
         try:
-            await conn.execute(text(f"SELECT RELEASE_LOCK({MYSQL_LOCK_NAME_SQL})"), lock)
+            released = (await conn.execute(text(f"SELECT RELEASE_LOCK({MYSQL_LOCK_NAME_SQL})"), lock)).scalar_one()
             await conn.commit()
+            if released != 1:
+                raise RuntimeError(f"RELEASE_LOCK 返回 {released}")
         except Exception as error:
             logger.warning("释放数据库命名锁失败，作废该连接", extra={"error": type(error).__name__})
             await conn.invalidate()
