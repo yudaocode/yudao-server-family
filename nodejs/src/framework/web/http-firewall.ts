@@ -4,7 +4,7 @@
  * - {@link installConnector} 对应 Tomcat 10.1 连接器，在 Express 之前执行，不带 CORS 响应头，也不写访问日志：路径与查询串里未编码的双引号、井号、
  *   尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，以及 ASCII 可打印字符以外的字节；路径里的编码斜杠 `%2F`（encodedSolidusHandling
  *   默认 reject）、编码反斜杠 `%5C`、空字符 `%00`，不能按 UTF-8 解码的百分号编码（`%zz`、`%80`），不以 `/` 开头，`..` 越过根目录；
- *   `TRACE` 方法。路径参数（`;` 到下一个 `/`）先去掉再看编码与 `..`，所以 `/a;%zz` 留给下面的防火墙拒绝。
+ *   `TRACE` 方法；Host 头重复或写法不合法。路径参数（`;` 到下一个 `/`）先去掉再看编码与 `..`，所以 `/a;%zz` 留给下面的防火墙拒绝。
  *   Java 的响应体是 Tomcat 的 HTML 错误页，这里为空。`OPTIONS *` 也在这一层返回，200 带 `Allow`。
  * - {@link rejectedByFirewall} 对应 Spring Security 6 默认的 StrictHttpFirewall，在 CORS、访问日志、租户上下文之后，认证之前：原始请求 URI
  *   不是规范路径（`//`、`/./`、`/../`、以 `/.` 或 `/..` 结尾），含分号、编码的句点或百分号、换行、回车与 U+2028、U+2029。
@@ -27,7 +27,10 @@ const UNENCODED = /[^\x20-\x7e]|["#<>[\\\]^`{|}]/;
 const ABSOLUTE_FORM = /^https?:\/\/(?:([^/?@]*)@)?([^/?@]*)(.*)$/is;
 
 /** 主机与端口：域名或 IPv4 每段以字母、数字开头和结尾，末尾可以有句点；IPv6 写在方括号里；端口可以为空。 */
-const HOST = /^(?:[a-z\d]+(?:-+[a-z\d]+)*(?:\.[a-z\d]+(?:-+[a-z\d]+)*)*\.?|\[([\da-f:.]+)\])(?::\d*)?$/i;
+const HOST = /^(?:[a-z\d]+(?:-+[a-z\d]+)*(?:\.[a-z\d]+(?:-+[a-z\d]+)*)*\.?|\[([\da-f:.]+)\])(?::(\d*))?$/i;
+
+/** Tomcat 按 int 读端口，不限 65535，超出 int 才拒绝。 */
+const MAX_PORT = 0x7fffffff;
 
 /** 路径参数：`;` 到下一个 `/` 之前。 */
 const PATH_PARAMETER = /;[^/]*/g;
@@ -75,24 +78,32 @@ function pathOf(url: string): string {
   return query < 0 ? url : url.slice(0, query);
 }
 
-/** 绝对形式里的主机能否被 Tomcat 接受（HttpParser#readHostDomainName、readHostIPv6），主机可以为空。 */
+/** 主机与端口能否被 Tomcat 接受（HttpParser#readHostDomainName、readHostIPv6），可以为空。 */
 function acceptableHost(host: string): boolean {
+  if (host === '') {
+    return true;
+  }
   const match = HOST.exec(host);
-  return host === '' || (match !== null && (match[1] === undefined || isIPv6(match[1])));
+  return match !== null && (match[1] === undefined || isIPv6(match[1])) && Number(match[2] ?? '') <= MAX_PORT;
 }
 
 /**
- * 去掉绝对形式请求目标（`http://主机/路径`，也接受 https）的协议、用户信息与主机，其它写法原样返回（Http11Processor#prepareRequest）。
- * HTTP/1.1 的主机与端口须同 Host 头一致；不一致、主机写法不合法或用户信息里有未编码的字符时返回 null，按 400 拒绝。
+ * 检查主机并去掉绝对形式请求目标（`http://主机/路径`，也接受 https）的协议、用户信息与主机，其它写法原样返回（Http11Processor#prepareRequest）。
+ * 返回 null 时按 400 拒绝：Host 头多于一个（值相同也算）；主机写法不合法；绝对形式的用户信息里有未编码的字符，或 HTTP/1.1 的主机、端口与 Host 头不一致。
+ * HTTP/1.0 的绝对形式以请求目标里的主机为准，不看 Host 头的写法。
  */
 export function originFormOf(request: IncomingMessage): string | null {
   const url = request.url ?? '';
+  const [hostHeader, ...duplicates] = request.headersDistinct.host ?? [];
+  if (duplicates.length > 0) {
+    return null;
+  }
   const match = ABSOLUTE_FORM.exec(url);
   if (match === null) {
-    return url;
+    return acceptableHost(hostHeader ?? '') ? url : null;
   }
   const [, userInfo = '', host = '', rest = ''] = match;
-  const sameHost = request.httpVersion === '1.0' || host.toLowerCase() === request.headers.host?.toLowerCase();
+  const sameHost = request.httpVersion === '1.0' || host.toLowerCase() === hostHeader?.toLowerCase();
   if (!sameHost || !acceptableHost(host) || UNENCODED.test(userInfo)) {
     return null;
   }
@@ -118,8 +129,11 @@ export function rejectedByFirewall(url: string): boolean {
  */
 export function installConnector(server: Server, app: RequestListener): RequestListener {
   const listener: RequestListener = (request, response) => {
+    const target = request.url ?? '';
     const url = originFormOf(request);
-    if (request.method === 'OPTIONS' && url !== null && pathOf(url) === '*' && !UNENCODED.test(url)) {
+    if (request.method === 'OPTIONS' && pathOf(target) === '*' && !UNENCODED.test(target)) {
+      // 主机被拒时 Tomcat 同样带 Allow
+      response.statusCode = url === null ? 400 : 200;
       response.setHeader('Allow', 'GET, HEAD, POST, PUT, DELETE, OPTIONS').end();
       return;
     }

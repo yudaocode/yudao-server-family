@@ -69,7 +69,8 @@ describe('请求地址的检查', () => {
 });
 
 describe('绝对形式的请求目标（Tomcat 10.1.55 实跑）', () => {
-  const of = (url: string, host?: string, httpVersion = '1.1') => originFormOf({ url, httpVersion, headers: { host } } as IncomingMessage);
+  const of = (url: string, host?: string, httpVersion = '1.1') =>
+    originFormOf({ url, httpVersion, headersDistinct: host === undefined ? {} : { host: [host] } } as unknown as IncomingMessage);
 
   it('去掉协议、用户信息与主机，没有路径时为 /', () => {
     for (const [url, want] of [
@@ -103,13 +104,25 @@ describe('绝对形式的请求目标（Tomcat 10.1.55 实跑）', () => {
     expect(of('http://other/p', undefined, '1.0')).toBe('/p');
   });
 
-  it('主机按 Tomcat 的规则检查，HTTP/1.0 也一样', () => {
-    for (const host of ['', 'localhost:', 'localhost:99999', 'a.', 'a--b.c-1', '999.1.1.1', 'xn--a', '[::1]:', '[::ffff:1.2.3.4]']) {
-      expect([of(`http://${host}/p`, host), of(`http://${host}/p`, undefined, '1.0')], host).toEqual(['/p', '/p']);
+  it('主机按 Tomcat 的规则检查：绝对形式与普通路径的 Host 头、HTTP/1.0 都一样', () => {
+    const all = (host: string) => [
+      ...[of(`http://${host}/p`, host), of(`http://${host}/p`, undefined, '1.0')],
+      ...[of('/p', host), of('/p', host, '1.0')],
+    ];
+    for (const host of [
+      ...['', 'localhost', 'yudao-server:48080', 'admin.example.com', '192.168.1.10:48080', '[fe80::1]:48080'],
+      ...['localhost:', 'localhost:99999', 'localhost:002147483647', 'a.', 'a--b.c-1', '999.1.1.1', 'xn--a', '[::1]:', '[::ffff:1.2.3.4]'],
+    ]) {
+      expect(all(host), host).toEqual(['/p', '/p', '/p', '/p']);
     }
-    for (const host of ['localhost:8a', 'a_b', '-a', 'a-.b', 'a..b', 'xn--', 'a%41', 'a!b', '[::1', '[::g]', '[::1]x', '[1::2::3]']) {
-      expect([of(`http://${host}/p`, host), of(`http://${host}/p`, undefined, '1.0')], host).toEqual([null, null]);
+    for (const host of [
+      ...['yudao_server:48080', 'localhost:8a', 'localhost:2147483648', 'localhost:-1', 'localhost, other', ':80', '*'],
+      ...['a_b', '-a', 'a-.b', 'a..b', 'xn--', 'a%41', 'a!b', '[::1', '[::g]', '[::1]x', '[1::2::3]', '[fe80::1%en0]'],
+    ]) {
+      expect(all(host), host).toEqual([null, null, null, null]);
     }
+    // HTTP/1.0 可以没有 Host 头；绝对形式以请求目标里的主机为准
+    expect([of('/p', undefined, '1.0'), of('http://localhost/p', 'a_b', '1.0')]).toEqual(['/p', '/p']);
   });
 
   it('其它写法原样返回，由连接器的检查拒绝', () => {
@@ -152,7 +165,7 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
     server.close();
   });
 
-  const send = async (method: string, path: string, headers: OutgoingHttpHeaders = {}) => {
+  const send = async (method: string, path: string, headers: OutgoingHttpHeaders | string[] = {}) => {
     const { port } = server.address() as AddressInfo;
     const outgoing = httpRequest({ host: '127.0.0.1', port, method, path, headers, agent: false }).end();
     const [response] = (await once(outgoing, 'response')) as [IncomingMessage];
@@ -192,6 +205,27 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
     const rejected = await send('GET', '*', { origin: ORIGIN });
     expect([rejected.status, rejected.body, rejected.headers.allow, rejected.headers.vary]).toEqual([400, '', undefined, undefined]);
     expect(logs).toEqual([]);
+  });
+
+  it('Host 头不合法或重复：由连接器拒绝，没有 CORS 头，不写访问日志；合法的主机、端口与 IPv6 照常处理', async () => {
+    for (const host of ['admin.example.com', 'yudao-server:48080', '10.0.0.8:48080', '[::1]:48080']) {
+      const got = await send('GET', PAGE, { host });
+      expect([got.status, got.body], host).toEqual([200, 'ok']);
+    }
+    await expect.poll(() => logs.length).toBe(4);
+    for (const hosts of [['yudao_server'], ['localhost:8a'], ['[::g]'], ['localhost', 'localhost'], ['localhost', 'other']]) {
+      // 对象写法不能发重复的 Host 头，改传原始头数组
+      const raw = hosts.flatMap((host) => ['Host', host]);
+      for (const method of ['GET', 'POST', 'OPTIONS', 'TRACE', 'PROPFIND']) {
+        const got = await send(method, PAGE, [...raw, 'Origin', ORIGIN, 'Access-Control-Request-Method', 'GET']);
+        expect([got.status, got.body, got.headers.vary, got.headers.allow], `${method} ${String(hosts)}`).toEqual([400, '', undefined, undefined]);
+      }
+      const asterisk = await send('OPTIONS', '*', raw);
+      expect([asterisk.status, asterisk.headers.allow], String(hosts)).toEqual([400, 'GET, HEAD, POST, PUT, DELETE, OPTIONS']);
+    }
+    // 代理转发头不影响 Host 的检查
+    expect((await send('GET', '/x', { 'x-forwarded-host': 'a_b' })).status).toBe(200);
+    expect(logs).toHaveLength(4);
   });
 
   it('绝对形式的请求目标：与普通路径走同一条链，访问日志记路径；主机与 Host 头不一致时拒绝', async () => {
