@@ -55,10 +55,10 @@ class OAuth2ClientSaveReqVO(ReqModel):
 
 class OAuth2ClientRespVO(RespModel):
     id: int
-    client_id: str
-    secret: str
-    name: str
-    logo: str
+    client_id: str | None
+    secret: str | None
+    name: str | None
+    logo: str | None
     description: str | None
     status: int
     access_token_validity_seconds: int
@@ -98,11 +98,11 @@ class OAuth2ClientRespVO(RespModel):
 
 class OAuth2AccessTokenRespVO(RespModel):
     id: int
-    access_token: str
-    refresh_token: str
+    access_token: str | None
+    refresh_token: str | None
     user_id: int
     user_type: int
-    client_id: str
+    client_id: str | None
     create_time: datetime | None
     expires_time: datetime | None
 

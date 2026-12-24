@@ -58,10 +58,10 @@ class LoginLogRespVO(RespModel):
     log_type: int
     user_id: int | None
     user_type: int
-    trace_id: str
-    username: str
+    trace_id: str | None
+    username: str | None
     result: int
-    user_ip: str
+    user_ip: str | None
     user_agent: str | None
     create_time: datetime | None
 

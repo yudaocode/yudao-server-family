@@ -23,8 +23,8 @@ class DictTypeSaveReqVO(ReqModel):
 
 class DictTypeRespVO(RespModel):
     id: int
-    name: str
-    type: str
+    name: str | None
+    type: str | None
     status: int
     remark: str | None
     create_time: datetime | None
@@ -43,8 +43,8 @@ class DictTypeRespVO(RespModel):
 
 class DictTypeSimpleRespVO(RespModel):
     id: int
-    name: str
-    type: str
+    name: str | None
+    type: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> DictTypeSimpleRespVO:
@@ -70,9 +70,9 @@ class DictDataSaveReqVO(ReqModel):
 class DictDataRespVO(RespModel):
     id: int
     sort: int
-    label: str
-    value: str
-    dict_type: str
+    label: str | None
+    value: str | None
+    dict_type: str | None
     status: int
     color_type: str | None
     css_class: str | None
@@ -96,9 +96,9 @@ class DictDataRespVO(RespModel):
 
 
 class DictDataSimpleRespVO(RespModel):
-    dict_type: str
-    value: str
-    label: str
+    dict_type: str | None
+    value: str | None
+    label: str | None
     color_type: str | None
     css_class: str | None
 
@@ -115,9 +115,9 @@ class DictDataSimpleRespVO(RespModel):
 
 class AppDictDataRespVO(RespModel):
     id: int
-    label: str
-    value: str
-    dict_type: str
+    label: str | None
+    value: str | None
+    dict_type: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> AppDictDataRespVO:

@@ -46,3 +46,12 @@ async def test_user_simple_list_rejects_malformed_post_ids(env: Env) -> None:
     # 只影响本租户
     assert await other.call("GET", "/system/user/get-simple", id=admin.user_id) == ok(None)
     assert (await other.call("GET", "/system/user/simple-list"))["code"] == 0
+
+
+async def test_profile_rejects_malformed_role_dept_ids(env: Env) -> None:
+    """个人信息的角色来自 RoleService#getRoleListFromCache，查询整行时解析 data_scope_dept_ids。"""
+    admin = await super_admin(env)
+    path = "/system/user/profile/get"
+    assert (await admin.call("GET", path))["code"] == 0
+    await env.sql("UPDATE system_role SET data_scope_dept_ids = '[{}]' WHERE tenant_id = :t", t=admin.tenant_id)
+    assert await admin.call("GET", path) == SYSTEM_ERROR

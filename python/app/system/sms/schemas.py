@@ -58,11 +58,11 @@ class SmsTemplateSendReqVO(ReqModel):
 
 class SmsChannelRespVO(RespModel):
     id: int
-    signature: str
-    code: str
+    signature: str | None
+    code: str | None
     status: int
     remark: str | None
-    api_key: str
+    api_key: str | None
     api_secret: str | None
     callback_url: str | None
     create_time: datetime | None
@@ -84,8 +84,8 @@ class SmsChannelRespVO(RespModel):
 
 class SmsChannelSimpleRespVO(RespModel):
     id: int
-    signature: str
-    code: str
+    signature: str | None
+    code: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> SmsChannelSimpleRespVO:
@@ -96,14 +96,14 @@ class SmsTemplateRespVO(RespModel):
     id: int
     type: int
     status: int
-    code: str
-    name: str
-    content: str
+    code: str | None
+    name: str | None
+    content: str | None
     params: list[str | None] | None
     remark: str | None
-    api_template_id: str
+    api_template_id: str | None
     channel_id: int
-    channel_code: str
+    channel_code: str | None
     create_time: datetime | None
 
     @classmethod
@@ -127,8 +127,8 @@ class SmsTemplateRespVO(RespModel):
 
 class SmsTemplateSimpleRespVO(RespModel):
     id: int
-    name: str
-    code: str
+    name: str | None
+    code: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> SmsTemplateSimpleRespVO:
@@ -158,14 +158,14 @@ class SmsLogRespVO(RespModel):
 
     id: int
     channel_id: int
-    channel_code: str
+    channel_code: str | None
     template_id: int
-    template_code: str
+    template_code: str | None
     template_type: int
-    template_content: str
+    template_content: str | None
     template_params: RawJson
-    api_template_id: str
-    mobile: str
+    api_template_id: str | None
+    mobile: str | None
     user_id: int | None
     user_type: int | None
     send_status: int

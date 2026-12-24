@@ -11,16 +11,16 @@ from app.framework.web.result import RespModel
 
 class ApiAccessLogRespVO(RespModel):
     id: int
-    trace_id: str
+    trace_id: str | None
     user_id: int
     user_type: int
-    application_name: str
-    request_method: str
-    request_url: str
+    application_name: str | None
+    request_method: str | None
+    request_url: str | None
     request_params: str | None
     response_body: str | None
-    user_ip: str
-    user_agent: str
+    user_ip: str | None
+    user_agent: str | None
     operate_module: str | None
     operate_name: str | None
     operate_type: int | None
@@ -40,23 +40,23 @@ class ApiErrorLogRespVO(RespModel):
     """processUserId 在 Java VO 里是 Integer。"""
 
     id: int
-    trace_id: str
+    trace_id: str | None
     user_id: int
     user_type: int
-    application_name: str
-    request_method: str
-    request_url: str
-    request_params: str
-    user_ip: str
-    user_agent: str
+    application_name: str | None
+    request_method: str | None
+    request_url: str | None
+    request_params: str | None
+    user_ip: str | None
+    user_agent: str | None
     exception_time: datetime
-    exception_name: str
-    exception_message: str
-    exception_root_cause_message: str
-    exception_stack_trace: str
-    exception_class_name: str
-    exception_file_name: str
-    exception_method_name: str
+    exception_name: str | None
+    exception_message: str | None
+    exception_root_cause_message: str | None
+    exception_stack_trace: str | None
+    exception_class_name: str | None
+    exception_file_name: str | None
+    exception_method_name: str | None
     exception_line_number: int
     process_status: int
     process_time: datetime | None

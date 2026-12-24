@@ -24,10 +24,10 @@ class ConfigSaveReqVO(ReqModel):
 
 class ConfigRespVO(RespModel):
     id: int
-    category: str
-    name: str
-    key: str
-    value: str
+    category: str | None
+    name: str | None
+    key: str | None
+    value: str | None
     type: int
     visible: bool
     remark: str | None

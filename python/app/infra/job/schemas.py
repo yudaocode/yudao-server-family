@@ -29,11 +29,11 @@ class JobRespVO(RespModel):
     """管理后台 - 定时任务 Response VO。"""
 
     id: int
-    name: str
+    name: str | None
     status: int
-    handler_name: str
+    handler_name: str | None
     handler_param: str | None
-    cron_expression: str
+    cron_expression: str | None
     retry_count: int
     retry_interval: int
     monitor_timeout: int

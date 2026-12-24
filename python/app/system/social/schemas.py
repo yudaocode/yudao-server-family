@@ -53,11 +53,11 @@ class SocialClientRespVO(RespModel):
     """与 Java 一样返回密钥（编辑表单回显）。"""
 
     id: int
-    name: str
+    name: str | None
     social_type: int
     user_type: int
-    client_id: str
-    client_secret: str
+    client_id: str | None
+    client_secret: str | None
     agent_id: str | None
     public_key: str | None
     status: int
@@ -120,10 +120,10 @@ class SocialUserRespVO(RespModel):
 
     id: int
     type: int
-    openid: str
+    openid: str | None
     token: str | None = None
     raw_token_info: str | None = None
-    nickname: str
+    nickname: str | None
     avatar: str | None
     raw_user_info: str | None = None
     code: str | None = None

@@ -28,14 +28,14 @@ def write_websites(values: list[str | None]) -> str:
 
 class AppTenantRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
 
 
 class TenantRespVO(RespModel):
     """管理后台 - 租户 Response VO，字段顺序与 Java 一致；登录前接口只填 id、name，其余为 null。"""
 
     id: int
-    name: str
+    name: str | None
     contact_name: str | None = None
     contact_mobile: str | None = None
     status: int | None = None
@@ -106,7 +106,7 @@ class TenantPackageRespVO(RespModel):
     """管理后台 - 租户套餐 Response VO；menuIds 按 Java HashSet 的顺序，历史数据里的 null 成员原样返回（在最前）。"""
 
     id: int
-    name: str
+    name: str | None
     status: int
     remark: str | None
     menu_ids: list[int | None] | None
@@ -126,7 +126,7 @@ class TenantPackageRespVO(RespModel):
 
 class TenantPackageSimpleRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> TenantPackageSimpleRespVO:

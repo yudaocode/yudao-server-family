@@ -38,11 +38,11 @@ class NotifyTemplateSendReqVO(ReqModel):
 
 class NotifyTemplateRespVO(RespModel):
     id: int
-    name: str
-    code: str
+    name: str | None
+    code: str | None
     type: int
-    nickname: str
-    content: str
+    nickname: str | None
+    content: str | None
     params: list[str | None] | None
     status: int
     remark: str | None
@@ -67,8 +67,8 @@ class NotifyTemplateRespVO(RespModel):
 
 class NotifyTemplateSimpleRespVO(RespModel):
     id: int
-    name: str
-    code: str
+    name: str | None
+    code: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> NotifyTemplateSimpleRespVO:
@@ -82,9 +82,9 @@ class NotifyMessageRespVO(RespModel):
     user_id: int
     user_type: int
     template_id: int
-    template_code: str
-    template_nickname: str
-    template_content: str
+    template_code: str | None
+    template_nickname: str | None
+    template_content: str | None
     template_type: int
     # 库里的 JSON 按 Map<String, Object> 读回后，由 yudao ObjectMapper 写出（Long 超出安全范围写字符串、Double 按
     # Java 文本）

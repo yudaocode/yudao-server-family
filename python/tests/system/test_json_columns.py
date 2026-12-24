@@ -13,6 +13,7 @@ from starlette.requests import Request
 from app.system.mail.schemas import MailTemplateSimpleRespVO
 from app.system.notify import router
 from app.system.notify.schemas import NotifyTemplateSimpleRespVO
+from app.system.permission.schemas import RoleSimpleRespVO
 from app.system.sms.schemas import SmsTemplateSimpleRespVO
 from app.system.tenant.schemas import TenantPackageSimpleRespVO
 from app.system.user.schemas import UserSimpleRespVO
@@ -22,6 +23,7 @@ COLUMNS: list[tuple[Callable[[RowMapping], Any], str]] = [
     (MailTemplateSimpleRespVO.of, "params"),
     (SmsTemplateSimpleRespVO.of, "params"),
     (TenantPackageSimpleRespVO.of, "menu_ids"),
+    (RoleSimpleRespVO.of, "data_scope_dept_ids"),
     (lambda row: UserSimpleRespVO.of(row, {}), "post_ids"),
 ]
 

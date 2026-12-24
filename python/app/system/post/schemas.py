@@ -24,8 +24,8 @@ class PostSaveReqVO(ReqModel):
 
 class PostRespVO(RespModel):
     id: int
-    name: str
-    code: str
+    name: str | None
+    code: str | None
     sort: int
     status: int
     remark: str | None
@@ -46,7 +46,7 @@ class PostRespVO(RespModel):
 
 class PostSimpleRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> PostSimpleRespVO:

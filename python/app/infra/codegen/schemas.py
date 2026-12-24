@@ -109,13 +109,13 @@ class CodegenColumnSaveReqVO(ReqModel):
 class CodegenTableRespVO(RespModel):
     id: int
     scene: int
-    table_name: str
-    table_comment: str
+    table_name: str | None
+    table_comment: str | None
     remark: str | None
-    module_name: str
-    business_name: str
-    class_name: str
-    class_comment: str
+    module_name: str | None
+    business_name: str | None
+    class_name: str | None
+    class_comment: str | None
     author: str | None
     template_type: int
     front_type: int
@@ -137,22 +137,22 @@ class CodegenTableRespVO(RespModel):
 class CodegenColumnRespVO(RespModel):
     id: int
     table_id: int
-    column_name: str
-    data_type: str
-    column_comment: str
+    column_name: str | None
+    data_type: str | None
+    column_comment: str | None
     nullable: bool
     primary_key: bool
     ordinal_position: int
-    java_type: str
-    java_field: str
+    java_type: str | None
+    java_field: str | None
     dict_type: str | None
     example: str | None
     create_operation: bool
     update_operation: bool
     list_operation: bool
-    list_operation_condition: str
+    list_operation_condition: str | None
     list_operation_result: bool
-    html_type: str
+    html_type: str | None
     create_time: datetime | None
 
     @classmethod

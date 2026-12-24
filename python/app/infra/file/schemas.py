@@ -23,7 +23,7 @@ class FileConfigSaveReqVO(ReqModel):
 
 class FileConfigRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
     storage: int
     master: bool
     config: dict[str, Any] | None
@@ -67,9 +67,9 @@ class FilePresignedUrlRespVO(RespModel):
 class FileRespVO(RespModel):
     id: int
     config_id: int | None
-    path: str
+    path: str | None
     name: str | None
-    url: str
+    url: str | None
     type: str | None
     size: int | None
     create_time: datetime | None

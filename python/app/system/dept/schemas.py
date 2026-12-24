@@ -33,7 +33,7 @@ class DeptSaveReqVO(ReqModel):
 
 class DeptRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
     parent_id: int
     sort: int
     leader_user_id: int | None
@@ -59,7 +59,7 @@ class DeptRespVO(RespModel):
 
 class DeptSimpleRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
     parent_id: int
 
     @classmethod

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -450,9 +450,9 @@ def _login_resp(created: AccessToken) -> AuthLoginRespVO:
     )
 
 
-def _distinct(values: object) -> list[str]:
-    """Java convertSet（HashSet，无序）：这里按首次出现顺序去重。"""
-    return list(dict.fromkeys(values))  # type: ignore[call-overload]
+def _distinct(values: Iterable[str | None]) -> list[str]:
+    """Java convertSet（HashSet，无序）：去掉 null（Oracle 的空串读出来就是 null），按首次出现顺序去重。"""
+    return list(dict.fromkeys(value for value in values if value is not None))
 
 
 def build_menu_tree(menus: Sequence[RowMapping]) -> list[MenuVO]:

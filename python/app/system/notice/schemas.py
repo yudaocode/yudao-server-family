@@ -22,7 +22,7 @@ class NoticeSaveReqVO(ReqModel):
 
 class NoticeRespVO(RespModel):
     id: int
-    title: str
+    title: str | None
     type: int
     content: str | None
     status: int | None

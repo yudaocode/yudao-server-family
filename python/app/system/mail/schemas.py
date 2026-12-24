@@ -63,10 +63,10 @@ class MailAccountRespVO(RespModel):
     """含明文密码（同 Java）。"""
 
     id: int
-    mail: str
-    username: str
-    password: str
-    host: str
+    mail: str | None
+    username: str | None
+    password: str | None
+    host: str | None
     port: int
     ssl_enable: bool
     starttls_enable: bool
@@ -91,7 +91,7 @@ class MailAccountRespVO(RespModel):
 
 class MailAccountSimpleRespVO(RespModel):
     id: int
-    mail: str
+    mail: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> MailAccountSimpleRespVO:
@@ -100,12 +100,12 @@ class MailAccountSimpleRespVO(RespModel):
 
 class MailTemplateRespVO(RespModel):
     id: int
-    name: str
-    code: str
+    name: str | None
+    code: str | None
     account_id: int
     nickname: str | None
-    title: str
-    content: str
+    title: str | None
+    content: str | None
     params: list[str | None] | None
     status: int
     remark: str | None
@@ -131,8 +131,8 @@ class MailTemplateRespVO(RespModel):
 
 class MailTemplateSimpleRespVO(RespModel):
     id: int
-    name: str
-    code: str
+    name: str | None
+    code: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> MailTemplateSimpleRespVO:
@@ -152,12 +152,12 @@ class MailLogRespVO(RespModel):
     cc_mails: list[str] | None
     bcc_mails: list[str] | None
     account_id: int
-    from_mail: str
+    from_mail: str | None
     template_id: int
-    template_code: str
+    template_code: str | None
     template_nickname: str | None
-    template_title: str
-    template_content: str
+    template_title: str | None
+    template_content: str | None
     template_params: RawJson
     send_status: int
     send_time: datetime | None

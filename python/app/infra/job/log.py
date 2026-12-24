@@ -49,7 +49,7 @@ from app.infra.models.tables import job_log
 class JobLogRespVO(RespModel):
     id: int
     job_id: int
-    handler_name: str
+    handler_name: str | None
     handler_param: str | None
     execute_index: int
     begin_time: datetime | None

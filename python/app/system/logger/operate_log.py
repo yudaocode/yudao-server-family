@@ -40,15 +40,15 @@ from app.system.models.tables import operate_log, users
 
 class OperateLogRespVO(RespModel):
     id: int
-    trace_id: str
+    trace_id: str | None
     user_id: int
     user_name: str | None
     user_type: int
-    type: str
-    sub_type: str
+    type: str | None
+    sub_type: str | None
     biz_id: int
-    action: str
-    extra: str
+    action: str | None
+    extra: str | None
     request_method: str | None
     request_url: str | None
     user_ip: str | None

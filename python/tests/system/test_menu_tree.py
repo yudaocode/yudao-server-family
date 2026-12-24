@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from app.system.auth.service import build_menu_tree
+from app.system.auth.service import _distinct, build_menu_tree
+from app.system.permission.schemas import MenuRespVO
 from app.system.permission.service import filter_disable_menus
 
 
@@ -37,3 +38,12 @@ def test_build_menu_tree() -> None:
     assert tree[0].children is None
     assert tree[1].children is not None and [node.id for node in tree[1].children] == [3]
     assert build_menu_tree([]) == []
+
+
+def test_null_text_columns() -> None:
+    """Oracle 把空串存成 NULL：响应照 Java 的 String 输出 null，权限标识集合去掉 null。"""
+    row = {**menu(1, 0), "path": None, "icon": None, "permission": None, "create_time": None}
+    (node,) = build_menu_tree([row])  # type: ignore[list-item]
+    assert (node.path, node.icon) == (None, None)
+    assert MenuRespVO.of(row).permission is None  # type: ignore[arg-type]
+    assert _distinct(["a", None, "b", "a"]) == ["a", "b"]

@@ -27,8 +27,8 @@ class RoleSaveReqVO(ReqModel):
 
 class RoleRespVO(RespModel):
     id: int
-    name: str
-    code: str
+    name: str | None
+    code: str | None
     sort: int
     status: int
     type: int
@@ -56,10 +56,11 @@ class RoleRespVO(RespModel):
 
 class RoleSimpleRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
 
     @classmethod
     def of(cls, row: RowMapping) -> RoleSimpleRespVO:
+        parse_long_set_keep_null(row["data_scope_dept_ids"])  # Java 查询整行时就解析 JSON 列，内容不合法时报错
         return cls(id=row["id"], name=row["name"])
 
 
@@ -84,8 +85,8 @@ class MenuSaveVO(ReqModel):
 
 class MenuRespVO(RespModel):
     id: int
-    name: str
-    permission: str
+    name: str | None
+    permission: str | None
     type: int
     sort: int
     parent_id: int
@@ -122,7 +123,7 @@ class MenuRespVO(RespModel):
 
 class MenuSimpleRespVO(RespModel):
     id: int
-    name: str
+    name: str | None
     parent_id: int
     type: int
 

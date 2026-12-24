@@ -66,7 +66,8 @@ class MessageBus:
 
     def _check_tenant_header(self, body: Any, tenant: str | bytes | None) -> None:
         """Java 在消费之前解析租户头，不合法就不投递，报文自带 tenantId 也一样。Redis 的拦截器忽略空串；Kafka、RabbitMQ
-        走 Spring 的监听方法，空串同样报错。RocketMQ 客户端吞掉钩子的异常，不在这里检查。"""
+        走 Spring 的监听方法，空串同样报错。RocketMQ 客户端吞掉钩子的异常，报文自带 tenantId 时照常投递；没有时 Java
+        按没有租户发给所有租户，这里由 `decode` 解析这个头，不合法就丢弃（有意不放宽租户隔离）。"""
         if self.config.kind == "redis":
             headers = body.get("headers", {}) if isinstance(body, dict) else None
             if not isinstance(headers, dict):

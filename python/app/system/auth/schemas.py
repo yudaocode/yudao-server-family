@@ -134,10 +134,10 @@ class AuthQrcodePollRespVO(RespModel):
 
 class UserVO(RespModel):
     id: int
-    nickname: str
+    nickname: str | None
     avatar: str | None
     dept_id: int | None
-    username: str
+    username: str | None
     email: str | None
 
 
@@ -146,7 +146,7 @@ class MenuVO(RespModel):
 
     id: int
     parent_id: int
-    name: str
+    name: str | None
     path: str | None
     component: str | None
     component_name: str | None

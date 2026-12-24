@@ -22,7 +22,7 @@ class DataSourceConfigRespVO(RespModel):
     """不含密码；主库的 createTime 为 null。"""
 
     id: int
-    name: str
-    url: str
-    username: str
+    name: str | None
+    url: str | None
+    username: str | None
     create_time: datetime | None

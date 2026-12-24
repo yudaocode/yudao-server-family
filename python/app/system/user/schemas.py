@@ -126,8 +126,8 @@ def _dept_name(row: RowMapping, depts: Mapping[int, RowMapping]) -> str | None:
 
 class UserRespVO(RespModel):
     id: int
-    username: str
-    nickname: str
+    username: str | None
+    nickname: str | None
     remark: str | None
     dept_id: int | None
     dept_name: str | None
@@ -165,7 +165,7 @@ class UserRespVO(RespModel):
 
 class UserSimpleRespVO(RespModel):
     id: int
-    nickname: str
+    nickname: str | None
     avatar: str | None
     sex: int | None
     dept_id: int | None
@@ -188,8 +188,8 @@ class UserSimpleRespVO(RespModel):
 
 class UserProfileRespVO(RespModel):
     id: int
-    username: str
-    nickname: str
+    username: str | None
+    nickname: str | None
     email: str | None
     mobile: str | None
     sex: int | None
