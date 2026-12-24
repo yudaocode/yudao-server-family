@@ -27,7 +27,7 @@ from app.framework.web.apilog import ApiLogConfig
 from app.framework.web.apilog_middleware import ApiLogMiddleware
 from app.framework.web.cors import CorsMiddleware
 from app.framework.web.errors import SystemExceptionMiddleware, install_exception_handlers
-from app.framework.web.firewall import HttpFirewallMiddleware
+from app.framework.web.firewall import ConnectorMiddleware, HttpFirewallMiddleware
 from app.framework.web.multipart import MultipartMiddleware
 from app.framework.web.openapi import YudaoFastAPI
 from app.framework.websocket.handler import MAX_FRAME_BYTES, HandshakeH11Protocol, TomcatWSProtocol
@@ -89,12 +89,13 @@ def create_app(config: Config, resources: Resources) -> FastAPI:
     app.state.api_log_dispatcher = services.api_log_dispatcher
     app.state.post_commit = services.post_commit
     install_exception_handlers(app)
-    # 由内到外：系统异常兜底 → API 日志（缓存请求体、访问日志）→ multipart 解析 → CORS → 请求地址防火墙
+    # 由内到外：系统异常兜底 → 请求防火墙 → API 日志（缓存请求体、访问日志）→ multipart 解析 → CORS → 连接器的地址检查
     app.add_middleware(SystemExceptionMiddleware)
+    app.add_middleware(HttpFirewallMiddleware)
     app.add_middleware(ApiLogMiddleware, config=ApiLogConfig(services.api_log_dispatcher, config.access_log_enable))
     app.add_middleware(MultipartMiddleware)
     app.add_middleware(CorsMiddleware)
-    app.add_middleware(HttpFirewallMiddleware)
+    app.add_middleware(ConnectorMiddleware)
     app.state.shutdown = shutdown_app
     app.state.close_long_connections = close_connections
     app.state.sse_handler = services.sse_handler

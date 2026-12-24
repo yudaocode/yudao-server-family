@@ -15,7 +15,7 @@ from uvicorn.server import ServerState
 
 from app.framework.common.enums import USER_TYPE_ADMIN
 from app.framework.security import LoginUser
-from app.framework.web.firewall import HttpFirewallMiddleware
+from app.framework.web.firewall import ConnectorMiddleware, HttpFirewallMiddleware
 from app.framework.websocket.handler import (
     CLOSE_MESSAGE_TOO_BIG,
     CLOSE_UNSUPPORTED_DATA,
@@ -90,9 +90,8 @@ async def test_upgrade_path_passes_firewall(target: bytes, expected: bytes) -> N
         await send({"type": "websocket.accept"})
         await send({"type": "websocket.close", "code": 1000, "reason": "websocket"})
 
-    config = uvicorn.Config(
-        HttpFirewallMiddleware(app), http=HandshakeH11Protocol, ws=TomcatWSProtocol, lifespan="off", log_config=None
-    )
+    guarded = ConnectorMiddleware(HttpFirewallMiddleware(app))
+    config = uvicorn.Config(guarded, http=HandshakeH11Protocol, ws=TomcatWSProtocol, lifespan="off", log_config=None)
     config.load()
     state = ServerState()
     server = await asyncio.get_running_loop().create_server(

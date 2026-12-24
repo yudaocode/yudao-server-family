@@ -104,7 +104,7 @@ def handshake_rejection(method: str, headers: Headers) -> Rejection | None:
 
 class HandshakeH11Protocol(H11Protocol):
     """只把地址通过请求防火墙、且通过 Spring 握手校验的升级请求交给 WebSocket 协议；其余照常作为 HTTP 请求交给应用：地址
-    被拒绝的由 `HttpFirewallMiddleware` 回应，方法、Upgrade、Connection、版本不对的由 `/infra/ws` 的 HTTP 路由回应（否则
+    被拒绝的由 `framework.web.firewall` 回应，方法、Upgrade、Connection、版本不对的由 `/infra/ws` 的 HTTP 路由回应（否则
     wsproto 会先按自己的规则拒绝）。"""
 
     def _should_upgrade(self) -> bool:

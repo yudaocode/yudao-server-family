@@ -220,4 +220,9 @@ async def test_cors(client: httpx.AsyncClient) -> None:
     assert "access-control-max-age" not in response.headers
     simple = await client.get("/admin-api/demo/open", headers={"Origin": "http://localhost:3000", "tenant-id": "1"})
     assert simple.headers["access-control-allow-origin"] == "http://localhost:3000"
+    # 不是跨域的请求也带 Vary，不带其它跨域响应头
+    plain = await client.get("/admin-api/demo/open")
+    vary = "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+    assert simple.headers["vary"] == plain.headers["vary"] == vary
+    assert not [name for name in plain.headers if name.startswith("access-control-")]
     assert simple.json() == result(0, "", 1)

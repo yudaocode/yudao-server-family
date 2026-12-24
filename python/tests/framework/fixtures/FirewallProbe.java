@@ -1,4 +1,5 @@
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -22,7 +23,7 @@ import org.springframework.security.web.util.matcher.AnyRequestMatcher;
  * 固定 Java 依赖里的 Tomcat 加 Spring Security 默认防火墙，逐个发原始请求，打印 HTTP 状态。错误页 /error 与安全过滤器的
  * 转发类型都取 Spring Boot 的默认值：转发到 /error 时防火墙会再检查一次请求方法，TRACE、CONNECT 的最终状态由此决定。
  * 不启动应用、不连库；到达 Servlet 的请求返回 200。输出：类别、请求行里的路径、查询串或方法（十六进制）、状态、
- * 响应体长度。
+ * 响应体长度、由谁回应（connector 是 Tomcat 连接器，没有进入过滤器链；outer 是进入了过滤器链）。
  *
  * @author HUIHUI
  */
@@ -43,8 +44,15 @@ public class FirewallProbe {
                 resp.getOutputStream().write("ok".getBytes(StandardCharsets.UTF_8));
             }
         };
+        Filter outer = (request, response, chain) -> {
+            ((HttpServletResponse) response).setHeader("X-Outer", "1");
+            chain.doFilter(request, response);
+        };
         WebServer server = factory.getWebServer(context -> {
             context.addServlet("ok", servlet).addMapping("/");
+            // 与 CorsFilter 一样排在安全过滤器之外：响应里没有这个头，说明请求没有进入过滤器链
+            context.addFilter("outer", outer)
+                    .addMappingForUrlPatterns(EnumSet.of(DispatcherType.REQUEST), false, "/*");
             context.addFilter("security", proxy)
                     .addMappingForUrlPatterns(dispatchers, false, "/*");
         });
@@ -89,6 +97,12 @@ public class FirewallProbe {
             all.add(ascii("/p/" + text));
             all.add(ascii("/p/" + text + "/b"));
         }
+        // 越过根目录的写法由 Tomcat 规范化路径时拒绝
+        for (String text : List.of("/..", "/../x", "/%2e%2e/x", "/p/../../x", "/p/%2e%2e/%2E%2E/x", "/p/..;a/../../x", "/p/../..",
+                "/p/a/../../x", "/p/a/../../../x", "//../x", "/./../x", "/;a/../x", "/..;a/x", "/...", "/..x", "/.", "/./", "//", "/;", "/p;a=b",
+                "/p;a/../../x", "/p/a;%zz", "/p/a;%2F", "/p/a;%80", "/p/%2e%2e%2f", "/p/%252e", "p", "p/ab", "*")) {
+            all.add(ascii(text));
+        }
         return all;
     }
 
@@ -132,7 +146,8 @@ public class FirewallProbe {
             for (byte item : label) {
                 hex.append(String.format("%02x", item));
             }
-            System.out.println(kind + "\t" + hex + "\t" + status + "\t" + (end < 0 ? -1 : response.length() - end - 4));
+            System.out.println(kind + "\t" + hex + "\t" + status + "\t" + (end < 0 ? -1 : response.length() - end - 4)
+                    + "\t" + (response.contains("\r\nX-Outer: 1\r\n") ? "outer" : "connector"));
         }
     }
 
