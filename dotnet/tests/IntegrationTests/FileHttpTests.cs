@@ -330,7 +330,10 @@ public sealed class FileHttpTests(ServerFixture fixture)
         }
     }
 
-    /// <summary>先写内容再登记：文件名超过 infra_file.name 的 256 时登记失败，内容行留在库里，没有记录。</summary>
+    /// <summary>
+    /// 先写内容再登记：infra_file 的列超宽时登记失败，内容行留在库里，没有记录。文件名 304 个字符，超过 name 的 256；
+    /// SQL Server 的 name 是 512，上传部分头也只有 512 字节，改用 250 个汉字的目录，编码后让 url 超过 2048。
+    /// </summary>
     [Fact]
     public async Task UploadKeepsContentWhenTheRecordFails()
     {
@@ -339,7 +342,8 @@ public sealed class FileHttpTests(ServerFixture fixture)
         {
             var configId = await CreateDbConfigAsync(token, "it-long-" + AdminSeed.Tag());
             Http.AssertSuccess(await ConfigAsync(HttpMethod.Put, $"/update-master?id={configId}", token));
-            AdminSeed.AssertSystemError(await UploadAsync(token, Jpeg, new string('a', 300) + ".jpg"));
+            var directory = fixture.IsSqlServer ? new string('目', 250) : null;
+            AdminSeed.AssertSystemError(await UploadAsync(token, Jpeg, new string('a', 300) + ".jpg", directory));
             Assert.Equal(1, await AdminSeed.ScalarAsync(fixture,
                 "SELECT COUNT(*) FROM infra_file_content WHERE config_id = @configId AND deleted = 0", new { configId }));
             Assert.Equal(0, await AdminSeed.ScalarAsync(fixture, "SELECT COUNT(*) FROM infra_file WHERE config_id = @configId", new { configId }));

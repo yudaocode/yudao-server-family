@@ -105,16 +105,17 @@ public sealed class RolePermissionHttpTests(ServerFixture fixture)
     }
 
     /// <summary>
-    /// 操作日志不截断（Java 9be291b8 实跑）：User-Agent 正好等于列宽 512 时原样写入；513 时写库失败，只丢操作日志，角色照常创建。
+    /// 操作日志不截断（Java 9be291b8 实跑）：User-Agent 正好等于列宽时原样写入；多一个字符时写库失败，只丢操作日志，角色照常创建。
+    /// user_agent 列宽 512，SQL Server 是 1024。
     /// </summary>
     [Theory]
-    [InlineData(512, 1)]
-    [InlineData(513, 0)]
-    public async Task OversizedUserAgentLosesOnlyTheOperateLog(int length, long logs)
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    public async Task OversizedUserAgentLosesOnlyTheOperateLog(int excess, long logs)
     {
         var token = await AdminSeed.AdminTokenAsync(fixture);
         var suffix = AdminSeed.Tag();
-        var agent = suffix + new string('a', length - suffix.Length);
+        var agent = suffix + new string('a', (fixture.IsSqlServer ? 1024 : 512) + excess - suffix.Length);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/admin-api/system/role/create")
         {
             Content = JsonContent.Create(new { name = "it 角色 " + suffix, code = "it_ua_" + suffix, sort = 1, status = 0 }),

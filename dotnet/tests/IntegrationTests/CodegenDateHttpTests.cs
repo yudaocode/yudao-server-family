@@ -204,7 +204,8 @@ public sealed class CodegenDateHttpTests(ServerFixture fixture)
         Task<JsonElement> CallGeneratedAsync(HttpMethod method, string url, object? json = null) =>
             Http.SendAsync(client, method, "/admin-api/infra/it-date" + url, json, 1, token);
         Task<JsonElement> PageAsync(string query) => CallGeneratedAsync(HttpMethod.Get, "/page?pageNo=1&pageSize=10&" + query);
-        static string Q(string name, string value) => name + "=" + Uri.EscapeDataString(value);
+        // 参数名里的方括号也要编码，未编码的会被请求防火墙拒绝（同 Tomcat）
+        static string Q(string name, string value) => Uri.EscapeDataString(name) + "=" + Uri.EscapeDataString(value);
         async Task<long[]> IdsAsync(string query) =>
             [.. Http.AssertSuccess(await PageAsync(query)).GetProperty("list").EnumerateArray().Select(row => AdminSeed.AssertJavaLong(row.GetProperty("id")))];
 
