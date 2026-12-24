@@ -43,8 +43,6 @@
 | 接口文档 | Springdoc | utoipa | swaggo/swag | @nestjs/swagger | FastAPI OpenAPI | Microsoft.AspNetCore.OpenApi | swagger-php |
 | 单元测试 | JUnit + Mockito     | cargo test        | go test         | Vitest              | pytest              | xUnit               | PHPUnit           |
 
-设置 `YUDAO_OPENAPI_ENABLE=true` 后，可通过 `GET /v3/api-docs` 获取 OpenAPI 文档。Python 默认开启，其它语言默认关闭。
-
 ## 🐯 平台简介
 
 **芋道**，以开发者为中心，打造中国第一流的快速开发平台，全部开源，个人与企业可 100% 免费使用。

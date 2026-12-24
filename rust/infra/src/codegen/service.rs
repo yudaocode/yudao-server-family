@@ -12,6 +12,7 @@ use sea_orm::{
     EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted, mark_deleted_by, not_deleted};
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -169,13 +170,13 @@ pub(crate) async fn select_table_page(
     query: TablePageQuery,
 ) -> Result<PageResult<codegen_table::Model>> {
     let mut select = tables();
-    if let Some(value) = query.table_name.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.table_name.filter(|value| has_text(value)) {
         select = select.filter(TableCol::TableName.contains(value));
     }
-    if let Some(value) = query.table_comment.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.table_comment.filter(|value| has_text(value)) {
         select = select.filter(TableCol::TableComment.contains(value));
     }
-    if let Some(value) = query.class_name.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.class_name.filter(|value| has_text(value)) {
         select = select.filter(TableCol::ClassName.contains(value));
     }
     // `betweenIfPresent`：两端都有值时才加条件

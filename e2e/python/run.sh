@@ -25,7 +25,8 @@ usage() {
 
 选项：
   --suite NAME            integration、e2e 或 all，默认 e2e
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss（integration 只跑标了 postgresql 的用例）
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
+                          opengauss、mogdb、gaussdb 或 vastbase（PostgreSQL 系的 integration 只跑标了 postgresql 的用例）
   --pattern GLOB          只运行匹配的 HTTP 用例文件，默认 test_*.py
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4、mariadb:11.4 或 pingcap/tidb:v8.5.8
@@ -85,7 +86,7 @@ while [[ $# -gt 0 ]]; do
       shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase)$ ]] || { echo "--db 不支持 $DB_KIND（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --pattern)
       TEST_PATTERN="${2:?--pattern 需要参数}"
@@ -136,7 +137,7 @@ fi
 
 # 真库集成测试大多按 MySQL 写；PostgreSQL 只跑两种库通用、标了 postgresql 的用例
 PYTEST_MARK="integration"
-[[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]] && PYTEST_MARK="integration and postgresql"
+[[ "$DB_KIND" =~ ^(postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase)$ ]] && PYTEST_MARK="integration and postgresql"
 
 # 强隔离：本轮只使用自己构造的库连接
 unset YUDAO_DATABASE_URL YUDAO_REDIS_URL YUDAO_TEST_DATABASE_URL YUDAO_TEST_REDIS_URL
@@ -172,7 +173,7 @@ PY
 
 source "$REPO_ROOT/e2e/support/kingbase.sh"
 source "$REPO_ROOT/e2e/support/compatible-db.sh"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb)$ ]]; then
   configure_compatible_db
 elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
@@ -303,7 +304,7 @@ if [[ $FILE_STORAGE -eq 1 ]]; then start_file_storage; fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-log "run-id=$RUN_ID suite=$SUITE docker-context=$DOCKER_CONTEXT_NAME db=$DB_KIND image=$DB_IMAGE redis=$REDIS_IMAGE"
+log "run-id=$RUN_ID suite=$SUITE docker-context=$DOCKER_CONTEXT_NAME db=${DB_PRODUCT:-$DB_KIND} image=$DB_IMAGE redis=$REDIS_IMAGE"
 
 # 依赖严格按 uv.lock；不改全局配置，只在 python/.venv 安装
 sync_args=(--frozen)
@@ -319,8 +320,8 @@ SERVER_PYTHON="$PY_DIR/.venv/bin/python"
 [[ -x "$SERVER_PYTHON" ]] || fail "找不到 $SERVER_PYTHON"
 log "服务解释器：$("$SERVER_PYTHON" -I -c 'import sys; print(sys.version.split()[0])')"
 
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
-  "start_$DB_KIND"
+if [[ -n "$DB_STARTER" ]]; then
+  "$DB_STARTER"
 elif [[ "$DB_KIND" == kingbase ]]; then
   start_kingbase
 elif [[ "$DB_KIND" == postgresql ]]; then

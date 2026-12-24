@@ -10,6 +10,7 @@ use sea_orm::{
     QueryOrder, QuerySelect, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::web::{paginate, validate};
 use yudao_framework::{Error, Result};
@@ -210,7 +211,7 @@ pub(super) async fn get_file_config_page<C: ConnectionTrait>(
     query: FileConfigPageQuery,
 ) -> Result<PageResult<Model>> {
     let mut select = alive();
-    if let Some(name) = query.name.filter(|value| !value.is_empty()) {
+    if let Some(name) = query.name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
     if let Some(storage) = query.storage {

@@ -12,8 +12,9 @@ use sea_orm::{
 use serde_json::Value;
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::common::util::str::is_hutool_blank;
-use yudao_framework::db::{find_in_set, mark_deleted_by, not_deleted};
+use yudao_framework::db::{find_in_set, mark_deleted_by, not_deleted, select_one};
 use yudao_framework::mq::LocalEvent;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
@@ -39,9 +40,9 @@ use crate::user::repo as user_repo;
 /// `send_exception` 列为 `varchar(4096)`。
 const SEND_EXCEPTION_MAX_CHARS: usize = 4096;
 
-/// Java `@Mapper` 的 `LIKE '%x%'` 条件只在非空串时生效。
-fn non_empty(value: Option<String>) -> Option<String> {
-    value.filter(|value| !value.is_empty())
+/// Java `likeIfPresent`：只含空白的条件不生效。
+fn like_text(value: Option<String>) -> Option<String> {
+    value.filter(|value| has_text(value))
 }
 
 // ========== 邮箱账号 ==========
@@ -77,6 +78,7 @@ pub(super) async fn create_mail_account<C: ConnectionTrait>(
 ) -> Result<i64> {
     let now = yudao_framework::common::util::time::now();
     let model = mail_account::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         mail: Set(req.mail.unwrap_or_default()),
         username: Set(req.username.unwrap_or_default()),
         password: Set(req.password.unwrap_or_default()),
@@ -91,11 +93,7 @@ pub(super) async fn create_mail_account<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?
-        .id)
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// 字段都已校验非 null，整行更新。
@@ -202,10 +200,10 @@ pub(super) async fn get_mail_account_page<C: ConnectionTrait>(
 ) -> Result<PageResult<mail_account::Model>> {
     use mail_account::Column;
     let mut select = accounts();
-    if let Some(mail) = non_empty(query.mail) {
+    if let Some(mail) = like_text(query.mail) {
         select = select.filter(Column::Mail.contains(mail));
     }
-    if let Some(username) = non_empty(query.username) {
+    if let Some(username) = like_text(query.username) {
         select = select.filter(Column::Username.contains(username));
     }
     paginate(select.order_by_desc(Column::Id), db, page).await
@@ -238,10 +236,7 @@ async fn get_mail_template_by_code<C: ConnectionTrait>(
     db: &C,
     code: &str,
 ) -> Result<Option<mail_template::Model>> {
-    Ok(templates()
-        .filter(mail_template::Column::Code.eq(code))
-        .one(db)
-        .await?)
+    select_one(templates().filter(mail_template::Column::Code.eq(code)), db).await
 }
 
 async fn validate_mail_template_exists<C: ConnectionTrait>(db: &C, id: Option<i64>) -> Result<i64> {
@@ -284,6 +279,7 @@ pub(super) async fn create_mail_template<C: ConnectionTrait>(
     let content = req.content.unwrap_or_default();
     let now = yudao_framework::common::util::time::now();
     let model = mail_template::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(req.name.unwrap_or_default()),
         code: Set(code),
         account_id: Set(req.account_id.unwrap_or_default()),
@@ -299,11 +295,7 @@ pub(super) async fn create_mail_template<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?
-        .id)
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// `status` 是 `tinyint`：Java 写入超出范围的值时数据库报错（系统异常），这里同样报系统异常。
@@ -389,10 +381,10 @@ pub(super) async fn get_mail_template_page<C: ConnectionTrait>(
     if let Some(status) = query.status {
         select = select.filter(Column::Status.eq(status));
     }
-    if let Some(code) = non_empty(query.code) {
+    if let Some(code) = like_text(query.code) {
         select = select.filter(Column::Code.contains(code));
     }
-    if let Some(name) = non_empty(query.name) {
+    if let Some(name) = like_text(query.name) {
         select = select.filter(Column::Name.contains(name));
     }
     if let Some(account_id) = query.account_id {

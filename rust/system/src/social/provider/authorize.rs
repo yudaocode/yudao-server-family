@@ -2,7 +2,7 @@
 
 use yudao_framework::redis::RedisConnection;
 
-use super::http::{build_url, encode};
+use super::http::{build_url, encode, url_encode};
 use super::{AuthRequest, Source, state};
 
 impl AuthRequest<'_> {
@@ -85,8 +85,7 @@ impl AuthRequest<'_> {
                 "https://open.weixin.qq.com/connect/oauth2/authorize",
                 &[
                     ("appid", client_id),
-                    // JustAuth `GlobalAuthUtils.urlEncode(null)` 返回 null
-                    ("redirect_uri", redirect_uri.as_deref().map(encode)),
+                    ("redirect_uri", redirect_uri.as_deref().map(url_encode)),
                     ("response_type", Some("code".to_string())),
                     ("scope", Some("snsapi_userinfo".to_string())),
                     ("state", Some(format!("{state}#wechat_redirect"))),

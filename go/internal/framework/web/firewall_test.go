@@ -1,8 +1,15 @@
 package web
 
 import (
+	"bufio"
+	_ "embed"
+	"encoding/hex"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -10,7 +17,7 @@ import (
 
 // TestFirewallRejectsLikeTomcatAndSpring Tomcat 的编码斜杠与 StrictHttpFirewall 的默认拒绝项（e2e
 // test_infra_file.FileUploadTest.test_download_errors、test_file_content.FileUploadDownloadTest.test_download_paths，Java 9be291b8）：
-// HTTP 400、空响应体、不进入路由；查询串不检查。
+// HTTP 400、空响应体、不进入路由；查询串里的这些片段不检查。
 func TestFirewallRejectsLikeTomcatAndSpring(t *testing.T) {
 	router := gin.New()
 	router.Use(Firewall())
@@ -35,6 +42,48 @@ func TestFirewallRejectsLikeTomcatAndSpring(t *testing.T) {
 		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 		if recorder.Body.String() != "routed" {
 			t.Errorf("%s 不应拒绝: %d", target, recorder.Code)
+		}
+	}
+}
+
+//go:embed testdata/firewall_java_probe.tsv
+var firewallSamples string
+
+// TestFirewallMatchesJava 按字节重放 Java 9be291b8 的 Tomcat 与 Spring Security 实跑过的请求（testdata/FirewallProbe.java 生成），
+// 经真实的 net/http 服务比较状态：路径与查询串里每个字节的原样和编码写法、非法 UTF-8、规范路径、请求方法。
+func TestFirewallMatchesJava(t *testing.T) {
+	router := gin.New()
+	router.Use(Firewall())
+	router.NoRoute(func(c *gin.Context) { c.String(http.StatusOK, "routed") })
+	server := httptest.NewServer(router)
+	defer server.Close()
+	send := func(method string, target []byte) (int, error) {
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", method, target); err != nil {
+			return 0, err
+		}
+		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			return 0, err
+		}
+		return response.StatusCode, response.Body.Close()
+	}
+	for line := range strings.Lines(firewallSamples) {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		target, err := hex.DecodeString(fields[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, err := send(fields[0], target)
+		if err != nil {
+			t.Fatalf("%s %q：%v", fields[0], target, err)
+		}
+		if strconv.Itoa(status) != fields[2] {
+			t.Errorf("%s %q：%d，Java 为 %s", fields[0], target, status, fields[2])
 		}
 	}
 }

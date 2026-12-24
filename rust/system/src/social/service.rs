@@ -25,6 +25,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{
     mark_deleted, mark_deleted_by, not_deleted, select_one, signed_id_select,
 };
@@ -133,6 +134,7 @@ pub(super) async fn create_social_client<C: ConnectionTrait>(
     validate_client_unique(db, tenant, None, user_type, social_type).await?;
     let now = yudao_framework::common::util::time::now();
     let model = social_client::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         name: Set(req.name.unwrap_or_default()),
         social_type: Set(social_type as i16),
         user_type: Set(user_type as i16),
@@ -148,11 +150,7 @@ pub(super) async fn create_social_client<C: ConnectionTrait>(
         tenant_id: Set(tenant.insert_id()?),
         ..Default::default()
     };
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec(db)
-        .await?
-        .last_insert_id)
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// `updateById`：为空的字段不更新（`agentId`、`publicKey` 置空不生效，与 Java 一致）。
@@ -256,7 +254,7 @@ pub(super) async fn get_social_client_page<C: ConnectionTrait>(
 ) -> Result<PageResult<social_client::Model>> {
     use social_client::Column;
     let mut select = client_scoped(tenant);
-    if let Some(name) = query.name.filter(|value| !value.is_empty()) {
+    if let Some(name) = query.name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
     if let Some(value) = query.social_type {
@@ -265,7 +263,7 @@ pub(super) async fn get_social_client_page<C: ConnectionTrait>(
     if let Some(value) = query.user_type {
         select = select.filter(Column::UserType.eq(value));
     }
-    if let Some(value) = query.client_id.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.client_id.filter(|value| has_text(value)) {
         select = select.filter(Column::ClientId.contains(value));
     }
     if let Some(value) = query.status {
@@ -905,10 +903,10 @@ pub(super) async fn get_social_user_page<C: ConnectionTrait>(
     if let Some(value) = query.r#type {
         select = select.filter(Column::Type.eq(value));
     }
-    if let Some(value) = query.nickname.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.nickname.filter(|value| has_text(value)) {
         select = select.filter(Column::Nickname.contains(value));
     }
-    if let Some(value) = query.openid.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.openid.filter(|value| has_text(value)) {
         select = select.filter(Column::Openid.contains(value));
     }
     select = match query.create_time {

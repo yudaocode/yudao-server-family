@@ -14,6 +14,7 @@ use sea_orm::{
 };
 use sha2::{Digest, Sha256};
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -244,10 +245,10 @@ pub(super) async fn get_file_page<C: ConnectionTrait>(
     query: FilePageQuery,
 ) -> Result<PageResult<Model>> {
     let mut select = alive();
-    if let Some(path) = query.path.filter(|value| !value.is_empty()) {
+    if let Some(path) = query.path.filter(|value| has_text(value)) {
         select = select.filter(Column::Path.contains(path));
     }
-    if let Some(kind) = query.r#type.filter(|value| !value.is_empty()) {
+    if let Some(kind) = query.r#type.filter(|value| has_text(value)) {
         select = select.filter(Column::Type.contains(kind));
     }
     select = match query.create_time {

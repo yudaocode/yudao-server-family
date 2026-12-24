@@ -26,7 +26,8 @@ usage() {
   --node PATH             Node 可执行文件，默认 PATH 中的 node（主版本须与 nodejs/.node-version 一致）
   --skip-build            不构建，直接使用 nodejs/dist
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
+                          opengauss、mogdb、gaussdb、vastbase 或 sqlserver
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --tidb-image IMAGE      TiDB 镜像
   --kingbase-image IMAGE  金仓 PG 模式镜像
@@ -44,7 +45,7 @@ usage() {
   -h, --help              显示本说明
 
 依赖：bash、docker、python3（3.9 及以上）、openssl、htpasswd；构建时还需要 pnpm（与 node 同目录或在 PATH 中）。
-超时：数据库初始化 180 秒，服务启动 120 秒（机器负载高时启动可能超过 30 秒），超时即失败。
+超时：数据库初始化 180 秒，服务启动 600 秒（实测负载 150 时只加载模块就要 220 秒），超时即失败。
 日志：e2e/nodejs/target/runs/<run-id>/（build.log、server-block-puzzle.log、server-click-word.log、
   server-picture-word.log、unittest.log、db.log、redis.log）。
 EOF
@@ -68,7 +69,7 @@ SERVER_LOG_LEVEL="info"
 KEEP_LOGS=0
 TEST_PATTERN="test_*.py"
 DB_TIMEOUT_SECONDS=180
-SERVER_TIMEOUT_SECONDS=120
+SERVER_TIMEOUT_SECONDS=600
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -77,7 +78,7 @@ while [[ $# -gt 0 ]]; do
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|sqlserver)$ ]] || { echo "--db 不支持 $DB_KIND（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --tidb-image) TIDB_IMAGE="${2:?--tidb-image 需要参数}"; shift 2 ;;
@@ -149,7 +150,7 @@ PY
 
 source "$REPO_ROOT/e2e/support/kingbase.sh"
 source "$REPO_ROOT/e2e/support/compatible-db.sh"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb|sqlserver)$ ]]; then
   configure_compatible_db
 elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
@@ -207,6 +208,11 @@ SUCCEEDED=0
 
 mkdir -p "$RUN_DIR"
 chmod 700 "$RUN_DIR"
+if [[ "$DB_PRODUCT" == gaussdb ]]; then
+  # GaussDB 内置 dual 视图，导入时跳过脚本开头建 dual 表的一段，做法同 sql/tools/gaussdb/create_schema.sh
+  awk '/^-- Table structure for dual$/ { skip = 1 } !skip { print } /^-- @formatter:on$/ { skip = 0 }' "$INIT_SQL" >"$RUN_DIR/init.sql"
+  INIT_SQL="$RUN_DIR/init.sql"
+fi
 ENV_FILE="$RUN_DIR/db.env"
 # Redis 密码写在只读挂载的配置文件里，不出现在容器命令行
 REDIS_CONF="$RUN_DIR/redis.conf"
@@ -286,7 +292,7 @@ if [[ $FILE_STORAGE -eq 1 ]]; then start_file_storage; fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=$DB_KIND image=$DB_IMAGE redis=$REDIS_IMAGE node=$ACTUAL_NODE"
+log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=${DB_PRODUCT:-$DB_KIND} image=$DB_IMAGE redis=$REDIS_IMAGE node=$ACTUAL_NODE"
 
 if [[ $SKIP_BUILD -eq 0 ]]; then
   NODE_PATH_DIR="$(dirname -- "$NODE_BIN")"
@@ -301,8 +307,8 @@ if [[ $SKIP_BUILD -eq 0 ]]; then
 fi
 [[ -f "$NODE_DIR/dist/main.js" ]] || fail "找不到 $NODE_DIR/dist/main.js，先构建"
 
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
-  "start_$DB_KIND"
+if [[ -n "$DB_STARTER" ]]; then
+  "$DB_STARTER"
 elif [[ "$DB_KIND" == kingbase ]]; then
   start_kingbase
 elif [[ "$DB_KIND" == tidb ]]; then
@@ -331,6 +337,8 @@ db_query() {
   if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
+  elif [[ "$DB_KIND" == sqlserver ]]; then
+    sqlserver_query "$1"
   else
     (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
       "$MYSQL_CLIENT" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
@@ -354,10 +362,12 @@ if [[ "$DB_KIND" =~ ^(kingbase|highgo|opengauss)$ ]]; then
   DB_VERSION="$(db_query 'SELECT version()')"
 elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
+elif [[ "$DB_KIND" == sqlserver ]]; then
+  DB_VERSION="SQL Server $(db_query "SELECT SERVERPROPERTY('ProductVersion')")"
 else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
-log "$DB_VERSION 已就绪"
+log "${DB_PRODUCT:-$DB_KIND}：$DB_VERSION 已就绪"
 source "$REPO_ROOT/e2e/support/job-fixture.sh"
 seed_startup_job db_query "$DB_KIND"
 if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
@@ -378,6 +388,15 @@ if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   DB_MONITOR_USER="$DB_USER"
   DB_MONITOR_PASSWORD="$DB_PASSWORD"
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+elif [[ "$DB_KIND" == sqlserver ]]; then
+  # 部署步骤，原因同上：租户自增值推过种子数据里已用的租户编号
+  AFTER_IMPORT="$(sqlserver_cmd "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" -h -1 -W <"$NODE_DIR/scripts/sqlserver-after-import.sql")" \
+    || fail "执行 nodejs/scripts/sqlserver-after-import.sql 失败"
+  log "自增值校准：$AFTER_IMPORT"
+  # 本轮账号有 VIEW SERVER STATE，锁观察同样直接用它；容器用自签名证书
+  DB_MONITOR_USER="$DB_USER"
+  DB_MONITOR_PASSWORD="$DB_PASSWORD"
+  DATABASE_URL="sqlserver://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME?trustServerCertificate=true"
 else
   # 监控账号：PROCESS 加 performance_schema 两张锁表的只读权限，用例据此确认被测请求等的是后台事务的锁。
   # 在容器里用 root 经本地套接字创建，root 密码只在容器环境里，语句走标准输入、不出现在命令行
@@ -411,10 +430,15 @@ log "Redis ${REDIS_VERSION} 已就绪，端口 127.0.0.1:${REDIS_PORT}"
 # 社交平台替身（只绑 127.0.0.1 随机端口）：服务经 YUDAO_SOCIAL_API_BASE_OVERRIDE 把平台请求改发到这里，不访问真实平台
 SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
 python3 -I -B "$REPO_ROOT/e2e/support/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
-SERVER_PIDS+=("$!")
-deadline=$((SECONDS + 10))
+SOCIAL_FAKE_PID=$!
+SERVER_PIDS+=("$SOCIAL_FAKE_PID")
+deadline=$((SECONDS + SERVER_TIMEOUT_SECONDS))
 until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
-  (( SECONDS < deadline )) || fail "社交平台替身在 10 秒内没有就绪"
+  if ! kill -0 "$SOCIAL_FAKE_PID" 2>/dev/null; then
+    tail -n 30 "$RUN_DIR/social-fake.log" >&2 || true
+    fail "社交平台替身已退出"
+  fi
+  (( SECONDS < deadline )) || fail "社交平台替身在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
   sleep 0.2
 done
 SOCIAL_FAKE_URL="http://127.0.0.1:$(cat "$SOCIAL_FAKE_PORT_FILE")"
@@ -459,6 +483,9 @@ wait_server() {
     fi
     if (( SECONDS >= deadline )); then
       tail -n 30 "$server_log" >&2 || true
+      # 用掉的 CPU 时间能区分“启动慢”和“卡在等待”
+      ps -o pid,stat,etime,time -p "$pid" >&2 || true
+      uptime >&2 || true
       fail "服务 pid=$pid 在 ${SERVER_TIMEOUT_SECONDS} 秒内没有就绪"
     fi
     sleep 0.5
@@ -557,4 +584,4 @@ if [[ -n "$BLOCKED_LEVELS" ]]; then
   log "日志级别 $SERVER_LOG_LEVEL 已生效（三个实例的日志里没有更低级别的记录）"
 fi
 SUCCEEDED=1
-log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}）"
+log "全部用例通过（${DB_PRODUCT:-$DB_KIND}：${DB_VERSION}，Redis ${REDIS_VERSION}）"

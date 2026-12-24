@@ -6,6 +6,7 @@ use sea_orm::{
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::ClientInfo;
@@ -83,10 +84,10 @@ pub(crate) async fn get_login_log_page<C: ConnectionTrait>(
     let mut select = Entity::find()
         .filter(tenant.condition(Column::TenantId))
         .filter(not_deleted(Entity));
-    if let Some(ip) = req.user_ip.filter(|value| !value.is_empty()) {
+    if let Some(ip) = req.user_ip.filter(|value| has_text(value)) {
         select = select.filter(Column::UserIp.contains(ip));
     }
-    if let Some(username) = req.username.filter(|value| !value.is_empty()) {
+    if let Some(username) = req.username.filter(|value| has_text(value)) {
         select = select.filter(Column::Username.contains(username));
     }
     match req.status {

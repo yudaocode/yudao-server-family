@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Node.js 真库集成测试：新建本轮专用的数据库（MySQL，或 --db 指定的 PostgreSQL、SQL Server）与 Redis 容器（随机端口、随机库名
 # 与凭据），用仓库根 sql/<库>/ruoyi-vue-pro.sql 初始化（SQL Server 镜像没有初始化目录，就绪后经 sqlcmd 导入；另建一个同一用户可访问的
-# 空库 <库名>_peer；PostgreSQL 导入后执行 scripts/postgresql-after-import.sql，同 e2e/nodejs/run.sh），运行
+# 空库 <库名>_peer；PostgreSQL、SQL Server 导入后执行 scripts/<库>-after-import.sql，同 e2e/nodejs/run.sh），运行
 # test/integration/*.it.ts，结束后删除容器。
 # 用法：pnpm test:integration [-- [--db mysql|postgresql|sqlserver] vitest 参数]；环境变量 DOCKER_CONTEXT_NAME（默认 desktop-linux）、
 # MYSQL_IMAGE（默认 mysql:8.4）、POSTGRES_IMAGE（默认 postgres:17-alpine）、
@@ -154,6 +154,9 @@ init_sqlserver() {
   } | sqlcmd_as sa "$SA_PASSWORD" >"$RUN_DIR/import.log" 2>&1 || { tail -n 20 "$RUN_DIR/import.log" >&2; fail "SQL Server 建库失败"; }
   sqlcmd_as "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" <"$INIT_SQL" >>"$RUN_DIR/import.log" 2>&1 \
     || { tail -n 20 "$RUN_DIR/import.log" >&2; fail "SQL Server 导入 $INIT_SQL 失败"; }
+  # 部署步骤：原样脚本的租户自增值落后于种子数据里已用的租户编号
+  sqlcmd_as "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" -h -1 -W <"$NODE_DIR/scripts/sqlserver-after-import.sql" >&2 \
+    || fail "执行 scripts/sqlserver-after-import.sql 失败"
 }
 if [[ "$DB_KIND" == sqlserver ]]; then
   init_sqlserver

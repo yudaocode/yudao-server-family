@@ -7,6 +7,7 @@ use sea_orm::{
     EntityTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -287,13 +288,13 @@ pub(super) async fn get_job_page(
 ) -> Result<PageResult<job::Model>> {
     use job::Column;
     let mut select = jobs();
-    if let Some(name) = name.filter(|value| !value.is_empty()) {
+    if let Some(name) = name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
     if let Some(status) = status {
         select = select.filter(Column::Status.eq(status));
     }
-    if let Some(handler_name) = handler_name.filter(|value| !value.is_empty()) {
+    if let Some(handler_name) = handler_name.filter(|value| has_text(value)) {
         select = select.filter(Column::HandlerName.contains(handler_name));
     }
     paginate(select.order_by_desc(Column::Id), db, page).await
@@ -350,7 +351,7 @@ pub(super) async fn get_job_log_page(
     if let Some(job_id) = query.job_id {
         select = select.filter(Column::JobId.eq(job_id));
     }
-    if let Some(handler_name) = query.handler_name.filter(|value| !value.is_empty()) {
+    if let Some(handler_name) = query.handler_name.filter(|value| has_text(value)) {
         select = select.filter(Column::HandlerName.contains(handler_name));
     }
     if let Some(begin_time) = query.begin_time {

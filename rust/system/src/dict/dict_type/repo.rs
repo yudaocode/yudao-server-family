@@ -7,6 +7,7 @@ use sea_orm::{
 };
 use yudao_framework::Result;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{not_deleted, select_one};
 use yudao_framework::web::paginate;
 
@@ -58,10 +59,10 @@ pub(crate) async fn select_page<C: ConnectionTrait>(
     create_time: [Option<NaiveDateTime>; 2],
 ) -> Result<PageResult<Model>> {
     let mut select = alive();
-    if let Some(name) = name.filter(|value| !value.is_empty()) {
+    if let Some(name) = name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
-    if let Some(kind) = kind.filter(|value| !value.is_empty()) {
+    if let Some(kind) = kind.filter(|value| has_text(value)) {
         select = select.filter(Column::Type.contains(kind));
     }
     if let Some(status) = status {

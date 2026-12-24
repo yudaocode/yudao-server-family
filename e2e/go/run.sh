@@ -25,7 +25,8 @@ usage() {
 选项：
   --server-bin PATH       已构建的服务可执行文件；不传时现场构建
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
+                          opengauss、mogdb、gaussdb 或 vastbase
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --tidb-image IMAGE      TiDB 镜像，默认 pingcap/tidb:v8.5.8，使用 MySQL 初始化脚本
@@ -80,7 +81,7 @@ while [[ $# -gt 0 ]]; do
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|sqlserver)$ ]] || { echo "--db 不支持 $DB_KIND（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
@@ -154,7 +155,7 @@ PY
 [[ $RAW_IMPORT -eq 0 || "$DB_KIND" == postgresql ]] || { echo "--raw-import 只用于 --db postgresql" >&2; exit 2; }
 source "$REPO_ROOT/e2e/support/kingbase.sh"
 source "$REPO_ROOT/e2e/support/compatible-db.sh"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb|sqlserver)$ ]]; then
   configure_compatible_db
 elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
@@ -284,7 +285,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=$DB_KIND image=$DB_IMAGE redis=$REDIS_IMAGE"
+log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=${DB_PRODUCT:-$DB_KIND} image=$DB_IMAGE redis=$REDIS_IMAGE"
 
 if [[ -z "$SERVER_BIN" ]]; then
   GO_CMD="$(command -v go || true)"
@@ -299,8 +300,8 @@ fi
 # 用例进程在 e2e/go 下运行（test_app_shutdown.py 自己另起实例），传绝对路径
 SERVER_BIN="$(cd -- "$(dirname -- "$SERVER_BIN")" && pwd)/$(basename -- "$SERVER_BIN")"
 
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
-  "start_$DB_KIND"
+if [[ -n "$DB_STARTER" ]]; then
+  "$DB_STARTER"
 elif [[ "$DB_KIND" == kingbase ]]; then
   start_kingbase
 elif [[ "$DB_KIND" == tidb ]]; then
@@ -334,6 +335,8 @@ db_query() {
   if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
+  elif [[ "$DB_KIND" == sqlserver ]]; then
+    sqlserver_query "$1"
   else
     (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
       "$MYSQL_CLIENT" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
@@ -357,6 +360,8 @@ if [[ "$DB_KIND" =~ ^(kingbase|highgo|opengauss)$ ]]; then
   DB_VERSION="$(db_query 'SELECT version()')"
 elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
+elif [[ "$DB_KIND" == sqlserver ]]; then
+  DB_VERSION="SQL Server $(db_query "SELECT SERVERPROPERTY('ProductVersion')")"
 else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
@@ -379,6 +384,8 @@ if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     log "已执行 postgresql-after-import.sql，system_tenant_seq 为 $(db_query 'SELECT last_value FROM system_tenant_seq')"
   fi
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+elif [[ "$DB_KIND" == sqlserver ]]; then
+  DATABASE_URL="sqlserver://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
   DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 fi

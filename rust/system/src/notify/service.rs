@@ -12,7 +12,8 @@ use sea_orm::{
 use serde_json::Value;
 use yudao_framework::common::enums::{common_status, user_type};
 use yudao_framework::common::pojo::{PageParam, PageResult};
-use yudao_framework::db::{mark_deleted_by, not_deleted};
+use yudao_framework::common::util::str::has_text;
+use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
 use yudao_framework::{Error, Result};
@@ -91,12 +92,13 @@ async fn validate_code_duplicate<C: ConnectionTrait>(
     id: Option<i64>,
     code: &str,
 ) -> Result<()> {
-    let Some(existing) = templates()
-        .filter(notify_template::Column::Code.eq(code))
-        .one(db)
-        .await?
-        .map(checked_row)
-        .transpose()?
+    let Some(existing) = select_one(
+        templates().filter(notify_template::Column::Code.eq(code)),
+        db,
+    )
+    .await?
+    .map(checked_row)
+    .transpose()?
     else {
         return Ok(());
     };
@@ -217,10 +219,10 @@ pub(super) async fn get_template_page<C: ConnectionTrait>(
 ) -> Result<PageResult<notify_template::Model>> {
     use notify_template::Column;
     let mut select = templates();
-    if let Some(code) = query.code.filter(|value| !value.is_empty()) {
+    if let Some(code) = query.code.filter(|value| has_text(value)) {
         select = select.filter(Column::Code.contains(code));
     }
-    if let Some(name) = query.name.filter(|value| !value.is_empty()) {
+    if let Some(name) = query.name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
     if let Some(status) = query.status {
@@ -259,13 +261,14 @@ pub(super) async fn send_single_notify<C: ConnectionTrait>(
     template_code: &str,
     template_params: Option<ParamMap>,
 ) -> Result<Option<i64>> {
-    let template = templates()
-        .filter(notify_template::Column::Code.eq(template_code))
-        .one(db)
-        .await?
-        .map(checked_row)
-        .transpose()?
-        .ok_or_else(|| Error::service(NOTIFY_TEMPLATE_NOT_EXISTS))?;
+    let template = select_one(
+        templates().filter(notify_template::Column::Code.eq(template_code)),
+        db,
+    )
+    .await?
+    .map(checked_row)
+    .transpose()?
+    .ok_or_else(|| Error::service(NOTIFY_TEMPLATE_NOT_EXISTS))?;
     if template.status == common_status::DISABLE {
         tracing::info!(
             template_code,
@@ -361,7 +364,7 @@ pub(super) async fn get_message_page<C: ConnectionTrait>(
     if let Some(user_type) = query.user_type {
         select = select.filter(Column::UserType.eq(user_type));
     }
-    if let Some(code) = query.template_code.filter(|value| !value.is_empty()) {
+    if let Some(code) = query.template_code.filter(|value| has_text(value)) {
         select = select.filter(Column::TemplateCode.contains(code));
     }
     if let Some(template_type) = query.template_type {

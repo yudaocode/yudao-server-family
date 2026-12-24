@@ -126,6 +126,11 @@ pub(super) fn encode(value: &str) -> String {
     form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
+/// JustAuth `GlobalAuthUtils.urlEncode`：在 `URLEncoder` 的结果上把 `+`、`*` 也写成百分号编码。
+pub(super) fn url_encode(value: &str) -> String {
+    encode(value).replace('+', "%20").replace('*', "%2A")
+}
+
 /// fastjson `getString`：字符串原样，其它标量转文本，`null`/缺失为 `None`。
 pub(super) fn get_string(object: &Map<String, Value>, key: &str) -> Option<String> {
     match object.get(key)? {
@@ -167,6 +172,15 @@ fn is_platform_code(code: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_encode_matches_justauth() {
+        assert_eq!(
+            url_encode("https://example.com/c*b~?q=*&r=~ x"),
+            "https%3A%2F%2Fexample.com%2Fc%2Ab%7E%3Fq%3D%2A%26r%3D%7E%20x"
+        );
+        assert_eq!(url_encode("a+b-._/中"), "a%2Bb-._%2F%E4%B8%AD");
+    }
 
     #[test]
     fn url_builder_matches_justauth() {

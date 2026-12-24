@@ -4,6 +4,7 @@
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect};
 use yudao_framework::Result;
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{not_deleted, select_one};
 use yudao_framework::tenant::TenantCtx;
 
@@ -189,10 +190,10 @@ pub(crate) async fn select_page<C: ConnectionTrait>(
     query: UserPageQuery,
 ) -> Result<PageResult<Model>> {
     let mut select = scoped(tenant, scope)?;
-    if let Some(username) = query.username.filter(|value| !value.is_empty()) {
+    if let Some(username) = query.username.filter(|value| has_text(value)) {
         select = select.filter(Column::Username.contains(username));
     }
-    if let Some(mobile) = query.mobile.filter(|value| !value.is_empty()) {
+    if let Some(mobile) = query.mobile.filter(|value| has_text(value)) {
         select = select.filter(Column::Mobile.contains(mobile));
     }
     if let Some(status) = query.status {

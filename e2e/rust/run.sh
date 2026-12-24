@@ -24,7 +24,8 @@ usage() {
 选项：
   --server-bin PATH       服务可执行文件，默认 rust/target/debug/yudao-server
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
+                          opengauss、mogdb、gaussdb 或 vastbase
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --tidb-image IMAGE      TiDB 镜像，默认 pingcap/tidb:v8.5.8，使用 MySQL 初始化脚本
@@ -79,7 +80,7 @@ while [[ $# -gt 0 ]]; do
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase)$ ]] || { echo "--db 不支持 $DB_KIND（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
@@ -143,7 +144,7 @@ PY
 
 source "$REPO_ROOT/e2e/support/kingbase.sh"
 source "$REPO_ROOT/e2e/support/compatible-db.sh"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb)$ ]]; then
   configure_compatible_db
 elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
@@ -292,9 +293,9 @@ if [[ $FILE_STORAGE -eq 1 ]]; then start_file_storage; fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=$DB_KIND image=$DB_IMAGE"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
-  "start_$DB_KIND"
+log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME db=${DB_PRODUCT:-$DB_KIND} image=$DB_IMAGE"
+if [[ -n "$DB_STARTER" ]]; then
+  "$DB_STARTER"
 elif [[ "$DB_KIND" == kingbase ]]; then
   start_kingbase
 elif [[ "$DB_KIND" == tidb ]]; then
@@ -350,7 +351,7 @@ elif [[ "$DB_KIND" == postgresql ]]; then
 else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
-log "$DB_VERSION 已就绪"
+log "${DB_PRODUCT:-$DB_KIND}：$DB_VERSION 已就绪"
 source "$REPO_ROOT/e2e/support/job-fixture.sh"
 seed_startup_job db_query "$DB_KIND"
 # 按部署步骤执行 rust/deploy/postgresql-after-import.sql：原样 PostgreSQL 脚本的 system_tenant_seq 从 167 开始，
@@ -380,8 +381,6 @@ if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 else
   DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
-  # OceanBase 4.4 默认 open_cursors=50，SQLx 默认缓存 100 条预处理语句。
-  if [[ "$DB_KIND" == oceanbase ]]; then DATABASE_URL+="?statement-cache-capacity=32"; fi
 fi
 
 REDIS_CONTAINER_ID="$(docker_cmd run -d \
@@ -403,9 +402,14 @@ log "Redis ${REDIS_VERSION} 已就绪，端口 127.0.0.1:${REDIS_PORT}"
 SOCIAL_FAKE_PORT_FILE="$RUN_DIR/social-fake.port"
 python3 -I -B "$REPO_ROOT/e2e/support/social_fake.py" "$SOCIAL_FAKE_PORT_FILE" </dev/null >"$RUN_DIR/social-fake.log" 2>&1 &
 SOCIAL_PID=$!
-deadline=$((SECONDS + 10))
+# 负载高时 Python 启动可能超过 10 秒；进程已退出时立即失败并输出日志，不等到期限
+deadline=$((SECONDS + 60))
 until [[ -s "$SOCIAL_FAKE_PORT_FILE" ]]; do
-  (( SECONDS < deadline )) || fail "社交平台替身在 10 秒内没有就绪"
+  if ! kill -0 "$SOCIAL_PID" 2>/dev/null; then
+    tail -n 30 "$RUN_DIR/social-fake.log" >&2 || true
+    fail "社交平台替身已退出"
+  fi
+  (( SECONDS < deadline )) || fail "社交平台替身在 60 秒内没有就绪"
   sleep 0.2
 done
 SOCIAL_FAKE_PORT="$(cat "$SOCIAL_FAKE_PORT_FILE")"
@@ -504,4 +508,4 @@ log "服务已就绪，开始运行用例"
     E2E_NATIVE="${E2E_NATIVE:-}" E2E_ONLY="${E2E_ONLY:-}" python3 -I -B "$REPO_ROOT/e2e/run_tests.py" rust --pattern "$TEST_PATTERN"
 )
 SUCCEEDED=1
-log "全部用例通过（${DB_VERSION}，Redis ${REDIS_VERSION}）"
+log "全部用例通过（${DB_PRODUCT:-$DB_KIND}：${DB_VERSION}，Redis ${REDIS_VERSION}）"

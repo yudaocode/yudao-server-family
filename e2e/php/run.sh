@@ -31,7 +31,8 @@ usage() {
 选项：
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --php-image IMAGE       PHP-FPM 镜像，默认 yudao-family-php:8.4-ftp（php/docker/php.Dockerfile）
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
+                          opengauss、mogdb、gaussdb 或 vastbase
   --mysql-image IMAGE     默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  默认 postgres:17-alpine
   --redis-image IMAGE     默认 redis:7-alpine
@@ -89,7 +90,7 @@ while [[ $# -gt 0 ]]; do
     --php-image) PHP_IMAGE="${2:?--php-image 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase)$ ]] || { echo "--db 不支持 $DB_KIND（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
@@ -155,7 +156,7 @@ PY
 source "$REPO_ROOT/e2e/support/tidb.sh"
 source "$REPO_ROOT/e2e/support/kingbase.sh"
 source "$REPO_ROOT/e2e/support/compatible-db.sh"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb)$ ]]; then
   configure_compatible_db
 elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
@@ -335,8 +336,8 @@ log "run-id=$RUN_ID docker-context=$DOCKER_CONTEXT_NAME php=$PHP_IMAGE db=$DB_IM
 docker_cmd network create --label "$RUN_LABEL" "$NETWORK" >/dev/null
 NETWORK_CREATED=1
 
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase)$ ]]; then
-  "start_$DB_KIND" --network "$NETWORK"
+if [[ -n "$DB_STARTER" ]]; then
+  "$DB_STARTER" --network "$NETWORK"
   DB_ID="$CONTAINER_ID"
 elif [[ "$DB_KIND" == kingbase ]]; then
   start_kingbase --network "$NETWORK"

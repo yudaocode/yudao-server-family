@@ -9,6 +9,9 @@ import urllib.error
 import urllib.request
 import zlib
 
+from support.sql_text import rewrite_calls, split_statements
+from support.sqlserver import sqlserver_sql
+
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _DOCKER_ENV_BLOCKLIST = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
 
@@ -85,21 +88,6 @@ def is_postgres():
     return os.environ.get("E2E_DB_KIND") in ("postgresql", "kingbase", "highgo", "opengauss")
 
 
-def _split_statements(sql):
-    """按字符串外的分号切分语句。"""
-    statements, current, in_string = [], [], False
-    for char in sql:
-        if char == "'":
-            in_string = not in_string
-        if char == ";" and not in_string:
-            statements.append("".join(current))
-            current = []
-        else:
-            current.append(char)
-    statements.append("".join(current))
-    return [statement.strip() for statement in statements if statement.strip()]
-
-
 _TOKEN_REWRITES = (
     (" AS SIGNED)", " AS BIGINT)"), (" AS UNSIGNED)", " AS BIGINT)"), (" AS CHAR)", " AS VARCHAR)"),
     ("LAST_INSERT_ID()", "lastval()"), ("NOW()", "LOCALTIMESTAMP"), ("CONNECTION_ID()", "pg_backend_pid()"),
@@ -109,32 +97,6 @@ _TOKEN_REWRITES = (
 def lock_key(name):
     """MySQL 命名锁（GET_LOCK）在 PostgreSQL 上换成 advisory 锁 (0, key)：key 由名称确定。"""
     return zlib.crc32(name.encode("utf-8")) & 0x7FFFFFFF
-
-
-def _call_args(text, open_at):
-    """text[open_at] 是左括号：返回顶层逗号分隔的参数与右括号之后的位置（跳过字符串与嵌套括号）。"""
-    args, current, depth, in_string, index = [], [], 0, False, open_at + 1
-    while index < len(text):
-        char = text[index]
-        if in_string:
-            in_string = char != "'"
-        elif char == "'":
-            in_string = True
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            if depth == 0:
-                args.append("".join(current).strip())
-                return args, index + 1
-            depth -= 1
-        elif char == "," and depth == 0:
-            args.append("".join(current).strip())
-            current = []
-            index += 1
-            continue
-        current.append(char)
-        index += 1
-    raise ValueError("括号不配对：" + text)
 
 
 def _hex(args):
@@ -166,35 +128,6 @@ _CALL_REWRITES = {
     "IS_USED_LOCK": _is_used_lock,
     "DATE_FORMAT": _date_format,
 }
-
-
-def _rewrite_calls(text):
-    """字符串外的 MySQL 函数调用（_CALL_REWRITES，名称大写、前面不是标识符字符）换成 PostgreSQL 写法，参数里的
-    调用一并改写。"""
-    out, index, in_string = [], 0, False
-    while index < len(text):
-        char = text[index]
-        if in_string:
-            in_string = char != "'"
-            out.append(char)
-            index += 1
-            continue
-        if char == "'":
-            in_string = True
-        elif not (index > 0 and (text[index - 1].isalnum() or text[index - 1] in "_.")):
-            for name, rewrite in _CALL_REWRITES.items():
-                if text.startswith(name + "(", index):
-                    args, end = _call_args(text, index + len(name))
-                    out.append(rewrite([_rewrite_calls(arg) for arg in args]))
-                    index = end
-                    break
-            else:
-                out.append(char)
-                index += 1
-            continue
-        out.append(char)
-        index += 1
-    return "".join(out)
 
 
 def _rewrite_statement(statement):
@@ -255,7 +188,7 @@ def _rewrite_tokens(statement):
     text = re.sub(r"\b([a-z_]+) \+ 0\b", r"CAST(\1 AS INTEGER)", text)
     # INTERVAL 1 MINUTE → INTERVAL '1 MINUTE'
     text = re.sub(r"\bINTERVAL (\d+) ([A-Z]+)\b", r"INTERVAL '\1 \2'", text)
-    return _rewrite_calls(text)
+    return rewrite_calls(text, _CALL_REWRITES)
 
 
 # 实体的 @KeySequence 不是「<表名>_seq」的表（Java 9be291b 的
@@ -302,7 +235,7 @@ def _add_sequence_id(statement):
 def postgres_sql(sql):
     """按 MySQL 写的用例 SQL 改写成 PostgreSQL 可执行的语句。"""
     return ";\n".join(_add_sequence_id(_rewrite_tokens(_rewrite_statement(statement)))
-                      for statement in _split_statements(sql)) + ";"
+                      for statement in split_statements(sql)) + ";"
 
 
 def _bool_cell(value):
@@ -310,11 +243,28 @@ def _bool_cell(value):
     return {"t": "1", "f": "0"}.get(value, value)
 
 
+def is_sqlserver():
+    return os.environ.get("E2E_DB_KIND") == "sqlserver"
+
+
+def _sqlserver(sql):
+    output = _docker(
+        "exec", "-i", "-e", "SQLCMDPASSWORD", env("E2E_DB_CONTAINER"), "bash", "-c",
+        "SQLCMD=/opt/mssql-tools18/bin/sqlcmd; args=-C; [[ -x $SQLCMD ]] || { SQLCMD=/opt/mssql-tools/bin/sqlcmd; args=; }; "
+        'exec $SQLCMD $args -S 127.0.0.1 -b -r1 -I -h -1 -W -w 65535 -s "$(printf \'\\t\')" -U "$1" -d "$2"',
+        "sqlcmd", env("E2E_DB_USER"), env("E2E_DB_NAME"),
+        input_bytes=("SET NOCOUNT ON;\n" + sql).encode("utf-8"), extra_env={"SQLCMDPASSWORD": env("E2E_DB_PASSWORD")},
+    )
+    return [line.split("\t") for line in output.splitlines()]
+
+
 def run_sql(sql, rewrite=True):
     """在本轮专用库执行 SQL，返回以制表符分隔的结果行（NULL 输出为 NULL）。
 
-    PostgreSQL 上先把按 MySQL 写的 SQL 改写（postgres_sql）；rewrite=False 时原样执行（用例给出的 PostgreSQL 语句）。
+    PostgreSQL、SQL Server 上先把按 MySQL 写的 SQL 改写；rewrite=False 时原样执行（用例给出的目标库语句）。
     """
+    if is_sqlserver():
+        return _sqlserver(sqlserver_sql(sql) if rewrite else sql)
     if is_postgres():
         output = _docker(
             "exec", "-i", "-e", "PGPASSWORD", env("E2E_DB_CONTAINER"), "psql", "-X", "-q", "-A", "-t",
@@ -359,8 +309,8 @@ def aes_encrypt(plain, key):
 
 
 def sql_string(value):
-    """字符串字面量：MySQL 默认把反斜杠当转义符；PostgreSQL（standard_conforming_strings）不转义反斜杠。"""
-    if is_postgres():
+    """字符串字面量：MySQL 默认把反斜杠当转义符；PostgreSQL（standard_conforming_strings）、SQL Server 不转义反斜杠。"""
+    if is_postgres() or is_sqlserver():
         return "'" + value.replace("'", "''") + "'"
     return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
 

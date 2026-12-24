@@ -17,6 +17,9 @@ seed_startup_job() {
   if [[ "$kind" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     id="nextval('infra_job_seq')"
   fi
-  "$query" "INSERT INTO infra_job (id, name, status, handler_name, cron_expression)
-            VALUES ($id, 'e2e startup', 1, 'e2eStartupMissingJob', '* * * * * ?');" >/dev/null
+  # SQL Server 的自增列不能写 NULL
+  local columns="id, " value="$id, "
+  if [[ "$kind" == sqlserver ]]; then columns="" value=""; fi
+  "$query" "INSERT INTO infra_job (${columns}name, status, handler_name, cron_expression)
+            VALUES (${value}'e2e startup', 1, 'e2eStartupMissingJob', '* * * * * ?');" >/dev/null
 }

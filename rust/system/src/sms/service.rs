@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use yudao_framework::common::enums::common_status;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 use yudao_framework::redis::RedisConnection;
 use yudao_framework::web::paginate;
@@ -49,9 +50,9 @@ use crate::notify::{format_template_content, parse_template_content_params};
 /// 短信日志里代替认证验证码的文字。
 pub(crate) const MASKED_VALUE: &str = "******";
 
-/// Java `@Mapper` 的 `LIKE '%x%'` 条件只在非空串时生效。
-fn non_empty(value: Option<String>) -> Option<String> {
-    value.filter(|value| !value.is_empty())
+/// Java `likeIfPresent`：只含空白的条件不生效。
+fn like_text(value: Option<String>) -> Option<String> {
+    value.filter(|value| has_text(value))
 }
 
 /// `tinyint` 列：Java 写入超出范围的值时数据库报错（系统异常），这里同样报系统异常。
@@ -105,6 +106,7 @@ pub(super) async fn create_sms_channel<C: ConnectionTrait>(
 ) -> Result<i64> {
     let now = yudao_framework::common::util::time::now();
     let model = sms_channel::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         signature: Set(req.signature.unwrap_or_default()),
         code: Set(req.code.unwrap_or_default()),
         status: Set(tinyint(req.status, "status")?),
@@ -118,11 +120,7 @@ pub(super) async fn create_sms_channel<C: ConnectionTrait>(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?
-        .id)
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// `remark`、`apiSecret`、`callbackUrl` 为 null 时不更新（MyBatis-Plus `updateById` 跳过 null）。
@@ -219,7 +217,7 @@ pub(super) async fn get_sms_channel_page<C: ConnectionTrait>(
 ) -> Result<PageResult<sms_channel::Model>> {
     use sms_channel::Column;
     let mut select = channels();
-    if let Some(signature) = non_empty(query.signature) {
+    if let Some(signature) = like_text(query.signature) {
         select = select.filter(Column::Signature.contains(signature));
     }
     if let Some(status) = query.status {
@@ -358,6 +356,7 @@ pub(super) async fn create_sms_template(
     let content = req.content.unwrap_or_default();
     let now = yudao_framework::common::util::time::now();
     let model = sms_template::ActiveModel {
+        id: yudao_framework::db::request_id(db.get_database_backend(), req.id),
         r#type: Set(tinyint(req.r#type, "type")?),
         status: Set(tinyint(req.status, "status")?),
         code: Set(code),
@@ -374,11 +373,7 @@ pub(super) async fn create_sms_template(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(yudao_framework::db::insert(db, model)
-        .await?
-        .exec_with_returning(db)
-        .await?
-        .id)
+    yudao_framework::db::insert_get_id(db, model).await
 }
 
 /// `remark` 为 null 时不更新（MyBatis-Plus `updateById` 跳过 null）。
@@ -461,13 +456,13 @@ pub(super) async fn get_sms_template_page<C: ConnectionTrait>(
     if let Some(status) = query.status {
         select = select.filter(Column::Status.eq(status));
     }
-    if let Some(code) = non_empty(query.code) {
+    if let Some(code) = like_text(query.code) {
         select = select.filter(Column::Code.contains(code));
     }
-    if let Some(content) = non_empty(query.content) {
+    if let Some(content) = like_text(query.content) {
         select = select.filter(Column::Content.contains(content));
     }
-    if let Some(api_template_id) = non_empty(query.api_template_id) {
+    if let Some(api_template_id) = like_text(query.api_template_id) {
         select = select.filter(Column::ApiTemplateId.contains(api_template_id));
     }
     if let Some(channel_id) = query.channel_id {
@@ -517,7 +512,7 @@ pub(super) async fn get_sms_log_page<C: ConnectionTrait>(
     if let Some(template_id) = query.template_id {
         select = select.filter(Column::TemplateId.eq(template_id));
     }
-    if let Some(mobile) = non_empty(query.mobile) {
+    if let Some(mobile) = like_text(query.mobile) {
         select = select.filter(Column::Mobile.contains(mobile));
     }
     if let Some(send_status) = query.send_status {

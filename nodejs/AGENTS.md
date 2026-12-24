@@ -144,7 +144,8 @@ nodejs/
   - 会话：mssql 只在事务里固定连接，所以 `DbSession` 在 SQL Server 上就是一个事务，写入要 `commit()` 才生效。短信签发锁用 `sp_getapplock`（`@LockOwner = 'Transaction'`），按库隔离，随事务结束释放。验证码先提交再发送。
   - 行锁：`UPDLOCK` 与共享锁相容，建租户与删套餐会同时通过检查，所以共享锁也加 `UPDLOCK`。加共享锁统一走 `where.ts` 的 `lockRows`，不直接写 `setLock('pessimistic_read')`。
   - 代码生成：列的 Java 类型照 Generator 的 `SqlServerTypeConvert`，与其它数据库不同，如 `decimal` 是 Double。
-  - 状态：**还不算已支持**。2026-12-22 在 SQL Server 2019 上跑过一轮集成测试，82 项通过、14 项失败；之后改了测试、行锁和类型映射，还没有重跑。端到端测试没有跑过。
+  - 部署：导入根 SQL 之后、首次创建租户之前，由部署方执行一次 `sqlcmd -b -h -1 -W -d <库名> -i nodejs/scripts/sqlserver-after-import.sql`，把 `system_tenant` 的自增值推过种子数据已用的租户编号。原因同下面的「PostgreSQL 部署」：不执行时新租户取到 167～172，报 1_002_002_001。只前移、可重复执行。
+  - 状态：**还不算已支持**。2026-12-23 在 SQL Server 15.0.4510.2 上跑集成测试，77 项通过、3 项失败（都是没有执行上面的部署脚本），`oauth2-open.it.ts` 准备阶段超时没有跑。端到端测试还没有跑通过。
 - **PostgreSQL 部署**（`scripts/postgresql-after-import.sql`，根 SQL 不改，服务不执行、不改序列）：导入原样 `sql/postgresql/ruoyi-vue-pro.sql` 之后、接续已有数据（Java 或其它实现写过的库、迁移或只导数据的恢复）之后，由部署方用部署账号执行一次 `psql -X -v ON_ERROR_STOP=1 -d <库名> -f nodejs/scripts/postgresql-after-import.sql`（照 Rust `deploy/postgresql-after-import.sql`）。它把两条序列推过已用的编号，只前移、可重复执行，末尾按同样的候选重扫核对，以 NOTICE 输出 `next`、`used`：
   - 只扫描、读写 `current_schema()`，所有业务表与序列都限定 schema。固定表、序列缺失时停止，不借用 search_path 中其它 schema 的同名对象。 业务 schema 内带整数 `tenant_id` 的分区若归属其它 schema 的根表，部署脚本会在修改序列前停止，避免漏算编号。
   - `system_tenant_seq`：推到 `system_tenant.id` 与当前 schema 里所有整数 `tenant_id` 列（候选从 `pg_catalog` 列出，含分区表的父表；不用只列出有权限之表的 information_schema）的最大值。原样脚本的序列从 167 开始，而种子 `system_role` 已有租户编号 167～172 的「租户管理员」，不执行时首次创建租户取到 167，报 1_002_002_001「已经存在名为【租户管理员】的角色」，整体回滚但序列照样前移（Java 9be291b8 用同一序列，按源码相同）。执行后首次创建取 173。

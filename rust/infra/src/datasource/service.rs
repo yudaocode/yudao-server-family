@@ -57,6 +57,7 @@ pub(super) async fn create_data_source_config(
     validate_connection_ok(&url, &username, &password).await?;
     let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {
+        id: yudao_framework::db::request_id(ctx.db.get_database_backend(), req.id),
         name: Set(name),
         url: Set(url),
         username: Set(username),
@@ -67,11 +68,7 @@ pub(super) async fn create_data_source_config(
         update_time: Set(now),
         ..Default::default()
     };
-    Ok(yudao_framework::db::insert(&ctx.db, model)
-        .await?
-        .exec_with_returning(&ctx.db)
-        .await?
-        .id)
+    yudao_framework::db::insert_get_id(&ctx.db, model).await
 }
 
 pub(super) async fn update_data_source_config(

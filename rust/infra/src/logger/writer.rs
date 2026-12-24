@@ -8,6 +8,7 @@ use sea_orm::{
 };
 use yudao_framework::apilog::{ApiAccessLog, ApiErrorLog};
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::not_deleted;
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
@@ -142,7 +143,7 @@ pub(crate) async fn get_api_access_log_page<C: ConnectionTrait>(
     if let Some(value) = query.application_name.filter(|value| !value.is_empty()) {
         select = select.filter(Column::ApplicationName.eq(value));
     }
-    if let Some(value) = query.request_url.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.request_url.filter(|value| has_text(value)) {
         select = select.filter(Column::RequestUrl.contains(value));
     }
     select = select.filter(between(Column::BeginTime, query.begin_time));
@@ -197,7 +198,7 @@ pub(crate) async fn get_api_error_log_page<C: ConnectionTrait>(
     if let Some(value) = query.application_name.filter(|value| !value.is_empty()) {
         select = select.filter(Column::ApplicationName.eq(value));
     }
-    if let Some(value) = query.request_url.filter(|value| !value.is_empty()) {
+    if let Some(value) = query.request_url.filter(|value| has_text(value)) {
         select = select.filter(Column::RequestUrl.contains(value));
     }
     select = select.filter(between(Column::ExceptionTime, query.exception_time));

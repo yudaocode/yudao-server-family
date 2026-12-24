@@ -7,6 +7,7 @@ use sea_orm::{
 };
 use yudao_framework::common::enums::user_type;
 use yudao_framework::common::pojo::{PageParam, PageResult};
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted};
 use yudao_framework::tenant::TenantCtx;
 use yudao_framework::web::paginate;
@@ -148,7 +149,7 @@ pub(super) async fn get_notice_page<C: ConnectionTrait>(
     status: Option<i32>,
 ) -> Result<PageResult<Model>> {
     let mut select = scoped(tenant);
-    if let Some(title) = title.filter(|value| !value.is_empty()) {
+    if let Some(title) = title.filter(|value| has_text(value)) {
         select = select.filter(Column::Title.contains(title));
     }
     if let Some(status) = status {

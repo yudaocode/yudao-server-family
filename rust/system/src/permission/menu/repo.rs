@@ -5,6 +5,7 @@ use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
 };
 use yudao_framework::Result;
+use yudao_framework::common::util::str::has_text;
 use yudao_framework::db::{mark_deleted_by, not_deleted, select_one};
 
 use crate::entity::menu::{ActiveModel, Column, Entity, Model};
@@ -52,7 +53,7 @@ pub(super) async fn select_list<C: ConnectionTrait>(
     status: Option<i32>,
 ) -> Result<Vec<Model>> {
     let mut select = alive();
-    if let Some(name) = name.filter(|value| !value.is_empty()) {
+    if let Some(name) = name.filter(|value| has_text(value)) {
         select = select.filter(Column::Name.contains(name));
     }
     if let Some(status) = status {

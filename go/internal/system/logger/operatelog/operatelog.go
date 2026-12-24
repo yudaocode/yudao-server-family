@@ -7,8 +7,8 @@ package operatelog
 
 import (
 	"context"
+	"errors"
 	"net/http"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -37,31 +37,22 @@ func query(ctx context.Context, gdb *gorm.DB, scope tenant.Scope) *gorm.DB {
 
 // CreateOperateLogs 写入操作日志（OperateLogServiceImpl#createOperateLog）。trace_id 为空串（未接入链路追踪）；
 // 审计字段 creator、updater 取操作人（Java 的异步线程沿用请求的登录用户；实跑：output/opus56-go/oplog-probe）。
+// 超出列宽的内容不截断，由数据库拒绝：只丢这一条，业务与其它各条不受影响（Java 9be291b8 实跑：User-Agent 为 513 个字符时创建
+// 角色成功、没有操作日志，512 个字符时照写；Java 每条各自异步写入）。
 func (s *Service) CreateOperateLogs(ctx context.Context, tenantID int64, request frameworklog.Request, records []frameworklog.Record) error {
+	var failed error
 	for _, record := range records {
 		row := model.OperateLog{
 			UserID: request.UserID, UserType: request.UserType, Type: record.Type, SubType: record.SubType,
-			BizID: record.BizID, Action: truncate(record.Action, 2000), Extra: truncate(record.Extra, 2000),
-			RequestMethod: &request.Method, RequestURL: ptr(truncate(request.URL, 255)),
-			UserIP: ptr(truncate(request.UserIP, 50)), UserAgent: ptr(truncate(request.UserAgent, 512)),
+			BizID: record.BizID, Action: record.Action, Extra: record.Extra,
+			RequestMethod: &request.Method, RequestURL: &request.URL, UserIP: &request.UserIP, UserAgent: &request.UserAgent,
 			TenantID: tenantID,
 		}
 		if err := db.InsertRow(s.db.WithContext(ctx), model.TableOperateLog, &row, request.Operator()); err != nil {
-			return err
+			failed = errors.Join(failed, err)
 		}
 	}
-	return nil
-}
-
-func ptr(value string) *string {
-	return &value
-}
-
-func truncate(value string, limit int) string {
-	if utf8.RuneCountInString(value) <= limit {
-		return value
-	}
-	return string([]rune(value)[:limit])
+	return failed
 }
 
 // OperateLogRespVO 管理后台 - 操作日志 Response VO。
