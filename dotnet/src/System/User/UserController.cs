@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Yudao.Framework.Common.Exceptions;
 using Yudao.Framework.Common.Pojo;
 using Yudao.Framework.Excel;
 using Yudao.Framework.Security;
@@ -111,8 +110,8 @@ public sealed class UserController(IUserService userService, ExcelExporter excel
         excel.Download(UserExcel.TemplateFileName, UserExcel.TemplateSheetName, UserExcel.TemplateColumns, UserExcel.TemplateRows());
 
     /// <summary>
-    /// file 必填（multipart）；updateSupport 可在查询串或表单字段。先读完整个工作簿再入库：读取失败（损坏、不支持的格式、Long 列无法转换）
-    /// 是系统异常，没有任何行入库。
+    /// file 必填（multipart），没有名为 file 的文件部件时按系统异常；updateSupport 可在查询串或表单字段。先读完整个工作簿再入库：读取失败
+    /// （损坏、不支持的格式、Long 列无法转换）是系统异常，没有任何行入库。
     /// </summary>
     [EndpointSummary("导入用户")]
     [HttpPost("import")]
@@ -121,7 +120,8 @@ public sealed class UserController(IUserService userService, ExcelExporter excel
         [RequestParam("updateSupport", Required = false, DefaultValue = "false")] bool updateSupport)
     {
         var form = await ServletMultipart.GetAsync(HttpContext);
-        var file = form?.GetFile("file") ?? throw ServiceException.MissingParam("file");
+        // Java 缺文件部件抛 MissingServletRequestPartException，不是 multipart 时抛 MultipartException，都没有专门的处理
+        var file = form?.GetFile("file") ?? throw new InvalidOperationException("导入用户的请求没有名为 file 的文件部件");
         IReadOnlyList<UserImportExcelVO> list;
         var content = file.OpenRead();
         await using (content)

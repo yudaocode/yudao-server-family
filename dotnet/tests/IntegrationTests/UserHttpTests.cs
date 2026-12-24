@@ -77,6 +77,29 @@ public sealed class UserHttpTests(ServerFixture fixture)
             new { duplicated }));
     }
 
+    /// <summary>导入请求没有名为 file 的文件部件时按系统异常（Java 参数解析抛的异常没有专门处理）；未登录、没有权限照常拒绝。</summary>
+    [Fact]
+    public async Task ImportWithoutFileIsSystemError()
+    {
+        var token = await AdminSeed.AdminTokenAsync(fixture);
+        Task<JsonElement> ImportAsync(object body, string? caller) =>
+            Http.SendAsync(fixture.Client, HttpMethod.Post, "/admin-api/system/user/import", body, 1, caller);
+
+        using var text = new MultipartFormDataContent { { new StringContent("x"), "other" } };
+        using var unnamed = new MultipartFormDataContent { { new StringContent("x"), "file" } };
+        using var renamed = new MultipartFormDataContent { { new ByteArrayContent([1]), "files", "users.xlsx" } };
+        foreach (var body in new object[] { text, unnamed, renamed, new { } })
+        {
+            AdminSeed.AssertSystemError(await ImportAsync(body, token));
+        }
+
+        using var anonymous = new MultipartFormDataContent { { new StringContent("x"), "other" } };
+        Http.AssertError(await ImportAsync(anonymous, null), 401, "账号未登录");
+        var (_, _, plain) = await AdminSeed.GrantedUserAsync(fixture, 1, ["system:user:query"]);
+        using var denied = new MultipartFormDataContent { { new ByteArrayContent([1]), "file", "users.xlsx" } };
+        Http.AssertError(await ImportAsync(denied, plain), 403, "没有该操作权限");
+    }
+
     [Fact]
     public async Task CrudSyncsPostsAndWritesOperateLogsAfterCommit()
     {
