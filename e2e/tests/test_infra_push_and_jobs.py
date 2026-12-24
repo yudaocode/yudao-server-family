@@ -13,6 +13,7 @@ DemoWebSocketMessageListener。
 
 import base64
 import hashlib
+import io
 import json
 import os
 import socket
@@ -20,10 +21,12 @@ import struct
 import time
 import unittest
 import urllib.parse
+from types import SimpleNamespace
 
 from e2e_support import env, request, root_admin, server_env
 from support.workflow_fixtures import ok
 from test_auth_login import login
+from ws_support import Closed, _read_chunked, _Socket
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -153,15 +156,19 @@ def websocket_enabled():
 
 
 def read_json_body(test, ws):
-    """未升级时的 JSON 响应体：按响应头的 Content-Length 读满再解析（单次 recv 可能只读到一部分，截断 UTF-8）。"""
-    length = None
+    """未升级时的 JSON 响应体：读满再解析（单次 recv 可能只读到一部分，截断 UTF-8）。
+    分块传输与 Content-Length 都接受：固定 Java 的 Tomcat 10.1.55 实跑是分块。"""
+    headers = {}
     for line in ws.response.split("\r\n")[1:]:
         name, _, value = line.partition(":")
-        if name.strip().lower() == "content-length":
-            length = int(value.strip())
-    test.assertIsNotNone(length, ws.response)
+        headers[name.strip().lower()] = value.strip()
     ws.sock.settimeout(3)
-    return json.loads(_recv_exact(ws.sock, length).decode("utf-8"))
+    if headers.get("transfer-encoding", "").lower() == "chunked":
+        body = _read_chunked(_Socket(ws.sock))
+    else:
+        test.assertIn("content-length", headers, ws.response)
+        body = _recv_exact(ws.sock, int(headers["content-length"]))
+    return json.loads(body.decode("utf-8"))
 
 
 def assert_websocket_not_upgraded(test, token):
@@ -183,6 +190,37 @@ def wait_for(fetch, timeout=10.0):
             return value
         time.sleep(0.2)
     return None
+
+
+class ReadJsonBodyTest(unittest.TestCase):
+    """夹具 read_json_body 自身的行为，不连接服务：每次 recv 只给一个字节。"""
+
+    BODY = '{"code":404,"msg":"请求地址不存在:infra/ws","data":null}'.encode("utf-8")
+
+    def read(self, header, payload):
+        stream = io.BytesIO(payload)
+        sock = SimpleNamespace(recv=lambda size: stream.read(min(size, 1)), settimeout=lambda seconds: None)
+        body = read_json_body(self, SimpleNamespace(response=f"HTTP/1.1 200 \r\n{header}\r\n\r\n", sock=sock))
+        self.assertEqual(body, {"code": 404, "msg": "请求地址不存在:infra/ws", "data": None})
+        return stream.read()
+
+    def test_chunked(self):
+        # 第一条是固定 Java 对关闭 WebSocket 的握手请求的实际响应体，第二条的分块切在一个汉字中间
+        for parts in ([self.BODY], [self.BODY[:20], self.BODY[20:]]):
+            with self.subTest(chunks=len(parts)):
+                payload = b"".join(b"%x\r\n%s\r\n" % (len(part), part) for part in parts) + b"0\r\n\r\n"
+                self.assertEqual(self.read("Transfer-Encoding: chunked", payload + b"next"), b"next")
+
+    def test_content_length(self):
+        self.assertEqual(self.read(f"content-length: {len(self.BODY)}", self.BODY + b"next"), b"next")
+
+    def test_incomplete_or_unknown_length(self):
+        with self.assertRaises(Closed):
+            self.read("Transfer-Encoding: chunked", b"%x\r\n%s\r\n" % (len(self.BODY), self.BODY))
+        with self.assertRaises(ConnectionError):
+            self.read(f"Content-Length: {len(self.BODY)}", self.BODY[:-1])
+        with self.assertRaises(AssertionError):
+            self.read("Content-Type: application/json", self.BODY)
 
 
 class PushAndJobsTest(unittest.TestCase):
