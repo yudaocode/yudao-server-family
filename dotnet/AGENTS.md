@@ -284,7 +284,7 @@ e2e/run.sh dotnet --native test_token_deploy --db postgresql   # 专属用例：
 e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEARTBEAT_INTERVAL=1s
 ```
 
-- `--db` 可选值以 `--help` 为准，现在不能选 SQL Server，它只有集成测试。
+- `--db` 可选值以 `--help` 为准，现在不能选 SQL Server。
 - 每轮另起本机社交平台替身，服务经 `YUDAO_SOCIAL_API_BASE_OVERRIDE` 访问它（第 9 节「社交登录」），`--server-env` 不能覆盖这个变量。`--server-env YUDAO_CAPTCHA_ENABLE=false` 时用例按关闭验证码断言。
 - `test_infra_sse.py` 按服务是否开启 SSE 只跑对应的一组，默认跑关闭组。改动推送时两轮都跑。
 
