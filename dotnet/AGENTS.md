@@ -157,6 +157,9 @@ dotnet/
 - 业务写操作不接收请求中止的 `CancellationToken`（`HttpContext.RequestAborted`），客户端断开后照常提交，提交后的清缓存和派发照常执行。这个令牌只用在读取类的步骤（第 13 节「请求参数、异常处理与 API 日志」）。Java 只实跑过短信验证码签发：断开后照常提交并发送一次（`e2e/tests/test_system_sms.py` 的断开用例）。
 - 确认提交成功后，最外层 Service 直接清理相关缓存，再派发成功的操作日志和本次写入产生的推送。回滚或提交结果不确定时不派发。本地事件在写入成功后发布，不建通用提交后队列或 outbox。
 - 事务的清理（`DbFactory.InTransactionAsync`，PostgreSQL 的命名锁事务同样经它）：work 抛出后回滚，回滚本身失败（连接已断开）时仍抛出 work 的原始异常，未提交的写入由数据库随会话结束回滚；提交失败时抛出提交的异常。释放句柄前先摘掉 SqlSugar 挂着的事务对象，因为 SqlSugar 5.1.4.222 的 `Dispose` 会先对它再回滚一次：在断开的连接上抛出时盖住原异常，而且抛出后不再释放连接。摘掉之后，正常结束的连接回到池里，断开的连接由驱动丢弃。`DbTransactionTests` 在两种库上覆盖原异常不被盖住、连接正常归还与断开后换新会话。
+- OceanBase 使用 MySQL 连接串，`DbFactory.IsOceanBaseAsync` 按主库的 `VERSION()` 识别，查到后不再重查。下面两处与 MySQL 不同，其它数据库不变：
+  - 隔离级别：`InTransactionAsync` 不指定级别时用 READ COMMITTED。MySqlConnector 这时固定下发 REPEATABLE READ，Java 不下发、用数据库默认级别，OceanBase 文档写的默认是 READ COMMITTED。在 OceanBase 上用可重复读时，更新快照之后被别的事务改过的行会报 6235，接口按系统异常失败。
+  - 命名锁：首次并发 `GET_LOCK` 同一名字时，几个会话可能都返回 1，所以 `DbNamedLock` 取到后再在事务里插入由锁名算出的负数主键并随即删除，行锁保留到事务结束，同名的另一个事务在插入处等待，等锁超时（1205）按锁忙。平时仍由 `GET_LOCK` 立即拒绝。新增使用命名锁的功能时，用 `DbLockRow` 登记占位的表和它没有默认值的非空列。
 - 权限撤销和令牌失效以数据库为准，查询失败时拒绝授权。日志和在线推送尽力交付，进程崩溃时可能丢失。
 
 ## 8. 认证、缓存与验证码
@@ -180,7 +183,7 @@ dotnet/
     - 计划时刻与 Redis 时钟最多相差 5 秒：尚早时不持锁等到 Redis 到点再认领，累计不超过 5 秒；过期的放弃，但等处理器空闲、恢复后补上而逾期的时间不计入。
     - 取得锁时才记下计划时刻，同一计划时刻只有一个实例执行。处理器忙时不持锁，每 200 毫秒再认领一次（`BusyPoll`），这个间隔要明显短于最密的 Cron（每秒），否则积压的触发追不平。认领超时或断开时按令牌释放可能已取得的锁。
     - 认领后重读任务：处理器未变且新表达式同样在这一时刻触发时按最新定义执行，不因本实例还没有同步到修改而丢掉这一次；任务已删除、暂停或已改处理器时不执行。手动触发按点击时的定义执行。
-    - 每轮对账限时 3 秒。处理器名没有唯一约束，创建、修改在集群模式下按 `infra_job:{处理器名}` 取数据库命名锁，从查重持有到提交，最多等 5 秒。
+    - 每轮对账限时 3 秒。处理器名没有唯一约束，创建、修改在集群模式下按 `infra_job:{处理器名}` 取数据库命名锁，从查重持有到提交，锁忙时最多重试 5 秒，这个上限管不到 OceanBase 上等占位行的时间（第 7 节）。
   - 实现：`Framework/Job` 的 `CronExpression` 按 Apache-2.0 移植 Quartz 2.5.2（`LICENSE`、`NOTICE` 与修改说明在同目录），单测 `CronQuartzProbeTests` 用 Go 的 9740 条 Quartz 2.5.2 实跑样本逐条一致；`JobScheduler` 默认本地模式，设置 `YUDAO_JOB_CLUSTER_ENABLE=true` 启用 `Framework/Job/JobCluster.cs` 的 Redis 认领与续租，按秒对账，失锁取消处理器令牌并停止重试。
   - 默认模式：每个处理器名一把互斥，Cron 到点遇忙等待、结束后补上，手动触发排队、不重试；`retry_count`、`retry_interval`（毫秒），`execute_index` 从 1 起；先写 RUNNING 日志，建日志失败不执行处理器，日志写入限时 10 秒。
   - 创建、修改在事务里写库之后、提交之前算第一次触发（从当前整秒起、含本秒，同 Quartz `computeFirstFireTime`；同 Java 在 `@Transactional` 里插入、更新后加入 Quartz），不再触发时按系统异常回滚（含等锁期间一次性时间已过）；提交期间该时刻已过则立即触发。请求里的 `id` 在 MySQL 上照写。停机时先 Standby（不再触发），HTTP 排空后限时 10 秒加 3 秒宽限，到期取消处理器令牌。
@@ -479,7 +482,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 照 Java 保留、与真实渠道可能不符的写法：钉钉的 `sign` 不做 URL 编码；七牛云模板查询把模板编号原样拼进路径；腾讯云模板查询的响应带 `Error` 时同 Java 按空指针处理；七牛云未知审核状态的文案照 Java 的 `%str` 多出 `tr`。
 - 验证码范围默认 100000～999999；Java `application.yaml` 配的是 9999～9999（为了测试方便），可用 `YUDAO_SMS_CODE_BEGIN`、`YUDAO_SMS_CODE_END` 改成相同的值（只认十进制非负整数）。启动时要求 0 ≤ 起始 ≤ 结束 ≤ 999999（`system_sms_code.code` 为 varchar(6)）；Java 不校验，起始大于结束时发送报 IllegalArgumentException，超过 6 位时写库失败。单测 `SmsCodeConfigTests` 覆盖。
 - 验证码绑定签发租户：`system_sms_code.tenant_id` 写入请求的租户（Java `SmsCodeDO` 为 `@TenantIgnore`，此列恒为 0，同一手机号在 A 租户收到的验证码可在 B 租户登录或找回密码）。租户不一致时报 1_002_014_000，不占错误次数、不认领；`tenant_id` 为 0 的旧行在任何租户都不通过；与 Java 共用一个库时，Java 发出的验证码 .NET 不认，.NET 发出的 Java 仍认。发送间隔、每日条数仍按手机号跨租户计算，IP 额度不变。
-- 同一手机号并发签发只有一个成功、其余报发送过快（Java 先查最新一条再插入，并发时都通过，当日序号重复）。互斥由数据库命名锁保证、不依赖 Redis 租期，读最新记录到插入与锁在同一会话的同一事务里（第 9 节「短信」）。持锁会话中途断开时本次签发失败、不写入，重试照常签发；GET_LOCK 返回 NULL 按系统异常。
+- 同一手机号并发签发只有一个成功、其余报发送过快（Java 先查最新一条再插入，并发时都通过，当日序号重复）。互斥由数据库命名锁保证（OceanBase 上再加占位行，第 7 节）、不依赖 Redis 租期，读最新记录到插入与锁在同一会话的同一事务里（第 9 节「短信」）。持锁会话中途断开时本次签发失败、不写入，重试照常签发；GET_LOCK 返回 NULL 按系统异常。
   - MySQL 锁名为 `SHA1(库名:sms_code_send_lock:手机号)`，同一服务器上的其它应用库不受影响。每次签发多开一条不进池的连接，取锁到提交期间占用，不受 `YUDAO_DATABASE_MAX_OPEN_CONNS` 限制；PostgreSQL 用连接池里的连接。
   - 早期版本的 MySQL 锁名不带库名，与现在的锁互不可见。滚动升级或回退时先让旧版本停止接收短信签发、等它的在途请求结束，再由新版本接管同一业务库。
   - Go 的锁名文本是 `sms_code_send:手机号`，与 .NET 不同。两种语言共用一个业务库时，数据库锁彼此不互斥。
