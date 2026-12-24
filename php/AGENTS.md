@@ -285,9 +285,9 @@ Cron 解析：
 
 - `FileClient` 接口，`storage` 取值和带 `@class` 的配置 JSON 照 Java，支持 DB、LOCAL、FTP、SFTP、S3。每次操作按库里的配置新建客户端和连接，构造只解析配置、不访问网络。构造过的配置记在 Redis（`LoadedFileClients`），配置删除后据此判断能否继续使用，见第 13 节。
 - 只有 S3 支持预签名（`/infra/file/presigned-url`，PUT 与 GET 各 24 小时），其它存储器按系统异常。
-- 上传先写对象再登记。DB 存储的内容与记录同一事务；其它存储登记失败时保留对象（同 Java），不做补偿删除：路径 `[目录/]yyyyMMdd/文件名` 同日同名复用，另一个请求可能已覆盖它并即将登记成功，无法确认归属时保留可恢复的孤儿对象。
+- 上传先写内容再登记，没有事务。登记失败时保留内容，DB 存储也一样（同 Java），不做补偿删除：路径 `[目录/]yyyyMMdd/文件名` 同日同名复用，另一个请求可能已覆盖它并即将登记成功，无法确认归属时保留可恢复的孤儿对象。
 - S3 下载读出整个对象：`S3FileClient::bodyResource` 对普通 Guzzle 流直接取出底层资源，装饰流才逐块复制到 `php://temp`；读中断、部分写或回卷失败都关闭临时流并抛「读取 S3 对象失败：…」。
-- 删除不存在的对象：S3、FTP 成功；SFTP 照 Java JSch `rm` 抛异常，记录保留。
+- 删除不存在的对象：S3 成功；FTP 进不去所在目录时抛异常，文件不存在或服务器拒绝删除时按成功（同 Java）；SFTP 照 Java JSch `rm` 抛异常，记录保留。
 
 ### Excel
 
@@ -432,7 +432,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 
 ### 认证与请求
 
-- 验证码的 token 只接受本服务生成的 32 位小写十六进制；坐标限制在 310×155 内；文字点选的点数必须与挑战一致。点数不一致、坐标越界都按坐标错误（6111）返回。Java 不查 token 格式和图片范围。Java 按挑战的点逐个比较：多交的点忽略；先遇到错的点返回 6111；前面都对、比到缺少的点时返回系统异常，挑战作废（实跑）。没有实现 AJ 的请求频率限制，Java 基线的配置也是关闭。
+- 验证码的 token 只接受本服务生成的 32 位小写十六进制，Java 不查。坐标不限制在图片范围内；文字点选按挑战的点逐个比较，多交的点忽略，前面都对、比到缺少的点时按系统异常，挑战作废，都同 Java。没有实现 AJ 的请求频率限制，Java 基线的配置也是关闭。
 - 验证码 `check` 不回显 `point`、`wordList`、`pointList`（为 null），Java 回显整个请求对象；Vue3 的 Verify 组件只看 `repCode`。超过 512 字节的二级票据不查 Redis，直接按失效处理。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出，Java AJ-Captcha 先读后删，并发下可能多次通过。
 - 刷新令牌、登出只在令牌所属租户内生效，别的租户请求时按无效令牌处理、不记日志。
@@ -476,9 +476,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 带 `id` 创建租户时不带账号也能过校验，随后建管理员账号失败，系统异常、整体回滚（同 Java）。
 - 租户名、套餐名查重照 Java `selectOne`，库里已有多个同名未删除行时按系统异常。
 - 租户 `websites` 的 null 成员查重时跳过，写库时成为文本 `null`，读回是普通的一段 `"null"`。
-- 修改用户不带 `id`：带了岗位时按系统异常，否则返回成功，都不写库。Java 不同：`nickname` 或 `avatar` 非 null 时按系统异常；只带岗位时返回成功，并且每次请求都插入 `user_id` 为 0 的岗位关联（实跑）。
 - 更新用户：范围外的用户主行不变，但岗位关联照请求改变、「更新用户」日志照写，与 Java 相同，不声称关联已随主行隔离。
-- 用户导入缺少 `file` 部件时返回 400「请求参数缺失:file」；Java 没有处理 `MissingServletRequestPartException`，按系统异常返回（实跑）。
 - 多数 datetime 按秒截断写入；租户过期时间、API 日志的时间列带小数秒写入。
 
 ### 参数配置与 API 日志
@@ -491,12 +489,11 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 文件配置按 hutool `JSONUtil.toBean` 的规则转成 storage 对应的配置类，库里的 `config` 按 `@class` 解析，不认识时取最后一个 `.` 之后的类名。库里 `config` 为空白时读成 null，该行照常可查、可改、可删；非空白而解析不了时按系统异常。
-- 切换主配置、删除、批量删除在 READ COMMITTED 事务里先按编号锁住全部未删除的配置行，三者串行、始终恰好一条主配置；Java 在事务外判断，并发时可能没有主配置。
+- 主配置切换、单删、批删照 Java 不加锁，切换与删除并发时，可能没有主配置，或删掉刚被设为主配置的行。
 - 文件客户端每次按库里的配置新建，修改立即生效；Java 的客户端留在进程内，10 秒刷新配置，改 `storage` 后仍用原来的存储器。
 - 配置删除后，本实例用过的仍能下载、删除文件，重启后按系统异常，同 Java。一次 PHP-FPM 启动算一个实例，命令行常驻进程各算一个。Redis 的 `file_client:{编号}` 只记实例与配置指纹，不含配置和口令。与 Java 不同的是：配置修改后没再用过就删除的、超过 30 天没用过的，都按系统异常。
 - 删除文件同 Java：逐个校验路径、取存储器并删除内容，任一失败即停止，全部成功后才逻辑删除记录，没有事务。批量删除按编号升序，Java 不指定顺序。
 - LOCAL 写入先写同目录临时文件再改名。读写删前按 realpath 确认落点在 basePath 之内，经符号链接走出时按系统异常拒绝。PHP 没有 openat，检查与打开之间的竞态不在防护范围内。
-- DB 存储器的内容行与记录在同一事务里写入，Java 分两次提交。
 - 类型识别移植 Go 的 `filetype` 包（内嵌 tika-core 3.3.1 的类型表），已知局限见 `FileTypes` 类注释。
 - 前端直传登记的 URL 去用户信息、查询串与片段，不合法的地址按系统异常，固定文案不带原 URL；hutool 能处理的部分写法不同。
 - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户，内容整体读入后输出，不设 `Content-Length`、不支持 Range。结尾 `/**` 匹配零个或多个路径段，`/get` 进入控制器后按系统异常（同 Java）。
@@ -509,7 +506,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 ### 外置文件存储
 
 - 登记失败保留对象，同 Java（第 9 节「文件」）。
-- SFTP 删除不存在的文件抛异常、记录保留（同 Java）；路径是目录时按系统异常、不递归删除。FTP 文件所在目录不存在时删除成功，Java 进不去目录时报错。
+- SFTP 删除不存在的文件抛异常、记录保留（同 Java）；路径是目录时按系统异常、不递归删除。
 - FTP 的 Active 用主动模式（同 Java）。被动模式不用 PASV 应答里的地址，数据连接连控制连接的主机；Java 只在应答是内网地址时替换。并发上传同时建同一目录失败时再写一次。
 - 超时：FTP、SFTP 连接与每次读写都是 10 秒（Java 连接 3 秒、读写 10 秒），SFTP 连接失败不重试。S3 连接 2 秒、连续 30 秒每秒不足 1 字节即中止，重试 3 次。
 - S3 不经 Flysystem 适配器：它写入固定带 `x-amz-acl`（Java 不带，关闭了 ACL 的桶会拒绝），读取失败也不区分原因。请求与响应只在协议要求时计算校验和，不用分块编码，不读取本机的 AWS 配置文件。桶名不满足虚拟主机命名时改用路径风格。
@@ -531,7 +528,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 
 ### OAuth2 客户端与令牌管理
 
-- 客户端不缓存。同一 client_id 有多行未删除时查重取第一行，Java 按系统异常。
+- 客户端不缓存。同一 client_id 有多行未删除时按系统异常（同 Java）。
 - 令牌分页只列请求租户内未过期的访问令牌；删除、批量删除逐个走登出，不属于请求租户或不存在时什么都不做，前面的删除不因后面的失败回滚（同 Java）。
 
 ### 数据源配置
@@ -542,7 +539,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 
 ### 代码生成
 
-- 表结构按数据源的库类型读取：MySQL 读 `information_schema`，PostgreSQL 读 `pg_catalog`，SQL Server 读 `sys` 目录视图，其它库按系统异常。导入先在事务外读完全部表结构，再在一个事务里写本库。`tableNames`、`columns` 的 null 成员按系统异常；修改请求按文档顺序绑定，报第一个类型错误。
+- 表结构按数据源的库类型读取：MySQL 读 `information_schema`，PostgreSQL 读 `pg_catalog`，SQL Server 读 `sys` 目录视图，其它库按系统异常。导入先在事务外读完全部表结构，再在一个事务里写本库。`tableNames` 的成员按逗号拆开，逐个按正则匹配表名，编译不了的正则按系统异常；为 null 或空串时取排除系统表后的第一张表（同 Java）。`columns` 的 null 成员按系统异常；修改请求按文档顺序绑定，报第一个类型错误。
 - 预览与下载支持 Vue3 Element Plus（20）、Vben2（30）和模板 ONE、TREE、SUB、MASTER_NORMAL、MASTER_ERP、MASTER_INNER，其它前端在各项校验后返回 501。ZIP 的压缩字节与时间戳不同。
 - 后端生成本仓库风格的 PHP 而不是 Java：`php/app/{模块}/{业务}/` 下 DO、SaveReqVO、PageReqVO、Repository、Service、Controller、Routes、ErrorCode（类名以数字开头时加 `X` 前缀）。Java 的 `yudao.codegen` 配置按其 `application.yaml` 固定。单表、主表与树表均生成 export-excel。
 - 类型：Long、Integer、Short、Byte 为 int，Boolean 为 bool，LocalDateTime、Date 为 `DateTimeImmutable`，LocalDate 为 `framework/web/LocalDate`（响应为 `[2000,1,2]`），BigDecimal、Double、Float 为数字文本，集合为 JSON 数组。
@@ -588,7 +585,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 同处理器正在执行时手动触发排队，可能延迟到占用结束。
 - 直接写库或经 `update-status` 开启的未登记处理器任务对账不调度，只有 `sync` 会。
 - 失败结果在根因消息为空时是「短类名: 」，Java 的 null 消息写成「短类名: null」。
-- 修改时处理器名改成其它未删除任务在用的名字报 1_001_001_001，Java 不校验。`handlerName` 查重取第一行，Java 在库里已有多行同名时报系统异常。
+- 修改时处理器名改成其它未删除任务在用的名字报 1_001_001_001，Java 不校验。创建时库里已有多行同名，按系统异常（同 Java）。
 - 创建时「不再触发」在插入之后校验（同 Java 源码顺序），写库被锁挡到一次性表达式的唯一时刻过去时创建得 500；Go 在写库前后各算一次，写库期间最后一次触发已过时同样回滚、报系统异常。修改时 PHP 在写库前校验，与 Java 源码顺序相反。两者都未经 Java 实跑。
 - `get_next_times` 的 `count` 缺省 5、上限 10000，Java 不限。
 - `demoJob` 各租户按编号升序依次执行，Java `parallelStream` 并行。Java 的 1_001_001_007（Bean 类型不对）在 PHP 里不会出现。
