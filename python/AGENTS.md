@@ -339,6 +339,9 @@ e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 
 - 禁用、删除、批量删除用户在 READ COMMITTED 事务里先锁用户行（FOR UPDATE），同一事务里吊销该用户的令牌（锁序：用户行 → 刷新令牌行 → 逐个删访问令牌 → 删刷新令牌），提交后删除 Redis 访问令牌缓存（失败重试一次后只记日志）。Java `removeAdminUserTokens` 同样在事务里吊销，提交后清缓存、失败重试一次。禁用按匹配行数判断（状态本来就是禁用时再次禁用也吊销，同 Java `updateById`）。
 - 用户的四处操作日志在事务提交后写入；模板变量全部为空串时不记录（mzt-biz-log `LogRecordInterceptor#saveLog`）。更新日志的部门名受数据权限约束、岗位名与性别字典标签按 Java `@DiffLogField` 函数取值。
+- 旧用户的 `post_ids` 含 null 成员时，修改用户的操作日志与 Java 不同（保留差异，待决策）。这种数据只能由直接改库产生：
+  - Java（真实类在 H2 上实跑）：请求的 `postIds` 增删了其它岗位，或没有传 `postIds` 时，mzt-biz-log 比较岗位时空指针，只记应用日志，不写这条操作日志，修改本身照常成功。只去掉 null、其它岗位不变时照常写。
+  - Python：比较前忽略 null，几种情况都照常写操作日志，岗位一项只列其它岗位的增删（`user/admin.py` 的 `_user_diff`，只核对过源码）。
 - 创建用户照写请求里的正数 id（见上）。`postIds` 含 null 成员时按 Java `validatePostList` 报「当前岗位不存在」、不写库；批量删除的编号含 null 时整体按系统异常回滚（Java 清缓存键为 null）；个人中心取不到当前用户时按系统异常（Java NPE）。
 - 删除用户提交后，清令牌缓存与写「删除用户」操作日志作为同一个提交后任务依次执行：请求在清缓存时提前结束（客户端断开），日志照样写入一次（`test_post_commit_logs.py::test_user_delete_log_written_when_cancelled_during_cache_cleanup`）。调用方取消之后提交后任务里抛出的异常由 `PostCommitTasks` 取回，按安全投影记应用日志，不留 asyncio 带异常原文的「Task exception was never retrieved」（`tests/framework/test_tasks.py`）。
 - 头像 `@URL` 按 `java.net.URL` 的解析规则校验（`validation.is_java_url`，移植 Go `javaURLValid`），端口按 `Integer.parseInt`。
