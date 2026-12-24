@@ -23,9 +23,6 @@ final class CaptchaStore
     /** 二级票据有效期（AJ-Captcha 默认 3 分钟）。 */
     public const int TICKET_TTL = 180;
 
-    /** 二级票据（AES 密文的 Base64）的长度上限：正常票据不到 200 字节，超长的不查 Redis、直接按不存在处理。 */
-    public const int MAX_VERIFICATION_BYTES = 512;
-
     public function __construct(private readonly RedisConnection $redis) {}
 
     public function saveChallenge(string $token, string $value): void
@@ -51,10 +48,6 @@ final class CaptchaStore
      */
     public function takeTicket(string $verification): ?string
     {
-        if (strlen($verification) > self::MAX_VERIFICATION_BYTES) {
-            return null;
-        }
-
         return $this->getDel(self::SECOND_PREFIX . $verification);
     }
 

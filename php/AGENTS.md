@@ -434,7 +434,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 ### 认证与请求
 
 - 验证码的 token 只接受本服务生成的 32 位小写十六进制，Java 不查。坐标不限制在图片范围内；文字点选按挑战的点逐个比较，多交的点忽略，前面都对、比到缺少的点时按系统异常，挑战作废，都同 Java。没有实现 AJ 的请求频率限制，Java 基线的配置也是关闭。
-- 验证码 `check` 不回显 `point`、`wordList`、`pointList`（为 null），Java 回显整个请求对象；Vue3 的 Verify 组件只看 `repCode`。超过 512 字节的二级票据不查 Redis，直接按失效处理。
+- 验证码 `check` 不回显 `point`、`wordList`、`pointList`（为 null），Java 回显整个请求对象；Vue3 的 Verify 组件只看 `repCode`。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出，Java AJ-Captcha 先读后删，并发下可能多次通过。
 - 刷新令牌、登出只在令牌所属租户内生效，别的租户请求时按无效令牌处理、不记日志。
 - 刷新令牌时用户已停用或删除：返回 400「无效的刷新令牌」，不签发。Java 对停用用户照常签发，对已删除用户系统异常。

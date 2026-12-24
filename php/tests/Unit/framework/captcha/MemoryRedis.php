@@ -15,14 +15,10 @@ final class MemoryRedis extends \Redis
     /** 为 true 时 SETEX 返回 false（模拟没有确认写入）。 */
     public bool $failWrites = false;
 
-    /** 收到的命令数。 */
-    public int $commands = 0;
-
     public function __construct() {}
 
     public function setex(string $key, int $expire, mixed $value): bool
     {
-        $this->commands++;
         if ($this->failWrites) {
             return false;
         }
@@ -33,7 +29,6 @@ final class MemoryRedis extends \Redis
 
     public function rawCommand(string $command, mixed ...$args): mixed
     {
-        $this->commands++;
         if (strtoupper($command) !== 'GETDEL' || !isset($args[0]) || !is_string($args[0])) {
             throw new \LogicException('MemoryRedis 不支持 ' . $command);
         }

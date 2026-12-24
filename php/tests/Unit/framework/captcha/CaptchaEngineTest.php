@@ -142,8 +142,10 @@ final class CaptchaEngineTest extends TestCase
                 $result = 'error';
             }
             self::assertSame($expected, $result, $name);
-            $ticket = CaptchaStore::SECOND_PREFIX . CaptchaCodec::encrypt($token . '---' . $plain, $key);
-            self::assertSame($expected === 'pass', isset($this->redis->data[$ticket]), $name . '：只有通过才签发票据');
+            // 票据随提交内容变长，再长也要能用一次；没有通过的换不到票据
+            $verification = CaptchaCodec::encrypt($token . '---' . $plain, $key);
+            self::assertSame($expected === 'pass' ? null : CaptchaEngine::CAPTCHA_INVALID, $engine->verification($verification), $name . '：只有通过才签发票据');
+            self::assertSame(CaptchaEngine::CAPTCHA_INVALID, $engine->verification($verification), $name . '：票据只能用一次');
             // 不论结果，挑战都已消费
             $this->assertFailure('6110', fn() => $engine->check($token, CaptchaCodec::encrypt("[$right]", $key)));
         }

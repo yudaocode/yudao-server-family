@@ -24,15 +24,4 @@ final class CaptchaStoreTest extends TestCase
             }
         }
     }
-
-    public function testOverlongTicketSkipsRedis(): void
-    {
-        $redis = new MemoryRedis();
-        $store = new CaptchaStore(RedisConnection::of($redis));
-        $store->saveTicket(str_repeat('a', CaptchaStore::MAX_VERIFICATION_BYTES), 'token');
-
-        self::assertNull($store->takeTicket(str_repeat('a', CaptchaStore::MAX_VERIFICATION_BYTES + 1)));
-        self::assertSame(1, $redis->commands);
-        self::assertSame('token', $store->takeTicket(str_repeat('a', CaptchaStore::MAX_VERIFICATION_BYTES)));
-    }
 }
