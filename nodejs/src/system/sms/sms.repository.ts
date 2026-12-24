@@ -548,6 +548,15 @@ export class SmsRepository {
     throw new SystemError(`获取短信签发锁失败：GET_LOCK 返回 ${text === null ? 'NULL' : '意外的结果'}`);
   }
 
+  /** 服务端是否为 OceanBase（MySQL 协议）。TypeORM 记下的 driver.version 只有数字部分，这里另查。 */
+  async isOceanBase(manager: EntityManager): Promise<boolean> {
+    if (isPostgres(manager) || isSqlServer(manager)) {
+      return false;
+    }
+    const rows = (await manager.query('SELECT VERSION() AS version')) as Row[];
+    return String(rows[0]?.version).includes('OceanBase');
+  }
+
   /**
    * 释放会话持有的全部命名锁（RELEASE_ALL_LOCKS），返回释放的个数；结果不是整数时返回 null。持锁会话只取过一次签发锁，恰好为 1
    * 才说明锁已释放、会话里没有残留（同一会话重复 GET_LOCK 会累加次数，RELEASE_LOCK 返回 1 不代表已放开）。

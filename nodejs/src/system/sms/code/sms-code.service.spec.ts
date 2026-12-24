@@ -34,6 +34,14 @@ const LOCK_KEY = `sms_code_send_lock:${MOBILE}`;
 class FakeRedis {
   readonly values = new Map<string, string>();
   unlockError: Error | null = null;
+  getError: Error | null = null;
+
+  async get(key: string): Promise<string | null> {
+    if (this.getError !== null) {
+      throw this.getError;
+    }
+    return this.values.get(key) ?? null;
+  }
 
   async set(key: string, value: string, options: { condition: string }): Promise<string | null> {
     expect(options.condition).toBe('NX');
@@ -97,8 +105,34 @@ class FakeDb {
   /** RELEASE_ALL_LOCKS 返回异常值且不释放。 */
   releaseResult: unknown = undefined;
   destroyError: Error | null = null;
+  version = '8.4.3';
+  /** OceanBase：已经分配过的锁名。首次并发 GET_LOCK 同一名字的会话都得到 1，只有一个真正持有。 */
+  private readonly allocated = new Set<string>();
+  /** 连接池已满：取连接排队，直到 openPool。 */
+  private pool: Promise<void> = Promise.resolve();
+  openPool: () => void = () => undefined;
 
   readonly options = { type: 'mysql' };
+
+  exhaustPool(): void {
+    this.pool = new Promise((resolve) => {
+      this.openPool = resolve;
+    });
+  }
+
+  waitForPool(): Promise<void> {
+    return this.pool;
+  }
+
+  /** OceanBase 首次分配锁名：执行期间到达的同名请求也都当作首次。返回是否属于首次。 */
+  async allocate(name: string): Promise<boolean> {
+    if (!this.version.includes('OceanBase') || this.allocated.has(name)) {
+      return false;
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    this.allocated.add(name);
+    return true;
+  }
 
   createQueryRunner(): FakeSession {
     const session = new FakeSession(this, this.sessions.length + 1);
@@ -147,6 +181,7 @@ class FakeSession {
     if (this.db.connectError !== null) {
       throw this.db.connectError;
     }
+    await this.db.waitForPool();
     return {
       destroy: () => {
         if (this.db.destroyError !== null) {
@@ -178,8 +213,12 @@ class FakeSession {
       if (db.getLockNull) {
         return [{ locked: null }];
       }
+      const first = await db.allocate(name);
       const owner = db.owners.get(name);
       if (owner !== undefined && owner.session !== this) {
+        if (first) {
+          return [{ locked: db.result(1) }];
+        }
         return [{ locked: db.result(0) }];
       }
       db.owners.set(name, { session: this, count: (owner?.count ?? 0) + 1 });
@@ -203,6 +242,10 @@ class FakeSession {
         return [{ released: db.releaseResult }];
       }
       return [{ released: db.result(db.dropLocksOf(this)) }];
+    }
+    if (sql === 'SELECT VERSION() AS version') {
+      this.statements.push('VERSION');
+      return [{ version: db.version }];
     }
     throw new Error(`未预期的语句 ${sql}`);
   }
@@ -236,6 +279,10 @@ class FakeRepository {
 
   releaseSessionLocks(manager: EntityManager): Promise<number | null> {
     return this.real.releaseSessionLocks(manager);
+  }
+
+  isOceanBase(manager: EntityManager): Promise<boolean> {
+    return this.real.isOceanBase(manager);
   }
 
   async selectLastCode(manager: EntityManager, _clock: ZoneClock, mobile: string, scene: number | null): Promise<SmsCode | null> {
@@ -503,6 +550,83 @@ describe('短信验证码签发锁', () => {
       '[createSmsCode][释放签发锁失败]',
     ]);
     expect(renderedLogs()).not.toContain(MOBILE);
+  });
+});
+
+describe('等连接超过 Redis 租期后才取数据库锁', () => {
+  const OCEAN_BASE = '5.7.25-OceanBase_CE-v4.4.2.0';
+
+  it('OceanBase 首次并发 GET_LOCK 都返回 1：租期已失的一方按发送过快拒绝，只签发一条', async () => {
+    const { redis, db, repository, sent, send } = setup();
+    db.version = OCEAN_BASE;
+    db.exhaustPool();
+    const first = send('10.0.0.1');
+    await until(() => db.sessions.length === 1);
+    redis.expire(LOCK_KEY);
+    const second = send('10.0.0.2');
+    await until(() => db.sessions.length === 2);
+    const results = Promise.allSettled([first, second]);
+    // 取到锁的都停在读库，放开后各自读到「没有上一条」
+    repository.block();
+    db.openPool();
+    await until(() => repository.blockedReads > 0);
+    for (let i = 0; i < 10; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    repository.open();
+
+    const [lost, won] = await results;
+    expect(db.sessions.map((session) => session.statements[0])).toEqual(['GET_LOCK', 'GET_LOCK']);
+    expect(repository.rows.map((row) => row.createIp)).toEqual(['10.0.0.2']);
+    expect(sent).toEqual([MOBILE]);
+    expect(won.status).toBe('fulfilled');
+    expect(lost).toMatchObject({ status: 'rejected', reason: { code: ErrorCodes.SMS_CODE_SEND_TOO_FAST.code } });
+    // 被拒绝的一方不占 IP 额度
+    expect([...redis.values.keys()].some((key) => key.includes('10.0.0.1'))).toBe(false);
+    expect(redis.values.has(LOCK_KEY)).toBe(false);
+    expectNoLockPooled(db);
+  });
+
+  it('OceanBase 上租期已失：释放命名锁、归还连接，不读写；重试照常签发', async () => {
+    const { redis, db, repository, sent, send } = setup();
+    db.version = OCEAN_BASE;
+    db.exhaustPool();
+    const first = send();
+    await until(() => db.sessions.length === 1);
+    redis.expire(LOCK_KEY);
+    db.openPool();
+    expect(await errorCode(first)).toBe(ErrorCodes.SMS_CODE_SEND_TOO_FAST.code);
+    expect(db.sessions[0].statements).toEqual(['GET_LOCK', 'VERSION', 'RELEASE_ALL_LOCKS']);
+    expect(db.sessions[0].destroyed).toBe(false);
+    expect(repository.reads).toHaveLength(0);
+    expectNoLockPooled(db);
+
+    await send();
+    expect(sent).toEqual([MOBILE]);
+    expectNoLockPooled(db);
+  });
+
+  it('MySQL 的 GET_LOCK 本身互斥：租期已失仍照常签发', async () => {
+    const { redis, db, repository, sent, send } = setup();
+    db.exhaustPool();
+    const first = send();
+    await until(() => db.sessions.length === 1);
+    redis.expire(LOCK_KEY);
+    db.openPool();
+    await first;
+    expect(repository.rows).toHaveLength(1);
+    expect(sent).toEqual([MOBILE]);
+    expectNoLockPooled(db);
+  });
+
+  it('确认租期时 Redis 报错：抛出原错误，废弃持锁连接，不读写', async () => {
+    const { redis, db, repository, sent, send } = setup();
+    redis.getError = new Error('Redis 超时');
+    await expect(send()).rejects.toBe(redis.getError);
+    expect(db.sessions[0].destroyed).toBe(true);
+    expectNoLockPooled(db);
+    expect(repository.reads).toHaveLength(0);
+    expect(sent).toHaveLength(0);
   });
 });
 

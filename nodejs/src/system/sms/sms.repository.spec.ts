@@ -57,6 +57,21 @@ describe('短信签发锁的语句与结果', () => {
   });
 });
 
+describe('识别 OceanBase', () => {
+  it.each([
+    ['5.7.25-OceanBase_CE-v4.4.2.0', true],
+    ['8.4.3', false],
+    ['11.4.2-MariaDB', false],
+  ])('VERSION() 为 %s：%s', async (version, expected) => {
+    expect(await new SmsRepository().isOceanBase(manager({ version }).fake)).toBe(expected);
+  });
+
+  it.each(['postgres', 'mssql'])('%s 不查版本', async (type) => {
+    const fake = { connection: { options: { type } }, query: () => Promise.reject(new Error('不应查询')) } as unknown as EntityManager;
+    expect(await new SmsRepository().isOceanBase(fake)).toBe(false);
+  });
+});
+
 describe('SQL Server 的短信签发锁（事务级应用锁）', () => {
   const sqlServer = (locked: unknown): EntityManager =>
     ({ connection: { options: { type: 'mssql' } }, query: async () => [{ locked }] }) as unknown as EntityManager;

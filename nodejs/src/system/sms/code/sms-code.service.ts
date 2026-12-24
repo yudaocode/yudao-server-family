@@ -113,6 +113,9 @@ export class SmsCodeService {
    * 连接只在确认会话里没有命名锁时归还连接池（GET_LOCK 返回 0，或 RELEASE_ALL_LOCKS 恰好释放 1 个）；GET_LOCK 报错、返回 NULL、
    * 释放报错或个数不对时废弃连接，服务端随会话结束收回锁，不会让池里的连接带着锁被别的请求借走。GET_LOCK 与 RELEASE_ALL_LOCKS
    * 各自限时（`lockStatementTimeoutMs`），连接无响应时到期废弃：取锁按系统异常失败，释放则照常发送已写入的验证码。
+   *
+   * OceanBase 上几个会话首次并发 GET_LOCK 同一名字时可能都返回 1。等连接超过租期时后来者会与这里同时取锁，所以取到后再确认
+   * 租期还是自己的，已失去就按发送过快处理：确认时租期仍在，后来者只能在这次 GET_LOCK 完成之后才开始取锁，不再是首次并发。
    */
   private async lockMobile(mobile: string): Promise<MobileLock | null> {
     const key = keySendLock(mobile);
@@ -136,16 +139,20 @@ export class SmsCodeService {
       throw error;
     }
     let acquired: boolean;
+    let leaseLost = false;
     try {
       acquired = await session.within(this.config.lockStatementTimeoutMs, (manager) => this.repository.tryLockMobile(manager, mobile));
+      if (acquired && (await this.redis.get(key)) !== token) {
+        leaseLost = await session.within(this.config.lockStatementTimeoutMs, (manager) => this.repository.isOceanBase(manager));
+      }
     } catch (error) {
       // 语句报错、连接中断、到期无响应时服务端可能已经取到锁而响应丢失；NULL 是服务端出错。都不把连接还给连接池，原错误照常抛出（系统异常）
       await this.closeSession(session, false);
       await unlockRedis();
       throw error;
     }
-    if (!acquired) {
-      await this.closeSession(session, true);
+    if (!acquired || leaseLost) {
+      await this.closeSession(session, !acquired || (await this.releaseSessionLocks(session)));
       await unlockRedis();
       return null;
     }

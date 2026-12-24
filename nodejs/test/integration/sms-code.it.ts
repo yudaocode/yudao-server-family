@@ -179,6 +179,41 @@ describe.skipIf(isSqlServer())(`短信验证码签发（真 ${pg ? 'PostgreSQL' 
     }
   });
 
+  it('Redis 租期在等连接时失效：两次签发同时首次取数据库锁，最多签发一条', { timeout: 180_000 }, async () => {
+    const { dataSource, redis } = resources;
+    // OceanBase 首次并发 GET_LOCK 同一名字时可能都返回 1，是否重叠看时机，每轮换新手机号
+    for (let round = 0; round < 20; round++) {
+      const mobile = randomMobile();
+      const key = `sms_code_send_lock:${mobile}`;
+      const sent: string[] = [];
+      const codes = service(new SmsRepository(), sent);
+      const send = (): Promise<number | null> => errorCode(codes.sendSmsCode(TenantScope.of(1n), null, mobile, 1, randomIp()));
+      // 占满连接池（connect 的 poolSize），两次签发拿到 Redis 锁后都排队等连接
+      const blockers = Array.from({ length: 10 }, () => dataSource.createQueryRunner());
+      try {
+        await Promise.all(blockers.map((blocker) => blocker.connect()));
+        const first = send();
+        await eventually(async () => (await redis.get(key)) !== null);
+        await redis.del(key);
+        const second = send();
+        await eventually(async () => (await redis.get(key)) !== null);
+        expect(await settled(Promise.race([first, second]), 50)).toBe(false);
+        await Promise.all(blockers.map((blocker) => blocker.release()));
+
+        for (const code of await Promise.all([first, second])) {
+          expect([null, ErrorCodes.SMS_CODE_SEND_TOO_FAST.code]).toContain(code);
+        }
+        const indexes = await todayIndexes(mobile);
+        expect(indexes.length).toBeLessThanOrEqual(1);
+        expect(sent).toHaveLength(indexes.length);
+        expect(await redis.get(key)).toBeNull();
+      } finally {
+        await Promise.all(blockers.filter((blocker) => !blocker.isReleased).map((blocker) => blocker.release()));
+        await exec(dataSource, 'DELETE FROM system_sms_code WHERE mobile = ?', [mobile]);
+      }
+    }
+  });
+
   it('锁名带库名：另一个库的同一手机号取得到，本库互斥；持锁连接废弃后本库取得到', { timeout: 60_000 }, async () => {
     const { dataSource } = resources;
     const repository = new SmsRepository();
