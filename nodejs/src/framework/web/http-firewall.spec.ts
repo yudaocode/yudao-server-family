@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ApiLogDispatcher } from '../apilog/dispatcher.js';
 import type { SecurityBackend } from '../security/security-backend.js';
 import { apiLogMiddleware } from './api-log.js';
-import { connectorMiddleware, rejectedByConnector, rejectedByFirewall } from './http-firewall.js';
+import { connectorMiddleware, originFormOf, rejectedByConnector, rejectedByFirewall } from './http-firewall.js';
 import { authenticateMiddleware, corsMiddleware, rawBodyMiddleware } from './http-middleware.js';
 
 const FILE = '/admin-api/infra/file/1/get/';
@@ -65,6 +65,50 @@ describe('请求地址的检查', () => {
     for (const name of names) {
       expect([rejectedByConnector(FILE + name), rejectedByFirewall(FILE + name)], name).toEqual([false, true]);
     }
+  });
+});
+
+describe('绝对形式的请求目标（Tomcat 10.1.55 实跑）', () => {
+  const of = (url: string, host?: string, httpVersion = '1.1') => originFormOf({ url, httpVersion, headers: { host } } as IncomingMessage);
+
+  it('去掉协议、用户信息与主机，没有路径时为 /', () => {
+    for (const [url, want] of [
+      ['http://localhost/p/ab', '/p/ab'],
+      ['http://localhost/p/ab?q=1&b=http://x/', '/p/ab?q=1&b=http://x/'],
+      ['http://localhost', '/'],
+      ['http://localhost?q=/a/b', '/?q=/a/b'],
+      ['hTTps://LOCALHOST/p/ab', '/p/ab'],
+      ['http://user:p%zz@localhost/p/a@b', '/p/a@b'],
+      ['http://@localhost//p/../ab', '//p/../ab'],
+    ] as const) {
+      expect(of(url, 'localhost'), url).toBe(want);
+    }
+    expect(of('http://[::1]:80/p', '[::1]:80')).toBe('/p');
+    expect(of('http://localhost/p', 'LOCALHOST')).toBe('/p');
+  });
+
+  it('主机或端口与 Host 头不一致时拒绝，HTTP/1.0 不比较', () => {
+    for (const [url, host] of [
+      ['http://other/p', 'localhost'],
+      ['http://localhost:80/p', 'localhost'],
+      ['http://localhost/p', 'localhost:80'],
+      ['http://localhost/p', ''],
+      ['http:///p', 'localhost'],
+      ['http://localhost;a=b/p', 'localhost'],
+      ['http://a{b@localhost/p', 'localhost'],
+    ] as const) {
+      expect(of(url, host), url).toBeNull();
+    }
+    expect(of('http://other/p', 'localhost', '1.0')).toBe('/p');
+    expect(of('http://other/p', undefined, '1.0')).toBe('/p');
+  });
+
+  it('其它写法原样返回，由连接器的检查拒绝', () => {
+    for (const url of ['http:/p', 'httpx://localhost/p', 'ws://localhost/p', 'ftp://localhost/p', '*']) {
+      expect(of(url, 'localhost'), url).toBe(url);
+      expect(rejectedByConnector(url), url).toBe(true);
+    }
+    expect(of('/p?u=http://other/', 'localhost')).toBe('/p?u=http://other/');
   });
 });
 
@@ -131,6 +175,28 @@ describe('被拒请求的响应与访问日志（Java 9be291b8 完整服务实�
     const trace = await send('TRACE', PAGE, { origin: ORIGIN });
     expect([trace.status, trace.body, trace.headers.allow, trace.headers.vary]).toEqual([400, '', 'HEAD, DELETE, POST, GET, OPTIONS, PUT', undefined]);
     expect(logs).toEqual([]);
+  });
+
+  it('OPTIONS * 返回 200 与 Allow，没有 CORS 头，不写访问日志；其它方法的 * 拒绝', async () => {
+    const got = await send('OPTIONS', '*', { origin: ORIGIN, 'access-control-request-method': 'GET' });
+    expect([got.status, got.body, got.headers.allow, got.headers.vary]).toEqual([200, '', 'GET, HEAD, POST, PUT, DELETE, OPTIONS', undefined]);
+    const rejected = await send('GET', '*', { origin: ORIGIN });
+    expect([rejected.status, rejected.body, rejected.headers.allow, rejected.headers.vary]).toEqual([400, '', undefined, undefined]);
+    expect(logs).toEqual([]);
+  });
+
+  it('绝对形式的请求目标：与普通路径走同一条链，访问日志记路径；主机与 Host 头不一致时拒绝', async () => {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const passed = await send('GET', `${base}${PAGE}?a=1`, { origin: ORIGIN });
+    expect([passed.status, passed.body, passed.headers['access-control-allow-origin']]).toEqual([200, 'ok', ORIGIN]);
+    const rejected = await send('GET', `${base}/admin-api/system/./user/page`, { origin: ORIGIN });
+    expect([rejected.status, JSON.parse(rejected.body)]).toEqual([400, UNAUTHORIZED]);
+    await expect.poll(() => logs.length).toBe(2);
+    expect(logs.map((log) => log.requestUrl)).toEqual([PAGE, '/admin-api/system/./user/page']);
+    for (const target of [`http://other.example.com${PAGE}`, `${base}/../x`, `${base}/a%2Fb`]) {
+      const got = await send('GET', target, { origin: ORIGIN });
+      expect([got.status, got.body, got.headers.vary], target).toEqual([400, '', undefined]);
+    }
   });
 
   it('查询串里未编码的非 ASCII 字节同样拒绝', async () => {

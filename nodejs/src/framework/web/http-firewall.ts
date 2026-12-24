@@ -5,13 +5,15 @@
  *   尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，以及 ASCII 可打印字符以外的字节；路径里的编码斜杠 `%2F`（encodedSolidusHandling
  *   默认 reject）、编码反斜杠 `%5C`、空字符 `%00`，不能按 UTF-8 解码的百分号编码（`%zz`、`%80`），不以 `/` 开头，`..` 越过根目录；
  *   `TRACE` 方法。路径参数（`;` 到下一个 `/`）先去掉再看编码与 `..`，所以 `/a;%zz` 留给下面的防火墙拒绝。
- *   Java 的响应体是 Tomcat 的 HTML 错误页，这里为空。
+ *   Java 的响应体是 Tomcat 的 HTML 错误页，这里为空。`OPTIONS *` 也在这一层返回，200 带 `Allow`。
  * - {@link rejectedByFirewall} 对应 Spring Security 6 默认的 StrictHttpFirewall，在 CORS、访问日志、租户上下文之后，认证之前：原始请求 URI
  *   不是规范路径（`//`、`/./`、`/../`、以 `/.` 或 `/..` 结尾），含分号、编码的句点或百分号、换行、回车与 U+2028、U+2029。
  *   只看路径，不看查询串。Java 转到 `/error` 后按未登录写出 JSON；非标准方法在转发时再次被拒，响应体为空。
  *
  * 状态码、响应头与响应体以 Java 9be291b8 完整服务的实跑为准。
  */
+import type { IncomingMessage } from 'node:http';
+
 import type { Request, RequestHandler, Response } from 'express';
 
 import { GlobalErrorCodes } from '../common/exception/service-exception.js';
@@ -19,6 +21,9 @@ import { error as errorResult } from '../common/pojo/common-result.js';
 
 /** Tomcat 不接受的未编码字符，路径与查询串都检查；编码后的写法（`%5B`、`%7B`）放行。 */
 const UNENCODED = /[^\x20-\x7e]|["#<>[\\\]^`{|}]/;
+
+/** 绝对形式的请求目标：用户信息、主机（含端口）、其余部分。 */
+const ABSOLUTE_FORM = /^https?:\/\/(?:([^/?@]*)@)?([^/?@]*)(.*)$/is;
 
 /** 路径参数：`;` 到下一个 `/` 之前。 */
 const PATH_PARAMETER = /;[^/]*/g;
@@ -66,6 +71,24 @@ function pathOf(url: string): string {
   return query < 0 ? url : url.slice(0, query);
 }
 
+/**
+ * 去掉绝对形式请求目标（`http://主机/路径`，也接受 https）的协议、用户信息与主机，其它写法原样返回（Http11Processor#prepareRequest）。
+ * HTTP/1.1 的主机与端口须同 Host 头一致，不一致或用户信息里有未编码的字符时返回 null，按 400 拒绝。
+ */
+export function originFormOf(request: IncomingMessage): string | null {
+  const url = request.url ?? '';
+  const match = ABSOLUTE_FORM.exec(url);
+  if (match === null) {
+    return url;
+  }
+  const [, userInfo = '', host = '', rest = ''] = match;
+  const sameHost = request.httpVersion === '1.0' || host.toLowerCase() === request.headers.host?.toLowerCase();
+  if (!sameHost || UNENCODED.test(userInfo)) {
+    return null;
+  }
+  return rest === '' || rest.startsWith('?') ? `/${rest}` : rest;
+}
+
 /** Tomcat 连接器是否拒绝这个请求 URI（含查询串）。 */
 export function rejectedByConnector(url: string): boolean {
   const path = pathOf(url).replace(PATH_PARAMETER, '');
@@ -79,10 +102,15 @@ export function rejectedByFirewall(url: string): boolean {
   return FIREWALL_REJECTED.test(path) || path.includes('//') || path.split('/').some((segment) => segment === '.' || segment === '..');
 }
 
-/** Tomcat 连接器的检查，最先挂载。 */
+/** Tomcat 连接器的检查，最先挂载。后面的中间件与路由看到的都是以 `/` 开头的地址。 */
 export function connectorMiddleware(): RequestHandler {
   return (request, response, next) => {
-    if (rejectedByConnector(request.originalUrl)) {
+    const url = originFormOf(request);
+    if (request.method === 'OPTIONS' && url !== null && pathOf(url) === '*' && !UNENCODED.test(url)) {
+      response.status(200).setHeader('Allow', 'GET, HEAD, POST, PUT, DELETE, OPTIONS').end();
+      return;
+    }
+    if (url === null || rejectedByConnector(url)) {
       response.status(400).end();
       return;
     }
@@ -90,6 +118,8 @@ export function connectorMiddleware(): RequestHandler {
       response.status(400).setHeader('Allow', 'HEAD, DELETE, POST, GET, OPTIONS, PUT').end();
       return;
     }
+    request.url = url;
+    request.originalUrl = url;
     next();
   };
 }

@@ -17,6 +17,7 @@ import { type RawData, type WebSocket, WebSocketServer } from 'ws';
 import { getLogger } from '../config/logger.js';
 import { type ConnectionCredential, connectionUserOf, isValidClientId, recheckCredential } from '../security/connection-user.js';
 import { coerceField, decodeJsonBytes, requireObject } from '../web/json/json-decode.js';
+import { originFormOf } from '../web/http-firewall.js';
 import { obtainRequestAuthorization } from '../web/http-middleware.js';
 import { parameter } from '../web/binding/params.js';
 import { requestState } from '../web/request-state.js';
@@ -106,7 +107,7 @@ export class WebSocketHub {
    */
   attach(server: Server, app: (request: IncomingMessage, response: ServerResponse) => void): void {
     (server as Server & { shouldUpgradeCallback: (request: IncomingMessage) => boolean }).shouldUpgradeCallback = (request) =>
-      (request.url ?? '').split('?')[0] === WEBSOCKET_PATH;
+      originFormOf(request)?.split('?')[0] === WEBSOCKET_PATH;
     server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
       socket.on('error', (error) => logger.debug({ err: error }, 'WebSocket 握手连接出错'));
       const context: UpgradeContext = { socket, head, upgraded: false };
