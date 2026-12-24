@@ -624,3 +624,15 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 查询：分页用 `OFFSET … FETCH`，多选列用 `OPENJSON` 匹配，逗号列表用 `CHARINDEX`，批量清理用 `DELETE TOP`。
 - 代码生成的 Java 类型按 Generator 的 `SqlServerTypeConvert` 换算。数据源不支持命名实例（`主机\实例`）。
 - 一条语句最多 2100 个参数，`IN` 的编号更多时会失败。
+
+### Oracle 镜像
+
+`docker/php-oracle.Dockerfile` 只提供带 pdo_oci 的 PHP 环境，不代表服务支持 Oracle：`YUDAO_DATABASE_URL` 和数据源配置都不接受 Oracle 地址。运行结果记在 [e2e/进度.md](../e2e/进度.md)。
+
+```bash
+docker build -f php/docker/php-oracle.Dockerfile -t yudao-family-php:8.4-oracle php/docker
+```
+
+- Oracle Instant Client 依赖 glibc，装不进默认的 Alpine 镜像，所以单独用 Debian 版的 `php:8.4-fpm`。构建时从 Oracle 官网下载，构建即接受 Oracle 的许可条款。
+- Instant Client 取下载时的最新版，没有固定版本，也不校验摘要。要求可复现时先固定版本再构建。pdo_oci 固定为 1.2.0。
+- 不含 pdo_pgsql、pdo_sqlsrv 和 RabbitMQ、Kafka 扩展，不能代替默认镜像。
