@@ -106,6 +106,22 @@ public sealed class SecurityHttpTests(ServerFixture fixture)
             405, "请求方法不正确:Request method 'DELETE' is not supported");
     }
 
+    /// <summary>请求防火墙在认证之前拒绝（非标准方法取自 Java 9be291b8 实跑，编码与方括号取自其 Tomcat 10.1.55 实跑）；编码后的写法照常进入认证。</summary>
+    [Theory]
+    [InlineData("TRACE", "/admin-api/system/user/page")]
+    [InlineData("PROPFIND", "/admin-api/system/user/page")]
+    [InlineData("GET", "/admin-api/system/user/page%ff")]
+    [InlineData("GET", "/admin-api/system/user/page?ids[]=1")]
+    public async Task FirewallRejectsBeforeAuthentication(string method, string url)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), url);
+        using var response = await fixture.Client.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync(Ct));
+
+        Http.AssertError((await SendRawAsync(HttpMethod.Get, "/admin-api/system/user/page?ids%5B%5D=1")).Body, 401, "账号未登录");
+    }
+
     [Fact]
     public async Task ErrorResponsesKeepCorsHeaders()
     {

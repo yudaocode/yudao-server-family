@@ -342,7 +342,9 @@ public sealed class CodegenNumHttpTests(ServerFixture fixture)
         Expect("分页行字段", string.Join(",", pageRow.EnumerateObject().Select(property => property.Name)), string.Join(",", RespFields));
         async Task<string> OutcomeAsync(string query)
         {
-            var result = await CallGeneratedAsync(HttpMethod.Get, "/page?pageNo=1&pageSize=10&" + query);
+            // 方括号要编码，未编码的会被请求防火墙拒绝（同 Tomcat）
+            var encoded = query.Replace("[", "%5B", StringComparison.Ordinal).Replace("]", "%5D", StringComparison.Ordinal);
+            var result = await CallGeneratedAsync(HttpMethod.Get, "/page?pageNo=1&pageSize=10&" + encoded);
             var code = result.GetProperty("code").GetInt32();
             if (code != 0)
             {
