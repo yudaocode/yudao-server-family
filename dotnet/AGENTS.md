@@ -318,20 +318,19 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 多个字段同时校验失败时按 DTO 属性声明顺序取第一个（第 4 节），同一字段违反多个约束时按特性声明顺序取第一个；Java 两种情况都不保证顺序。
 - 修改、删除站内信、短信、邮件模板时不解析库里原来的 `params`，内容已损坏的模板仍能改、能删。Java 先整行读出再改，读到损坏的 `params` 按系统异常（读源码得出）。
 - 验证码的一级挑战与二级票据都用 `GETDEL` 原子取出（第 8 节），Java AJ-Captcha 先读后删，并发下可能多次通过。
-- 验证码的 token 只接受本服务生成的 32 位小写十六进制；文字点选的点数必须与挑战一致，不一致按坐标错误（6111）返回。Java 不查 token 格式，点选按挑战的点逐个比较：多交的点忽略；先遇到错的点返回 6111；前面都对、比到缺少的点时返回系统异常，挑战作废（实跑）。
+- 验证码的 token 只接受本服务生成的 32 位小写十六进制，Java 不查 token 格式。文字点选照 Java 按挑战的点逐个比较：多交的点忽略；先遇到错的点返回 6111；前面都对、比到缺少的点时按系统异常，挑战作废（Java 实跑）。
 - `tenant-id`、`visit-tenant-id` 不是十进制 Long 时按未传处理。Java 对 `0x10`、`1.0`、`1e2`、`1L` 和超出 Long 的 `tenant-id` 返回 HTTP 500，响应体是 401「账号未登录」（实跑）；`visit-tenant-id` 没有实跑。
 - 刷新令牌不属于请求租户、用户已删除或已停用时返回「无效的刷新令牌」；Java 前两种在构建用户信息时空指针返回系统异常，用户停用但刷新令牌还在时照常签发。
 - 登出不属于请求租户的令牌时不删除、不记日志，照常返回成功。并发登出同一令牌时，只有真正删掉这一行的请求记登出日志；Java 都记（按源码判断，没有实跑）。
 
 ### System 管理端
 
-- 管理侧按名称、编码查重（部门、岗位、字典、菜单、角色、参数配置、租户名称、套餐名称、用户的账号、手机、邮箱、OAuth2 客户端、通知模板编码、社交客户端与社交用户）照 Java `BaseMapperX#selectOne`：库里已有多行时按系统异常（`System/Dal/SelectOneQueries.cs`）。
+- 管理侧按名称、编码查重（部门、岗位、字典、菜单、角色、参数配置、租户名称、套餐名称、用户的账号、手机、邮箱、OAuth2 客户端、通知模板编码、社交客户端）照 Java `BaseMapperX#selectOne`：库里已有多行时按系统异常（`System/Dal/SelectOneQueries.cs`）。
 - 操作日志在事务提交后同步写入（失败只记应用日志，不影响业务结果）；Java 由 mzt-biz-log 在方法返回后异步写入。差异文案按 mzt-biz-log 默认模板与 Java 属性名字母序。Java 的 `updateRole` 没有事务，这里校验与更新在一个事务里。
-- 操作日志的 `creator`、`updater` 不写操作人。Java 写操作人：线程池用 `TtlRunnable` 把登录用户带进异步线程，再由 `DefaultDBFieldHandler` 填充（实跑）。
-- 操作日志写库前按列宽截断：`type`、`sub_type` 50 个字符，`action`、`extra` 2000，`request_method` 16，`request_url` 255，`user_ip` 50，`user_agent` 512。Java 不截断，超长时写库失败，只丢这条日志，业务结果不受影响（`user_agent` 超长已实跑）。
+- 操作日志的 `creator`、`updater` 写操作人，各列原样写入、不截断。超过列宽时写库失败，只丢这条日志，业务结果不受影响。都同 Java，`RolePermissionHttpTests.OversizedUserAgentLosesOnlyTheOperateLog` 覆盖超长的 `user_agent`。
 - 角色菜单授权在 READ COMMITTED 事务里对租户行、套餐行加共享锁后再过滤与写入（与 Go 一致），Java 在事务外过滤。
 - 不实现角色、菜单、权限、用户角色的缓存，每次查库，所以授权和数据范围修改立即生效；Java 依赖 `@CacheEvict`。
-- 用户：吊销令牌时删除的访问令牌、刷新令牌、授权码补更新人（Java `deleteById(id)` 不补）；`@InDict` 每次查库，没有 Java 的 1 分钟本地缓存；个人资料修改不发 `AdminUserProfileUpdateMessage`（没有订阅方）。`update` 请求不带 `id` 时，`nickname` 或 `avatar` 不为 null 按系统异常，这两项和 `postIds` 都没有时不改库、照常成功，都同 Java；只带 `postIds` 时不同，这里按系统异常、不写库，Java 返回成功，并且每次请求都插入 `user_id` 为 0 的岗位关联（实跑）。`delete-list` 含 `null` 成员时在删除前按系统异常返回，不写库（Java 删除后在 `@CacheEvict` 键为 null 时失败并回滚，结果相同）。
+- 用户：吊销令牌时删除的访问令牌、刷新令牌、授权码补更新人（Java `deleteById(id)` 不补）；`@InDict` 每次查库，没有 Java 的 1 分钟本地缓存；个人资料修改不发 `AdminUserProfileUpdateMessage`（没有订阅方）。`update` 请求不带 `id` 时同 Java：`nickname` 或 `avatar` 不为 null 按系统异常、不写库；否则返回成功、不改用户行，带 `postIds` 时每次请求都插入 `user_id` 为 0 的岗位关联（Java 实跑）。`delete-list` 含 `null` 成员时在删除前按系统异常返回，不写库（Java 删除后在 `@CacheEvict` 键为 null 时失败并回滚，结果相同）。
 - 租户与套餐：套餐改菜单（套餐行写锁）、租户修改（租户行写锁，原、新套餐行按编号升序共享锁）、创建租户（套餐行共享锁）都在事务里加锁，前两者用 READ COMMITTED（与 Go 一致）；Java 默认隔离级别且不加锁。套餐 `menuIds` 的 `null` 成员照 Java 存进 JSON 列（见上文 null 成员一条）。创建租户时角色、用户的「创建」操作日志在整个事务提交后写在新租户下，回滚时都不写。
 - `@Email` 的域名正则把 Java 的占有量词改写成等价的原子组（.NET 不支持占有量词），单测 `ValidationAttributesTests` 覆盖。国际化域名用 `IdnMapping` 转成 ASCII 再判断长度，Java 用 `IDN.toASCII`；未分配字符、从右到左文字混排等边界写法的取舍可能不同，没有逐条对照。
 - 用户 `update` 的目标在数据范围外时照 Java：带范围的 UPDATE 不改用户行，岗位关联照常改、记操作日志，接口返回成功。保留一处安全收紧：`delete-list` 只对实际删除到的用户清理角色与岗位关联（令牌本来就只吊销删到的用户），范围外的用户不受影响（Java 对请求里的全部编号清理角色与岗位；E2E 没有范围外批删的用例）。`UserHttpTests.DataScopeTenantsAndAccountCount` 覆盖。
@@ -345,7 +344,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
   - 导出的字典标签只在请求内缓存，没有 Java 的 1 分钟全局缓存；响应头总是写出（Java 大文件流提交后头可能丢失）。
   - 导入多条校验违规按属性声明顺序、再按特性顺序用 `, ` 连接（`BeanValidator`，「属性: 文案」），Hibernate 多条时顺序不定，单条一致；属性已有违规时仍执行 `IValidatableObject`，新增场景密码为空同时报 `password` 与 `passwordValid`。
   - 导入新用户 `status` 为空取开启（Java 取列默认值），`post_ids` 写 `[]`，不检查账号额度、不查岗位；`nickname` 为空时 NOT NULL 写库失败，整批回滚按系统异常（同 Java）。按账号查已有用户与更新受部门数据权限约束，范围外的已有用户走插入分支、可能撞唯一索引。
-  - 用户导入缺少 `file` 部件时返回 400「请求参数缺失:file」，并且排在权限判断之后。Java 没有处理 `MissingServletRequestPartException`，按系统异常返回，早于权限判断（实跑）。
+  - 用户导入缺少 `file` 部件（含请求体不是 multipart）时按系统异常，同 Java。先后不同：Java 解析参数早于权限判断，没有权限时也按系统异常（实跑）；这里先判断权限，按源码返回 403，没有用例。
   - 单测 `tests/UnitTests/Excel`（表头、列数、单元格类型、字典标签、模板与导入解析），导入的逐行结果由 E2E `test_excel.py` 覆盖。
 
 ### 请求参数、异常处理与 API 日志
@@ -374,22 +373,30 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 库里的 `config` 为空白（按 `Character.isWhitespace`）时照 MyBatis-Plus `AbstractJsonTypeHandler` 读成 null：详情与分页照常返回 `"config": null`，修改、删除照常；用它取客户端（上传、测试上传、下载）按系统异常（Java 构造客户端时 NPE）。E2E `test_file_config_binding.test_blank_stored_config_reads_as_null` 覆盖。
 - 删除文件配置、文件记录写 `updater`、`update_time`（MyBatis-Plus `deleteById` 的填充）；DB 内容行按 `delete(Wrapper)` 只写 `deleted`。
 - multipart 解析与 Go 第 4 节的已知差异：只对空请求体按没有部件处理，有内容却没有分隔符的请求体按系统异常（Go 与 Tomcat 视为没有部件）；部件头由 `MultipartReader` 解析，非 UTF-8 字节换成 U+FFFD，超过 8192 字节由读取器的硬上限判超限；只认 UTF-8、ISO-8859-1、US-ASCII 字符集，其它字符集的编码字保留原值（与 Go 相同）。
-- 请求 URI 防火墙（`Framework/Web/RequestFirewallMiddleware.cs`，同 Go `web.Firewall`）：原始请求目标在查询串之前的部分含 `%2f`（Tomcat encodedSolidusHandling=reject）或 StrictHttpFirewall 的默认拒绝项（分号与编码分号、编码的 `.`、反斜杠与编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029）、不是规范路径（`//`、`.` 与 `..` 段）、含控制字符时直接 400 空响应体，不进路由。排在 CORS 之后、API 访问日志之前，被拒绝的请求不写访问日志（Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的拒绝可能写一条）；`%2f` 的拒绝也带 CORS 头（Java 在 Tomcat 层拒绝，不带）。Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。只查 URI，不查请求头与参数名。单测 `RequestFirewallTests`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。下面几种 Java 返回 400，这个中间件没有检查（按中间件源码得出，没有实跑）：
-  - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
-  - 不能按 UTF-8 解码的百分号编码（如 `%zz`、`%80`）。
-  - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
+- 请求防火墙（`Framework/Web/RequestFirewallMiddleware.cs`，同 Go `web.Firewall`）把 Tomcat 连接器与 Spring Security `StrictHttpFirewall` 的检查合在一处，命中时返回 400、空响应体，不进路由。只查方法与请求目标，不查请求头与参数名，查询串只查未编码的字符。拒绝的情况：
+  - 方法不是 DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT，区分大小写。
+  - 路径或查询串里有未编码的双引号、井号、尖括号、方括号、反斜杠、`^`、反引号、花括号、竖线，或控制字符、非 ASCII 字符。
+  - 路径的百分号编码不完整，或解出的字节不是合法的 UTF-8（如 `%zz`、`%80`），文件下载路径也先在这里拒绝。
+  - 路径含 `%2f`、分号与编码分号、编码的 `.`、编码反斜杠、`%25`、`%00`、`%0a`、`%0d`、编码的 U+2028/U+2029，或不是规范路径（`//`、`.` 与 `..` 段）。
+  - 单测 `RequestFirewallTests`、集成 `SecurityHttpTests.FirewallRejectsBeforeAuthentication`、E2E `test_infra_file.test_download_errors`、`test_file_content.test_download_paths` 覆盖。
+- 请求防火墙与 Java 的差异：
+  - 这里排在 CORS 之后、API 访问日志之前，被拒绝的跨域请求带 CORS 头，都不写访问日志；`%00` 由 Kestrel 先以 400 空响应拒绝，到不了这个中间件。Java 分两段（实跑）：Tomcat 拒绝的（未编码的字符、不能解码、`%2f`、`%5c`、`%00`、`TRACE`）不带 CORS 头、不写访问日志，除 `TRACE` 外响应体是 Tomcat 的错误页；Spring Security 拒绝的带 CORS 头、写访问日志，方法不允许时响应体为空，路径被拒时是 401「账号未登录」的 JSON。
+  - `CONNECT`：Java 返回 501（实跑）；这里按方法不允许返回 400（按源码判断，没有实跑）。
+  - `OPTIONS *`：Java 返回 200、空响应体和 `Allow` 头，不进应用（实跑）；这里中间件放行，继续进入后面的中间件与路由（按源码判断，Kestrel 上的响应没有实跑）。
 - LOCAL 读取时不存在或是目录返回 404；命名管道等特殊文件没有单独处理，打开时会阻塞（Go 按打开后的句柄判断，只读普通文件）。
 - 上传路径的日期按服务时区（`YUDAO_TIME_ZONE`），Java 按 JVM 默认时区。下载的 `Content-Type` 不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - `removeUrlQuery` 照 Go：控制字符、主机不合法（`[` 开头没有 `]`、括号内不是 IPv6、括号后不是 `:端口`）与端口不是数字按系统异常「文件 URL 无法解析」（文案不带原地址；hutool `URLUtil#url` 会改按文件路径解析，E2E `test_unparsable_file_url_error_hides_url` 按家族规则要求系统异常），其余写法按 `java.net.URL` 的宽松规则去掉查询串、片段与用户信息；没有 scheme 的值照 Java 退回 `file:` 加工作目录。只对照了 Java 探针里的样本。
 - LOCAL 的符号链接检查是 Java 之上的加固（Java `LocalFileClient` 只做 `normalize` 加 `startsWith`），只沿目标文件自身的链接链解到最终目标再按词法比较：链接目标路径中间的目录链接不解析，检查与随后打开、改名之间换链接不防；`basePath` 的上级目录本身是符号链接时，指向 `basePath` 内的链接可能被误拒（按源码推断，未实跑）。前提是能在 `basePath` 内造链接的本机写权限。
 - 请求体总上限是 Kestrel 的 32 MiB + 1024 字节，比 Java `max-request-size`（32 MiB）宽 1 KiB。
-- 下载路径的非法百分号编码：`%zz` 由 `decodeUrlPath` 按系统异常（HTTP 200、code 500），`%00` 被 Kestrel 以 HTTP 400 空响应拒绝；Java 在容器层以 400 拒绝这类原始 URI（Java 侧未实跑）。
 - App 端的 `/app-api/infra/file/upload`、`presigned-url`、`create` 没有实现：没有会员登录，未登记的 App 路由匿名 401、管理员令牌 403，与 Java 对管理员令牌的响应相同（与 Go 一致）。
 - 外置存储登记失败时不补偿删除对象，与 Java 相同（第 9 节）。
 
 ### 通知公告与推送
 
 - 公告不存在时推送按系统异常（Java hutool `Assert.notNull` 抛 `IllegalArgumentException`），错误日志的 `exception_name` 为 `System.InvalidOperationException`。推送内容按 NoticeDO 的 Jackson 属性顺序（`BaseDO` 的五个字段在前，没有 `tenantId`），发给请求租户的全部管理员，不开事务。
+- 跨实例消息的 `tenant-id` 头（`Framework/WebSocket/MessageBus.cs`，单测 `MessageBusTests.TenantHeaderAsync`）：
+  - Redis、Kafka、RabbitMQ 的头不是整数时，WebSocket 与 SSE 都不投递，消息体自带租户也一样；空串在 Redis 当作没有头，在 Kafka、RabbitMQ 同样不投递。都同 Java。
+  - RocketMQ 的头不合法时，SSE 和消息体自带租户的 WebSocket 消息照常投递。WebSocket 消息体没有租户时，Java 按系统级广播投递，这里有意不投递，免得消息发到其它租户。Java 的 RocketMQ 行为按源码判断，没有实跑。
 - WebSocket 握手：Spring 的方法、Upgrade、Connection、版本四项照原顺序先判，之后 ASP.NET Core 还要求 `Sec-WebSocket-Key` 是 16 字节的 Base64，不是时 400、无响应体（Tomcat 照常升级）；非 GET 的 `Allow` 固定 `GET,CONNECT`（Java 由 `Set.of` 迭代顺序决定）。permessage-deflate 由 ASP.NET Core 协商，参数没有与 Tomcat 逐项对照。
 - WebSocket 消息：超过 64 KiB（字节）以 1009 关闭、不带原因；64 KiB 之内按解码后的 UTF-16 码元数判断，超过 8192 时与 Tomcat 一样带原因关闭；文本帧不是合法 UTF-8 时由 `ManagedWebSocket` 以 1007 关闭，它不带原因且不能配置，`WebSocket/InvalidUtf8CloseReason.cs` 在升级流上把这个关闭帧改写为带 Tomcat 原因（wsFrame.invalidUtf8）的关闭帧（单测 `InvalidUtf8CloseReasonTests`、E2E `test_invalid_utf8_closes`）。同一会话的发送串行、单次 5 秒超时或失败即断开，没有 Java `ConcurrentWebSocketSessionDecorator` 的 100 KB 缓冲。服务不主动发 ping（Tomcat 默认也不发）。停止服务时对全部会话发 1001、不带原因。会话编号使用 UUID 防止跨实例重号；发送成功只按 Debug 记类型与事件编号，不记内容（Java 按 INFO 记内容）。
 - SSE：客户端断开由 `RequestAborted` 立即得知并移除连接，Java 要等下一次写出失败。connected 帧在登记之后、持有该连接的发送锁时写出，所以登记之后到达的业务事件仍排在它后面（Java 在响应返回前缓存早发的事件，结果相同）。关闭 SSE 时 `SseConnectController` 由 MVC 约定移除，`/infra/sse/*` 按未登记路由处理（已登录 404「请求地址不存在」、匿名 401），与 Java 不注册 Controller 相同。时长环境变量按 Go 的写法解析（第 9 节）。
@@ -415,9 +422,8 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 ### OAuth2 开放接口
 
 实现在 `System/OAuth2/OAuth2OpenController`、`OAuth2UserController`，单测 `OAuth2UtilsTests`，集成测试 `OAuth2OpenHttpTests`。
-- `/system/oauth2/token` 支持授权码、密码、客户端、刷新四种授权类型，简化模式只走 `/system/oauth2/authorize`。授权码与批准记录按租户读写，其它租户的授权码按不存在处理。
+- `/system/oauth2/token` 支持授权码、密码、客户端、刷新四种授权类型，简化模式只走 `/system/oauth2/authorize`。先校验授权类型，再取客户端凭据（同 Java）。授权码与批准记录按租户读写，其它租户的授权码按不存在处理。
 - 授权码先消费再核对客户端、回调地址与 `state`，核对不通过的授权码也不能再用（同 Java）。同一授权码并发兑换时不看删除行数，可能都成功（同 Java）。
-- `/system/oauth2/token` 先取客户端凭据、再校验授权类型，Java 相反。两者都错时，这里报「client_id 或 client_secret 未正确传递」，Java 报「未知授权类型」。
 - 撤销令牌时，令牌不属于请求租户，或已被并发的请求删掉，返回 false、不记登出日志。Java 都返回 true、记日志；跨租户时只清掉 Redis，库里的令牌仍然有效。Java 的结果按源码判断，没有实跑。
 - `/system/oauth2/user/*` 用 `[PreAuthorizeScope]`（Java `@ss.hasScope`）要求令牌的授权范围，普通登录的令牌没有授权范围，返回 403。客户端模式的令牌用户编号为 0，没有对应用户，取用户信息时按系统异常（同 Java）。
 - 重定向地址的拼接照 Spring `UriComponentsBuilder` 移植层级地址；`mailto:x` 这类不透明地址按系统异常。
@@ -425,7 +431,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 ### 代码生成的差异
 
 - 表结构读取 MySQL、PostgreSQL 与 SQL Server，前两种的类型名按 MyBatis-Plus Generator 3.5.18.1 与 pgjdbc 42.7.14 的结果；MySQL 与 PostgreSQL 17 在 E2E 里逐项对照 Java 实测（`e2e/support/fixtures/codegen_mysql_meta.json`、`codegen_postgres_meta.json`，与 Go 同一份；PostgreSQL 探测表含枚举、域、数组、已删除的列、分区表与物化视图）。生成的菜单 SQL 的 PostgreSQL 分支按 `lastval()` 取上级菜单编号，要求 `system_menu.id` 默认取序列；根 SQL 的表没有这个默认值，E2E 在事务里临时加上后执行（同 Go）。其它数据库与 Java 一样连不上时为系统异常。
-- 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出；事务只写本库。导入时 `tableNames` 的 null、空串成员照 Java `getTable` 取排除系统表后按名排序的第一张（`CodegenDateHttpTests.BlankTableNameImportsFirstListedTable`）；一个成员里的逗号照 Generator 拆成多个名字，取匹配到的第一张，只有逗号时不过滤。名字同 Java 可以是正则，.NET 每张表限时 1 秒，超时或写法解析不了按不匹配处理，Java 没有时限。修改时 `columns` 的 null 成员照 `BeanUtils.toBean` 过滤，配置了子表关联时 `CollUtil.findOne` 遇到 null 成员按系统异常（E2E `test_infra_codegen.test_update`）。
+- 导入的表结构在事务开始前全部读取，读取失败的错误在该表的位置报出；事务只写本库。导入时 `tableNames` 的 null、空串成员照 Java `getTable` 取排除系统表后按名排序的第一张（`CodegenDateHttpTests.BlankTableNameImportsFirstListedTable`）；一个成员里的逗号照 Generator 拆成多个名字，取匹配到的第一张，只有逗号时不过滤。名字同 Java 可以是正则，写法不合法时按系统异常；Java 支持而 .NET 不支持的写法（如占有量词），这里也按系统异常。.NET 每张表限时 1 秒，超时按不匹配处理，Java 没有时限。修改时 `columns` 的 null 成员照 `BeanUtils.toBean` 过滤，配置了子表关联时 `CollUtil.findOne` 遇到 null 成员按系统异常（E2E `test_infra_codegen.test_update`）。
 - 预览与下载支持前端 Vue3 Element Plus（20）、Vben2（30）与模板 ONE（1）、TREE（2）、MASTER_NORMAL（10）、MASTER_ERP（11）、MASTER_INNER（12）、SUB（15）。主子表用 CodegenTests.ExecuteMasterMatchesJava 对照 51 组 Java 夹具，SQL 和 Vue 文件按路径与 SHA-256 比较。另有 Vben2 的 56 组和树表的 1 组 Java 对照。普通和内嵌主表在同一事务中保存主子记录，ERP 主表单独生成子表增删改查，树表生成 list 与父子关系校验。树表同级重名、一对一子表的读取与 ERP 新增查重照 Java `selectOne`：库里已有多行按系统异常，条件值为 null 时按 `= NULL` 没有匹配行（SqlSugar 会改写成 `IS NULL`，模板先判断）。子表关联字段须能存放主键编号，集合、日期等类型无法用作主键关联。其它前端返回 501，在表、字段、子表、关联字段、数据源与主子表命名的校验之后。后端生成 C# 而不是 Java，Java 的 `yudao.codegen` 配置固定为批量删除开、导入与单元测试关、VO 类型 10，主表、单表与树表均生成 export-excel，管理端校验 export 权限，按列表展示字段导出。
 - 生成的 C# 类型：
   - Long 为 `long?`，Integer、Short、Byte 为 `int?`，Boolean 为 `bool?`，LocalDateTime、Date 为 `DateTime?`、响应为毫秒时间戳。主键固定 `long`，集合为 JSON 列的 `List<T>?`。字符串与布尔字段的 BETWEEN 按相等（Java 为 `String[]`、`Boolean[]` 的范围）。
@@ -460,7 +466,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 授权码与 state 限 256 个字符（登录、社交登录、绑定，按请求参数不正确返回）；Java 不限制，超长值写库时失败。
 - 平台返回错误时只给本地文案与平台错误码（如「社交平台返回错误（错误码 invalidAuthCode） [DINGTALK_V2]」），网络错误、超过 8 MiB 与非 JSON 响应给固定文案；Java 的 JustAuth 把平台的 message 原文放进 1_002_018_000。平台请求不跟随重定向、不走代理。
 - 绑定时在事务里锁定被绑定的用户，用户不存在或已停用时报 1_002_003_003、1_002_003_006；Java 不校验用户。账号密码登录的绑定在密码与状态校验之后，绑定失败时不签发令牌、不记成功日志（同 Java）。
-- 社交用户的昵称、头像超过列宽（32、255）时按字符截断，昵称为 null 时插入空串；Java 写库失败。社交客户端每次查库，不实现 Java 的缓存；库里同租户、平台、用户类型的社交客户端有多行时，授权与唯一校验都照 Java `selectOne` 按系统异常；社交用户按类型与 openid 查找、解绑时同样如此。
+- 社交用户的昵称、头像超过列宽（32、255）时按字符截断，昵称为 null 时插入空串；Java 写库失败。社交客户端每次查库，不实现 Java 的缓存；库里同租户、平台、用户类型的社交客户端有多行时，授权与唯一校验都照 Java `selectOne` 按系统异常。社交用户按类型与 openid 有多行时不报错，登录、绑定、解绑都取编号最小的一行；Java 用 `selectFirstOne` 取第一行，没有指定顺序。
 - 社交登录、绑定的 API 日志不记 `code`、`state`、`socialCode`、`socialState`，社交客户端的写入不记密钥（第 13 节「API 日志」）。
 
 ### 短信
