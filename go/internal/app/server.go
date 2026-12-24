@@ -15,6 +15,17 @@ import (
 	"yudao-server-family/go/internal/system"
 )
 
+// newServer 组装 HTTP 服务。不设 ReadTimeout/WriteTimeout：它们按整个请求计时，会切断执行较久的处理器和后续 SSE/WebSocket。
+// 请求体按单次读取的空闲时间限制，见 web.WithBodyReadTimeout；`OPTIONS *` 由 web.WithServerOptions 应答。
+func newServer(router http.Handler) *http.Server {
+	return &http.Server{
+		Handler:                      web.WithServerOptions(web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout)),
+		DisableGeneralOptionsHandler: true,
+		ReadHeaderTimeout:            10 * time.Second,
+		IdleTimeout:                  web.BodyReadIdleTimeout,
+	}
+}
+
 // serve 在 addr 上监听并提供 HTTP 服务，ctx 取消后依次停止定时任务的触发、排空 HTTP、关闭 WebSocket、
 // 等待后台的短信与邮件发送。
 func serve(ctx context.Context, addr string, router http.Handler, infraModule *infra.Module, systemModule *system.Module) error {
@@ -22,13 +33,7 @@ func serve(ctx context.Context, addr string, router http.Handler, infraModule *i
 	if err != nil {
 		return fmt.Errorf("监听 %s 失败: %w", addr, err)
 	}
-	// 不设 ReadTimeout/WriteTimeout：它们按整个请求计时，会切断执行较久的处理器和后续 SSE/WebSocket。
-	// 请求体按单次读取的空闲时间限制，见 web.WithBodyReadTimeout。
-	server := &http.Server{
-		Handler:           web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       web.BodyReadIdleTimeout,
-	}
+	server := newServer(router)
 	if sseHandler := infraModule.SseHandler(); sseHandler != nil {
 		// SSE 长连接是活跃请求，Shutdown 会一直等它们：开始停止时先发 close SHUTDOWN 并结束响应
 		// （Java SseHeartbeatScheduler 的 SmartLifecycle 先于 Web 服务优雅停机）

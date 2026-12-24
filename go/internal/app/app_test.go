@@ -1,6 +1,10 @@
 package app
 
 import (
+	"bufio"
+	"fmt"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -77,5 +81,35 @@ func TestWebSocketSwitch(t *testing.T) {
 	t.Setenv(envWebSocketEnable, "off")
 	if _, err := LoadConfig(); err == nil {
 		t.Error("无效的开关未被拒绝")
+	}
+}
+
+// TestServerOptions 正式服务对 `OPTIONS *` 的应答与 Tomcat 相同：200、空响应体、带 Allow，不带 CORS 响应头。
+func TestServerOptions(t *testing.T) {
+	infraModule := infra.New(nil, nil, infra.Config{})
+	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{}, false)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newServer(router)
+	go func() { _ = server.Serve(listener) }()
+	defer func() { _ = server.Close() }()
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := fmt.Fprint(conn, "OPTIONS * HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK || response.ContentLength != 0 || response.Header.Get("Allow") != "GET, HEAD, POST, PUT, DELETE, OPTIONS" ||
+		response.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("%d %v", response.StatusCode, response.Header)
 	}
 }

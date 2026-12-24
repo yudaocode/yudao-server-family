@@ -46,6 +46,19 @@ func Firewall() gin.HandlerFunc {
 	}
 }
 
+// WithServerOptions 应答 `OPTIONS *`：200、空响应体，Allow 列出服务器支持的方法。Tomcat 在连接器里直接应答
+// （CoyoteAdapter#postParseRequest），不进入任何过滤器，所以放在路由之外，不带 CORS 响应头、不写访问日志。
+// 要同时设置 http.Server.DisableGeneralOptionsHandler，否则 net/http 先应答，不带 Allow。
+func WithServerOptions(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions && r.RequestURI == "*" {
+			w.Header().Set("Allow", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func firewallRejects(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodDelete, http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPatch, http.MethodPost, http.MethodPut:

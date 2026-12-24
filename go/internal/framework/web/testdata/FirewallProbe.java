@@ -20,7 +20,8 @@ import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 /**
  * 生成 firewall_java_probe.tsv：Java 9be291b8 依赖里的 Tomcat 10.1.55 加 Spring Security 6.5.11 默认防火墙，逐条发原始请求。
  * 错误页与安全过滤器的转发类型取 Spring Boot 默认值，TRACE 的最终状态由转发到 /error 后的第二次检查决定。
- * 不启动应用、不连库，到达 Servlet 的请求返回 200。输出：方法、请求行里的地址（十六进制）、状态。
+ * 不启动应用、不连库，到达 Servlet 的请求返回 200。输出：方法、请求行里的地址（十六进制）、状态，200 响应带 Allow 时再加一列；
+ * 其它状态的 Allow 取决于这里的 Servlet，不输出。
  *
  * @author HUIHUI
  */
@@ -76,6 +77,12 @@ public class FirewallProbe {
                 "http://localhost/p/./ab", "http://localhost/../ab", "http:/p/ab", "ws://localhost/p/ab", "ftp://localhost/p/ab", "p/ab")) {
             send(port, "GET", ascii(target));
         }
+        // 绝对形式里的主机与 Host 头（固定为 localhost）、用户信息
+        for (String authority : List.of("other", "localhost:80", "LOCALHOST", "user:pass@localhost", "user@other", "us%20er@localhost",
+                "us%zzer@localhost", "us%4@localhost")) {
+            send(port, "GET", ascii("http://" + authority + "/p/ab"));
+        }
+        send(port, "OPTIONS", ascii("*?q=1"));
         server.stop();
         System.exit(0);
     }
@@ -97,7 +104,10 @@ public class FirewallProbe {
             for (byte item : target) {
                 hex.append(String.format("%02x", item));
             }
-            System.out.println("PROBE\t" + method + "\t" + hex + "\t" + response.substring(9, 12));
+            String status = response.substring(9, 12);
+            String allow = response.lines().takeWhile(line -> !line.isEmpty()).filter(line -> line.startsWith("Allow: "))
+                    .map(line -> "\t" + line.substring(7)).findFirst().orElse("");
+            System.out.println("PROBE\t" + method + "\t" + hex + "\t" + status + ("200".equals(status) ? allow : ""));
         }
     }
 

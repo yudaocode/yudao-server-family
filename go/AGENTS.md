@@ -458,10 +458,11 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。
 - HEAD 的响应头细节没有对照 Tomcat：Go 由 net/http 丢弃响应体，处理器写出的内容不超过缓冲（2 KiB）时 `Content-Length` 与 GET 相同，更长的不带 `Content-Length`；Tomcat 的 HEAD（Servlet 6 `HttpServlet#doHead` 的无响应体包装）何时给出 `Content-Length` 没有实跑。HEAD 的状态码、权限、`Content-Type`、`Content-Disposition` 等由处理器决定的头与 GET 一致（单元测试与 E2E 覆盖）；文件下载的 HEAD 与 GET 一样会读取存储里的内容。
 - multipart 里有多个 `file` 部件时取第一个，Java 数据绑定按多文件处理；单个文件与 Java 相同。
-- 请求防火墙（`web.Firewall`）照 Tomcat 连接器与 Spring Security 的 `StrictHttpFirewall` 检查请求方法、路径和查询串，被拒绝时在路由前返回空响应体，`CONNECT` 为 HTTP 501，其余为 400。检查项见 `web/firewall.go` 的注释，状态码对照 `web/testdata/firewall_java_probe.tsv`（固定 Java 依赖的实跑样本）。与 Java 的差异：
+- 请求防火墙（`web.Firewall`）照 Tomcat 连接器与 Spring Security 的 `StrictHttpFirewall` 检查请求方法、路径和查询串，被拒绝时在路由前返回空响应体，`CONNECT` 为 HTTP 501，其余为 400；`OPTIONS *` 由 `web.WithServerOptions` 应答，同 Tomcat。检查项见 `web/firewall.go` 的注释，状态码对照 `web/testdata/firewall_java_probe.tsv`（固定 Java 依赖的实跑样本）。与 Java 的差异：
   - 防火墙排在 API 日志之前，不写访问日志。Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的请求可能写一条。
   - Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。不完整的百分号编码由 net/http 先返回 400，响应体是它自己的文案。
   - 不查请求头与参数名。
+  - 绝对形式的请求目标（`http://主机/路径`）里主机、端口与 `Host` 头不一致（不区分大小写）时，Go 以地址里的为准、照常处理，Java 返回 400。用户信息里有不完整的百分号编码（`http://us%zz@主机/`）时，net/http 先返回 400，Java 不解码、照常处理。`OPTIONS *?q=1` 这类带查询串的 `*` 也先返回 400，Java 与 `OPTIONS *` 相同。这几处都是实跑，都在进入处理器之前由 net/http 决定，没有另写解析。
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 - 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑对照）。小数沿用 `Double#toString` 的已知差异（`1e23` 写成 `1.0E+23`，Java 为 `9.999999999999999E+22`）。请求里的 `config` 是普通 Map，经 `encoding/json` 读取，不检查 Jackson `StreamReadConstraints` 的长度与深度上限，Java 超限时按系统异常。
