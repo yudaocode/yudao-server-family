@@ -213,7 +213,11 @@ var errCommittedCanceled = errors.New("验证码已提交，请求已取消，�
 // 处理。
 func (s *Service) createSmsCode(ctx context.Context, operator *int64, tenantID int64, mobile string, scene int, ip string) (string, error) {
 	var code string
-	err := db.WithNamedLock(ctx, s.db, fmt.Sprintf(sendLockName, mobile), func(tx *gorm.DB) (err error) {
+	lockName := fmt.Sprintf(sendLockName, mobile)
+	err := db.WithNamedLock(ctx, s.db, lockName, func(tx *gorm.DB) (err error) {
+		if err := db.LockOceanBaseRow(tx, lockName, model.TableSmsCode, "mobile", "code", "create_ip", "scene", "today_index", "used"); err != nil {
+			return err
+		}
 		code, err = s.createSmsCodeLocked(ctx, tx, operator, tenantID, mobile, scene, ip)
 		return err
 	})

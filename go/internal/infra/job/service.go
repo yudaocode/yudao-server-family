@@ -708,7 +708,12 @@ func (s *Service) saveTransaction(ctx context.Context, fn func(tx *gorm.DB) erro
 		return s.db.WithContext(ctx).Transaction(fn)
 	}
 	for {
-		err := db.WithNamedLock(ctx, s.db, saveLockName, fn)
+		err := db.WithNamedLock(ctx, s.db, saveLockName, func(tx *gorm.DB) error {
+			if err := db.LockOceanBaseRow(tx, saveLockName, model.TableJob, "name", "status", "handler_name", "cron_expression"); err != nil {
+				return err
+			}
+			return fn(tx)
+		})
 		if !errors.Is(err, db.ErrLockBusy) {
 			return err
 		}

@@ -5,16 +5,20 @@ import (
 	"crypto/sha1"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
+	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
 
-// ErrLockBusy 命名锁正被其它会话持有（WithNamedLock 不等待）。
+// ErrLockBusy 命名锁正被其它会话持有（WithNamedLock 不等待），或 LockOceanBaseRow 等锁超时。
 var ErrLockBusy = errors.New("命名锁正被占用")
 
 // namedLockReleaseTimeout MySQL RELEASE_LOCK 的等待上限。释放不随请求取消，但服务端一直不应答时不能无限期占着连接、
@@ -32,6 +36,8 @@ var namedLockReleaseTimeout = 3 * time.Second
 // namedLockReleaseTimeout 一样丢弃该连接（会话结束，可能取得的锁随之释放），不放回连接池。PostgreSQL 用事务级
 // pg_try_advisory_xact_lock(hashtextextended(name, 0))，SQL Server 用事务所有的 sp_getapplock（锁名最多 255 个字符）：锁按库
 // 隔离，事务结束自动释放。
+//
+// OceanBase 上同一锁名首次被并发申请时，GET_LOCK 可能对几个会话都返回 1，fn 开头还要调用 LockOceanBaseRow。
 func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *gorm.DB) error) error {
 	if IsPostgres(gdb) {
 		return gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -102,6 +108,27 @@ func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *g
 	tx := gdb.WithContext(ctx)
 	tx.Statement.ConnPool = conn
 	return tx.Transaction(fn, ReadCommitted)
+}
+
+// LockOceanBaseRow 在 WithNamedLock 的事务里再占一把由 name 算出的行锁，弥补 OceanBase 首次并发 GET_LOCK 不互斥；其它
+// 数据库直接返回。做法是在 table 里插入一个负数主键并马上删除：行锁保留到事务结束，提交后不留行，同名的另一个事务在插入处
+// 等待，等锁超时（1205）返回 ErrLockBusy。不同名字算出同一主键时只会多等。columns 是表里没有默认值的非空列（不含 id）。
+func LockOceanBaseRow(tx *gorm.DB, name, table string, columns ...string) error {
+	dialector, ok := tx.Dialector.(*gormmysql.Dialector)
+	if !ok || !strings.Contains(dialector.ServerVersion, "OceanBase") {
+		return nil
+	}
+	sum := sha1.Sum([]byte(name))
+	id := -int64(binary.BigEndian.Uint64(sum[:8])>>12) - 1
+	err := tx.Exec("INSERT INTO "+table+" (id, "+strings.Join(columns, ", ")+") VALUES (?"+strings.Repeat(", '0'", len(columns))+")", id).Error
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1205 {
+		return ErrLockBusy
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Exec("DELETE FROM "+table+" WHERE id = ?", id).Error
 }
 
 // mysqlLockKey MySQL 的锁名：SHA1(库名:name) 的小写十六进制（40 个字符，GET_LOCK 上限 64）。在 Go 侧计算，不依赖服务端的
