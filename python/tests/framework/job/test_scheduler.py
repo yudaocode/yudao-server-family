@@ -908,7 +908,8 @@ async def test_cluster_manual_trigger_records_failure_when_redis_is_down(monkeyp
     scheduler, logs = make([handler])
     scheduler.cluster = cluster_of(redis)
     scheduler.trigger(definition())
-    await eventually(lambda: bool(logs.rows) and logs.rows[0].status == 2)
+    await eventually(lambda: not scheduler._running)  # 先写日志再释放，等整个执行结束
+    assert [row.status for row in logs.rows] == [2]
     assert logs.rows[0].result == "RuntimeError: Redis 不可用，未取得集群执行锁"
     assert not handler.calls and redis.actions == ["release"]  # 没有执行，放弃时尽力释放
     await scheduler.stop()
