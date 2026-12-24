@@ -511,6 +511,7 @@ JAVA_HOME=<JDK17> JAVA_SERVER_JAR=<jar> bash test/excel-compat/run.sh
 - 同一手机号的签发串行，用两把锁：
   - 先取 Redis 锁 `sms_code_send_lock:{mobile}`（10 秒，比较删除），再取数据库命名锁（`SmsRepository#tryLockMobile`）。Redis 租期可能短于读库、判断、写库的排队时间，命名锁不按时间过期。会话由 `framework/db/session.ts` 的 `DbSession` 独占一条池连接，签发的读与写都在这个会话上执行，写入提交后才释放；会话中断时锁与写入一起失效。
   - MySQL 用 `GET_LOCK(名称, 0)`，锁名由服务端算，是前缀加「库名:手机号」的 SHA-1（同 PHP、Python）：命名锁在整个 MySQL 服务器上共享，带库名使不同应用库互不影响。返回 1 取到，0 报发送过快，NULL 与其它值按系统异常。
+  - OceanBase 首次并发 `GET_LOCK` 同一名字时，几个会话可能都返回 1。平时并发请求已被 Redis 锁挡住，等连接超过租期或 Redis 键丢失时才会同时取锁。所以取到命名锁后再查一次 Redis 锁是否还是自己的，已失去且 `VERSION()` 是 OceanBase 时，释放命名锁并报发送过快；其它数据库照常签发。这种情况下两个请求可能都报发送过快，由用户重试。
   - PostgreSQL 用会话级 `pg_try_advisory_lock(hashtextextended('yudao:sms_code_send:' || 手机号, 0))`，本来按库隔离，键不带库名。SQL Server 见第 6 节。
   - Redis 的锁键与 IP 额度键都不带库名：独立部署的应用要各用独立的 Redis 逻辑库，否则别的应用正在签发同一手机号会让这里报发送过快。
   - 连接只在确认会话里没有锁时归还连接池：取锁返回未取到，或释放时恰好放开 1 个（MySQL `RELEASE_ALL_LOCKS()`，PostgreSQL 先数 `pg_locks` 再 `pg_advisory_unlock_all()`）。取锁报错、返回异常值，释放报错或个数不对时废弃连接。TypeORM 的 `release` 只把连接放回池里，不会清掉会话锁。
