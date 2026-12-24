@@ -88,7 +88,6 @@
 - 文件存储：
   - LOCAL 在 Java 词法检查之上解析符号链接，读写删都不能经链接逃出基础目录（越界报 1_001_003_003），写入先写临时文件再改名，目标是符号链接时替换链接本身；Java 只做 `normalize` + `startsWith`，会跟随链接。基础路径本身由持有 `infra:file-config:*` 权限的管理员配置，与 Java 相同。
   - 元数据一致性见 [AGENTS.md](AGENTS.md) 第 7 节「事务」：上传与 Java 一样不开事务，登记失败时保留已写入的内容；SFTP 远端文件缺失时删除返回业务码 500 并保留记录（`test_infra_file_storage.SftpTest.test_missing_file_and_delete_missing`）。单个与批量删除的先后、共享对象的处理与 Java 相同；批量删除按编号从小到大处理（Java `selectByIds` 不指定排序）。
-  - 文件主配置：切换时先按编号锁住全部未删除的配置行，单删、批删锁住目标行，在锁内判断是否存在、是否主配置，所以切换与删除互相等待。Java 不加锁，并发时可能没有主配置，或删掉刚被设为主配置的行。
   - 上传到 S3 时，SVG、HTML 等可携带脚本的类型带 `Content-Disposition: attachment`，公开桶的直链按附件下载；Java 上传接口走的
     流式上传不带（字节数组版带），直链会直接打开。公共用例断言现在的行为。
   - S3 删除返回 404 时视为成功。下载不存在的文件：LOCAL、FTP、DB 为 404，SFTP、S3 与 Java 一样为 500。
