@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -29,8 +28,10 @@ public sealed class MailSmtpTests
     private static Task<string> SendAsync(MailSmtpAccount account, MailSmtpOptions? options = null) =>
         SendWithTokenAsync(account, TestContext.Current.CancellationToken, options);
 
+    /// <summary>默认用不推进的时钟：各种时限都不会到，结果不受机器繁忙影响。要测时限的用例自己推进。2 分钟只防止用例挂住。</summary>
     private static Task<string> SendWithTokenAsync(MailSmtpAccount account, CancellationToken token, MailSmtpOptions? options = null) =>
-        MailSmtp.SendAsync(options ?? new MailSmtpOptions { LocalName = "test" }, account, TestEnvelope(), token);
+        MailSmtp.SendAsync(options ?? new MailSmtpOptions { LocalName = "test", Time = new ManualTime() }, account, TestEnvelope(), token)
+            .WaitAsync(TimeSpan.FromMinutes(2), CancellationToken.None);
 
     [Fact]
     public async Task SendPlainWithLoginAuth()
@@ -94,8 +95,8 @@ public sealed class MailSmtpTests
     }
 
     /// <summary>
-    /// 取消时立即关闭连接；QUIT 不应答时按较短的时限收尾，结果仍是成功。服务端 5 秒后才断开、单步时限 5 秒，3 秒内结束即说明取消与 QUIT
-    /// 时限生效（留出机器繁忙时的余量）。取消在服务端收到 DATA、停住之后发出（固定 100 毫秒后取消时，机器繁忙会落在认证阶段）。
+    /// 取消时立即关闭连接；QUIT 不应答时按较短的时限收尾，结果仍是成功。服务端停住后不断开，时钟也不自己走，发送能结束即说明取消与 QUIT
+    /// 时限生效。取消在服务端收到 DATA、停住之后发出（固定 100 毫秒后取消时，机器繁忙会落在认证阶段）。
     /// </summary>
     [Fact]
     public async Task CancelAndQuit()
@@ -114,24 +115,44 @@ public sealed class MailSmtpTests
             };
         }))
         {
-            var watch = Stopwatch.StartNew();
             var error = await Assert.ThrowsAsync<MailSendException>(() => SendWithTokenAsync(Account(server.Port, 5000), cancel.Token));
             Assert.Equal("SMTP 投递失败：发送已取消", error.Message);
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
         }
-        await using (var quit = FakeSmtpServer.Start(s => s.Stall = "QUIT"))
+        var clock = new ManualTime();
+        await using (var quit = FakeSmtpServer.Start(s => StallAndAdvance(s, "QUIT", clock, 300)))
         {
-            var watch = Stopwatch.StartNew();
-            await SendAsync(Account(quit.Port, 300));
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
+            await SendAsync(Account(quit.Port, 300), new MailSmtpOptions { LocalName = "test", Time = clock });
         }
+    }
+
+    /// <summary>服务端收到以 <paramref name="stall"/> 开头的命令后停住，并把时钟推进 <paramref name="millis"/> 毫秒。</summary>
+    private static void StallAndAdvance(FakeSmtpServer server, string stall, ManualTime clock, int millis)
+    {
+        server.Stall = stall;
+        server.OnCommand = line =>
+        {
+            if (line.StartsWith(stall, StringComparison.OrdinalIgnoreCase))
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(millis));
+            }
+            return Task.CompletedTask;
+        };
+    }
+
+    /// <summary>默认的系统时钟会让单步时限到期：问候之前、之后都属于连接阶段，机器再慢也是同一结果。</summary>
+    [Fact]
+    public async Task SystemClockTimesOut()
+    {
+        await using var server = FakeSmtpServer.Start(s => s.Stall = "EHLO");
+        var error = await Assert.ThrowsAsync<MailSendException>(() => SendAsync(Account(server.Port, 500), new MailSmtpOptions { LocalName = "test" }));
+        Assert.Equal("SMTP 连接超时（500 毫秒）", error.Message);
     }
 
     [Fact]
     public async Task StartTlsAndImplicitTls()
     {
         using var certificate = SelfSigned(out var root);
-        var options = new MailSmtpOptions { TrustedRoots = [root], LocalName = "test" };
+        var options = new MailSmtpOptions { TrustedRoots = [root], LocalName = "test", Time = new ManualTime() };
 
         await using (var starttls = FakeSmtpServer.Start(s =>
                      {
@@ -191,7 +212,7 @@ public sealed class MailSmtpTests
     {
         using var trusted = SelfSigned(out var trustedRoot);
         using var mismatched = SelfSigned(out var mismatchedRoot, otherHost: "mail.example.com");
-        var options = new MailSmtpOptions { TrustedRoots = [trustedRoot, mismatchedRoot], LocalName = "test" };
+        var options = new MailSmtpOptions { TrustedRoots = [trustedRoot, mismatchedRoot], LocalName = "test", Time = new ManualTime() };
         foreach (var (certificate, ok) in new[] { (trusted, true), (mismatched, false) })
         {
             await using var server = FakeSmtpServer.Start(s =>
@@ -230,6 +251,7 @@ public sealed class MailSmtpTests
     [MemberData(nameof(FailureCases))]
     public async Task Failures(string scenario, string want)
     {
+        var clock = new ManualTime();
         await using var server = FakeSmtpServer.Start(s =>
         {
             foreach (var item in scenario.Split('|'))
@@ -237,7 +259,7 @@ public sealed class MailSmtpTests
                 var (key, value) = (item[..item.IndexOf('=', StringComparison.Ordinal)], item[(item.IndexOf('=', StringComparison.Ordinal) + 1)..]);
                 if (key == "stall")
                 {
-                    s.Stall = value;
+                    StallAndAdvance(s, value, clock, 500);
                 }
                 else
                 {
@@ -245,7 +267,7 @@ public sealed class MailSmtpTests
                 }
             }
         });
-        var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port, 500)));
+        var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port, 500), new MailSmtpOptions { LocalName = "test", Time = clock }));
         Assert.Equal(want, error?.Message ?? "");
     }
 
@@ -311,7 +333,7 @@ public sealed class MailSmtpTests
         queue.Run(2, _ => throw new InvalidOperationException("后台异常"));
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
         Assert.False(await queue.WaitAsync(stop.Token));
-        Assert.True(await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        Assert.True(await cancelled.Task.WaitAsync(TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken));
         Assert.True(await queue.WaitAsync(CancellationToken.None));
     }
 
@@ -358,15 +380,15 @@ public sealed class MailSmtpTests
             s.Greeting = ["220-fake", "220 ESMTP"];
             s.Reject["MAIL"] = string.Join('\n', Enumerable.Range(0, mailLines).Select(i => "250" + (i == mailLines - 1 ? " " : "-") + text));
         });
-        var options = new MailSmtpOptions { LocalName = "test", MaxReplyLines = maxLines, MaxReplyBytes = maxBytes };
+        var options = new MailSmtpOptions { LocalName = "test", MaxReplyLines = maxLines, MaxReplyBytes = maxBytes, Time = new ManualTime() };
         var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port), options));
         Assert.Equal(want, error?.Message ?? "");
         Assert.Equal(want.Length == 0, server.Snapshot().Commands.Contains("DATA"));
     }
 
     /// <summary>
-    /// 服务端无休止地发续行：按默认上限（100 行、64 KiB）很快失败并关闭连接，不等单步超时；短行先到行数上限，长行先到字节上限。
-    /// 问候阶段同样受限；QUIT 应答超限不影响已投递的结果。
+    /// 服务端无休止地发续行：按默认上限（100 行、64 KiB）失败并关闭连接，不等超时（时钟不走，单步、整体与 QUIT 时限都不会到，能结束就是到了
+    /// 上限）；短行先到行数上限，长行先到字节上限。问候阶段同样受限；QUIT 应答超限不影响已投递的结果。
     /// </summary>
     [Theory]
     [InlineData("MAIL", 60, "SMTP 投递失败：服务器应答无法解析")]
@@ -381,10 +403,8 @@ public sealed class MailSmtpTests
             s.Flood = flood;
             s.FloodLineLength = lineLength;
         });
-        var watch = Stopwatch.StartNew();
         var error = await Record.ExceptionAsync(() => SendAsync(Account(server.Port, 10000)));
         Assert.Equal(want, error?.Message ?? "");
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
     }
 
     /// <summary>
@@ -655,7 +675,7 @@ public sealed class MailSmtpTests
         /// <summary>续行中应答码之后的文字长度。</summary>
         public int FloodLineLength { get; set; } = 60;
 
-        /// <summary>收到以它开头的命令后不应答，5 秒后断开（模拟超时）。</summary>
+        /// <summary>收到以它开头的命令后不应答，也不断开，直到服务端释放（模拟超时）。</summary>
         public string? Stall { get; set; }
 
         /// <summary>对 AUTH PLAIN 再回 334，之后的应答一律 535。</summary>
@@ -765,7 +785,7 @@ public sealed class MailSmtpTests
                 }
                 if (Stall is not null && line.StartsWith(Stall, StringComparison.OrdinalIgnoreCase))
                 {
-                    await Task.Delay(5000, token);
+                    await Task.Delay(Timeout.Infinite, token);
                     return;
                 }
                 if (Flood == verb)
