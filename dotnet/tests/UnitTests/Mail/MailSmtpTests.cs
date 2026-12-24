@@ -282,6 +282,17 @@ public sealed class MailSmtpTests
         Assert.Equal("SMTP 连接失败：服务器拒绝连接", error.Message);
     }
 
+    /// <summary>接口不限制端口范围：越界的端口记为发送失败，不漏出底层的参数异常（Java 同样记 FAILURE）。</summary>
+    [Theory]
+    [InlineData(-2)]
+    [InlineData(65536)]
+    [InlineData(70000)]
+    public async Task PortOutOfRange(int port)
+    {
+        var error = await Assert.ThrowsAsync<MailSendException>(() => SendAsync(Account(port)));
+        Assert.Equal("SMTP 连接失败：网络错误", error.Message);
+    }
+
     [Fact]
     public async Task ServerClosesAfterGreeting()
     {

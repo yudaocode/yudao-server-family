@@ -191,6 +191,19 @@ public class MailFormatTests
         Assert.Equal(("mail.local", "u"), (smtp.Host, smtp.Username));
     }
 
+    /// <summary>端口只有 -1 换成默认端口，其余原样（Angus Mail 2.0.5 SMTPTransport#protocolConnect）。</summary>
+    [Theory]
+    [InlineData(-1, false, 25)]
+    [InlineData(-1, true, 465)]
+    [InlineData(-2, false, -2)]
+    [InlineData(0, true, 0)]
+    [InlineData(587, true, 587)]
+    public void SmtpPortDefaults(int port, bool ssl, int want)
+    {
+        var account = new MailAccountDO { Mail = "sender@example.com", Username = "u", Password = "p", Host = "mail.local", Port = port, SslEnable = ssl };
+        Assert.Equal(want, MailService.SmtpAccountOf(account).Port);
+    }
+
     [Theory]
     [InlineData("mail-host.example", "@mail-host.example>")]
     [InlineData("", "@localhost>")]

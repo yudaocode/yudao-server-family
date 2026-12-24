@@ -283,13 +283,15 @@ internal sealed class MailService(
 
     /// <summary>
     /// MailSendServiceImpl#buildMailAccount 加上 Hutool 6.0.0-M22 MailAccount#defaultIfEmpty 的回退：用户名为 StrUtil.isBlank 时用发件邮箱，
-    /// 主机为空白时用 <c>smtp.</c> 加发件邮箱 <c>@</c> 之后的部分（同 Go）。
+    /// 主机为空白时用 <c>smtp.</c> 加发件邮箱 <c>@</c> 之后的部分（同 Go）。端口 -1 照 Angus Mail SMTPTransport#protocolConnect 当作未指定，
+    /// 用 25，隐式 TLS 用 465。
     /// </summary>
     internal static MailSmtpAccount SmtpAccountOf(MailAccountDO account)
     {
         var host = StringUtils.IsBlank(account.Host) ? "smtp." + account.Mail[(account.Mail.IndexOf('@', StringComparison.Ordinal) + 1)..] : account.Host;
         var username = StringUtils.IsBlank(account.Username) ? account.Mail : account.Username;
-        return new MailSmtpAccount(host, account.Port, username, account.Password, account.SslEnable, account.StarttlsEnable, account.Timeout);
+        var port = account.Port != -1 ? account.Port : account.SslEnable ? 465 : 25;
+        return new MailSmtpAccount(host, port, username, account.Password, account.SslEnable, account.StarttlsEnable, account.Timeout);
     }
 
     // ---------- 日志 ----------
