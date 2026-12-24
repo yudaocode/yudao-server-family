@@ -83,6 +83,9 @@ func validHost(host string) bool {
 	if host == "" {
 		return true
 	}
+	if rest, ok := strings.CutPrefix(host, "["); ok && !strings.Contains(rest, "]") {
+		return validUnclosedIPv6(rest)
+	}
 	match := hostPattern.FindStringSubmatch(host)
 	if match == nil {
 		return false
@@ -97,6 +100,40 @@ func validHost(host string) bool {
 	}
 	_, err := strconv.ParseInt(match[2], 10, 32)
 	return err == nil
+}
+
+// validUnclosedIPv6 缺右方括号的 IPv6，rest 是左方括号之后的部分。Tomcat 读到 IPv4 尾段后改按 IPv4 读（HttpParser#readHostIPv4），
+// 遇到冒号或超过 255 的数就停下，不再检查右方括号：正好四段时冒号后面不能再有内容；否则退回按域名加端口检查整个尾段。
+// 读到末尾还没有停下的不合法。
+func validUnclosedIPv6(rest string) bool {
+	dot := strings.IndexByte(rest, '.')
+	start := strings.LastIndexByte(rest[:max(dot, 0)], ':') + 1
+	if addr, err := netip.ParseAddr(rest[:start] + "0.0.0.0"); err != nil || !addr.Is6() {
+		return false
+	}
+	// 读到第一个句点之前还是按 IPv6 的一段检查
+	if _, err := strconv.ParseUint(rest[start:dot], 16, 16); err != nil {
+		return false
+	}
+	tail := rest[start:]
+	octet, count := -1, 1
+	for i, char := range []byte(tail) {
+		switch {
+		case char >= '0' && char <= '9' && octet != 0:
+			if octet = max(octet, 0)*10 + int(char-'0'); octet > 255 {
+				return validHost(tail)
+			}
+		case char == '.' && octet >= 0:
+			octet, count = -1, count+1
+		case char == ':' && count == 4 && octet >= 0:
+			return i == len(tail)-1
+		case char == ':':
+			return validHost(tail)
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func firewallRejects(r *http.Request) bool {

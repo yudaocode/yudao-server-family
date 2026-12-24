@@ -133,7 +133,7 @@ func TestHostMatchesJava(t *testing.T) {
 			t.Fatalf("%s %q Host %q：%v", fields[0], target, host, err)
 		}
 		want := fields[3]
-		if string(host) == "[::1.2.3.4:" { // 缺右方括号，Tomcat 读完 IPv4 尾段后漏判为 200；Go 照样拒绝
+		if string(target) == "http://[::1.2.3.4:/p/ab" { // 地址里缺右方括号，net/http 先返回 400，Java 为 200
 			want = "400"
 		}
 		if strconv.Itoa(response.StatusCode) != want {
