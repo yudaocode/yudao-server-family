@@ -22,7 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.framework.common.enums import STATUS_DISABLE, STATUS_ENABLE
 from app.framework.common.exception import ErrorCode, ServiceException
 from app.framework.common.pojo import PageParam, PageResult
-from app.framework.common.util.collection import dump_long_set, hash_set_order, parse_long_set
+from app.framework.common.util.collection import (
+    dump_long_set,
+    hash_set_order,
+    parse_long_set,
+    parse_long_set_keep_null,
+)
 from app.framework.common.util.text import is_blank
 from app.framework.datapermission import DataScope
 from app.framework.db import Database, auto_id, like_if_present
@@ -715,9 +720,11 @@ class UserAdminService:
                 depts = await self._depts.get_dept_map(scope, PROFILE_IGNORE, [found["dept_id"]], session)
                 dept = depts.get(found["dept_id"])
             posts: list[RowMapping] | None = None
-            post_ids = parse_long_set(found["post_ids"])
+            post_ids = parse_long_set_keep_null(found["post_ids"])
             if post_ids:
-                posts = await self._posts.get_post_list(scope, post_ids, session)
+                # 集合只有 null 成员也不算空：Java 照常查询，SQL 的 IN 匹配不到 null，得到空列表
+                ids = [item for item in post_ids if item is not None]
+                posts = await self._posts.get_post_list(scope, ids, session)
         return found, roles, dept, posts
 
     async def update_user_profile(

@@ -8,7 +8,7 @@ from typing import Annotated
 from sqlalchemy import RowMapping
 
 from app.framework.common.enums import STATUS_VALUES
-from app.framework.common.util.collection import parse_long_set
+from app.framework.common.util.collection import parse_long_set_keep_null
 from app.framework.web.request import Int32, Int64, Int64List, ReqModel
 from app.framework.web.result import RespModel
 from app.framework.web.validation import (
@@ -131,7 +131,7 @@ class UserRespVO(RespModel):
     remark: str | None
     dept_id: int | None
     dept_name: str | None
-    post_ids: list[int] | None
+    post_ids: list[int | None] | None
     email: str | None
     mobile: str | None
     sex: int | None
@@ -151,7 +151,7 @@ class UserRespVO(RespModel):
             remark=row["remark"],
             dept_id=row["dept_id"],
             dept_name=_dept_name(row, depts),
-            post_ids=parse_long_set(row["post_ids"]),
+            post_ids=parse_long_set_keep_null(row["post_ids"]),
             email=row["email"],
             mobile=row["mobile"],
             sex=row["sex"],
@@ -175,7 +175,7 @@ class UserSimpleRespVO(RespModel):
     def of(cls, row: RowMapping, depts: Mapping[int, RowMapping]) -> UserSimpleRespVO:
         """UserConvert#convertSimpleList 的单个元素。"""
         # Java 查询整行时就解析 JSON 列，内容不合法时报错
-        parse_long_set(row["post_ids"])
+        parse_long_set_keep_null(row["post_ids"])
         return cls(
             id=row["id"],
             nickname=row["nickname"],
