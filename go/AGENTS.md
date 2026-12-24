@@ -303,7 +303,7 @@ internal/system/permission/
   - 单元格按 Java 字段类型：Long 写文本（`ExcelUtils` 登记的 Long 转换器），Integer 写数值，LocalDateTime 写 `yyyy-MM-dd HH:mm:ss` 格式的日期序列值（POI `getExcelDate`），null 不写单元格。字典列（`DictConvert`）按 `String#valueOf` 找第一条值相同的字典数据（含停用、按 sort），找不到写空串，值为 null 时不写；短信日志的参数列（`JsonConvert`）写 JSON；操作日志的用户类型有 `@DictFormat` 没有转换器，写整数。文本超过 32767 个 UTF-16 码元时报错。
   - 导出先绑定分页参数（接口有 `@Valid`/`@Validated` 时校验；参数配置导出没有，角色导出有而角色分页没有），再判定权限，`pageSize` 置为 -1 查全部。访问日志的操作分类为 EXPORT（5）。
   - 读取照 `ExcelUtils#read` + Fesod：读全部工作表，每个工作表第一行为表头，按去首尾空白的文本匹配字段（同名取第一列），单元格按 Java `String#trim` 去空白，空行跳过；字符串、数值（按 BigDecimal 的 plain 字符串）、布尔与公式缓存值都能读成 String，Long 列对数值截断、对文本按 `Long.parseLong`，失败为系统异常；字典列只认文本单元格。zip 解压合计不超过 256 MiB，单个条目超过 100 KiB 时压缩比不超过 100，XML 须格式正确。
-  - 用户导入（`/system/user/import`）：先绑定 `file`（缺少时 400「请求参数缺失:file」）与 `updateSupport`（查询串或 multipart 文本字段，缺省 false），再判定权限、读取 Excel。按 `AdminUserServiceImpl#importUserList` 在一个 `READ_COMMITTED` 事务里逐行处理：列表为空 1_002_003_004；初始密码取参数 `system.user.init-password`，为空 1_002_003_009；每行按 `UserSaveReqVO` 校验（密码取初始密码），失败原因是全部违规的「字段: 文案」用 `, ` 连接（`web.Violations`：字段按声明顺序、同字段按规则顺序），账号为空白时键为「第 N 行」；再校验手机、邮箱唯一与部门；账号不存在时插入（`post_ids` 为 `[]`，空字段取列默认值），存在且不允许更新时「用户账号已经存在」，禁用管理员时「超级管理员或租户管理员账号不能禁用」，否则只更新非空字段；`failureUsernames` 按 LinkedHashMap 输出（同名覆盖原因、位置不变）；禁用的用户在事务内吊销令牌、提交后清缓存。不写操作日志，不检查租户账号额度（同 Java）。导入模板（`get-import-template`）只需登录，两行示例的性别、状态写字典标签。
+  - 用户导入（`/system/user/import`）：先绑定 `file`（缺少或不是 multipart 时按系统异常，同 Java）与 `updateSupport`（查询串或 multipart 文本字段，缺省 false），再判定权限、读取 Excel。按 `AdminUserServiceImpl#importUserList` 在一个 `READ_COMMITTED` 事务里逐行处理：列表为空 1_002_003_004；初始密码取参数 `system.user.init-password`，为空 1_002_003_009；每行按 `UserSaveReqVO` 校验（密码取初始密码），失败原因是全部违规的「字段: 文案」用 `, ` 连接（`web.Violations`：字段按声明顺序、同字段按规则顺序），账号为空白时键为「第 N 行」；再校验手机、邮箱唯一与部门；账号不存在时插入（`post_ids` 为 `[]`，空字段取列默认值），存在且不允许更新时「用户账号已经存在」，禁用管理员时「超级管理员或租户管理员账号不能禁用」，否则只更新非空字段；`failureUsernames` 按 LinkedHashMap 输出（同名覆盖原因、位置不变）；禁用的用户在事务内吊销令牌、提交后清缓存。不写操作日志，不检查租户账号额度（同 Java）。导入模板（`get-import-template`）只需登录，两行示例的性别、状态写字典标签。
   - infra 的导出用 system 的字典：infra 在 system 之前装配，`app` 经 `infra.Module.SetDictAPI(system.Module.DictAPI())` 注入（infra 不引用 system）。
 
 ## 10. 测试
@@ -410,9 +410,7 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 请求头整体读取上限 10 秒；Tomcat 的 `connectionTimeout`（60 秒）按单次读取的空闲时间计算，请求头发送很慢但不停顿的客户端在 Java 上能等更久。请求体与空闲长连接都按 60 秒，与 Tomcat 默认一致（第 4 节）。
 - 字符串转整数时认的 Unicode 十进制数字按 Go 内置的 Unicode 版本，Java 17 的 `Character.digit` 用较早的 Unicode 版本；只有新版 Unicode 增加的数字写法可能不同，没有逐个对照。
 - 多个字段同时校验失败时按 DTO 字段声明顺序取第一个，同一字段按标签顺序取第一条规则（第 4 节），Java 不保证顺序。
-- 邮箱校验（`@Email`，`web/bind.go` 的 `validateEmail`）有两处不同，本端的结论都来自源码，没有实跑：
-  - 不把国际化域名转成 ASCII，长度按原文算。Hibernate Validator 用 `IDN.toASCII` 转换后再检查，转换后过长或含禁用字符的域名 Java 拒绝，本端通过。
-  - 方括号里的 IP 域名只检查字符是否为数字、`a` 到 `f`、`.`、`:`，所以接受 `[::1]`、`[1.2.3]`，拒绝 `[IPv6:::1]`。Java 只接受四段的 IPv4 和带 `IPv6:` 前缀的 IPv6：`[::1]` 报邮箱格式不正确，`[IPv6:::1]`、`[127.0.0.1]` 通过（实跑）。
+- 邮箱校验（`@Email`，`web/bind.go` 的 `validateEmail`）只有国际化域名不同：这里不转成 ASCII，长度按原文算。Hibernate Validator 用 `IDN.toASCII` 转换后再检查，转换后过长或含禁用字符的域名 Java 拒绝，本端通过（按源码得出，没有实跑）。
 - 验证码的一级挑战与二级票据都用原子的取出并删除（第 8 节），并发校验只签发一张票据、并发登录只有一次通过；Java AJ-Captcha 先读后删，并发下可能多次通过。
 - 验证码 `check` 只接受本服务生成的 32 位小写十六进制 token，坐标只比较容差，不限制在图片范围内；文字点选同 AJ 按挑战的点逐个比较，多出的点忽略，比到缺少的点时按系统异常、挑战同样作废；不实现 AJ 的请求频率限制（Java 基线未开启）。一次部署只启用一种类型，请求里的 `captchaType` 不参与分发。
 - 未实现 mock 登录。
@@ -425,7 +423,6 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 不实现 Java 的部门子树（`dept_children_ids`）、字典、用户角色与角色菜单缓存，每次查库；改角色、菜单、部门后立即生效，不存在缓存未失效的窗口。
 - 操作日志在事务提交成功后同步写入（响应返回之前），写入失败只记 ERROR 日志，不影响业务结果；回滚时不写。Java 由 mzt-biz-log 在方法返回后经 `createOperateLogAsync`（`@Async`）写入，外层事务随后回滚时日志可能已经写入。创建租户时的角色、用户日志在整个事务提交后记在新租户下。
 - 用户昵称或头像变化时 Java 经 `AdminUserProducer` 发布的 `AdminUserProfileUpdateMessage` 应用事件在 mini 基线里没有监听者，不发布。
-- 操作日志写库前按列宽截断：`action`、`extra` 2000 个字符，`request_url` 255，`user_ip` 50，`user_agent` 512。Java `LogRecordServiceImpl` 不截断，超长时异步写库失败、这条日志丢失（业务结果不受影响；`user_agent` 超长已实跑）。
 - 访问令牌、刷新令牌按令牌值查询时取第一行，Java `selectOne` 在同一令牌有多行时抛异常；令牌是随机值，正常不会重复。
 - 创建接口请求体里的 `id`：Java 经 `BeanUtils.toBean` 或 MapStruct 同名映射带进实体，MyBatis-Plus 自增主键非 null 时写入该列（主键冲突按系统异常）。Go 的各创建接口同样照写。部门、岗位、字典、菜单、角色、用户、租户、套餐的创建按 `db.AutoID` 照写正数编号，null 与 0 自增，主键冲突（含部门、岗位另一租户已占用的编号）按系统异常（`e2e/tests/test_system_explicit_id.py`）。部门、岗位、字典的负数编号同 Java 照写后按系统异常、行保留：基线的 MyBatis 3.5.19、MyBatis-Plus 3.5.18.1（AUTO）、Connector/J 9.7.0 与同样的 JDBC 参数在 MySQL 8.4 上实跑（自动提交，同基线四个创建方法没有事务），`-5` 写入后驱动按 `BIGINT UNSIGNED` 回填生成键 18446744073709551611，MyBatis 取 Long 越界抛 `ExecutorException`（根因 `SQLDataException`），行已提交；HTTP 响应按 `GlobalExceptionHandler` 的兜底为系统异常（由源码推断，未起完整 Java 服务）。Go 写入后由 `db.CheckGeneratedKey` 返回同样的系统异常。PostgreSQL 上 `id-type` 适配为 INPUT、DO 带 `@KeySequence`，插入前无条件取序列值覆盖主键：请求里的正数、负数、重复编号都不生效、照常创建（定时任务同样不再报负数编号），按 MyBatis-Plus 3.5.18.1 `TableInfoHelper#genKeyGenerator` 与 MyBatis 3.5.19 `SelectKeyGenerator` 源码推断（与 Rust 相同，未起 Java 服务实跑），Go 的行为由 `test_system_explicit_id.py` 等用例覆盖。
 - 角色菜单分配、创建与修改租户、修改套餐之间加锁并用 `READ_COMMITTED`（第 7 节），并发时不会留下套餐之外的角色菜单；Java 用默认隔离级别、不加锁，并发下可能留下。单次请求的结果相同。
@@ -461,10 +458,10 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 存储配置有多处约束同时不满足时按字段声明顺序取第一条（S3 的七牛域名检查排最后），Java Hibernate Validator 的顺序不固定。
 - HEAD 的响应头细节没有对照 Tomcat：Go 由 net/http 丢弃响应体，处理器写出的内容不超过缓冲（2 KiB）时 `Content-Length` 与 GET 相同，更长的不带 `Content-Length`；Tomcat 的 HEAD（Servlet 6 `HttpServlet#doHead` 的无响应体包装）何时给出 `Content-Length` 没有实跑。HEAD 的状态码、权限、`Content-Type`、`Content-Disposition` 等由处理器决定的头与 GET 一致（单元测试与 E2E 覆盖）；文件下载的 HEAD 与 GET 一样会读取存储里的内容。
 - multipart 里有多个 `file` 部件时取第一个，Java 数据绑定按多文件处理；单个文件与 Java 相同。
-- 请求 URI 的防火墙（`web.Firewall`）：路径含编码斜杠、分号、编码的 `.`、反斜杠、编码的 `%`、NUL、换行、行分隔符，或含 `//`、`.`、`..` 段时，在路由前返回 HTTP 400、空响应体。Go 排在 API 日志之前，不写访问日志；Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的请求可能写一条。Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。Go 只查 URI，不查请求头与参数名。下面几种 Java 返回 400，Go 的防火墙没有检查（按 Go 源码得出，没有实跑）：
-  - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
-  - 解码后不是合法 UTF-8 的路径（如 `%80`）。
-  - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符（Tomcat 拒绝）。
+- 请求防火墙（`web.Firewall`）照 Tomcat 连接器与 Spring Security 的 `StrictHttpFirewall` 检查请求方法、路径和查询串，被拒绝时在路由前返回空响应体，`CONNECT` 为 HTTP 501，其余为 400。检查项见 `web/firewall.go` 的注释，状态码对照 `web/testdata/firewall_java_probe.tsv`（固定 Java 依赖的实跑样本）。与 Java 的差异：
+  - 防火墙排在 API 日志之前，不写访问日志。Java 的 ApiAccessLogFilter 在 Spring Security 之前，非编码斜杠的请求可能写一条。
+  - Java 拒绝编码的 U+2028 时，响应体是 401「账号未登录」的 JSON（实跑），其它被拒绝的写法没有逐个对照响应体。不完整的百分号编码由 net/http 先返回 400，响应体是它自己的文案。
+  - 不查请求头与参数名。
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 - 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑对照）。小数沿用 `Double#toString` 的已知差异（`1e23` 写成 `1.0E+23`，Java 为 `9.999999999999999E+22`）。请求里的 `config` 是普通 Map，经 `encoding/json` 读取，不检查 Jackson `StreamReadConstraints` 的长度与深度上限，Java 超限时按系统异常。
@@ -619,7 +616,6 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 字典列每次导出、导入按请求查库（同一请求内复用），不实现 Java `DictFrameworkUtils` 的 1 分钟缓存：改字典后立即生效。
 - 导出的工作簿在内存里生成后一次写出；Java 边生成边写响应流。数据量很大时 Go 占用更多内存。
 - 列宽按 Fesod 的同一规则计算并写成 `<col width>`，表头与日期的样式按 Fesod 默认值手写，没有与 POI 生成的 xlsx 逐字节对照（单元格类型、取值、表头文本与工作表名由 E2E 解析验证）。
-- 用户导入缺少 `file` 部件时返回 400「请求参数缺失:file」（与 Rust 相同）；Java 的 `MissingServletRequestPartException` 没有对应的处理器，按系统异常返回。
 - 用户导入时按数据权限查不到、但租户内已有同名账号：记为「用户账号已经存在」（与 Rust 相同）；Java `selectByUsername` 受数据权限约束，查不到就再插入一个同名账号。
 - 导入的校验失败原因字段按 `UserSaveReqVO` 声明顺序、同字段按规则顺序拼接（与 Rust 相同）；Java 的 `ConstraintViolationException` 按 `HashSet` 遍历，顺序不确定。
 - 导入更新是否「匹配到行」按事务内加锁的查询判断（MySQL 驱动返回变化的行数），与 Java 的匹配行数语义相同。
