@@ -176,6 +176,9 @@ public class OAuth2OpenHttpTests(ServerFixture fixture)
         Http.AssertError(await OpenAsync(HttpMethod.Post, "/token", clientId, new(form) { ["grant_type"] = "implicit" }), 400, "Token 接口不支持 implicit 授权模式");
         Http.AssertError(await OpenAsync(HttpMethod.Post, "/token", clientId, new(form) { ["grant_type"] = "x" }), 400, "未知授权类型(x)");
         Http.AssertError(await Http.PostAsync(fixture.Client, "/admin-api/system/oauth2/token?grant_type=password"), 400, "client_id 或 client_secret 未正确传递");
+        // 授权类型与客户端凭据都不对时，先报授权类型
+        Http.AssertError(await Http.PostAsync(fixture.Client, "/admin-api/system/oauth2/token?grant_type=x"), 400, "未知授权类型(x)");
+        Http.AssertError(await Http.PostAsync(fixture.Client, "/admin-api/system/oauth2/token?grant_type=implicit"), 400, "Token 接口不支持 implicit 授权模式");
         Http.AssertError(await OpenAsync(HttpMethod.Post, "/token", clientId, new(form) { ["password"] = "wrong" }), 1_002_000_000, "登录失败，账号密码不正确");
 
         // 客户端凭据也可以放参数里

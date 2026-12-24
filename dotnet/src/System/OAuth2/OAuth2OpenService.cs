@@ -32,7 +32,7 @@ public sealed record OAuth2AuthorizeRequest(string ResponseType, string ClientId
 /// <summary>OAuth2.0 开放接口（Java OAuth2OpenController 的方法体、OAuth2GrantService、OAuth2ApproveService、OAuth2CodeService）。</summary>
 public interface IOAuth2OpenService
 {
-    /// <summary>先校验授权类型，再校验客户端（密钥、授权类型、scope、回调地址），最后按授权类型签发令牌。</summary>
+    /// <summary>校验客户端（密钥、授权类型、scope、回调地址），再按授权类型签发令牌。接口支持哪些授权类型由 Controller 先校验。</summary>
     Task<OAuth2OpenAccessTokenRespVO> PostAccessTokenAsync(TenantScope scope, AuthClient client, OAuth2ClientCredential credential, OAuth2TokenRequest request);
 
     /// <summary>删除该客户端的访问令牌；令牌不存在、属于其它客户端或其它租户时返回 false。</summary>
@@ -73,15 +73,6 @@ internal sealed class OAuth2OpenService(
         OAuth2TokenRequest request)
     {
         var scopes = OAuth2Utils.BuildScopes(request.Scope);
-        switch (request.GrantType)
-        {
-            case OAuth2GrantType.AuthorizationCode or OAuth2GrantType.Password or OAuth2GrantType.ClientCredentials or OAuth2GrantType.RefreshToken:
-                break;
-            case OAuth2GrantType.Implicit:
-                throw BadRequest("Token 接口不支持 implicit 授权模式");
-            default:
-                throw BadRequest($"未知授权类型({request.GrantType})");
-        }
         var valid = await clients.ValidOAuthClientAsync(credential.ClientId, credential.ClientSecret, request.GrantType, scopes, request.RedirectUri)
             .ConfigureAwait(false);
         var clientId = valid.ClientId;
@@ -94,7 +85,9 @@ internal sealed class OAuth2OpenService(
                 UserType.Admin, clientId, client.OperatorId, scopesJson).ConfigureAwait(false),
             OAuth2GrantType.ClientCredentials => await tokens.CreateAccessTokenAsync(scope, OAuth2TokenService.ClientUserId, UserType.Admin, clientId,
                 client.OperatorId, scopesJson).ConfigureAwait(false),
-            _ => await tokens.RefreshAccessTokenAsync(scope, request.RefreshToken ?? "", clientId, client.OperatorId).ConfigureAwait(false),
+            OAuth2GrantType.RefreshToken => await tokens.RefreshAccessTokenAsync(scope, request.RefreshToken ?? "", clientId, client.OperatorId)
+                .ConfigureAwait(false),
+            _ => throw new InvalidOperationException($"未知授权类型：{request.GrantType}"),
         };
         return new OAuth2OpenAccessTokenRespVO
         {

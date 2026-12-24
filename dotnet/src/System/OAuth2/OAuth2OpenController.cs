@@ -6,6 +6,7 @@ using Yudao.Framework.Security;
 using Yudao.Framework.Web;
 using Yudao.Framework.Web.Binding;
 using Yudao.Module.System.Auth;
+using Yudao.Module.System.Enums;
 
 namespace Yudao.Module.System.OAuth2;
 
@@ -30,6 +31,8 @@ public sealed class OAuth2OpenController(IOAuth2OpenService openService) : Contr
         [RequestParam("scope", Required = false)] string? scope,
         [RequestParam("refresh_token", Required = false)] string? refreshToken)
     {
+        // 授权类型先于客户端凭据校验，两者都不对时报授权类型
+        CheckTokenGrantType(grantType);
         var request = new OAuth2TokenRequest(grantType, code, redirectUri, state, username, password, scope, refreshToken);
         return CommonResult.Success(await openService.PostAccessTokenAsync(HttpContext.GetTenantScope(), ClientOf(),
             await ObtainBasicAuthorizationAsync(), request));
@@ -67,6 +70,19 @@ public sealed class OAuth2OpenController(IOAuth2OpenService openService) : Contr
     {
         var request = new OAuth2AuthorizeRequest(responseType, clientId, scope, redirectUri, autoApprove == true, state);
         return CommonResult.Success<string?>(await openService.ApproveOrDenyAsync(HttpContext.GetTenantScope(), HttpContext.GetRequiredLoginUser().Id, request));
+    }
+
+    private static void CheckTokenGrantType(string grantType)
+    {
+        switch (grantType)
+        {
+            case OAuth2GrantType.AuthorizationCode or OAuth2GrantType.Password or OAuth2GrantType.ClientCredentials or OAuth2GrantType.RefreshToken:
+                return;
+            case OAuth2GrantType.Implicit:
+                throw new ServiceException(GlobalErrorCodes.BadRequest.Code, "Token 接口不支持 implicit 授权模式");
+            default:
+                throw new ServiceException(GlobalErrorCodes.BadRequest.Code, $"未知授权类型({grantType})");
+        }
     }
 
     private async Task<OAuth2ClientCredential> ObtainBasicAuthorizationAsync()
