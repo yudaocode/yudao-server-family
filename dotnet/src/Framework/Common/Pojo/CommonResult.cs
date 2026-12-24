@@ -11,7 +11,7 @@ public interface ICommonResult
 }
 
 /// <summary>
-/// 统一响应，对应 Java CommonResult：字段顺序与 Jackson 输出一致（code、data、msg），空值照常输出 null。
+/// 统一响应，对应 Java CommonResult，空值照常输出 null。键序是 code、data、msg，Java 是 code、msg、data；JSON 对象无序，不影响调用方。
 /// </summary>
 public sealed class CommonResult<T> : ICommonResult
 {
