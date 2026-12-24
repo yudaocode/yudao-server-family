@@ -57,7 +57,7 @@ func startFirewallServer(t *testing.T) func(method string, target, host []byte) 
 	router := gin.New()
 	router.Use(Firewall())
 	router.NoRoute(func(c *gin.Context) { c.String(http.StatusOK, "routed") })
-	server := httptest.NewUnstartedServer(WithHostCheck(WithServerOptions(router)))
+	server := httptest.NewUnstartedServer(WithServerOptions(WithHostCheck(router)))
 	server.Config.DisableGeneralOptionsHandler = true
 	server.Start()
 	t.Cleanup(server.Close)
@@ -118,7 +118,7 @@ func TestFirewallMatchesJava(t *testing.T) {
 }
 
 // TestHostMatchesJava 重放 Java 9be291b8 的 Tomcat 实跑过的 Host 头写法：主机里的每个字节、域名、IPv4、IPv6 与端口的边界，
-// 以及其它请求方法和地址写法。
+// 以及其它请求方法和地址写法。比较状态；200 响应和地址为 `*` 的请求另比较 Allow。
 func TestHostMatchesJava(t *testing.T) {
 	send := startFirewallServer(t)
 	for line := range strings.Lines(hostSamples) {
@@ -132,12 +132,18 @@ func TestHostMatchesJava(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %q Host %q：%v", fields[0], target, host, err)
 		}
-		want := fields[3]
+		want, allow := fields[3], strings.Join(fields[4:], "")
 		if string(target) == "http://[::1.2.3.4:/p/ab" { // 地址里缺右方括号，net/http 先返回 400，Java 为 200
 			want = "400"
 		}
 		if strconv.Itoa(response.StatusCode) != want {
 			t.Errorf("%s %q Host %q：%d，Java 为 %s", fields[0], target, host, response.StatusCode, want)
+		}
+		if string(host) == "a{b" && string(target) == "*" { // net/http 先返回 400，没有 Allow
+			allow = ""
+		}
+		if got := response.Header.Get("Allow"); (response.StatusCode == http.StatusOK || string(target) == "*") && got != allow {
+			t.Errorf("%s %q Host %q：Allow %q，Java 为 %q", fields[0], target, host, got, allow)
 		}
 	}
 }

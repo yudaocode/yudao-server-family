@@ -84,8 +84,9 @@ func TestWebSocketSwitch(t *testing.T) {
 	}
 }
 
-// TestServerConnector 正式服务在路由之外的应答与 Tomcat 连接器相同：`OPTIONS *` 为 200、空响应体、带 Allow，主机写法不合法为 400、
-// 空响应体，都不带 CORS 响应头（预检请求也一样）；合法的主机照常进入路由。
+// TestServerConnector 正式服务在路由之外的应答，都不带 CORS 响应头（预检请求也一样）。`OPTIONS *` 与 Tomcat 连接器相同：空响应体、
+// 带 Allow，主机合法时为 200，不合法时为 400。其它请求的主机写法不合法时为 400，响应体为空（Tomcat 是 HTML 错误页）；
+// 合法的主机照常进入路由。
 func TestServerConnector(t *testing.T) {
 	infraModule := infra.New(nil, nil, infra.Config{})
 	router := newRouter(system.New(nil, nil, nil, system.Config{}, system.InfraAPI{}), infraModule, web.APILogConfig{}, false)
@@ -103,7 +104,7 @@ func TestServerConnector(t *testing.T) {
 		routed        bool
 	}{
 		{"OPTIONS *", "localhost", http.StatusOK, "GET, HEAD, POST, PUT, DELETE, OPTIONS", false},
-		{"OPTIONS *", "a_b", http.StatusBadRequest, "", false},
+		{"OPTIONS *", "a_b", http.StatusBadRequest, "GET, HEAD, POST, PUT, DELETE, OPTIONS", false},
 		{"GET /", "a_b", http.StatusBadRequest, "", false},
 		{"GET /", "a..b", http.StatusBadRequest, "", false},
 		{"GET /", "localhost:8a", http.StatusBadRequest, "", false},

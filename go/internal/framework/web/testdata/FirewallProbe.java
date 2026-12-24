@@ -21,8 +21,8 @@ import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 /**
  * 生成 firewall_java_probe.tsv 与 firewall_java_host.tsv：Java 9be291b8 依赖里的 Tomcat 10.1.55 加 Spring Security 6.5.11 默认防火墙，逐条发原始请求。
  * 错误页与安全过滤器的转发类型取 Spring Boot 默认值，TRACE 的最终状态由转发到 /error 后的第二次检查决定。
- * 不启动应用、不连库，到达 Servlet 的请求返回 200。输出：方法、请求行里的地址（十六进制）、状态，200 响应带 Allow 时再加一列；
- * 其它状态的 Allow 取决于这里的 Servlet，不输出。Host 头的样本在地址后多一列 Host（十六进制）。
+ * 不启动应用、不连库，到达 Servlet 的请求返回 200。输出：方法、请求行里的地址（十六进制）、状态，带 Allow 时再加一列。
+ * Allow 只输出 200 响应与地址为 * 的请求（由连接器写入），其它的取决于这里的 Servlet。Host 头的样本在地址后多一列 Host（十六进制）。
  *
  * @author HUIHUI
  */
@@ -123,6 +123,7 @@ public class FirewallProbe {
                 "[::256.1", "[::1234.com", "[::12345.com", "[::0.1:", "[::00.1:", "[1:2:3:4:5:6:1.2.3:", "[1:2:3:4:5:6:7:256.1", "[::999g.1")) {
             sendHost(port, "GET", "/p/ab", host);
         }
+        sendHost(port, "OPTIONS", "*", "a{b");
         // 其它方法与地址写法
         for (String host : List.of("a_b", "a..b", "localhost:8a", "a.", "localhost:48080", "[::1.2.3.4:", "")) {
             for (String method : List.of("HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "TRACE", "CONNECT", "PROPFIND")) {
@@ -157,7 +158,7 @@ public class FirewallProbe {
         return HexFormat.of().formatHex(bytes);
     }
 
-    /** 返回状态，200 响应带 Allow 时再加一列。 */
+    /** 返回状态，200 响应或地址为 * 时带 Allow 再加一列。 */
     private static String exchange(int port, String method, byte[] target, byte[] host) throws IOException {
         try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
             socket.setSoTimeout(60000);
@@ -172,7 +173,7 @@ public class FirewallProbe {
             String status = response.substring(9, 12);
             String allow = response.lines().takeWhile(line -> !line.isEmpty()).filter(line -> line.startsWith("Allow: "))
                     .map(line -> "\t" + line.substring(7)).findFirst().orElse("");
-            return status + ("200".equals(status) ? allow : "");
+            return status + ("200".equals(status) || "*".equals(new String(target, StandardCharsets.ISO_8859_1)) ? allow : "");
         }
     }
 

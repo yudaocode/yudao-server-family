@@ -49,13 +49,16 @@ func Firewall() gin.HandlerFunc {
 	}
 }
 
-// WithServerOptions 应答 `OPTIONS *`：200、空响应体，Allow 列出服务器支持的方法。Tomcat 在连接器里直接应答
-// （CoyoteAdapter#postParseRequest），不进入任何过滤器，所以放在路由之外，不带 CORS 响应头、不写访问日志。
+// WithServerOptions 应答 `OPTIONS *`：空响应体，Allow 列出服务器支持的方法；状态为 200，主机写法不合法时为 400，同样带 Allow。
+// Tomcat 在连接器里直接应答（CoyoteAdapter#postParseRequest），不进入任何过滤器，所以放在最外层，不带 CORS 响应头、不写访问日志。
 // 要同时设置 http.Server.DisableGeneralOptionsHandler，否则 net/http 先应答，不带 Allow。
 func WithServerOptions(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions && r.RequestURI == "*" {
 			w.Header().Set("Allow", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
+			if !validHost(r.Host) {
+				w.WriteHeader(http.StatusBadRequest)
+			}
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -65,9 +68,10 @@ func WithServerOptions(next http.Handler) http.Handler {
 // hostPattern 主机与端口：域名每段以字母、数字开头和结尾，末尾可以有句点（IPv4 也符合）；IPv6 写在方括号里；端口可以为空。
 var hostPattern = regexp.MustCompile(`^(?:[0-9A-Za-z]+(?:-+[0-9A-Za-z]+)*(?:\.[0-9A-Za-z]+(?:-+[0-9A-Za-z]+)*)*\.?|\[([0-9A-Fa-f:.]+)\])(?::([0-9]*))?$`)
 
-// WithHostCheck 主机写法不合法时返回 400、空响应体（Java 9be291b8 的依赖实跑：testdata/firewall_java_host.tsv，只比较状态）。
-// Tomcat 在连接器里检查（AbstractProcessor#parseHost），早于 `OPTIONS *` 的应答和所有过滤器，所以放在最外层，不带 CORS 响应头、
-// 不写访问日志；CONNECT 不论主机都是 501，仍由 Firewall 应答。缺少或重复的 Host 由 net/http 先返回 400。
+// WithHostCheck 主机写法不合法时返回 400（Java 9be291b8 的依赖实跑：testdata/firewall_java_host.tsv）。响应体为空，Tomcat 返回的是
+// 它的 HTML 错误页。Tomcat 在连接器里检查（AbstractProcessor#parseHost），早于所有过滤器，所以放在路由之外，不带 CORS 响应头、
+// 不写访问日志；CONNECT 不论主机都是 501，仍由 Firewall 应答；`OPTIONS *` 见 WithServerOptions。缺少、重复的 Host 和含有不允许的
+// 字符的 Host 由 net/http 先返回 400，这时 `OPTIONS *` 也没有 Allow。
 func WithHostCheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodConnect && !validHost(r.Host) {

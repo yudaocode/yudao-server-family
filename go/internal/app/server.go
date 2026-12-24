@@ -20,7 +20,7 @@ import (
 // Host 头的写法由 web.WithHostCheck 检查。
 func newServer(router http.Handler) *http.Server {
 	return &http.Server{
-		Handler:                      web.WithHostCheck(web.WithServerOptions(web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout))),
+		Handler:                      web.WithServerOptions(web.WithHostCheck(web.WithBodyReadTimeout(router, web.BodyReadIdleTimeout))),
 		DisableGeneralOptionsHandler: true,
 		ReadHeaderTimeout:            10 * time.Second,
 		IdleTimeout:                  web.BodyReadIdleTimeout,
