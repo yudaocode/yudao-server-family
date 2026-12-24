@@ -90,7 +90,7 @@ while [[ $# -gt 0 ]]; do
     --php-image) PHP_IMAGE="${2:?--php-image 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase)$ ]] || { echo "--db 不支持 $DB_KIND（见 --help）" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase)$ ]] || { echo "--db 不支持 ${DB_KIND}（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
