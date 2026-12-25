@@ -55,7 +55,7 @@ Channel 服务端用 `unserialize` 解析消息，端口只能在可信的内部
 | 调度 | Workerman 进程内调度；Cron 解析移植 Quartz 2.5.2（`app/framework/job/quartz/`） | 默认单节点，Redis 集群模式见第 9 节 |
 | 验证码 | 服务端自实现，GD 出图 | 见第 8 节 |
 | 文件 | FTP、SFTP 用 Flysystem 适配器；S3 的读写与预签名直接用 AWS SDK；LOCAL 自写 | S3 不用适配器的原因见第 13 节 |
-| Excel | `app/framework/excel/` 自写 XLSX 读写，只用 zlib | 见第 9 节 |
+| Excel | `app/framework/excel/` 自写 XLSX 读写与 CSV 读取，只用 zlib | 见第 9 节 |
 | 日志 | Monolog | — |
 | 接口文档 | swagger-php 属性生成 OpenAPI 3 | 见第 4 节 |
 | 测试与检查 | PHPUnit、PHPStan、php-cs-fixer（PER-CS 2.0）、Deptrac | 见第 10、11 节 |
@@ -294,7 +294,9 @@ Cron 解析：
 
 - `app/framework/excel/` 自写最小 XLSX，不引入 PhpSpreadsheet、OpenSpout（两者都要求 ext-zip，镜像没有）。`ZipWriter`、`ZipReader` 只用 zlib。
 - 写出照 EasyExcel `ExcelUtils.write`：工作表「数据列表」、表头样式、列宽、Long 与 String 为文本、Integer 为数值、LocalDateTime 为日期数值、null 不写。文件名照 URLEncoder，类型 `application/vnd.ms-excel;charset=UTF-8`（`ExcelResponses`）。
-- 读取照 `ExcelUtils.read`：数字按 Java 转换，超出 long 取低 64 位；公式单元格用缓存值。
+- 读取照 `ExcelUtils.read`，由 `ExcelReader` 按文件头识别：`50 4B 03 04` 为 XLSX，`D0 CF 11 E0 A1 B1 1A E1` 为 XLS（报错），其它内容都按 CSV，不看文件名。
+- 转 Long 时数值与文本都按 `new BigDecimal(原文).longValue()`：只取整数部分，超出 long 取低 64 位；公式单元格用缓存值。
+- CSV（`CsvReader`）照 Fesod 的 commons-csv `CSVFormat.DEFAULT`：开头的 BOM 跳过，非法 UTF-8 按 JDK 换成 U+FFFD；空行跳过，全是空单元格的行（如 `,,`）保留；双引号没有配对时丢弃该条并结束，配对之后有非空白字符时报错。不用 `fgetcsv`、`str_getcsv`，它们的引号与换行规则不同。Java 实跑样本在 `tests/fixtures/framework/excel/csv-java.txt`。
 - 字典转换用 `DictConvert`，字典由 `system/dict/ExcelDictLookup` 每次查库，不缓存。
 - 用户导入（`UserImportService`）照 `importUserList`，在 READ COMMITTED 事务里执行。任何一张工作表损坏都整体失败；解压总量上限 256 MiB、单条压缩比上限 100 倍（Java 没有总量上限）。
 
@@ -478,7 +480,9 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 租户名、套餐名查重照 Java `selectOne`，库里已有多个同名未删除行时按系统异常。
 - 租户 `websites` 的 null 成员查重时跳过，写库时成为文本 `null`，读回是普通的一段 `"null"`。
 - 更新用户：范围外的用户主行不变，但岗位关联照请求改变、「更新用户」日志照写，与 Java 相同，不声称关联已随主行隔离。
-- 用户导入只读 xlsx，xls（BIFF）与 CSV 按系统异常；Java 的 Fesod 按内容识别，三种都能读。是否补读取未定，公共用例 `test_import_csv` 在此之前按失败统计。
+- 用户导入读 xlsx 与 CSV，xls（BIFF）按系统异常，Java 的 Fesod 能读。
+- 用户导入的 CSV 固定按 UTF-8 解码。Java 用 JVM 的默认字符集：是 UTF-8 时两边相同，设成其它字符集时 Java 随之改变，PHP 不变。
+- 用户导入的行全部读入内存，受 `memory_limit`（镜像为 256M）限制，Java 受 JVM 堆限制。CSV 只算解析，4 MiB（约 5.5 万行）约用 64 MiB；16 MiB（约 22 万行）约用 242 MiB，可能超限使请求失败。
 - 多数 datetime 按秒截断写入；租户过期时间、API 日志的时间列带小数秒写入。
 
 ### 参数配置与 API 日志

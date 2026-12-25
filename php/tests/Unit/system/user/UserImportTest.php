@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace tests\Unit\system\user;
 
 use app\framework\dict\DictLookup;
-use app\framework\excel\XlsxReader;
+use app\framework\excel\ExcelReader;
 use app\system\user\UserImportExcelVO;
 use app\system\user\UserImportRespVO;
 use app\system\user\UserImportService;
@@ -53,12 +53,28 @@ final class UserImportTest extends TestCase
         // 性别是数值单元格：字典只认文本，得到 null；部门编号、昵称为空
         $partial = '<row r="3">' . self::text('A3', 'yuanma') . '<c r="F3"><v>2</v></c>' . self::text('G3', '不存在') . '</row>';
 
-        $rows = XlsxReader::read(XlsxFixture::build([], $headers . $full . $partial));
+        $rows = ExcelReader::read(XlsxFixture::build([], $headers . $full . $partial));
         $dicts = self::dicts();
         $first = UserImportExcelVO::fromRow($rows[0], $dicts);
         self::assertEquals(new UserImportExcelVO('yunai', '芋道', 1, 'yunai@iocoder.cn', '15601691300', 1, 1), $first);
         $second = UserImportExcelVO::fromRow($rows[1], $dicts);
         self::assertEquals(new UserImportExcelVO('yuanma', null, null, null, null, null, null), $second);
+    }
+
+    public function testCsvRowConversion(): void
+    {
+        $csv = "\u{FEFF}" . implode(',', UserImportExcelVO::HEADERS) . "\r\n"
+            . "yunai,\"芋道,\"\"源码\"\"\r\n\",1.9,yunai@iocoder.cn,15601691300,男,关闭\r\n"
+            . "yuanma,,,,,2,不存在\r\n";
+        $rows = ExcelReader::read($csv);
+        $dicts = self::dicts();
+
+        self::assertCount(2, $rows);
+        self::assertEquals(
+            new UserImportExcelVO('yunai', '芋道,"源码"', 1, 'yunai@iocoder.cn', '15601691300', 1, 1),
+            UserImportExcelVO::fromRow($rows[0], $dicts),
+        );
+        self::assertEquals(new UserImportExcelVO('yuanma', null, null, null, null, null, null), UserImportExcelVO::fromRow($rows[1], $dicts));
     }
 
     public function testViolationsFollowDeclarationOrder(): void

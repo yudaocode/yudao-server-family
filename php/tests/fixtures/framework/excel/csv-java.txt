@@ -1,0 +1,370 @@
+0a0d0d6122	ok
+0a2020200d	ok
+0a220d6161	ok
+0a2261220d	ok
+0a610d200d	ok -,-,-
+0a61612c22	ok
+0d0a0d2022	ok
+0d0a0d2c61	ok
+0d0a22220d	ok
+0d220d610a	ok
+0d22612261	error
+0d61610d20	ok -,-,-
+200a0d0d	ok
+200a0d61	ok -,-,-
+220a226122	error
+220a2c222c	ok
+220d612c22	ok
+22200a0d2c	ok
+2222612261	error
+222c0d202c	ok
+2c0a202261	ok -,-,-
+2c0d0d220a	ok
+2c0d22200a	ok
+2c202c0a22	ok
+2c2222200a	ok
+2c610d0d	ok
+504b0304	error
+504b0506000000000000000000000000000000000000	ok
+504b0a31	ok -,-,-
+610a22610d	ok
+610a2c200a	ok -,-,-
+612c22610d	ok
+612c6122	ok
+612c620a0a0a226161	ok
+612c620a0a0d0a2222	ok -,-,-
+612c620a0a22610a20	ok
+612c620a0a2cc0eec2a0eec2ef	ok -,xefbfbdefbfbdc2a0efbfbdefbfbdefbfbd,-
+612c620a0ac0802c80	ok xefbfbdefbfbd,xefbfbd,-
+612c620a0ae7f0c4c0	ok xefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a0aeceda0	ok xefbfbdefbfbd,-,-
+612c620a0d22612261	error
+612c620a0d2c202c2c	ok -,-,-
+612c620a20220d6120	ok x22,-,- x61,-,-
+612c620a2022200d0d	ok x22,-,-
+612c620a20222c0d2c	ok x22,-,- -,-,-
+612c620a20610d22	ok x61,-,-
+612c620a220a200d2c	ok
+612c620a22220d0d2c	ok -,-,- -,-,-
+612c620a2222206120	error
+612c620a2261220a20	ok x61,-,- -,-,-
+612c620a2c2c0a0a2c	ok -,-,- -,-,-
+612c620a2c2c2222	ok -,-,-
+612c620a2c2c2cf0c2a0f0c080	ok -,-,-
+612c620a2c80802c	ok -,xefbfbdefbfbd,-
+612c620a2c80a0c080ecf1	ok -,xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-
+612c620a2c8fec2cef2cff	ok -,xefbfbdefbfbd,-
+612c620a2caeeda0	ok -,xefbfbdefbfbd,-
+612c620a2cecbff490a0efc02c	ok -,xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-
+612c620a2ceda0	ok -,xefbfbd,-
+612c620a2cedbf41e0	ok -,xefbfbd41efbfbd,-
+612c620a2cf30af490ff	ok -,xefbfbd,- xefbfbdefbfbdefbfbd,-,-
+612c620a41a0f82cf490f8	ok x41efbfbdefbfbd,xefbfbdefbfbdefbfbd,-
+612c620a41c0fff8	ok x41efbfbdefbfbdefbfbd,-,-
+612c620a41c19f8fc1f4c2a0f3	ok x41efbfbdefbfbdefbfbdefbfbdefbfbdc2a0efbfbd,-,-
+612c620a6122200a61	ok x6122,-,- x61,-,-
+612c620a61610a220d	ok x6161,-,-
+612c620a61610d2c22	ok x6161,-,-
+612c620a8041f88090c0802c	ok xefbfbd41efbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a80aea0a0	ok xefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a80dfe0800af0c0df	ok xefbfbdefbfbdefbfbdefbfbd,-,- xefbfbdefbfbdefbfbd,-,-
+612c620a80e080f3a0df	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a80ede02c	ok xefbfbdefbfbdefbfbd,-,-
+612c620a80ef41f590c1eceda0	ok xefbfbdefbfbd41efbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a80fea0a0e00a	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a80ff0a9f80c461	ok xefbfbdefbfbd,-,- xefbfbdefbfbdefbfbd61,-,-
+612c620a8f8041e1edc080c1	ok xefbfbdefbfbd41efbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a8fbff3	ok xefbfbdefbfbdefbfbd,-,-
+612c620a90dfedbfede0fef0	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a90eda0f30ae1	ok xefbfbdefbfbdefbfbd,-,- xefbfbd,-,-
+612c620a90f0f380f1e1efeda0	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a90f8fff490ee	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a9f8080c0eda09fbf0a	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a9f80f490f0	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620a9fc0f10ac0800aed	ok xefbfbdefbfbdefbfbd,-,- xefbfbdefbfbd,-,- xefbfbd,-,-
+612c620a9fdff5	ok xefbfbdefbfbdefbfbd,-,-
+612c620a9ff0a09fc2	ok xefbfbdefbfbdefbfbd,-,-
+612c620a9ffff490f4	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aa0bffef490	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aa0e080	ok xefbfbdefbfbdefbfbd,-,-
+612c620aa0ed419ff490	ok xefbfbdefbfbd41efbfbdefbfbdefbfbd,-,-
+612c620aa0edbf	ok xefbfbdefbfbd,-,-
+612c620aa0ee41f3bff4edbfff	ok xefbfbdefbfbd41efbfbdefbfbdefbfbdefbfbd,-,-
+612c620aa0f4902ceec2f1	ok xefbfbdefbfbdefbfbd,xefbfbdefbfbdefbfbd,-
+612c620aa0ffe1e0	ok xefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aaec4c08080	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620abf2cedbf41410a	ok xefbfbd,xefbfbd4141,-
+612c620abf41ef8090c080f8	ok xefbfbd41ef8090efbfbdefbfbdefbfbd,-,-
+612c620abf9fefa080eda09f	ok xefbfbdefbfbdefa080efbfbd,-,-
+612c620abfc2c280efef0a2c	ok xefbfbdefbfbdc280efbfbdefbfbd,-,- -,-,-
+612c620abfe080c0	ok xefbfbdefbfbdefbfbdefbfbd,-,-
+612c620abfe0c2bfbf4141	ok xefbfbdefbfbdc2bfefbfbd4141,-,-
+612c620ac0802c9fefedf3	ok xefbfbdefbfbd,xefbfbdefbfbdefbfbdefbfbd,-
+612c620ac08080a0f49f	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620ac080ffc2edeea0	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620ac0eda0	ok xefbfbdefbfbd,-,-
+612c620ac2e10abfedbff8	ok xefbfbdefbfbd,-,- xefbfbdefbfbdefbfbd,-,-
+612c620ac2ecf0edee80a0edbf	ok xefbfbdefbfbdefbfbdefbfbdee80a0efbfbd,-,-
+612c620adf	ok xefbfbd,-,-
+612c620adff490e0f1ed0aec	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,- xefbfbd,-,-
+612c620adffec1edbff041	ok xefbfbdefbfbdefbfbdefbfbdefbfbd41,-,-
+612c620ae00adf9080c19f	ok xefbfbd,-,- xdf90efbfbdefbfbdefbfbd,-,-
+612c620ae080bf	ok xefbfbdefbfbdefbfbd,-,-
+612c620ae080e0a0f441eef0df	ok xefbfbdefbfbdefbfbdefbfbd41efbfbdefbfbdefbfbd,-,-
+612c620ae080edbfa00a	ok xefbfbdefbfbdefbfbd,-,-
+612c620ae080ee	ok xefbfbdefbfbdefbfbd,-,-
+612c620ae080ee80c1f4	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620ae0eda080a080df	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620ae180dfe080edc02c	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620ae18fee	ok xefbfbdefbfbd,-,-
+612c620ae190edc0802c90f1	ok xefbfbdefbfbdefbfbdefbfbd,xefbfbdefbfbd,-
+612c620ae1edecedf1c080	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aec9fff80c0f490f3f3	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aeca0f490ee	ok xefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aed8fc2f490c180e0	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aed902cece080febf	ok xefbfbd,xefbfbdefbfbdefbfbdefbfbdefbfbd,-
+612c620aed9090c2e080	ok xed9090efbfbdefbfbdefbfbd,-,-
+612c620aeda00aec	ok xefbfbd,-,- xefbfbd,-,-
+612c620aeda061	ok xefbfbd61,-,-
+612c620aeda09b80ae	ok xefbfbdefbfbdefbfbd,-,-
+612c620aeda0c18f9fed41f3ee	ok xefbfbdefbfbdefbfbdefbfbdefbfbd41efbfbdefbfbd,-,-
+612c620aeda0c1f0c1f1	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aeda0f8bff0bf80c080	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aedbf	ok xefbfbd,-,-
+612c620aedbfdf	ok xefbfbdefbfbd,-,-
+612c620aedbfefe1f0bfed	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aedbff1808ff4ffed	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aedbff3a0e0	ok xefbfbdefbfbdefbfbd,-,-
+612c620aedc1eda0	ok xefbfbdefbfbdefbfbd,-,-
+612c620aede0	ok xefbfbdefbfbd,-,-
+612c620aede080a0bf	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aeded	ok xefbfbdefbfbd,-,-
+612c620aededa0c2bfa00a	ok xefbfbdefbfbdc2bfefbfbd,-,-
+612c620aededaec40ac080	ok xefbfbdefbfbdefbfbd,-,- xefbfbdefbfbd,-,-
+612c620aee8feda0	ok xefbfbdefbfbd,-,-
+612c620aeea0efedbfedc1902c	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aeec2a0fef5	ok xefbfbdc2a0efbfbdefbfbd,-,-
+612c620aeedf0af0a0c080f1fe	ok xefbfbdefbfbd,-,- xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aeee080	ok xefbfbdefbfbdefbfbd,-,-
+612c620aeee080eddfbf8f80f1	ok xefbfbdefbfbdefbfbdefbfbddfbfefbfbdefbfbdefbfbd,-,-
+612c620aeef5bfdff490	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aeefef58090bf	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aef8fc2ee9041	ok xefbfbdefbfbdefbfbd41,-,-
+612c620aefeefee080bf	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af09ffef8f39fe080f4	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af0ecedbfbff3f82c90	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,xefbfbd,-
+612c620af0eeece02cfe	ok xefbfbdefbfbdefbfbdefbfbd,xefbfbd,-
+612c620af0f0ed90f390edbf80	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af18fe08080ed	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af1c0f0	ok xefbfbdefbfbdefbfbd,-,-
+612c620af1c241c180dfc2f4ed	ok xefbfbdefbfbd41efbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af32ceddf9f2cc00afe	ok xefbfbd,xefbfbddf9f,- xefbfbd,-,-
+612c620af490	ok xefbfbdefbfbd,-,-
+612c620af490bf0aed80f1	ok xefbfbdefbfbdefbfbd,-,- xefbfbdefbfbd,-,-
+612c620af490bfe1df	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af490f5a0df	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af490f80adfeee0e0	ok xefbfbdefbfbdefbfbd,-,- xefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af4bfe1bf2c	ok xefbfbdefbfbdefbfbd,-,-
+612c620af4e1a0f49080bfc1	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af4eefefee0c1	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af4f0c0eda0c0	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af4f480bfbfbfe080ee	ok xefbfbdf480bfbfefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af590	ok xefbfbdefbfbd,-,-
+612c620af5c0c080a0c1	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af5e0c22c80bff4c1	ok xefbfbdefbfbdefbfbd,xefbfbdefbfbdefbfbdefbfbd,-
+612c620af5e1	ok xefbfbdefbfbd,-,-
+612c620af5ec0aedbfedee	ok xefbfbdefbfbd,-,- xefbfbdefbfbdefbfbd,-,-
+612c620af84180c1ec8f0a	ok xefbfbd41efbfbdefbfbdefbfbd,-,-
+612c620af8c080	ok xefbfbdefbfbdefbfbd,-,-
+612c620af8c1edededf8edf0f5	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620af8e1	ok xefbfbdefbfbd,-,-
+612c620af8edefedbfbfecf3	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620afe9ff1e080ed800a	ok xefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620afee041eec080c2	ok xefbfbdefbfbd41efbfbdefbfbdefbfbdefbfbd,-,-
+612c620aff	ok xefbfbd,-,-
+612c620aff2cbfff2ceddf	ok xefbfbd,xefbfbdefbfbd,-
+612c620aff41bffee0dff4f490	ok xefbfbd41efbfbdefbfbdefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c620aff90c2edbfdf9f	ok xefbfbdefbfbdefbfbdefbfbddf9f,-,-
+612c620affc08061	ok xefbfbdefbfbdefbfbd61,-,-
+612c620affc0c0e761c080	ok xefbfbdefbfbdefbfbdefbfbd61efbfbdefbfbd,-,-
+612c620affe7f0c080	ok xefbfbdefbfbdefbfbdefbfbdefbfbd,-,-
+612c622c6e0a000be79bae2c6ee79bae0d0a0bf09f9880e380800a316162	ok xe79bae,x6ee79bae,- xf09f9880e38080,-,- x316162,-,-
+612c622c6e0a002222efbbbf22	ok x2222efbbbf22,-,-
+612c622c6e0a09001c2c0befbbbff09f98800d0a0d0a226e62e38080	ok x,xefbbbff09f9880,-
+612c622c6e0a09e280a8e280a8000d0a1c310961f09f9880c2a0	ok xe280a8e280a8,-,- x310961f09f9880c2a0,-,-
+612c622c6e0a0a0b091c3120efbbbf000061	ok x3120efbbbf000061,-,-
+612c622c6e0a0a220d0a0b22c285c28562220b	error
+612c622c6e0a0a2c0009003161e280a8	ok -,x3161e280a8,-
+612c622c6e0a0b2c0d0ae79bae22096ee280a82c0ac285	ok -,-,- xe79bae22096ee280a8,-,- xc285,-,-
+612c622c6e0a0be280a809efbbbfe38080c2a0200b2c00e28087000ae280a8	ok xe280a809efbbbfe38080c2a0,xe28087,- -,-,-
+612c622c6e0a0d0ae280a80a202cc2a0203100f09f9880	ok -,-,- -,xc2a0203100f09f9880,-
+612c622c6e0a0d0ae380806e0d0a003131c285	ok xe380806e,-,- x3131c285,-,-
+612c622c6e0a1c6e2c2c6e0d0a6209221c	error
+612c622c6e0a1c6ee280a82ce280a80d0a6e31c285e38080	ok x6ee280a8,-,- x6e31c285e38080,-,-
+612c622c6e0a2000	ok x,-,-
+612c622c6e0a200be79baef09f98802c6e22f09f98802cc2a0c285	error
+612c622c6e0a20efbbbf2cf09f98802cc2a01c09f09f9880	error
+612c622c6e0a20efbbbfefbbbf0d0ae280a82020e28087090922efbbbf002c	ok xefbbbfefbbbf,-,- xe280a82020e28087090922efbbbf,-,-
+612c622c6e0a2220226222620a2031e280a8	error
+612c622c6e0a2222e280a822e79bae00c2a06222312c	error
+612c622c6e0a222c62310ae380806ec285efbbbf	ok
+612c622c6e0a22e280a8efbbbfc2a02c221ce38080e79baee280a8	error
+612c622c6e0a22e38080e38080efbbbfc2a02209e28087c2a00d0ae28087c2a0c2a0	error
+612c622c6e0a22efbbbf311c2c6200e28087620ae2808722	ok xefbbbf311c2c6200e28087620ae28087,-,-
+612c622c6e0a22efbbbfe28087226ef09f9880c2851c61f09f9880	error
+612c622c6e0a22efbbbff09f98806e00e79bae0d0a22f09f988022c2a0	error
+612c622c6e0a22f09f988022e28087	error
+612c622c6e0a22f09f98806200c2852c622c221c00226e	error
+612c622c6e0a2c2031220922003131	ok -,x31220922003131,-
+612c622c6e0a2c2222c2851c090bc2850b1cefbbbf1c	error
+612c622c6e0a2c223122316162f09f988020e280a8e38080e280a8	error
+612c622c6e0a2c22e280a831e2808700c2a0	ok
+612c622c6e0a2c22efbbbf22c2a0610d0ae38080220a20e3808022	error
+612c622c6e0a2c2c006eefbbbfe38080200d0ae280a8612c22	error
+612c622c6e0a2c2c00e280a822c2a0e3808031c2a009	error
+612c622c6e0a2c2c09f09f9880e380800bf09f9880002c62efbbbfe79bae0a2c	error
+612c622c6e0a2c2cc285efbbbf2ce3808022e280a86ee38080	error
+612c622c6e0a2cc2a02c	ok -,xc2a0,-
+612c622c6e0a2cefbbbfe38080200ae280a8efbbbf	ok -,xefbbbfe38080,- xe280a8efbbbf,-,-
+612c622c6e0a3122e2808700e280a8e38080	ok x3122e2808700e280a8e38080,-,-
+612c622c6e0a610b000d0a1ce38080efbbbfe280876109	ok x61,-,- xe38080efbbbfe2808761,-,-
+612c622c6e0a61f09f98806222c2a02c00c28520	ok x61f09f98806222c2a0,xc285,-
+612c622c6e0a620a0d0a2ce79bae2c2c6209e28087c2a0316e	ok x62,-,- -,xe79bae,-
+612c622c6e0a62200b620d0a220b000b0d0a	ok x62200b62,-,-
+612c622c6e0a62202c	ok x62,-,-
+612c622c6e0a6e1ce280870b2200efbbbfe38080092c	ok x6e1ce280870b2200efbbbfe38080,-,-
+612c622c6e0a6e22e2808700e280870a2c31e280872c	ok x6e22e2808700e28087,-,- -,x31e28087,-
+612c622c6e0a6e6e6e2c62c2a0e280a8c2a0e79bae2cf09f98800b	error
+612c622c6e0a6ec2a01ce38080090922226e	ok x6ec2a01ce38080090922226e,-,-
+612c622c6e0a6ee28087e380800900e2808722221ce38080	ok x6ee28087e380800900e2808722221ce38080,-,-
+612c622c6e0a782c792c2231653330220a	ok x78,x79,5076944270305263616
+612c622c6e0a782c792c2b2bf09d9f8ff09d9f8fdbb931f09d9f8fdbb9	error
+612c622c6e0a782c792c2b2e37322e	error
+612c622c6e0a782c792c2b3431342d392e313930362e363936653737	error
+612c622c6e0a782c792c2b36396532392e373131322d30	error
+612c622c6e0a782c792c2b37363245352d30362b2d2e34	error
+612c622c6e0a782c792c2d30453634393335343636312e3145	error
+612c622c6e0a782c792c2d3333	ok x78,x79,-33
+612c622c6e0a782c792c2d3335336536	ok x78,x79,-353000000
+612c622c6e0a782c792c2d3433	ok x78,x79,-43
+612c622c6e0a782c792c2d364539303835653831383637323632656531456537	error
+612c622c6e0a782c792c2deaa99565efbc912dc2b2	error
+612c622c6e0a782c792c2defbc91e285a7c2b231e285a7c2b2efbc91312b2d392e	error
+612c622c6e0a782c792c2e302b372d39324534	error
+612c622c6e0a782c792c2e3931dbb9efbc9130eaa99565efbc91f09d9f8f31	error
+612c622c6e0a782c792c2e394530e0a5a6dbb9efbc91	ok x78,x79,0
+612c622c6e0a782c792c302e306535	ok x78,x79,0
+612c622c6e0a782c792c30353332	ok x78,x79,532
+612c622c6e0a782c792c306532313437343833363437	ok x78,x79,0
+612c622c6e0a782c792c30efbc91e0a5a6dbb939efbc912bd9a3392b45c2b231dbb9	error
+612c622c6e0a782c792c312d2d2d2deaa995c2b230dbb92d2defbc91	error
+612c622c6e0a782c792c313135	ok x78,x79,115
+612c622c6e0a782c792c3133312d382d37363432362d3836374530	error
+612c622c6e0a782c792c3138452b39323634	ok x78,x79,0
+612c622c6e0a782c792c31452b33	ok x78,x79,1000
+612c622c6e0a782c792c314535	ok x78,x79,100000
+612c622c6e0a782c792c31652d32303030303030303030	ok x78,x79,0
+612c622c6e0a782c792c31652d32313437343833363437	ok x78,x79,0
+612c622c6e0a782c792c31dbb9efbc9145d9a3	ok x78,x79,191000
+612c622c6e0a782c792c322e2e2d352d3165302b	error
+612c622c6e0a782c792c3232	ok x78,x79,22
+612c622c6e0a782c792c3232303134353533	ok x78,x79,22014553
+612c622c6e0a782c792c3233	ok x78,x79,23
+612c622c6e0a782c792c32392e65302d3831372b45352b3645352d45	error
+612c622c6e0a782c792c332e336538383535	ok x78,x79,0
+612c622c6e0a782c792c3331302b2e33363339653634	error
+612c622c6e0a782c792c3333373331	ok x78,x79,33731
+612c622c6e0a782c792c3336452e3839383233384533	error
+612c622c6e0a782c792c3338	ok x78,x79,38
+612c622c6e0a782c792c33393234382e2b36372d4535453237363734352b	error
+612c622c6e0a782c792c33653032393031	ok x78,x79,0
+612c622c6e0a782c792c342d373065322d	error
+612c622c6e0a782c792c3431	ok x78,x79,41
+612c622c6e0a782c792c3432373933313436352e	ok x78,x79,427931465
+612c622c6e0a782c792c343338453337303638	ok x78,x79,0
+612c622c6e0a782c792c34342d3033322d39	error
+612c622c6e0a782c792c343535323433313645313530	ok x78,x79,0
+612c622c6e0a782c792c352e	ok x78,x79,5
+612c622c6e0a782c792c35366538303665383830362d65392d35	error
+612c622c6e0a782c792c3538	ok x78,x79,58
+612c622c6e0a782c792c3539362e32332e393838363534363537653730373938	error
+612c622c6e0a782c792c353938453132	ok x78,x79,598000000000000
+612c622c6e0a782c792c362e3534393233333445333836	ok x78,x79,0
+612c622c6e0a782c792c3634353535	ok x78,x79,64555
+612c622c6e0a782c792c36344536	ok x78,x79,64000000
+612c622c6e0a782c792c36393430342e30313235333037	ok x78,x79,69404
+612c622c6e0a782c792c37323336382e3330353365383131303735	ok x78,x79,0
+612c622c6e0a782c792c373333362e343636393936333834313334364535	ok x78,x79,733646699
+612c622c6e0a782c792c37353336393134652b3232	ok x78,x79,5869875396706566144
+612c622c6e0a782c792c37383532303137362d33333030	error
+612c622c6e0a782c792c3745333065	error
+612c622c6e0a782c792c3838314536	ok x78,x79,881000000
+612c622c6e0a782c792c38453630	ok x78,x79,-9223372036854775808
+612c622c6e0a782c792c392eeaa995eaa995c2b2c2b2e285a7e285a7efbc91dbb92b3031	error
+612c622c6e0a782c792c3931	ok x78,x79,91
+612c622c6e0a782c792c39382b393432313736342b393033452b3538	error
+612c622c6e0a782c792c39453031	ok x78,x79,90
+612c622c6e0a782c792c396530e285a7d9a330	error
+612c622c6e0a782c792c39efbc91e0a5a63130	ok x78,x79,91010
+612c622c6e0a782c792c45	error
+612c622c6e0a782c792c4533	error
+612c622c6e0a782c792c45efbc91e0a5a62bd9a345e285a7e285a739dbb9	error
+612c622c6e0a782c792c652b30f09d9f8fefbc91e0a5a6	error
+612c622c6e0a782c792c652b32654531342e386537372e2d2d342d306530303030	error
+612c622c6e0a782c792c652b4534372e2b3836652e3138353665323531322e37	error
+612c622c6e0a782c792c653545323035313638	error
+612c622c6e0a782c792c6537	error
+612c622c6e0a782c792c65e0a5a6e285a7d9a365394539eaa995	error
+612c622c6e0a782c792cc2b231f09d9f8ff09d9f8feaa995d9a3dbb939e285a7efbc91	error
+612c622c6e0a782c792cc2b2e285a7efbc9165dbb92e45c2b22b3165	error
+612c622c6e0a782c792cc2b2eaa995dbb94565dbb92ed9a3e285a731dbb9d9a3efbc912b	error
+612c622c6e0a782c792cd9a3d9a3	ok x78,x79,33
+612c622c6e0a782c792cd9a3e285a7	error
+612c622c6e0a782c792cd9a3efbc91c2b2efbc9165dbb9453139d9a33945e285a730	error
+612c622c6e0a782c792cdbb92edbb9efbc912e2d2d39	error
+612c622c6e0a782c792cdbb9dbb9c2b2dbb92eefbc91d9a3f09d9f8fefbc916565c2b2	error
+612c622c6e0a782c792ce0a5a62b4565d9a3efbc913130	error
+612c622c6e0a782c792ce0a5a63931efbc91	ok x78,x79,911
+612c622c6e0a782c792ce0a5a6d9a3452e2b652edbb965c2b2d9a3e0a5a6efbc91	error
+612c622c6e0a782c792ce0a5a6e285a74539efbc912ddbb931d9a345e0a5a6	error
+612c622c6e0a782c792ce0a5a6eaa995eaa995306539efbc91c2b2f09d9f8f	error
+612c622c6e0a782c792ce0a7b8	error
+612c622c6e0a782c792ce291bb	error
+612c622c6e0a782c792ceaa9952e2dc2b2dbb93139652d31eaa995d9a3dbb92e	error
+612c622c6e0a782c792ceaa995dbb9	ok x78,x79,59
+612c622c6e0a782c792cefbc913131efbc91	ok x78,x79,1111
+612c622c6e0a782c792cefbc91c2b26565	error
+612c622c6e0a782c792cefbc91dbb9	ok x78,x79,19
+612c622c6e0a782c792cefbc91e0a5a6e285a745c2b2313131	error
+612c622c6e0a782c792cf09d9f8f392e2d2d653931f09d9f8f39	error
+612c622c6e0ac285c2856e0d0a2cc2a022f09f98802ce28087f09f98802c0000	error
+612c622c6e0ac285e280a86ef09f988022e79bae	ok xc285e280a86ef09f988022e79bae,-,-
+612c622c6e0ac285f09f98801c31	ok xc285f09f98801c31,-,-
+612c622c6e0ac2a0000befbbbf00	ok xc2a0000befbbbf,-,-
+612c622c6e0ac2a0312c	ok xc2a031,-,-
+612c622c6e0ac2a0e280870be2808762e380800befbbbf0ae38080	ok xc2a0e280870be2808762e380800befbbbf,-,- -,-,-
+612c622c6e0ac2a0e28087e280870b093100	ok xc2a0e28087e280870b0931,-,-
+612c622c6e0ac2a0e380800020	ok xc2a0e38080,-,-
+612c622c6e0ae280870d0a22e79bae6120c2850b2262	error
+612c622c6e0ae2808731c28561f09f9880e79bae00622009c2856162e28087	ok xe2808731c28561f09f9880e79bae00622009c2856162e28087,-,-
+612c622c6e0ae280a80d0a0be280a82ce79baee28087e280a81c2c	ok -,-,- -,xe79baee28087e280a8,-
+612c622c6e0ae280a8202ce280a8f09f98802ce2808731e280a8	error
+612c622c6e0ae280a86e2022000b226220	ok xe280a86e2022000b2262,-,-
+612c622c6e0ae380800922efbbbf2c2c622ce79bae2c0a2c	error
+612c622c6e0ae38080222c093162e380802c62c2a06e1c61efbbbf	error
+612c622c6e0ae380802c2c22	ok
+612c622c6e0ae3808031	ok xe3808031,-,-
+612c622c6e0ae38080efbbbf00	ok xe38080efbbbf,-,-
+612c622c6e0ae79bae222ce79bae00f09f98802c1c2231	error
+612c622c6e0ae79bae3100c28522c2a02cefbbbf0009c2a0e38080e380802c	ok xe79bae3100c28522c2a0,xefbbbf0009c2a0e38080e38080,-
+612c622c6e0aefbbbf093122e280a8efbbbf0d0a0900c2a0c2850d0a	ok xefbbbf093122e280a8efbbbf,-,- xc2a0c285,-,-
+612c622c6e0aefbbbf09c2a061e38080	ok xefbbbf09c2a061e38080,-,-
+612c622c6e0aefbbbf22efbbbff09f9880f09f9880e28087c2a0221c0a	ok xefbbbf22efbbbff09f9880f09f9880e28087c2a022,-,-
+d0cf11e0612c620a312c32	ok -,x32,-
+efbbbf2261222c620a312c32	ok x31,x32,-
+efbbbf612c610a312c32	ok x31,-,-
+efbbbf612c620a312c32	ok x31,x32,-
+efbbbf612c622c6e0a312c322c33	ok x31,x32,3
+efbbbf61efbbbf2c610a312c32	ok x32,-,-
+efbbbf61efbbbf2c622c6e0a312c322c33	ok -,x32,3
+efbbbfefbbbf612c620a312c32	ok -,x32,-

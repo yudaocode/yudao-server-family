@@ -44,10 +44,13 @@ final class XlsxReaderTest extends TestCase
         self::assertSame('other', $rows[3]->string('登录名称'));
         self::assertNull($rows[3]->long('部门编号'));
 
-        $bad = XlsxFixture::build([], '<row r="1"><c r="A1" t="inlineStr"><is><t>部门编号</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>1.5</t></is></c></row>');
-        $badRows = XlsxReader::read($bad);
+        // 文本与数值同按 BigDecimal 转换，只取整数部分
+        $texts = XlsxFixture::build([], '<row r="1"><c r="A1" t="inlineStr"><is><t>部门编号</t></is></c></row>'
+            . '<row r="2"><c r="A2" t="inlineStr"><is><t>1.5</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>1 2</t></is></c></row>');
+        $textRows = XlsxReader::read($texts);
+        self::assertSame(1, $textRows[0]->long('部门编号'));
         $this->expectException(ExcelException::class);
-        $badRows[0]->long('部门编号');
+        $textRows[1]->long('部门编号');
     }
 
     public function testErrorCellsKeepTextAndRejectNumericConversion(): void
@@ -80,19 +83,6 @@ final class XlsxReaderTest extends TestCase
         self::assertCount(2, $rows);
         self::assertSame("a\u{00A0}", $rows[0]->string('登录名称'));
         self::assertSame("\u{3000}b\u{3000}", $rows[1]->string('登录名称'));
-    }
-
-    public function testEmptyAndUnsupportedFiles(): void
-    {
-        self::assertSame([], XlsxReader::read(''));
-        try {
-            XlsxReader::read("\xD0\xCF\x11\xE0 xls");
-            self::fail('xls 应报错');
-        } catch (ExcelException $e) {
-            self::assertSame('只支持 xlsx 格式的 Excel 文件', $e->getMessage());
-        }
-        $this->expectException(ExcelException::class);
-        XlsxReader::read('PK not a zip');
     }
 
     public function testBrokenSheetFailsWholeWorkbook(): void

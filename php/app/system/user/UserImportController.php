@@ -7,10 +7,10 @@ namespace app\system\user;
 use app\framework\dict\DictLookup;
 use app\framework\excel\Cell;
 use app\framework\excel\DictConvert;
+use app\framework\excel\ExcelReader;
 use app\framework\excel\ExcelResponses;
 use app\framework\excel\Row;
 use app\framework\excel\Sheet;
-use app\framework\excel\XlsxReader;
 use app\framework\web\HttpRequest;
 use app\framework\web\Responses;
 use app\framework\web\ResponseVO;
@@ -70,7 +70,7 @@ final class UserImportController
         $data = WebSecurity::dataPermission($request);
         $rows = array_map(
             fn(Row $row): UserImportExcelVO => UserImportExcelVO::fromRow($row, $this->dictLookup),
-            XlsxReader::read($file->content),
+            ExcelReader::read($file->content),
         );
         $resp = $this->service->importUserList(WebSecurity::operator($request), $tenant, $data, $rows, $updateSupport);
 

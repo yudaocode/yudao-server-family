@@ -7,30 +7,21 @@ namespace app\framework\excel;
 use app\framework\excel\enums\ValueKind;
 
 /**
- * Excel 导入，对应 Java ExcelUtils#read(file, head)。读取全部工作表（不含图表页），每个工作表第一行为表头，按表头文字（去首尾
- * 空白，同名时取第一列）匹配列，跳过空行；文本按 Java String#trim 去首尾空白（Fesod autoTrim），去完为空按空单元格。任何一个
- * 工作表解析失败都整体报错，调用方在解析成功之后才写库。
+ * 读取 XLSX（由 ExcelReader 按文件头选用）。读取全部工作表（不含图表页），每个工作表第一行为表头，按表头文字（去首尾空白，
+ * 同名时取第一列）匹配列，跳过空行；文本按 Java String#trim 去首尾空白（Fesod autoTrim），去完为空按空单元格。任何一个工作表
+ * 解析失败都整体报错。
  *
- * 只支持 XLSX（zip 包）。压缩包逐条目解压检查（见 ZipReader）；`.xml`、`.rels` 条目按严格 XML 检查（结束标签与嵌套不对即失败，
- * 同 Java SAX）。
+ * 压缩包逐条目解压检查（见 ZipReader）；`.xml`、`.rels` 条目按严格 XML 检查（结束标签与嵌套不对即失败，同 Java SAX）。
  */
 final class XlsxReader
 {
     private const int MAX_COLUMNS = 16384;
 
     /**
-     * ExcelUtils#read(file, head)：内容为空时返回空列表。
-     *
      * @return list<Row>
      */
     public static function read(string $content): array
     {
-        if ($content === '') {
-            return [];
-        }
-        if (!str_starts_with($content, 'PK')) {
-            throw new ExcelException('只支持 xlsx 格式的 Excel 文件');
-        }
         $entries = ZipReader::extract($content, static fn(string $name): bool => str_ends_with($name, '.xml') || str_ends_with($name, '.rels'));
         foreach ($entries as $name => $xml) {
             try {
@@ -445,18 +436,7 @@ final class XlsxReader
         if ($sheetRows === []) {
             return [];
         }
-        $columns = [];
-        foreach ($sheetRows[0] as $index => $cell) {
-            $name = match ($cell->kind) {
-                ValueKind::STRING, ValueKind::BOOL => $cell->text,
-                ValueKind::NUMBER => JavaNumbers::plainString($cell->text),
-                ValueKind::EMPTY => '',
-            };
-            if ($name === '' || isset($columns[$name])) {
-                continue;
-            }
-            $columns[$name] = $index;
-        }
+        $columns = Row::columns($sheetRows[0]);
         $rows = [];
         foreach (array_slice($sheetRows, 1) as $cells) {
             if (self::isBlank($cells)) {

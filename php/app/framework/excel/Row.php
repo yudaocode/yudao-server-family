@@ -20,6 +20,25 @@ final readonly class Row
         private array $cells,
     ) {}
 
+    /**
+     * 表头行各列的文字，空单元格略过，同名时取第一列。
+     *
+     * @param list<CellValue> $header
+     * @return array<array-key, int> 表头文字 → 列下标
+     */
+    public static function columns(array $header): array
+    {
+        $columns = [];
+        foreach ($header as $index => $cell) {
+            $name = $cell->kind === ValueKind::NUMBER ? JavaNumbers::plainString($cell->text) : $cell->text;
+            if ($name !== '') {
+                $columns[$name] ??= $index;
+            }
+        }
+
+        return $columns;
+    }
+
     private function cell(string $header): CellValue
     {
         $index = $this->columns[$header] ?? null;
@@ -55,8 +74,8 @@ final readonly class Row
     }
 
     /**
-     * Java Long 字段：数值取整数部分（BigDecimal#longValue），文本按 Long#valueOf 解析；无法转换时报错（Fesod 抛
-     * ExcelDataConvertException，Java 按系统异常响应）。
+     * Java Long 字段：数值与文本都按 `new BigDecimal(原文).longValue()`（Fesod NumberUtils#parseLong），只取整数部分；无法
+     * 转换时报错（Fesod 抛 ExcelDataConvertException，Java 按系统异常响应）。
      */
     public function long(string $header): ?int
     {
@@ -64,9 +83,7 @@ final readonly class Row
 
         return match ($cell->kind) {
             ValueKind::EMPTY => null,
-            ValueKind::NUMBER => JavaNumbers::longValue($cell->text)
-                ?? throw new ExcelException(sprintf('Excel 列「%s」的值(%s) 不能转换为 Long', $header, $cell->text)),
-            ValueKind::STRING => JavaNumbers::parseLong($cell->text)
+            ValueKind::NUMBER, ValueKind::STRING => JavaNumbers::longValue($cell->text)
                 ?? throw new ExcelException(sprintf('Excel 列「%s」的值(%s) 不能转换为 Long', $header, $cell->text)),
             ValueKind::BOOL => throw new ExcelException(sprintf('Excel 列「%s」的布尔值不能转换为 Long', $header)),
         };
