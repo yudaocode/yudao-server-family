@@ -345,7 +345,7 @@ e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 创建用户照写请求里的正数 id（见上）。`postIds` 含 null 成员时按 Java `validatePostList` 报「当前岗位不存在」、不写库；批量删除的编号含 null 时整体按系统异常回滚（Java 清缓存键为 null）；个人中心取不到当前用户时按系统异常（Java NPE）。
 - 删除用户提交后，清令牌缓存与写「删除用户」操作日志作为同一个提交后任务依次执行：请求在清缓存时提前结束（客户端断开），日志照样写入一次（`test_post_commit_logs.py::test_user_delete_log_written_when_cancelled_during_cache_cleanup`）。调用方取消之后提交后任务里抛出的异常由 `PostCommitTasks` 取回，按安全投影记应用日志，不留 asyncio 带异常原文的「Task exception was never retrieved」（`tests/framework/test_tasks.py`）。
 - 头像 `@URL` 按 `java.net.URL` 的解析规则校验（`validation.is_java_url`，移植 Go `javaURLValid`），端口按 `Integer.parseInt`。
-- 用户导入（第 9 节「Excel」）逐行处理、单行失败记入 `failureUsernames` 不影响其它行（同 Java）；与 Go 相同，导入时账号与数据权限范围外的已有用户重名记失败。个人中心在 Java 基线只有 `get`、`update`、`update-password`，没有头像上传接口。
+- 用户导入（第 9 节「Excel」）逐行处理、单行失败记入 `failureUsernames` 不影响其它行（同 Java）；与 Go 相同，导入时账号与数据权限范围外的已有用户重名记失败。导入文件只读 xlsx，xls（BIFF）与 CSV 按系统异常；Java 的 Fesod 按内容识别，三种都能读。是否补读取未定，公共用例 `test_import_csv` 在此之前按失败统计。个人中心在 Java 基线只有 `get`、`update`、`update-password`，没有头像上传接口。
 
 ### 租户与租户套餐
 
@@ -381,7 +381,7 @@ e2e/python/run.sh --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 - 请求方法与地址由 `framework/web/firewall.py` 分两段检查，WebSocket 升级请求也一样。检查项见该文件开头，由哪一段拒绝、状态码和响应体是否为空对照 `tests/framework/fixtures/http_firewall_probe.tsv`（固定 Java 依赖的实跑样本）。通过之后下载路径再按解码后的内容校验：
   - `ConnectorMiddleware` 对应 Tomcat 连接器，放在最外层。拒绝时不带 CORS 响应头，不写访问日志，`CONNECT` 为 HTTP 501，其余为 400。Java 的响应体是 Tomcat 的 HTML 错误页（`TRACE` 为空），这里都为空。
   - `HttpFirewallMiddleware` 对应 Spring Security 的 `StrictHttpFirewall`，放在 CORS 与访问日志之内、认证之前。拒绝时为 HTTP 400：方法不允许时响应体为空，路径不允许时是 401「账号未登录」的 JSON，都同 Java。
-- multipart 里有多个 `file` 部件时取第一个（Java 数据绑定按多文件处理）。解析失败时一律没有请求体参数（Java 在文本字段合计超过 `maxPostSize` 时保留已加入的字段）；顶层 Content-Type 是其它 `multipart/*` 时不解析；boundary 按 Go `mime.ParseMediaType` 的严格语法取（Tomcat 的逗号分隔、重复参数取后一个不模拟）；`Content-Disposition` 的 RFC 2231、RFC 2047 解码只支持 UTF-8、ISO-8859-1、US-ASCII，其它字符集（如 GBK）保留原值（同 Go）。
+- multipart 里有多个 `file` 部件时取第一个（Java 数据绑定按多文件处理）。`directory` 传成文件部件时当作没有传，Java 按类型错误报参数不正确。解析失败时一律没有请求体参数（Java 在文本字段合计超过 `maxPostSize` 时保留已加入的字段）；顶层 Content-Type 是其它 `multipart/*` 时不解析；boundary 按 Go `mime.ParseMediaType` 的严格语法取（Tomcat 的逗号分隔、重复参数取后一个不模拟）；`Content-Disposition` 的 RFC 2231、RFC 2047 解码只支持 UTF-8、ISO-8859-1、US-ASCII，其它字符集（如 GBK）保留原值（同 Go）。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 
 ### 通知公告与站内信

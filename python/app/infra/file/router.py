@@ -12,11 +12,11 @@ import logging
 from starlette.requests import Request
 from starlette.responses import Response
 
-from app.framework.common.exception import invalid_param
+from app.framework.common.exception import ServiceException, invalid_param
 from app.framework.common.pojo import PageResult
 from app.framework.security import AUTHENTICATED, PATH_PERMIT_ALL_TENANT_IGNORE, require_permission
 from app.framework.web.multipart import multipart_form
-from app.framework.web.params import QueryBinder, required_long, required_long_list
+from app.framework.web.params import QueryBinder, property_mismatch, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
@@ -155,14 +155,32 @@ def register_config(routes: RouteGroup, service: FileConfigService) -> None:
         return success(await service.test_file_config(operator(request), config_id))
 
 
+def _file_type_mismatch(texts: list[str]) -> ServiceException:
+    """文本参数绑定到 MultipartFile 字段：没有可用的转换器，文案不含参数值；多个值的来源类型为 String[]。"""
+    source = "java.lang.String" if len(texts) == 1 else "java.lang.String[]"
+    target = "org.springframework.web.multipart.MultipartFile"
+    detail = (
+        f"Cannot convert value of type '{source}' to required type '{target}' for property 'file': "
+        "no matching editors or conversion strategy found"
+    )
+    return property_mismatch("file", target, texts[0], source, detail)
+
+
 def register_file(routes: RouteGroup, service: FileService) -> None:
     @routes.route("POST", "/infra/file/upload", AUTHENTICATED, upload=True, query={"directory": str | None}, result=str)
     async def upload_file(request: Request) -> Response:
-        """FileUploadReqVO 按表单绑定：file 必填（multipart 里名为 file 的第一个文件部件），directory 须是合法目录。"""
-        directory = (await Params.of(request)).string("directory")
+        """FileUploadReqVO 按表单绑定：file 必填（multipart 里名为 file 的第一个文件部件），directory 须是合法目录。
+
+        没有文件部件而 file 是文本参数时按类型错误，先于校验；两者都有时取文件，与先后无关（同
+        WebDataBinder#bindMultipart 覆盖同名参数）。"""
+        params = await Params.of(request)
+        directory = params.string("directory")
         form = multipart_form(request.scope)
         uploaded = form.file("file") if form is not None else None
         if uploaded is None:
+            texts = params.all("file")
+            if texts:
+                raise _file_type_mismatch(texts)
             raise invalid_param("文件附件不能为空")
         if not is_directory_valid(directory):
             raise invalid_param("文件目录不正确")
