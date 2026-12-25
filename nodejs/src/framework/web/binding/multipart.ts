@@ -239,9 +239,6 @@ function readParts(body: Buffer, boundary: string): MultipartForm {
     const { headers, bodyStart } = readHeaders(body, pos);
     const { contentEnd, next } = findNextDelimiter(body, bodyStart, dash);
     pos = next;
-    if (headerBytes(headers) > MULTIPART_MAX_HEADER_BYTES) {
-      throw new MultipartParseError('limit');
-    }
     const disposition = headerValue(headers, 'content-disposition');
     const part = formDataPart(disposition);
     if (part === null || headerValue(headers, 'content-type').toLowerCase().startsWith('multipart/mixed')) {
@@ -338,12 +335,18 @@ function findNextDelimiter(body: Buffer, from: number, dash: Buffer): { contentE
 
 type PartHeaders = Array<[string, string]>;
 
-/** textproto 式的部件头：`名称: 值`，以空白开头的续行接到上一行；没有冒号或名称不合法时按格式错误。 */
+/**
+ * textproto 式的部件头：`名称: 值`，以空白开头的续行接到上一行；没有冒号或名称不合法时按格式错误。
+ * 大小同 Tomcat MultipartStream#readHeaders，从分隔行的下一行起按原始字节计，含结尾的空行，边读边判超限。
+ */
 function readHeaders(body: Buffer, from: number): { headers: PartHeaders; bodyStart: number } {
   const headers: PartHeaders = [];
   let pos = from;
   for (;;) {
     const lineEnd = body.indexOf(LF, pos);
+    if ((lineEnd < 0 ? body.length : lineEnd + 1) - from > MULTIPART_MAX_HEADER_BYTES) {
+      throw new MultipartParseError('limit');
+    }
     if (lineEnd < 0) {
       throw new MultipartParseError('malformed');
     }
@@ -374,9 +377,4 @@ function readHeaders(body: Buffer, from: number): { headers: PartHeaders; bodySt
 
 function headerValue(headers: PartHeaders, name: string): string {
   return headers.find(([key]) => key.toLowerCase() === name)?.[1] ?? '';
-}
-
-/** 部件头的近似字节数（`名称: 值\r\n`）。 */
-function headerBytes(headers: PartHeaders): number {
-  return headers.reduce((sum, [key, value]) => sum + key.length + 2 + Buffer.byteLength(value, 'utf8') + 2, 0);
 }

@@ -106,9 +106,25 @@ describe('parseMultipart', () => {
     ]);
   });
 
-  it('部件头超过 512 字节、文本字段合计超过 2 MiB 时超限', () => {
-    const longHeader = `Content-Disposition: form-data; name=f\r\nX-Pad: ${'p'.repeat(512)}`;
-    expect(parse(`${part(longHeader, 'x')}--b--\r\n`).error).toBe('limit');
+  it.each([
+    ['Content-Disposition: form-data; name=f', 'X-Pad: '],
+    ['Content-Disposition: form-data; name=f', 'X-Pad:'],
+    ['Content-Disposition: form-data; name=f', 'X-Pad:  \t '],
+    ['Content-Disposition: attachment', 'X-Pad: '],
+  ])('部件头按原始字节计到结尾空行，512 字节通过、513 与 514 字节超限：%j、%j', (disposition, pad) => {
+    const sized = (size: number): string => {
+      const start = `${disposition}\r\n${pad}`;
+      return part(start + 'p'.repeat(size - start.length - 4), 'x');
+    };
+    expect(parse(`${sized(512)}--b--\r\n`).error).toBeNull();
+    expect(parse(`${sized(513)}--b--\r\n`).error).toBe('limit');
+    expect(parse(`${sized(514)}--b--\r\n`).error).toBe('limit');
+    // 读部件头时就超限，先于后面缺少结尾分隔
+    expect(parse(sized(513)).error).toBe('limit');
+    expect(parse(sized(512)).error).toBe('malformed');
+  });
+
+  it('文本字段合计超过 2 MiB 时超限', () => {
     const big = 'x'.repeat(2 * 1024 * 1024);
     expect(parse(`${part('Content-Disposition: form-data; name=f', big)}--b--\r\n`).error).toBe('limit');
   });

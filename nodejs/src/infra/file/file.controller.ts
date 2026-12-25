@@ -6,6 +6,7 @@ import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
 import { getLogger } from '../../framework/config/logger.js';
 import { formFile } from '../../framework/web/binding/multipart.js';
+import { allParameterValues } from '../../framework/web/binding/params.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { type ParamSource, requiredLong, SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
 import { ApiFile } from '../../framework/web/openapi-response.js';
@@ -77,6 +78,19 @@ export function attachmentHeaders(filename: string, content: Buffer): Record<str
   return headers;
 }
 
+/** `file` 没有文件部件：有同名文本参数时，Spring 绑定报 String 转不成 MultipartFile；都没有时为 `@NotNull` 的文案。 */
+function missingFile(request: Request): Error {
+  const texts = allParameterValues(request, 'file');
+  if (texts.length === 0) {
+    return invalidParam('文件附件不能为空');
+  }
+  const types = `value of type '${texts.length > 1 ? 'java.lang.String[]' : 'java.lang.String'}' to required type 'org.springframework.web.multipart.MultipartFile'`;
+  return invalidParam(
+    `Failed to convert property ${types} for property 'file'; ` +
+      `Cannot convert ${types} for property 'file': no matching editors or conversion strategy found`,
+  );
+}
+
 /**
  * /app-api/infra/file 的三个接口（上传、预签名、登记）需要会员令牌，首版没有会员登录，不登记：匿名 401、管理员令牌按用户
  * 类型不符 403，与 Java 的响应相同。
@@ -94,7 +108,7 @@ export class FileController {
     const directory = ctx.optionalString('directory') ?? '';
     const file = formFile(request, 'file');
     if (file === null) {
-      throw invalidParam('文件附件不能为空');
+      throw missingFile(request);
     }
     if (!isDirectoryValid(directory)) {
       throw invalidParam('文件目录不正确');
