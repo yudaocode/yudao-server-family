@@ -172,4 +172,40 @@ final class MultipartFormTest extends TestCase
         $longHeader = "--b\r\nContent-Disposition: form-data; name=f\r\nX-Pad: " . str_repeat('p', MultipartForm::MAX_HEADER_BYTES) . "\r\n\r\nx\r\n--b--\r\n";
         self::assertSame(MultipartForm::ERROR_LIMIT, self::parse($longHeader)->error);
     }
+
+    /**
+     * 部件头按原始字节计，含结尾的空行（Tomcat 10.1.55 MultipartStream#readHeaders）：512 通过，513、514 超限，
+     * 超限先于部件头的格式错误。冒号后有无空格、没有 name 的部件在 512、513 上的取值同 Rust `limits_match_tomcat` 的 Java
+     * 实跑结果，其余来自 Tomcat 源码。
+     */
+    public function testHeaderSizeCountsRawBytes(): void
+    {
+        $disposition = 'Content-Disposition: form-data; name="file"; filename="a.txt"';
+        $variants = [
+            '冒号后有空格' => $disposition . "\r\nX-Pad: ",
+            '冒号后没有空格' => $disposition . "\r\nX-Pad:",
+            '多余的空白' => $disposition . "\r\nX-Pad:   \t ",
+            '折行' => $disposition . "\r\nX-Fold: a\r\n   b\r\nX-Pad: ",
+            '没有 name 的部件' => "Content-Disposition: form-data\r\nX-Pad: ",
+        ];
+        foreach ($variants as $name => $start) {
+            foreach ([512 => null, 513 => MultipartForm::ERROR_LIMIT, 514 => MultipartForm::ERROR_LIMIT] as $total => $error) {
+                $headers = $start . str_repeat('p', $total - strlen($start) - 4);
+                self::assertSame($total, strlen($headers . "\r\n\r\n"));
+                self::assertSame($error, self::parse(self::part($headers, 'abc') . "--b--\r\n")->error, $name . ' ' . $total);
+            }
+        }
+
+        // 第二个部件同样检查
+        $second = self::part($disposition, 'abc') . self::part($disposition . "\r\nX-Pad: " . str_repeat('p', 513), 'abc') . "--b--\r\n";
+        self::assertSame(MultipartForm::ERROR_LIMIT, self::parse($second)->error);
+        // 没有冒号的行：没有超限时是格式错误，超限时先报超限
+        self::assertSame(MultipartForm::ERROR_MALFORMED, self::parse(self::part("broken\r\n" . $disposition, 'abc') . "--b--\r\n")->error);
+        self::assertSame(MultipartForm::ERROR_LIMIT, self::parse(self::part("broken\r\nX-Pad: " . str_repeat('p', 513), 'abc') . "--b--\r\n")->error);
+        // 正文在部件头结束之前结束：剩余 512 字节是格式错误，513 字节是超限
+        self::assertSame(MultipartForm::ERROR_MALFORMED, self::parse("--b\r\nX-Pad: " . str_repeat('p', 505))->error);
+        self::assertSame(MultipartForm::ERROR_LIMIT, self::parse("--b\r\nX-Pad: " . str_repeat('p', 506))->error);
+        // 没有部件头的部件跳过，其后的内容不计入部件头
+        self::assertNull(self::parse("--b\r\n\r\n" . str_repeat('x', 600) . "\r\n--b--\r\n")->error);
+    }
 }

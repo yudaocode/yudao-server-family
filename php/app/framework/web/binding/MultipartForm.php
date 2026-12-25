@@ -11,7 +11,7 @@ use app\framework\common\exception\ServiceException;
  * - Content-Type 以 `multipart/form-data` 开头（不区分大小写）就按 multipart 处理，对任何 HTTP 方法都解析；参数按 Go
  *   mime.ParseMediaType 严格解析，缺 boundary、boundary 为空或参数不合法时失败，不当普通请求；
  * - 上限取固定 Java 的实际配置：整个请求 32 MiB（声明的 Content-Length 超过时不读正文）、每个部分 16 MiB
- *   （spring.servlet.multipart），表单部件数 50、部件头 512 字节、文本字段合计 2 MiB（Tomcat Connector 默认）；
+ *   （spring.servlet.multipart），表单部件数 50、部件头 512 字节（含结尾空行）、文本字段合计 2 MiB（Tomcat Connector 默认）；
  * - 只有合法的顶层表单部件（MultipartDisposition::formDataPart）是参数或文件，其余部件（没有 Content-Disposition、
  *   attachment、没有 name、带 name 的 multipart/mixed）跳过、不计部件数；没有 filename 的是参数，带 filename 的
  *   （包括没有值和空值）是文件；

@@ -40,9 +40,6 @@ final class MultipartReader
         $count = 0;
         $dispositionInvalid = false;
         while (($headers = $this->nextPart()) !== null) {
-            if (self::headerBytes($headers) > MultipartForm::MAX_HEADER_BYTES) {
-                throw new MultipartError(MultipartForm::ERROR_LIMIT);
-            }
             $disposition = self::header($headers, 'Content-Disposition');
             $part = MultipartDisposition::formDataPart($disposition);
             if ($part === null || strncasecmp(self::header($headers, 'Content-Type'), 'multipart/mixed', 15) === 0) {
@@ -93,6 +90,7 @@ final class MultipartReader
             }
             if ($this->isBoundaryDelimiterLine($line)) {
                 $this->partsRead++;
+                $this->checkHeaderSize();
 
                 return $this->readHeaders();
             }
@@ -153,6 +151,21 @@ final class MultipartReader
         $rest = ltrim(substr($line, strlen($this->dashBoundary) + 2), " \t");
 
         return $rest === '' || $rest === $this->nl;
+    }
+
+    /**
+     * Tomcat MultipartStream#readHeaders：部件头从分隔行的下一行算起，按原始字节计，含结尾的空行。读到上限还没有结束就
+     * 按超限失败，先于部件头的格式错误；正文先结束时留给 readHeaders 按格式错误处理。
+     *
+     * @throws MultipartError
+     */
+    private function checkHeaderSize(): void
+    {
+        // 从分隔行结尾的 \n 看起，没有部件头、直接是空行时也能匹配
+        $window = substr($this->body, $this->pos - 1, MultipartForm::MAX_HEADER_BYTES + 1);
+        if ($this->length - $this->pos > MultipartForm::MAX_HEADER_BYTES && preg_match('/\n\r?\n/', $window) !== 1) {
+            throw new MultipartError(MultipartForm::ERROR_LIMIT);
+        }
     }
 
     /**
@@ -295,21 +308,6 @@ final class MultipartReader
         }
 
         return implode('-', array_map(static fn(string $word): string => ucfirst(strtolower($word)), explode('-', $key)));
-    }
-
-    /**
-     * Go multipart 的部件头大小：每个头按 `名称: 值\r\n` 计。
-     *
-     * @param list<array{0: string, 1: string}> $headers
-     */
-    private static function headerBytes(array $headers): int
-    {
-        $size = 0;
-        foreach ($headers as [$key, $value]) {
-            $size += strlen($key) + 2 + strlen($value) + 2;
-        }
-
-        return $size;
     }
 
     /**

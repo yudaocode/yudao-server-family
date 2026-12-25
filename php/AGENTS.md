@@ -152,7 +152,7 @@ php/
 - `multipart/form-data` 由框架自己解析（`framework/web/binding/MultipartForm`、`MultipartReader`、`MultipartDisposition`，规则同 Go 第 4 节）：
   - `php/docker/php.ini` 设 `enable_post_data_reading = Off`，`php://input` 保留原文。必须放在 php.ini 或 FPM 池配置，`.user.ini` 在 SAPI 读取请求体之后才生效。没有关闭，或 PHP 已经解析过（`$_POST`、`$_FILES` 有内容）时，multipart 请求按系统异常拒绝，不把空正文当合法请求。
   - Content-Type 以 `multipart/form-data` 开头（不区分大小写）就对任何方法解析。boundary 严格取，带 `*` 的 RFC 2231 参数名不认（Go 会解码取用）。
-  - 上限：整包 32 MiB（声明的 Content-Length 超过时不读正文）、每部件 16 MiB、表单部件 50、部件头 512 字节、文本字段合计 2 MiB。超限返回 400「上传文件过大，请调整后重试」，其它格式错误按系统异常，错误只用固定分类，不带请求原文。
+  - 上限：整包 32 MiB（声明的 Content-Length 超过时不读正文）、每部件 16 MiB、表单部件 50、部件头 512 字节（原始字节，从分隔行的下一行算起，含结尾空行）、文本字段合计 2 MiB。超限返回 400「上传文件过大，请调整后重试」，其它格式错误按系统异常，错误只用固定分类，不带请求原文。
   - 字符集只支持 UTF-8、ISO-8859-1、US-ASCII，GBK 等保留原值。
   - 解析失败在 401 与租户守卫之后、404、405 与切换租户校验之前报错（`WebSecurity::checkMultipart`），失败时没有请求体参数。
   - 部件内容留在内存里，不落临时文件。
