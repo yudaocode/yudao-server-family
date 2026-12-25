@@ -281,13 +281,23 @@ class FileUploadTest(unittest.TestCase):
     def setUp(self):
         use_master(_STATE["db"])
 
+    @staticmethod
+    def post_parts(parts, **query):
+        """按给定的部件与查询串上传；parts 同 multipart()。"""
+        content_type, data = multipart(parts)
+        path = "/admin-api/infra/file/upload" + ("?" + urllib.parse.urlencode(query) if query else "")
+        return request("POST", path, headers={**bearer(_STATE["token"]), "Content-Type": content_type}, data=data)
+
     def assert_upload(self, filename, content, stored_name, directory=None, disposition=None):
-        base = env("E2E_BASE_URL")
         directory = directory or unique_dir()
         if disposition is None:
             result = upload(filename, content, directory)
         else:
             result = upload_disposition(disposition, content, directory)
+        return self.assert_stored(result, content, stored_name, directory)
+
+    def assert_stored(self, result, content, stored_name, directory):
+        base = env("E2E_BASE_URL")
         self.assertEqual(result["code"], 0, result)
         url = result["data"]
         prefix = f"{base}/admin-api/infra/file/{_STATE['db']}/get/{directory}/"
@@ -404,6 +414,61 @@ class FileUploadTest(unittest.TestCase):
         self.assert_upload(None, PNG, "a.png", disposition='; FILENAME="a.png"')
         self.assert_upload(None, PNG, "中文.png", disposition='; filename="=?UTF-8?B?5Lit5paHLnBuZw==?="')
         self.assertEqual(upload_disposition('; filename ="a.png"', PNG, unique_dir()), invalid("文件附件不能为空"))
+
+    def test_filename_with_backslash(self):
+        # ContentDisposition#parse 只把 `\"`、`\\` 还原成一个字符，其余反斜杠原样保留；文件名还原后仍含反斜杠时，
+        # FilePathUtils#validateFileName 按路径不正确拒绝，不会只取最后一段
+        for params in (r'; filename="C:\a\b.txt"', r'; filename="C:\\a\\b.txt"', r'; filename="a\b.txt"',
+                       r"; filename=C:\a\b.txt"):
+            with self.subTest(params=params):
+                self.assertEqual(upload_disposition(params, TEXT, unique_dir()), FILE_PATH_INVALID)
+        self.assert_upload(None, TEXT, 'a"b.txt', disposition=r'; filename="a\"b.txt"')
+
+    def test_directory_from_query(self):
+        # FileUploadReqVO 没有 @RequestBody，按请求参数绑定：directory 放在查询串里同样生效，也同样校验
+        directory = unique_dir()
+        self.assert_stored(self.post_parts([("file", "a.txt", TEXT)], directory=directory), TEXT, "a.txt", directory)
+        self.assertEqual(self.post_parts([("file", "a.txt", TEXT)], directory="../x"), invalid("文件目录不正确"))
+
+    def test_file_sent_as_text(self):
+        # file 只有文本时，String 转不成 MultipartFile，报类型错误，不是「文件附件不能为空」；同时有文件部件时取文件，
+        # 与先后无关（WebDataBinder#bindMultipart 覆盖同名参数）
+        string, target = "java.lang.String", "org.springframework.web.multipart.MultipartFile"
+        self.assertEqual(self.post_parts([("file", None, "x")]), invalid(
+            f"Failed to convert property value of type '{string}' to required type '{target}' for property 'file'; "
+            f"Cannot convert value of type '{string}' to required type '{target}' for property 'file': "
+            "no matching editors or conversion strategy found"))
+        text, file = ("file", None, "x"), ("file", "a.txt", TEXT)
+        for parts in ([text, file], [file, text]):
+            with self.subTest(first="文本" if parts[0] is text else "文件"):
+                directory = unique_dir()
+                self.assert_stored(self.post_parts([*parts, ("directory", None, directory)]), TEXT, "a.txt", directory)
+
+    def test_multipart_limits(self):
+        # Tomcat 10.1.55 Connector 默认 maxPartCount=50、maxPartHeaderSize=512（含结尾空行），单个部件上限 16 MiB 取自
+        # spring.servlet.multipart.max-file-size；恰好等于上限时成功，超出时 HTTP 200 + 业务码 400
+        too_large = error(400, "上传文件过大，请调整后重试")
+        for count in (50, 51):
+            with self.subTest(parts=count):
+                directory = unique_dir()
+                result = self.post_parts([("file", "a.txt", TEXT), ("directory", None, directory),
+                                          *((f"f{i}", None, "x") for i in range(count - 2))])
+                if count == 50:
+                    self.assert_stored(result, TEXT, "a.txt", directory)
+                else:
+                    self.assertEqual(result, too_large)
+        params = '; filename="a.txt"\r\nX-Pad: '
+        fixed = len('Content-Disposition: form-data; name="file"' + params + "\r\n\r\n")
+        self.assert_upload(None, TEXT, "a.txt", disposition=params + "p" * (512 - fixed))
+        self.assertEqual(upload_disposition(params + "p" * (513 - fixed), TEXT, unique_dir()), too_large)
+        # 16 MiB 整用本地存储：MySQL 的 infra_file_content.content 是 mediumblob，最多 16 MiB - 1。
+        # 超出 1 字节见 test_rejections
+        self.addCleanup(use_master, _STATE["db"])
+        use_master(_STATE["local"])
+        size = 16 * 1024 * 1024
+        result = upload("big.bin", b"\0" * size, unique_dir())
+        self.assertEqual(result["code"], 0, result)
+        self.assertEqual([(row[1], row[5]) for row in file_rows(result["data"])], [(_STATE["local"], size)])
 
     def test_head_download_uses_get_handler_and_path_permit(self):
         # Spring 的 GET 映射也接受 HEAD：响应头与 GET 相同、没有响应体。下载路径另由 Infra SecurityConfiguration 按路径
