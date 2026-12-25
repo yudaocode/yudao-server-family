@@ -151,6 +151,12 @@ describe('readExcel Long 列', () => {
     expect(javaLongValue('1e-3')).toBe(0n);
     expect(javaLongValue('-0.9')).toBe(0n);
     expect(() => javaLongValue('1e99999999999')).toThrow();
+    // 指数本身与标度都要在 int 范围内（JDK 17 实跑）
+    expect(javaLongValue('1e02147483647')).toBe(0n);
+    expect(javaLongValue('1e-2147483647')).toBe(0n);
+    for (const bad of ['1e2147483648', '1.0e2147483648', '0e2147483648', '1e-2147483648']) {
+      expect(() => javaLongValue(bad), bad).toThrow();
+    }
   });
 });
 
@@ -175,6 +181,79 @@ describe('readExcel 字典列', () => {
   });
 });
 
+describe('readExcel CSV', () => {
+  const COLUMNS = [
+    { key: 'a', head: 'a', type: 'string' },
+    { key: 'b', head: 'b', type: 'string' },
+    { key: 'n', head: 'n', type: 'long' },
+  ] as const satisfies readonly ReadField[];
+
+  const read = async (content: string | Buffer): Promise<unknown[][]> =>
+    (await readExcel(Buffer.from(content as string), COLUMNS, dicts())).map((row) => [row.a, row.b, row.n]);
+
+  // 期望值为固定 Java 9be291b8 的 ExcelUtils.read 在 JDK 17、UTF-8 下的实跑结果
+  it.each<[string, unknown[][]]>([
+    // 类型识别与表头
+    ['not an excel file', []],
+    ['PK\x05\x06' + '\0'.repeat(18), []],
+    ['a,b,n\r\n', []],
+    ['a,b,n\r\n名,x,1\r\n', [['名', 'x', 1n]]],
+    ['\ufeffa,b,n\nx', [['x', null, null]]],
+    ['x\ny', [[null, null, null]]],
+    [' a , b \n1,2', [['1', '2', null]]],
+    ['b,a\n1,2', [['2', '1', null]]],
+    ['a,a\n1,2', [['1', null, null]]],
+    ['a,b,n\n1', [['1', null, null]]],
+    // 空行不算记录，只有空单元格的记录算一行
+    ['a,b,n\n\r\n,,\n', [[null, null, null]]],
+    ['a,b\n,\n,,\n \n', Array.from({ length: 3 }, () => [null, null, null])],
+    ['a,b\na\n\n\r\na', [['a', null, null], ['a', null, null]]],
+    // 双引号
+    ['a,b\n""', [[null, null, null]]],
+    ['a,b\n","', [[',', null, null]]],
+    ['a,b\na"a', [['a"a', null, null]]],
+    ['a,b\n"a" ,a', [['a', 'a', null]]],
+    ['a,b,n\n"x ""y"", z\nw" ,b"c," 7 "', [['x "y", z\nw', 'b"c', 7n]]],
+    ['a,b\na\n"a', [['a', null, null]]],
+    ['a,b,n\nx,,\n"y,1', [['x', null, null]]],
+    // 全角空格为空单元格，只有 NUL 时去首尾后是空串
+    ['a,b,n\n\u3000,\0,', [[null, '', null]]],
+  ])('%j', async (content, want) => {
+    expect(await read(content)).toEqual(want);
+  });
+
+  it.each([
+    [' 5 ', 5n],
+    ['-1.9', -1n],
+    ['1E+2', 100n],
+    ['１２', 12n],
+    ['.5', 0n],
+    ['9223372036854775808', -9223372036854775808n],
+  ])('Long 列 %j', async (text, want) => {
+    expect(await read(`a,b,n\n,,${text}`)).toEqual([[null, null, want]]);
+  });
+
+  it.each(['a,b\n"a"a', 'a,b,n\n"x"y', 'a,b,n\n,,z', 'a,b,n\n,,\0', 'a,b,n\n,,1e99999999999', 'a,b,n\n,,0x10', 'a,b,n\n,,1 2', 'a,b,n\n,,.'])(
+    '%j 整体失败',
+    async (content) => {
+      await expect(read(content)).rejects.toBeInstanceOf(SystemError);
+    },
+  );
+
+  it('转换失败带行列下标', async () => {
+    await expect(read('a,b,n\nx\n,,z')).rejects.toMatchObject({ rowIndex: 2, columnIndex: 2 });
+  });
+
+  it('字典列按标签反查，反查不到为 null', async () => {
+    const content = Buffer.from('账号状态,登录名称,用户性别\r\n 关闭 ,a1234,"女"\r\n1,b1234,\0\r\n');
+    const rows = await readExcel(content, FIELDS, dicts());
+    expect(rows.map((row) => [row.username, row.sex, row.status])).toEqual([
+      ['a1234', 2, 1],
+      ['b1234', null, null],
+    ]);
+  });
+});
+
 describe('readExcel 损坏与上限', () => {
   it('任何一个工作表损坏都整体失败，第一个工作表的合法行也不返回（Java SAX 解析先失败）', async () => {
     const broken = '<row r="1"><c r="A1" t="inlineStr"><is><t>登录名称</t></is></c></c>';
@@ -185,8 +264,8 @@ describe('readExcel 损坏与上限', () => {
     await expect(readExcel(content, FIELDS, dicts())).rejects.toBeInstanceOf(ExcelReadError);
   });
 
-  it('不是 zip 的内容（Java 会按 CSV 读）与截断的 zip 报错', async () => {
-    await expect(readExcel(Buffer.from('登录名称,用户名称\na,b\n'), FIELDS, dicts())).rejects.toBeInstanceOf(ExcelReadError);
+  it('截断的 zip 报错，只有文件头的也不按 CSV 读', async () => {
+    await expect(readExcel(Buffer.from('PK\x03\x04'), FIELDS, dicts())).rejects.toBeInstanceOf(ExcelReadError);
     const content = book([['a1234']]);
     await expect(readExcel(content.subarray(0, content.length - 30), FIELDS, dicts())).rejects.toBeInstanceOf(ExcelReadError);
   });

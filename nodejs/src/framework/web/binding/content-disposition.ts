@@ -380,9 +380,34 @@ export function decodeCharset(data: Uint8Array, charset: string): string | null 
   }
 }
 
-/** `new String(bytes, UTF_8)`：非法序列的最大有效前缀替换为一个 U+FFFD（WHATWG 解码器的替换方式相同）。 */
+/**
+ * `new String(bytes, UTF_8)`：非法序列的最大有效前缀替换为一个 U+FFFD。与 WHATWG 解码器只差代理码的编码
+ * （`ED A0..BF`，后面可再跟一个 `80..BF`）：JDK 整段替换为一个，WHATWG 每个字节各一个，所以先把整段换成一个非法字节。
+ */
 export function javaUtf8(data: Uint8Array): string {
-  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(data);
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(mergeSurrogateBytes(data));
+}
+
+function mergeSurrogateBytes(data: Uint8Array): Uint8Array {
+  const isSurrogate = (i: number): boolean => data[i] === 0xed && data[i + 1]! >= 0xa0 && data[i + 1]! <= 0xbf;
+  let read = data.indexOf(0xed);
+  while (read >= 0 && !isSurrogate(read)) {
+    read = data.indexOf(0xed, read + 1);
+  }
+  if (read < 0) {
+    return data;
+  }
+  const out = Uint8Array.from(data);
+  let length = read;
+  while (read < data.length) {
+    if (isSurrogate(read)) {
+      out[length++] = 0xff;
+      read += data[read + 2]! >= 0x80 && data[read + 2]! <= 0xbf ? 3 : 2;
+    } else {
+      out[length++] = data[read++]!;
+    }
+  }
+  return out.subarray(0, length);
 }
 
 // ---- Spring 6.2.19 ContentDisposition ----

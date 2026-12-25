@@ -257,10 +257,23 @@ describe('用户导出与导入路由', () => {
       expect(calls.at(-1)![1][4]).toBe(true);
     });
 
-    it('不是 Excel 的文件在权限判定之后读取失败，不调用导入', async () => {
+    it('CSV 文件按表头读取后导入；内容不匹配表头且没有数据行时传空列表', async () => {
+      const result = { createUsernames: [], updateUsernames: [], failureUsernames: JavaValue.object(new Map()) };
+      const importRows = async (content: string): Promise<unknown> => {
+        const calls: Call[] = [];
+        await controllerWith(calls, result).importExcel(fakeCtx(calls), multipartRequest(Buffer.from(content)), fakeResponse().response);
+        return calls.at(-1)![1][3];
+      };
+      expect(await importRows('登录名称,部门编号\r\na1234,1\r\n')).toEqual([
+        { username: 'a1234', nickname: null, deptId: 1n, email: null, mobile: null, sex: null, status: null },
+      ]);
+      expect(await importRows('not an excel')).toEqual([]);
+    });
+
+    it('损坏的 xlsx 在权限判定之后读取失败，不调用导入', async () => {
       const calls: Call[] = [];
       await expect(
-        controllerWith(calls, null).importExcel(fakeCtx(calls), multipartRequest(Buffer.from('not an excel')), fakeResponse().response),
+        controllerWith(calls, null).importExcel(fakeCtx(calls), multipartRequest(Buffer.from('PK\x03\x04')), fakeResponse().response),
       ).rejects.toThrow();
       expect(calls.map(([name]) => name)).toEqual(['authorize', 'authorize']);
     });

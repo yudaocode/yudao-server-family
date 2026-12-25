@@ -1,7 +1,8 @@
 /**
- * Excel 导入（Java `ExcelUtils#read(file, head)`，Apache Fesod + POI）：用 ExcelJS 4.4.0 读取 XLSX。
+ * Excel 导入（Java `ExcelUtils#read(file, head)`，Apache Fesod + POI）：XLSX 用 ExcelJS 4.4.0 读取，CSV 由 `csv-reader.ts` 解析。
+ * 类型同 Fesod 按文件头识别，与文件名无关：`PK\x03\x04` 为 XLSX，OLE2 为 XLS，其余都按 CSV。
  *
- * 规则（样板与证据：nodejs/AGENTS.md 第 11 节、`test/excel-compat/exceljs-user.mjs`）：
+ * XLSX 规则（样板与证据：nodejs/AGENTS.md 第 11 节、`test/excel-compat/exceljs-user.mjs`）：
  * - 读全部工作表（含隐藏的），每个工作表第一行为表头，按表头文字（首尾只去不大于 U+0020 的字符，同 `String#trim`，全角空格、
  *   不换行空格保留）匹配列，重名取第一列，缺少的列为 null；列序与多余列无关；
  * - 数据行：文本首尾同样去掉（Fesod autoTrim），去完为空按空单元格；整行都是空单元格的行跳过；
@@ -10,18 +11,22 @@
  * - 字典列（`DictConvert`）：只认文本单元格的标签，按字典标签反查值再转成 Integer，反查不到为 null；值不是整数时报错；
  * - 空文件返回空列表；任何一个工作表损坏都整体失败，调用方在读取成功之后才写库。
  *
+ * CSV 规则：第一条记录为表头，列的匹配与字段转换同上，单元格都是文本。与 XLSX 不同的是：只有空单元格的记录（如 `,,`）也算数据行；
+ * 单元格只含 Character#isWhitespace 的字符（含全角空格）时为空，否则去首尾，去完为空（如只有 NUL）按空串，不是 null。
+ *
  * 上限：zip 解压总量 256 MB、条目压缩比 100、条目数 1000（`zip-guard.ts`）。
  *
- * 与 Java 的差异：只读 XLSX（zip）。OLE2 文件头（Excel 97-2003 的 BIFF `.xls`，Java 读）按系统异常拒绝并提示另存为 xlsx；
- * 非 zip 的其它内容（Java 按 CSV 读）同样拒绝。
+ * 与 Java 的差异：OLE2 文件头（Excel 97-2003 的 BIFF `.xls`，Java 读）按系统异常拒绝并提示另存为 xlsx；CSV 固定按 UTF-8 解码
+ * （Java 按 JVM 默认字符集）。
  */
 import ExcelJS from 'exceljs';
 import type { Cell, CellValue } from 'exceljs';
 
 import { SystemError } from '../common/exception/service-exception.js';
-import { javaTrim } from '../common/util/string/string.js';
+import { hasText, javaTrim } from '../common/util/string/string.js';
 import type { DictSession } from '../dict/dict-framework-utils.js';
 import { javaDigitOf } from '../job/java-chars.js';
+import { readCsvRecords } from './csv-reader.js';
 import { numberSourceOf } from './exceljs-number-source.js';
 import { checkZip } from './zip-guard.js';
 
@@ -113,7 +118,7 @@ interface JavaDecimal {
 const INT_MIN = -(2n ** 31n);
 const INT_MAX = 2n ** 31n - 1n;
 
-/** BigDecimal#parseExp：可选正负号、至少一位数字，去前导零后不超过 10 位。 */
+/** BigDecimal#parseExp：可选正负号、至少一位数字，去前导零后不超过 10 位；构造方法另外要求指数在 int 范围内。 */
 function javaExponent(text: string): bigint {
   let i = 0;
   let negative = false;
@@ -139,12 +144,16 @@ function javaExponent(text: string): bigint {
     }
     value = value * 10n + BigInt(digit);
   }
-  return negative ? -value : value;
+  const exponent = negative ? -value : value;
+  if (exponent > INT_MAX || exponent < INT_MIN) {
+    throw new Error('指数超出范围');
+  }
+  return exponent;
 }
 
 /**
  * JDK 17 `new BigDecimal(text)` 的语法：可选正负号，数字（Character#digit 认的各种十进制数字，含全角）中至多一个小数点，
- * 可选 e/E 指数（指数去前导零后不超过 10 位、标度在 int 范围内）。不符合时抛错，对应 NumberFormatException。
+ * 可选 e/E 指数（指数去前导零后不超过 10 位，指数与标度都在 int 范围内）。不符合时抛错，对应 NumberFormatException。
  */
 function parseJavaDecimal(text: string): JavaDecimal {
   let i = 0;
@@ -253,9 +262,14 @@ function convertLong(field: ReadField, cell: Cell, rowIndex: number, columnIndex
     // 原文不是 BigDecimal 语法时 Java 整体读取失败（不是转换失败），所以不包成带行列的转换错误
     return longValueOf(roundExcelPrecision(parseJavaDecimal(source)));
   }
+  const raw = formulaResult(cell.value);
+  return typeof raw === 'boolean' ? (raw ? 1n : 0n) : textToLong(field, text, rowIndex, columnIndex);
+}
+
+/** LongStringConverter：`new BigDecimal(文本).longValue()`，失败时报带行列下标的转换错误。 */
+function textToLong(field: ReadField, text: string, rowIndex: number, columnIndex: number): bigint {
   try {
-    const raw = formulaResult(cell.value);
-    return typeof raw === 'boolean' ? (raw ? 1n : 0n) : javaLongValue(text);
+    return javaLongValue(text);
   } catch (error) {
     throw new ExcelReadError(
       `第 ${rowIndex + 1} 行「${field.head}」列不是数字：${text}（${(error as Error).message}）`,
@@ -277,6 +291,12 @@ function dictValueToInteger(dictType: string, value: string): number {
   throw new ExcelReadError(`字典 ${dictType} 的值 ${value} 不能转换为 Integer`);
 }
 
+/** DictConvert 读取：按标签反查字典值再转成 Integer，反查不到为 null。 */
+async function dictInteger(dicts: DictSession, dictType: string, label: string | null): Promise<number | null> {
+  const value = await dicts.parseDictDataValue(dictType, label);
+  return value === null ? null : dictValueToInteger(dictType, value);
+}
+
 /** DictConvert 读取：只认文本单元格（`ReadCellData#getStringValue`，数值与布尔单元格没有字符串值）。 */
 function dictLabel(cell: Cell): string | null {
   const value = formulaResult(cell.value);
@@ -287,6 +307,11 @@ function dictLabel(cell: Cell): string | null {
 }
 
 // ========== 读取 ==========
+
+type ReadItem = Record<string, string | bigint | number | null>;
+
+/** XLSX（zip）的文件头，同 Fesod `ExcelTypeEnum`；空 zip 的 `PK\x05\x06` 不算。 */
+const XLSX_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
 /** OLE2 复合文档文件头：Excel 97-2003（BIFF）、加密的 OOXML 等。 */
 const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
@@ -306,14 +331,19 @@ export async function readExcel<const F extends readonly ReadField[]>(
   if (content.length >= OLE2_MAGIC.length && content.subarray(0, OLE2_MAGIC.length).equals(OLE2_MAGIC)) {
     throw new ExcelReadError('不支持 Excel 97-2003（.xls）格式或加密文件，请另存为 .xlsx 后重新导入');
   }
+  const xlsx = content.subarray(0, XLSX_MAGIC.length).equals(XLSX_MAGIC);
+  return (await (xlsx ? readXlsx(content, fields, dicts) : readCsv(content, fields, dicts))) as Array<ReadRow<F>>;
+}
+
+async function readXlsx(content: Buffer, fields: readonly ReadField[], dicts: DictSession): Promise<ReadItem[]> {
   const workbook = new ExcelJS.Workbook();
   try {
     await checkZip(content);
     await workbook.xlsx.load(content as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   } catch (error) {
-    throw new ExcelReadError(`Excel 文件无法解析，只支持 xlsx 格式：${(error as Error).message}`, undefined, undefined, { cause: error });
+    throw new ExcelReadError(`xlsx 文件无法解析：${(error as Error).message}`, undefined, undefined, { cause: error });
   }
-  const result: Array<Record<string, string | bigint | number | null>> = [];
+  const result: ReadItem[] = [];
   for (const sheet of workbook.worksheets) {
     const columns = new Map<string, number>();
     sheet.getRow(1).eachCell({ includeEmpty: false }, (cell, col) => {
@@ -334,7 +364,7 @@ export async function readExcel<const F extends readonly ReadField[]>(
       if (!hasValue) {
         continue;
       }
-      const item: Record<string, string | bigint | number | null> = {};
+      const item: ReadItem = {};
       for (const field of fields) {
         const col = columns.get(field.head);
         if (col === undefined) {
@@ -343,9 +373,7 @@ export async function readExcel<const F extends readonly ReadField[]>(
         }
         const cell = row.getCell(col);
         if (field.type === 'dictInteger') {
-          const label = dictLabel(cell);
-          const value = await dicts.parseDictDataValue(field.dictType, label);
-          item[field.key] = value === null ? null : dictValueToInteger(field.dictType, value);
+          item[field.key] = await dictInteger(dicts, field.dictType, dictLabel(cell));
         } else if (field.type === 'long') {
           item[field.key] = convertLong(field, cell, r - 1, col - 1);
         } else {
@@ -355,5 +383,38 @@ export async function readExcel<const F extends readonly ReadField[]>(
       result.push(item);
     }
   }
-  return result as Array<ReadRow<F>>;
+  return result;
+}
+
+/** CSV 单元格（Fesod `CsvExcelReadExecutor#dealRecord`）：空白为空单元格，否则为去首尾后的文本，可能是空串。 */
+function csvCell(value: string | undefined): string | null {
+  return hasText(value) ? javaTrim(value) : null;
+}
+
+async function readCsv(content: Buffer, fields: readonly ReadField[], dicts: DictSession): Promise<ReadItem[]> {
+  const result: ReadItem[] = [];
+  let columns: number[] | undefined;
+  let rowIndex = 0;
+  for (const record of readCsvRecords(content)) {
+    if (columns === undefined) {
+      const heads = record.map(csvCell);
+      columns = fields.map((field) => heads.indexOf(field.head));
+      continue;
+    }
+    rowIndex++;
+    const item: ReadItem = {};
+    for (const [i, field] of fields.entries()) {
+      const columnIndex = columns[i]!;
+      const text = csvCell(record[columnIndex]);
+      if (field.type === 'dictInteger') {
+        item[field.key] = await dictInteger(dicts, field.dictType, text);
+      } else if (field.type === 'long') {
+        item[field.key] = text === null ? null : textToLong(field, text, rowIndex, columnIndex);
+      } else {
+        item[field.key] = text;
+      }
+    }
+    result.push(item);
+  }
+  return result;
 }
