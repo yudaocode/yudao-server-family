@@ -489,6 +489,9 @@ func trimAllWhitespace(raw string) string {
 	}, raw)
 }
 
+// JavaWhitespace 见 javaWhitespace，供其它框架包使用。
+func JavaWhitespace(r rune) bool { return javaWhitespace(r) }
+
 // javaWhitespace Java Character.isWhitespace：Unicode 空白（不含不换行空格 U+00A0、U+2007、U+202F）与 U+001C–U+001F。
 func javaWhitespace(r rune) bool {
 	switch r {

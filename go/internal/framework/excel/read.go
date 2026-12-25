@@ -7,17 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"path"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"yudao-server-family/go/internal/framework/web"
 )
 
-// 导入（Read）：对应 ExcelUtils#read(file, head)。读取全部工作表（不含图表页），每个工作表第一行为表头，按表头文字
+// 导入（Read）：对应 ExcelUtils#read(file, head)。同 Fesod 按文件头识别 XLSX、XLS，其它内容都按 CSV 读（csv.go）；不支持
+// XLS（BIFF）。以下是 XLSX 的规则：读取全部工作表（不含图表页），每个工作表第一行为表头，按表头文字
 // （去首尾空白，同名时取第一列）匹配列，跳过空行；文本按 Java String#trim 去首尾空白（Fesod autoTrim），去完为空按
 // 空单元格。任何一个工作表解析失败都整体报错，调用方在解析成功之后才写库。
 //
-// 只支持 XLSX（zip 包）。压缩包逐条目解压检查：实际解压总量不超过 MaxUnzippedBytes，单个条目解压超过 100 KB 后
+// 压缩包逐条目解压检查：实际解压总量不超过 MaxUnzippedBytes，单个条目解压超过 100 KB 后
 // 压缩比不超过 100 倍（POI ZipSecureFile 的最小压缩比 0.01）；`.xml`、`.rels` 条目按严格 XML 检查（结束标签与
 // 嵌套不对即失败，同 Java SAX）。
 
@@ -30,8 +35,14 @@ const (
 	zipMaxInflateRatio = 100
 )
 
-// ErrUnsupportedFormat 不是 XLSX（Java Fesod 还能读 XLS 与 CSV）。
-var ErrUnsupportedFormat = errors.New("只支持 xlsx 格式的 Excel 文件")
+// ErrUnsupportedFormat 内容是 XLS（BIFF），Java Fesod 能读。
+var ErrUnsupportedFormat = errors.New("不支持 xls（BIFF）格式的 Excel 文件")
+
+// Fesod ExcelTypeEnum 识别 XLSX、XLS 的文件头（POI FileMagic）。
+var (
+	xlsxMagic = []byte("PK\x03\x04")
+	xlsMagic  = []byte("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
+)
 
 type valueKind uint8
 
@@ -86,7 +97,7 @@ func (r Row) Text(header string) *string {
 	return &cell.text
 }
 
-// Long Java Long 字段：数值取整数部分（BigDecimal#longValue），文本按 Long#valueOf 解析；无法转换时报错
+// Long Java Long 字段：数值与文本都取整数部分（BigDecimal#longValue），文本见 parseLong；无法转换时报错
 // （Fesod 抛 ExcelDataConvertException，Java 按系统异常响应）。
 func (r Row) Long(header string) (*int64, error) {
 	cell := r.cell(header)
@@ -104,14 +115,71 @@ func (r Row) Long(header string) (*int64, error) {
 	case valueError:
 		return nil, fmt.Errorf("Excel 列「%s」的错误值不能转换为 Long", header)
 	case valueString:
-		result, err := strconv.ParseInt(cell.text, 10, 64)
-		if err != nil {
+		result, ok := parseLong(cell.text)
+		if !ok {
 			return nil, fmt.Errorf("Excel 列「%s」的值(%s) 不能转换为 Long", header, cell.text)
 		}
 		return &result, nil
 	default:
 		return nil, fmt.Errorf("Excel 列「%s」的布尔值不能转换为 Long", header)
 	}
+}
+
+// parseLong Fesod NumberUtils#parseLong：new BigDecimal(text).longValue()，接受小数、科学计数法与各种文字的十进制数字，
+// 只取整数部分，超出范围时取低 64 位。
+func parseLong(text string) (int64, bool) {
+	var exponent int64
+	if at := strings.IndexAny(text, "eE"); at >= 0 {
+		digits, negative := cutSign(text[at+1:])
+		if digits == "" {
+			return 0, false
+		}
+		for _, r := range digits {
+			digit, ok := web.JavaDigit(r)
+			if exponent = exponent*10 + int64(digit); !ok || exponent > math.MaxInt32 {
+				return 0, false
+			}
+		}
+		if negative {
+			exponent = -exponent
+		}
+		text = text[:at]
+	}
+	number, negative := cutSign(text)
+	integer, fraction, _ := strings.Cut(number, ".")
+	var digits []int64
+	for _, r := range integer + fraction {
+		digit, ok := web.JavaDigit(r)
+		if !ok {
+			return 0, false
+		}
+		digits = append(digits, int64(digit))
+	}
+	scale := int64(utf8.RuneCountInString(fraction)) - exponent
+	if len(digits) == 0 || scale > math.MaxInt32 || scale < math.MinInt32 {
+		return 0, false
+	}
+	if scale <= -64 {
+		return 0, true // 末尾 64 个以上的 0，低 64 位全是 0
+	}
+	var value int64
+	for i := int64(0); i < int64(len(digits))-scale; i++ {
+		value *= 10
+		if i < int64(len(digits)) {
+			value += digits[i]
+		}
+	}
+	if negative {
+		value = -value
+	}
+	return value, true
+}
+
+func cutSign(text string) (rest string, negative bool) {
+	if rest, ok := strings.CutPrefix(text, "-"); ok {
+		return rest, true
+	}
+	return strings.TrimPrefix(text, "+"), false
 }
 
 // plainNumber BigDecimal#toPlainString（XLSX 的 <v> 原文按 BigDecimal 解析）。
@@ -133,8 +201,11 @@ func Read(content []byte) ([]Row, error) {
 	if len(content) == 0 {
 		return nil, nil
 	}
-	if !bytes.HasPrefix(content, []byte("PK")) {
+	if bytes.HasPrefix(content, xlsMagic) {
 		return nil, ErrUnsupportedFormat
+	}
+	if !bytes.HasPrefix(content, xlsxMagic) {
+		return readCSV(content)
 	}
 	archive, err := zip.NewReader(bytes.NewReader(content), int64(len(content)))
 	if err != nil {
@@ -162,7 +233,7 @@ func Read(content []byte) ([]Row, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Excel 工作表「%s」解析失败: %w", sheet.name, err)
 		}
-		rows = append(rows, toRows(sheetRows)...)
+		rows = append(rows, toRows(sheetRows, true)...)
 	}
 	return rows, nil
 }
@@ -473,15 +544,20 @@ func autoTrim(cell cellValue) cellValue {
 	if cell.kind != valueString {
 		return cell
 	}
-	trimmed := strings.TrimFunc(cell.text, func(r rune) bool { return r <= ' ' })
+	trimmed := javaTrim(cell.text)
 	if trimmed == "" {
 		return cellValue{}
 	}
 	return cellValue{kind: valueString, text: trimmed}
 }
 
-// toRows 第一行为表头，其余非空行为数据。
-func toRows(sheetRows [][]cellValue) []Row {
+// javaTrim Java String#trim。
+func javaTrim(text string) string {
+	return strings.TrimFunc(text, func(r rune) bool { return r <= ' ' })
+}
+
+// toRows 第一行为表头，其余为数据；skipBlank 为真时跳过空行。
+func toRows(sheetRows [][]cellValue, skipBlank bool) []Row {
 	if len(sheetRows) == 0 {
 		return nil
 	}
@@ -503,7 +579,7 @@ func toRows(sheetRows [][]cellValue) []Row {
 	}
 	var rows []Row
 	for _, cells := range sheetRows[1:] {
-		if isBlank(cells) {
+		if skipBlank && isBlank(cells) {
 			continue
 		}
 		rows = append(rows, Row{columns: columns, cells: cells})

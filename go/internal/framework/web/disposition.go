@@ -364,8 +364,8 @@ func JavaUTF8(data []byte) string {
 	return javaUTF8(data)
 }
 
-// javaUTF8 按 Java UTF-8 解码器的替换方式解码：非法序列的「最大有效前缀」（至少 1 个字节）替换为一个 U+FFFD，
-// 例如截断的 E4 B8 得到一个 U+FFFD（Go 的 DecodeRune 会逐字节替换成两个）。
+// javaUTF8 按 Java UTF-8 解码器的替换方式解码：每个非法序列（javaMalformedLength）替换为一个 U+FFFD，例如截断的 E4 B8、
+// 代理码 ED A0 80 都得到一个 U+FFFD（Go 的 DecodeRune 逐字节替换）。new String 与 InputStreamReader 结果相同（JDK 17 实跑）。
 func javaUTF8(data []byte) string {
 	var out strings.Builder
 	for len(data) > 0 {
@@ -376,13 +376,14 @@ func javaUTF8(data []byte) string {
 			continue
 		}
 		out.WriteRune(utf8.RuneError)
-		data = data[utf8MaximalSubpart(data):]
+		data = data[javaMalformedLength(data):]
 	}
 	return out.String()
 }
 
-// utf8MaximalSubpart 非法 UTF-8 序列开头可以作为合法序列前缀的字节数（Unicode 的 maximal subpart），至少为 1。
-func utf8MaximalSubpart(data []byte) int {
+// javaMalformedLength 开头的非法 UTF-8 序列按 JDK 计的字节数：可以作为合法序列前缀的部分，至少为 1；代理码（ED A0..BF）
+// 按完整的三字节序列计。
+func javaMalformedLength(data []byte) int {
 	lead := data[0]
 	var need int
 	low, high := byte(0x80), byte(0xBF)
@@ -391,8 +392,6 @@ func utf8MaximalSubpart(data []byte) int {
 		need = 1
 	case lead == 0xE0:
 		need, low = 2, 0xA0
-	case lead == 0xED:
-		need, high = 2, 0x9F
 	case lead >= 0xE1 && lead <= 0xEF:
 		need = 2
 	case lead == 0xF0:

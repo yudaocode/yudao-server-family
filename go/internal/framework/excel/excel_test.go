@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -238,24 +239,87 @@ func TestReadSheetsHeadersAndCellTypes(t *testing.T) {
 		t.Errorf("缺列 = %v, %v", got, err)
 	}
 
-	bad := buildXLSX(t, nil, `<row r="1"><c r="A1" t="inlineStr"><is><t>部门编号</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>1.5</t></is></c></row>`)
-	rows, err = Read(bad)
+	// 文本转 Long 只取整数部分（固定 Java 实跑：xlsx 的文本「100.0」、全角「１００」都导入为 100）
+	decimal := buildXLSX(t, nil, `<row r="1"><c r="A1" t="inlineStr"><is><t>部门编号</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>100.0</t></is></c></row>`)
+	rows, err = Read(decimal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rows[0].Long("部门编号"); err == nil {
-		t.Error("文本 1.5 转 Long 应报错（Long#valueOf）")
+	if got, err := rows[0].Long("部门编号"); err != nil || *got != 100 {
+		t.Errorf("文本 100.0 = %v, %v", got, err)
 	}
+}
+
+// TestReadCSV 期望值都是固定 Java 9be291b8 的 ExcelUtils.read 实跑输出（列为 a、b 两个 String 和 n 一个 Long，
+// 样本与程序在 output/rust-opus56/csv-probe）；`-` 为 null，每行一个 `[a|b|n]`。
+func TestReadCSV(t *testing.T) {
+	for _, c := range []struct{ content, want string }{
+		{"a,b\n", ""},
+		{"a,b,n\nx,y,1", "[x|y|1]"},
+		{"\xEF\xBB\xBFa,b\n1,2", "[1|2|-]"},
+		{" a , b \n1,2", "[1|2|-]"},
+		{"a,a,b\n1,2,3", "[1|3|-]"},
+		{"b,a\n1,2", "[2|1|-]"},
+		{"a,b,n\n1", "[1|-|-]"},
+		{"a,b\n,\n,,\n \n", "[-|-|-][-|-|-][-|-|-]"},
+		{"a,b\n\"\"", "[-|-|-]"},
+		{"a,b\n\",\"", "[,|-|-]"},
+		{"a,b\na\"a", "[a\"a|-|-]"},
+		{"a,b\na\n\n\r\na", "[a|-|-][a|-|-]"},
+		{"a,b\n\"a\" ,a", "[a|a|-]"},
+		{"a,b\n\"a\"a", "错误"},
+		{"a,b\na\n\"a", "[a|-|-]"},
+		{"a,b,n\nx,y,\" 5 \"", "[x|y|5]"},
+		{"a,b,n\nx,y,\"-1.9\"", "[x|y|-1]"},
+		{"a,b,n\nx,y,\"1E+2\"", "[x|y|100]"},
+		{"a,b,n\nx,y,\"１２\"", "[x|y|12]"},
+		{"a,b,n\nx,y,\".5\"", "[x|y|0]"},
+		{"a,b,n\nx,y,\"9223372036854775808\"", "[x|y|-9223372036854775808]"},
+		{"a,b,n\nx,y,\"1e99999999999\"", "错误"},
+		{"a,b,n\nx,y,\"0x10\"", "错误"},
+		{"a,b,n\nx,y,\"1 2\"", "错误"},
+		{"a,b,n\nx,y,\".\"", "错误"},
+	} {
+		if got := formatRows(Read([]byte(c.content))); got != c.want {
+			t.Errorf("%q = %s，应为 %s", c.content, got, c.want)
+		}
+	}
+}
+
+// formatRows 按 a、b、n 三列列出各行；读取或转换失败时为「错误」。
+func formatRows(rows []Row, err error) string {
+	if err != nil {
+		return "错误"
+	}
+	text := func(value *string) string {
+		if value == nil {
+			return "-"
+		}
+		return *value
+	}
+	var b strings.Builder
+	for _, row := range rows {
+		number := "-"
+		value, err := row.Long("n")
+		if err != nil {
+			return "错误"
+		}
+		if value != nil {
+			number = strconv.FormatInt(*value, 10)
+		}
+		b.WriteString("[" + text(row.String("a")) + "|" + text(row.String("b")) + "|" + number + "]")
+	}
+	return b.String()
 }
 
 func TestReadRejectsBrokenFiles(t *testing.T) {
 	if rows, err := Read(nil); err != nil || rows != nil {
 		t.Errorf("空文件 = %v, %v", rows, err)
 	}
-	if _, err := Read([]byte("\xD0\xCF\x11\xE0 xls")); err != ErrUnsupportedFormat {
+	if _, err := Read([]byte("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 xls")); err != ErrUnsupportedFormat {
 		t.Errorf("xls = %v", err)
 	}
-	if _, err := Read([]byte("PK not a zip")); err == nil {
+	if _, err := Read([]byte("PK\x03\x04 not a zip")); err == nil {
 		t.Error("坏 zip 应报错")
 	}
 	// 第二个工作表结束标签不匹配：整体失败
