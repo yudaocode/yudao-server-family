@@ -110,6 +110,26 @@ final class QueryBinder
     }
 
     /**
+     * MultipartFile 字段：有同名文件部件时取第一个，与文本部件的先后无关（WebDataBinder#bindMultipart 覆盖同名参数）；
+     * 只有查询串或文本部件里的参数时，String 转不成 MultipartFile，报类型错误。
+     */
+    public function file(string $name, ?MultipartForm $form): ?UploadedFile
+    {
+        $file = $form?->file($name);
+        if ($file !== null) {
+            return $file;
+        }
+        [$values, $rank] = $this->field($name);
+        if ($values !== []) {
+            $types = "value of type '" . self::sourceType($values) . "' to required type 'org.springframework.web.multipart.MultipartFile' for property '" . $name . "'";
+            $this->record($name, ServiceException::invalidParam('Failed to convert property ' . $types . '; Cannot convert ' . $types
+                . ': no matching editors or conversion strategy found'), $rank);
+        }
+
+        return null;
+    }
+
+    /**
      * 单个 `LocalDateTime` 字段（`@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")`）：多个值只转换第一个
      * （ArrayToObjectConverter）；没有文本时为 null（StringUtils#hasText）；有文本时不去首尾空白，格式不对时回退 ISO，仍失败时
      * 报类型错误（单值的来源类型为 String，多值为 String[]），目标类型带注解。

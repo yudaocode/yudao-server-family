@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace tests\Unit\framework\web\binding;
 
 use app\framework\common\exception\ServiceException;
+use app\framework\web\binding\MultipartForm;
 use app\framework\web\binding\Params;
 use app\framework\web\binding\QueryBinder;
 use app\framework\web\LocalDate;
@@ -239,6 +240,37 @@ final class QueryBinderTest extends TestCase
         }
 
         return $m[1];
+    }
+
+    /**
+     * MultipartFile 字段：有文件部件时取文件，不看同名参数；只有参数时报类型错误，多个值的来源类型是 String[]；`_name` 取空值。
+     * 单个文本与「文件优先」同 e2e/tests/test_infra_file.py `test_file_sent_as_text`（固定 Java 实跑）。
+     */
+    public function testFileField(): void
+    {
+        $form = MultipartForm::of([], [['field' => 'file', 'filename' => 'a.txt', 'content' => 'abc'], ['field' => 'file', 'filename' => 'b.txt', 'content' => 'b']]);
+        $binder = new QueryBinder(self::rawParams('file=x'), self::zone());
+        self::assertSame('a.txt', $binder->file('file', $form)?->filename);
+        $binder->check();
+
+        foreach (['other=x', '_file=x'] as $query) {
+            $binder = new QueryBinder(self::rawParams($query), self::zone());
+            self::assertNull($binder->file('file', null), $query);
+            $binder->check();
+        }
+
+        $target = 'org.springframework.web.multipart.MultipartFile';
+        foreach (['file=x' => 'java.lang.String', 'file=' => 'java.lang.String', 'file[]=x' => 'java.lang.String', 'file=x&file=y' => 'java.lang.String[]'] as $query => $source) {
+            $binder = new QueryBinder(self::rawParams($query), self::zone());
+            self::assertNull($binder->file('file', MultipartForm::of([], [])), $query);
+            try {
+                $binder->check();
+                self::fail('应当报告类型错误：' . $query);
+            } catch (ServiceException $e) {
+                self::assertSame([400, "请求参数不正确:Failed to convert property value of type '{$source}' to required type '{$target}' for property 'file'; "
+                    . "Cannot convert value of type '{$source}' to required type '{$target}' for property 'file': no matching editors or conversion strategy found"], [$e->errorCode, $e->errorMsg], $query);
+            }
+        }
     }
 
     /** Java 9be291b JobLogPageReqVO，Spring 6.2.19 ServletRequestDataBinder 实跑。 */
