@@ -1,7 +1,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::extract::multipart::MultipartError;
-use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -10,7 +10,9 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, RequestParams, ValidatedJson, multipart_error};
+use yudao_framework::web::{
+    MAX_REQUEST_BODY_BYTES, MultipartReader, RequestParams, ValidatedJson, multipart_error,
+};
 use yudao_framework::{Error, Result};
 
 use super::dto::{
@@ -120,9 +122,9 @@ async fn upload_file(
 ) -> Result<CommonResult<String>> {
     let mut file: Option<(Option<String>, Vec<u8>)> = None;
     let mut directories: Vec<String> = Vec::new();
-    if let Ok(mut multipart) = Multipart::from_request(request, &()).await {
-        let failed = |error: MultipartError| multipart_error(error.status(), &error);
-        while let Some(mut field) = multipart.next_field().await.map_err(failed)? {
+    if let Some(mut multipart) = MultipartReader::open(request).await? {
+        let failed = |error: MultipartError| multipart_error(error.status(), error);
+        while let Some(mut field) = multipart.next_field().await? {
             // 文件与表单字段按 Spring `ContentDisposition#parse` 区分（见 `disposition`）
             let name = field.name().map(str::to_owned);
             let filename = field

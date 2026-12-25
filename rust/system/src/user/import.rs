@@ -2,7 +2,7 @@
 //! 与 `AdminUserServiceImpl#importUserList`（业务流程在 [`super::service`]）。
 
 use axum::extract::multipart::MultipartError;
-use axum::extract::{FromRequest, Multipart, Request, State};
+use axum::extract::{Request, State};
 use sea_orm::ActiveValue;
 use serde::Serialize;
 use serde::ser::SerializeMap;
@@ -11,7 +11,7 @@ use validator::{ValidationErrors, ValidationErrorsKind};
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::excel::{ExcelRow, read_excel_blocking};
 use yudao_framework::security::{Authorize, Caller};
-use yudao_framework::web::{RequestParams, multipart_error};
+use yudao_framework::web::{MultipartReader, RequestParams, multipart_error};
 use yudao_framework::{Error, Result};
 
 use super::dto::UserSaveReqVo;
@@ -260,9 +260,9 @@ pub(super) async fn import_users(
 ) -> Result<CommonResult<UserImportResult>> {
     let mut params = RequestParams::from_query(request.uri().query().unwrap_or_default());
     let mut file: Option<Vec<u8>> = None;
-    if let Ok(mut multipart) = Multipart::from_request(request, &()).await {
-        let failed = |error: MultipartError| multipart_error(error.status(), &error);
-        while let Some(field) = multipart.next_field().await.map_err(failed)? {
+    if let Some(mut multipart) = MultipartReader::open(request).await? {
+        let failed = |error: MultipartError| multipart_error(error.status(), error);
+        while let Some(field) = multipart.next_field().await? {
             match field.name().map(str::to_owned) {
                 Some(name) if name == "file" && field.file_name().is_some() => {
                     if file.is_none() {

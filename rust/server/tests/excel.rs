@@ -642,3 +642,65 @@ async fn import_without_file_part() {
         differences.join("\n")
     );
 }
+
+/// multipart 损坏时两个上传入口都按系统异常返回；正文里没有边界时算缺少文件，上传接口报 400。期望值取自固定 Java
+/// 9be291b8 的真实控制器与内嵌 Tomcat 对同样请求的返回。
+#[tokio::test]
+#[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
+async fn broken_multipart_is_a_system_error() {
+    let app = TestApp::new().await;
+    let fixture = Fixture::new("excmp");
+    fixture.cleanup(&app.db).await;
+    let tenant = fixture.tenant(&app.db, "a", 0, "2099-01-01 00:00:00").await;
+    fixture
+        .user(&app.db, tenant, "rustexmp", "pass1234", 0)
+        .await;
+    // 没有导入权限：解析失败同样先于权限校验
+    let session = login(&app, tenant, "rustexmp", "pass1234").await;
+    let file =
+        "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc";
+    let form = "multipart/form-data; boundary=x";
+    let mut differences = Vec::new();
+    for (name, content_type, body, upload) in [
+        ("文件没有结束边界", form, file.to_owned(), 500),
+        ("部件头被截断", form, file[..40].to_owned(), 500),
+        (
+            "filename 没有等号",
+            form,
+            file.replace("=\"a.txt\"", "") + "\r\n--x--\r\n",
+            500,
+        ),
+        (
+            "缺少 boundary",
+            "multipart/form-data",
+            format!("{file}\r\n--x--\r\n"),
+            500,
+        ),
+        ("空请求体", form, String::new(), 400),
+        ("正文里没有边界", form, "hello".to_owned(), 400),
+    ] {
+        for (uri, expected) in [
+            ("/admin-api/system/user/import", 500),
+            ("/admin-api/infra/file/upload", upload),
+        ] {
+            let mut request = Request::post(uri).header(header::CONTENT_TYPE, content_type);
+            for (name, value) in session.headers() {
+                request = request.header(name, value);
+            }
+            let body = app
+                .call(request.body(Body::from(body.clone())).unwrap())
+                .await;
+            if body["code"] != expected
+                || (expected == 400 && body["msg"] != "请求参数不正确:文件附件不能为空")
+            {
+                differences.push(format!("{uri} {name}：{body}，应为 {expected}"));
+            }
+        }
+    }
+    fixture.cleanup(&app.db).await;
+    assert!(
+        differences.is_empty(),
+        "与 Java 不同：\n{}",
+        differences.join("\n")
+    );
+}

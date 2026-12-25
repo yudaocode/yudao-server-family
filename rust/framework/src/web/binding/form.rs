@@ -2,6 +2,7 @@
 
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Multipart, Request};
+use axum::http::StatusCode;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 
 use crate::common::exception::{Error, Result};
@@ -62,9 +63,13 @@ pub(crate) async fn form_parameter(request: &mut Request, key: &str) -> Result<O
     // 沿用 server 的 DefaultBodyLimit，读取后的 Bytes 同时交给参数解析和下游处理器。
     let mut copy = Request::new(std::mem::take(request.body_mut()));
     *copy.extensions_mut() = request.extensions().clone();
-    let bytes = Bytes::from_request(copy, &())
-        .await
-        .map_err(|e| crate::web::multipart_error(e.status(), &e))?;
+    let bytes = Bytes::from_request(copy, &()).await.map_err(|e| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            upload_too_large()
+        } else {
+            Error::invalid_param(&e.to_string())
+        }
+    })?;
     *request.body_mut() = Body::from(bytes.clone());
     if multipart {
         let mut copy = Request::new(Body::from(bytes));
