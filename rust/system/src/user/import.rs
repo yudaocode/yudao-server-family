@@ -1,7 +1,7 @@
 //! 用户导入，对应 Java `UserController#importExcel`、`UserImportExcelVO`、`UserImportRespVO`
 //! 与 `AdminUserServiceImpl#importUserList`（业务流程在 [`super::service`]）。
 
-use axum::extract::{Request, State};
+use axum::extract::State;
 use sea_orm::ActiveValue;
 use serde::Serialize;
 use serde::ser::SerializeMap;
@@ -10,7 +10,7 @@ use validator::{ValidationErrors, ValidationErrorsKind};
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::excel::{ExcelRow, read_excel_blocking};
 use yudao_framework::security::{Authorize, Caller};
-use yudao_framework::web::{RequestParams, multipart_parts};
+use yudao_framework::web::MultipartForm;
 use yudao_framework::{Error, Result};
 
 use super::dto::UserSaveReqVo;
@@ -255,25 +255,17 @@ pub(super) async fn import_users(
     auth: Authorize,
     State(ctx): State<Ctx>,
     caller: Caller,
-    request: Request,
+    mut form: MultipartForm,
 ) -> Result<CommonResult<UserImportResult>> {
-    let mut params = RequestParams::from_query(request.uri().query().unwrap_or_default());
-    let mut file = None;
-    for part in multipart_parts(request).await?.unwrap_or_default() {
-        if !part.is_file {
-            let value = part.text();
-            params.append(part.name, value);
-        } else if part.name == "file" {
-            file.get_or_insert(part.content);
-        }
-    }
     // 缺少文件部件（`MissingServletRequestPartException`）或不是 multipart（`MultipartException`）时，Java 由默认异常
     // 处理返回系统异常；先于 updateSupport 的转换与权限校验
-    let content = file.ok_or_else(|| Error::internal("Required part 'file' is not present."))?;
-    let update_support = params.optional_bool("updateSupport")?.unwrap_or(false);
+    let file = form
+        .take_file("file")
+        .ok_or_else(|| Error::internal("Required part 'file' is not present."))?;
+    let update_support = form.optional_bool("updateSupport")?.unwrap_or(false);
     // Spring 先绑定 file、updateSupport，再走 @PreAuthorize
     auth.has_permission("system:user:import").await?;
-    let rows = read_rows(&ctx, content.into()).await?;
+    let rows = read_rows(&ctx, file.content.into()).await?;
     let actor = Actor::load(&ctx, caller).await?;
     let result = UserService::new(&ctx, &actor)
         .import_user_list(rows, update_support)

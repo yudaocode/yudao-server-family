@@ -48,7 +48,7 @@
   - 文档树的值个数上限 200000（Rust 额外加的，Jackson `maxTokenCount` 默认不限），超出时报系统异常；其前已有的绑定错误先报。普通业务请求远小于此（单测语料里代码生成保存 400 列约 6400 个值）。这一条不在 Java 探针用例里，见 `json_bind::tests::node_limit`。
   - 字符串里单独的代理项转义（如 `"\ud800"`）报系统异常，Java 照收。
   - Rust 字段比 Java 窄（如 `u8`）放不下、必填（非 `Option`）字段缺失或为 null 时报 `请求参数类型错误:{字段}`，Java 照收或得到 null。
-- 上传的 multipart（`/system/user/import`、`/infra/file/upload`）：部件的 `name` 写成 RFC 2047 编码字（`=?UTF-8?B?…?=`）或 `name*` 编码值时，Tomcat 会解码，Rust 按原文匹配。
+- 上传的 multipart（`/system/user/import`、`/infra/file/upload`）：部件的 `name` 写成 RFC 2047 编码字（`=?UTF-8?B?…?=`）或 `name*` 编码值时，Tomcat 会解码，Rust 按原文匹配；文件名的编码字只支持 WHATWG 列出的字符集（含 GBK、Big5），`IBM037` 等 JDK 另外支持的按格式错误处理。编码字的 base64 填充数不对（如 `=?UTF-8?B?YQ=?=`）时，Rust 报系统异常；Java 开着访问日志时，异常从日志过滤器直接抛给容器，错误页没有登录身份，返回 HTTP 500 与 401「账号未登录」，关掉访问日志则与 Rust 相同。
 - Excel 导入（`/system/user/import`）的 CSV 固定按 UTF-8 解码。Java 用 JVM 的默认字符集：是 UTF-8 时两边相同，设成其它字符集时 Java 随之改变（实测 `-Dfile.encoding=ISO-8859-1`、`US-ASCII`），Rust 不变。
 - Excel 导入：解压总量 256 MB 上限是 Rust 额外加的（Java 只有 POI 压缩比检查）；`docProps` 等非工作表的 XML 条目损坏也整体失败。
 - 用户导入：Java 按数据权限查同名账号，查不到就插入，可能在数据权限外造出重名账号；Rust 在数据权限内查不到时再忽略数据权限查一次，存在则记该行「用户账号已经存在」、不插入也不越权更新。

@@ -14,6 +14,7 @@ base64.workspace = true
 calamine.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+encoding_rs.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 image.workspace = true

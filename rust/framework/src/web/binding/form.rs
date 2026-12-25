@@ -11,30 +11,6 @@ use crate::common::exception::{Error, Result};
 /// Tomcat Connector 默认 maxPostSize 2 MiB。
 pub(super) const MAX_FORM_SIZE: usize = 2 * 1024 * 1024;
 
-/// 按 `;` 切分，双引号内的 `;` 不切（`\"` 不结束引号），各段去首尾空白。
-pub fn disposition_parts(header: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut escaped = false;
-    for c in header.chars() {
-        match c {
-            '"' if !escaped => {
-                quoted = !quoted;
-                current.push(c);
-            }
-            ';' if !quoted => {
-                parts.push(current.trim().to_owned());
-                current.clear();
-            }
-            _ => current.push(c),
-        }
-        escaped = c == '\\' && !escaped;
-    }
-    parts.push(current.trim().to_owned());
-    parts
-}
-
 /// 查询串未提供参数时才尝试请求正文。文件内容不参与参数绑定。
 pub(crate) async fn form_parameter(request: &mut Request, key: &str) -> Result<Option<String>> {
     let Some(content_type) = request
@@ -74,7 +50,7 @@ pub(crate) async fn form_parameter(request: &mut Request, key: &str) -> Result<O
         let content_type = request.headers()[CONTENT_TYPE].as_bytes();
         Ok(parse_parts(content_type, &bytes)?
             .iter()
-            .find(|part| !part.is_file && part.name == key)
+            .find(|part| part.filename.is_none() && part.name == key)
             .map(|part| part.text()))
     } else if bytes.len() > MAX_FORM_SIZE {
         Ok(None)

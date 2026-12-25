@@ -13,8 +13,8 @@ mod text;
 
 pub(crate) use binding::form_parameter;
 pub use binding::{
-    MAX_REQUEST_BODY_BYTES, Part, RequestParams, ServletParams, ValidatedJson, ValidatedQuery,
-    disposition_parts, multipart_parts, parse_json_body, validate,
+    FILE_TYPE, MAX_REQUEST_BODY_BYTES, MultipartForm, RequestParams, ServletParams, ValidatedJson,
+    ValidatedQuery, parse_json_body, validate,
 };
 pub use client::{ClientInfo, RequestMeta};
 pub use datetime::parse_date_time;

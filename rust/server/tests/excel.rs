@@ -688,6 +688,13 @@ async fn broken_or_oversized_multipart() {
             BROKEN,
             BROKEN,
         ),
+        (
+            "file 是文本字段",
+            form,
+            file.replace("; filename=\"a.txt\"", "") + "\r\n--x--\r\n",
+            BROKEN,
+            "请求参数不正确:Failed to convert property value of type 'java.lang.String' to required type 'org.springframework.web.multipart.MultipartFile' for property 'file'; Cannot convert value of type 'java.lang.String' to required type 'org.springframework.web.multipart.MultipartFile' for property 'file': no matching editors or conversion strategy found",
+        ),
         ("空请求体", form, String::new(), BROKEN, MISSING),
         ("正文里没有边界", form, "hello".to_owned(), BROKEN, MISSING),
         (

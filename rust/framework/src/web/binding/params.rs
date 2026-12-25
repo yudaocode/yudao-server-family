@@ -169,9 +169,8 @@ impl RequestParams {
         }
     }
 
-    /// 追加一个参数值（排在已有值之后），用于合并 multipart 表单字段：Servlet
-    /// `getParameterValues` 查询串的值在前。
-    pub fn append(&mut self, name: String, value: String) {
+    /// 追加一个参数值（排在已有值之后），用于合并 multipart 表单字段：访问日志已先读过请求参数，查询串的值在前。
+    pub(super) fn append(&mut self, name: String, value: String) {
         self.pairs.push((name, value));
     }
 
@@ -249,7 +248,7 @@ impl RequestParams {
 
 /// `MethodArgumentTypeMismatchException` 的提示：`Method parameter '{name}': Failed to convert value of type
 /// '{source}' to required type '{target}'; {cause}`。
-fn type_mismatch(name: &str, source: &str, target: &str, cause: &str) -> Error {
+pub(super) fn type_mismatch(name: &str, source: &str, target: &str, cause: &str) -> Error {
     Error::bad_request(format!(
         "请求参数类型错误:Method parameter '{name}': Failed to convert value of type '{source}' to required type '{target}'; {cause}"
     ))

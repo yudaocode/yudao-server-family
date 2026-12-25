@@ -1,12 +1,14 @@
-//! 读取上传的 multipart 请求，上限以及缺少部件与格式错误的区分同 Tomcat 与 Spring
+//! 上传请求的参数与文件，上限以及缺少部件与格式错误的区分同 Tomcat 与 Spring
 //! `StandardServletMultipartResolver`。正文的切分见 [`super::multipart_stream`]。
 
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::header::CONTENT_TYPE;
 
-use super::form::{MAX_FORM_SIZE, disposition_parts, upload_too_large};
+use super::disposition;
+use super::form::{MAX_FORM_SIZE, upload_too_large};
 use super::multipart_stream::{Failure, split};
+use super::params::{RequestParams, ServletParams, type_mismatch};
 use crate::common::exception::{Error, Result};
 use crate::common::util::str::decode_utf8;
 use crate::web::multipart_error;
@@ -14,10 +16,8 @@ use crate::web::multipart_error;
 /// 表单部件。
 pub struct Part {
     pub name: String,
-    /// `Content-Disposition` 原文。
-    pub disposition: String,
-    /// `Content-Disposition` 带 `filename` 或 `filename*`，值可以为空。
-    pub is_file: bool,
+    /// 文件名，可以为空串；`None` 时是文本字段。
+    pub filename: Option<String>,
     pub content: Bytes,
 }
 
@@ -28,23 +28,92 @@ impl Part {
     }
 }
 
-/// `multipart/*` 请求的全部部件，不是 `multipart/*` 时返回 `None`。部件头、部件数、单个部件、文本字段合计超过上限时报
-/// 「上传文件过大」；格式错误（部件截断、缺少 boundary、`Content-Disposition` 的参数没有等号）按系统异常返回，对应 Java
-/// `MultipartException`；正文里没有边界时没有部件，由调用方按缺少文件处理。
-pub async fn multipart_parts(request: Request) -> Result<Option<Vec<Part>>> {
-    let content_type = request.headers().get(CONTENT_TYPE).cloned();
-    let Some(content_type) = content_type.filter(|value| {
-        value
-            .as_bytes()
-            .get(..10)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"multipart/"))
-    }) else {
-        return Ok(None);
-    };
+/// 上传接口的参数与文件。
+///
+/// 参数是查询串（在前）加上文本部件，不是 `multipart/*` 时同 [`ServletParams`]。部件头、部件数、单个部件、文本字段合计
+/// 超过上限时报「上传文件过大」；格式错误（部件截断、缺少 boundary、`Content-Disposition` 不合法）按系统异常返回，对应
+/// Java `MultipartException`；正文里没有边界时没有部件，由调用方按缺少文件处理。
+pub struct MultipartForm {
+    pub params: RequestParams,
+    files: Vec<Part>,
+}
+
+impl MultipartForm {
+    /// 取出第一个该名称的文件。
+    pub fn take_file(&mut self, name: &str) -> Option<Part> {
+        let index = self.files.iter().position(|file| file.name == name)?;
+        Some(self.files.swap_remove(index))
+    }
+
+    /// 该名称有文件时，Spring 转换参数的来源类型；同名文本参数不再使用。
+    pub fn file_type(&self, name: &str) -> Option<&'static str> {
+        match self.files.iter().filter(|file| file.name == name).count() {
+            0 => None,
+            1 => Some(FILE_TYPE),
+            _ => Some(FILE_LIST_TYPE),
+        }
+    }
+
+    /// `@RequestParam Boolean`，传成文件时类型转换失败。
+    pub fn optional_bool(&self, name: &str) -> Result<Option<bool>> {
+        let target = "java.lang.Boolean";
+        let Some(source) = self.file_type(name) else {
+            return self.params.optional_bool(name);
+        };
+        let cause = if source == FILE_TYPE {
+            format!(
+                "Cannot convert value of type '{source}' to required type '{target}' for property '{name}': PropertyEditor [org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type '{source}'"
+            )
+        } else {
+            format!(
+                "Failed to convert from type [{source}<?>] to type [@org.springframework.web.bind.annotation.RequestParam {target}] for value [[...]]"
+            )
+        };
+        Err(type_mismatch(name, source, target, &cause))
+    }
+}
+
+pub const FILE_TYPE: &str = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile";
+const FILE_LIST_TYPE: &str = "java.util.ArrayList";
+
+impl<S: Send + Sync> FromRequest<S> for MultipartForm {
+    type Rejection = Error;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self> {
+        if !is_multipart(&request) {
+            let ServletParams(params) = ServletParams::from_request(request, state).await?;
+            return Ok(Self {
+                params,
+                files: Vec::new(),
+            });
+        }
+        let mut params = RequestParams::from_query(request.uri().query().unwrap_or_default());
+        let mut files = Vec::new();
+        for part in read_parts(request).await? {
+            if part.filename.is_some() {
+                files.push(part);
+            } else {
+                let value = part.text();
+                params.append(part.name, value);
+            }
+        }
+        Ok(Self { params, files })
+    }
+}
+
+fn is_multipart(request: &Request) -> bool {
+    let content_type = request.headers().get(CONTENT_TYPE);
+    content_type
+        .and_then(|value| value.as_bytes().get(..10))
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"multipart/"))
+}
+
+async fn read_parts(request: Request) -> Result<Vec<Part>> {
+    let content_type = request.headers()[CONTENT_TYPE].clone();
     let body = Bytes::from_request(request, &())
         .await
         .map_err(|error| multipart_error(error.status(), error))?;
-    parse_parts(content_type.as_bytes(), &body).map(Some)
+    parse_parts(content_type.as_bytes(), &body)
 }
 
 pub(super) fn parse_parts(content_type: &[u8], body: &Bytes) -> Result<Vec<Part>> {
@@ -63,34 +132,17 @@ pub(super) fn parse_parts(content_type: &[u8], body: &Bytes) -> Result<Vec<Part>
     }
     let mut parts = Vec::with_capacity(raw.len());
     for part in raw {
-        let is_file = has_filename(&part.disposition)?;
+        let filename = disposition::filename(&part.disposition)?;
         // Tomcat 与 Spring 判断不一致（如 `filename =a`）：既不是文件，也不是请求参数
-        if is_file == part.has_filename {
+        if filename.is_some() == part.has_filename {
             parts.push(Part {
                 name: part.name,
-                disposition: part.disposition,
-                is_file,
+                filename,
                 content: body.slice(part.content),
             });
         }
     }
     Ok(parts)
-}
-
-/// Spring `ContentDisposition#parse` 是否得到文件名；参数没有等号时报错。
-fn has_filename(disposition: &str) -> Result<bool> {
-    let mut found = false;
-    for param in disposition_parts(disposition)
-        .iter()
-        .skip(1)
-        .filter(|param| !param.is_empty())
-    {
-        let (key, _) = param
-            .split_once('=')
-            .ok_or_else(|| Error::internal("Content-Disposition 的参数没有等号"))?;
-        found |= key.eq_ignore_ascii_case("filename") || key.eq_ignore_ascii_case("filename*");
-    }
-    Ok(found)
 }
 
 #[cfg(test)]
@@ -108,8 +160,11 @@ mod tests {
 
     /// 读完全部部件：返回部件数，或错误码。
     async fn read(request: Request) -> std::result::Result<usize, i32> {
-        let parts = multipart_parts(request).await.map_err(|e| e.code())?;
-        Ok(parts.map_or(0, |parts| parts.len()))
+        if !is_multipart(&request) {
+            return Ok(0);
+        }
+        let parts = read_parts(request).await.map_err(|e| e.code())?;
+        Ok(parts.len())
     }
 
     fn request(content_type: &str, body: impl Into<Body>) -> Request {
@@ -263,6 +318,48 @@ mod tests {
         }
     }
 
+    /// 查询串在文本字段之前；同名的文件优先于文本，转布尔值时报类型错误。提示取自固定 Java 9be291b8 的真实返回。
+    #[tokio::test]
+    async fn form_merges_query_and_text() {
+        let part = |disposition: &str, value: &str| {
+            format!("--x\r\nContent-Disposition: form-data; {disposition}\r\n\r\n{value}\r\n")
+        };
+        let form = async |body: String| {
+            let request = Request::post("/?flag=1&dir=q")
+                .header(CONTENT_TYPE, "multipart/form-data; boundary=x")
+                .body(Body::from(body + "--x--\r\n"))
+                .unwrap();
+            MultipartForm::from_request(request, &()).await.unwrap()
+        };
+        let text = part("name=dir", "t") + &part("name=flag", "0");
+        let file = part("name=flag; filename=a", "0");
+        let mut merged = form(
+            text.clone() + &part("name=f; filename=1", "a") + &part("name=f; filename=2", "b"),
+        )
+        .await;
+        assert_eq!(merged.params.optional("dir").as_deref(), Some("q,t"));
+        assert_eq!(merged.optional_bool("flag").unwrap(), Some(true));
+        assert_eq!(merged.file_type("f"), Some("java.util.ArrayList"));
+        assert_eq!(
+            merged.take_file("f").unwrap().filename.as_deref(),
+            Some("1")
+        );
+        assert!(merged.take_file("dir").is_none());
+        for (body, message) in [
+            (
+                text.clone() + &file,
+                "请求参数类型错误:Method parameter 'flag': Failed to convert value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile' to required type 'java.lang.Boolean'; Cannot convert value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile' to required type 'java.lang.Boolean' for property 'flag': PropertyEditor [org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile'",
+            ),
+            (
+                file.repeat(2),
+                "请求参数类型错误:Method parameter 'flag': Failed to convert value of type 'java.util.ArrayList' to required type 'java.lang.Boolean'; Failed to convert from type [java.util.ArrayList<?>] to type [@org.springframework.web.bind.annotation.RequestParam java.lang.Boolean] for value [[...]]",
+            ),
+        ] {
+            let error = form(body).await.optional_bool("flag").unwrap_err();
+            assert_eq!(error.to_string(), format!("[400] {message}"));
+        }
+    }
+
     /// 部件声明的字符集不影响解码，字节顺序标记保留。
     #[tokio::test]
     async fn text_is_utf8() {
@@ -274,8 +371,11 @@ mod tests {
                 "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n{extra}\r\n{value}\r\n--x--\r\n"
             );
             let request = request("multipart/form-data; boundary=x", body);
-            let parts = multipart_parts(request).await.unwrap().unwrap();
-            assert_eq!((parts[0].text().as_str(), parts[0].is_file), (value, false));
+            let parts = read_parts(request).await.unwrap();
+            assert_eq!(
+                (parts[0].text().as_str(), &parts[0].filename),
+                (value, &None)
+            );
         }
     }
 

@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -9,7 +9,9 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, RequestParams, ValidatedJson, multipart_parts};
+use yudao_framework::web::{
+    FILE_TYPE, MAX_REQUEST_BODY_BYTES, MultipartForm, RequestParams, ValidatedJson,
+};
 use yudao_framework::{Error, Result};
 
 use super::dto::{
@@ -18,7 +20,7 @@ use super::dto::{
 };
 use super::filetype::Content;
 use super::path::{decode_url_path, is_directory_valid};
-use super::{disposition, file_config, mime, service};
+use super::{file_config, mime, service};
 use crate::InfraCtx;
 use crate::entity::file_config as file_config_entity;
 
@@ -90,7 +92,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
     public.merge(admin)
 }
 
-/// multipart 请求的字段由处理器按流读取。
+/// 只用于接口文档，字段由 [`MultipartForm`] 读取。
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 struct FileUploadForm {
@@ -99,8 +101,8 @@ struct FileUploadForm {
     directory: Option<String>,
 }
 
-/// `FileUploadReqVO`：`file` 必填，`directory` 可选；非 multipart 请求视同没有 `file`。同名部件有多个时，
-/// `file` 取第一个，`directory` 用 `,` 连接，与 Spring 绑定一致。
+/// `FileUploadReqVO`：`file` 必填，`directory` 可选，也可以放在查询串。`file` 有多个时取第一个，`directory` 有多个时用
+/// `,` 连接；`file` 传成文本或 `directory` 传成文件时是类型错误，与 Spring 绑定一致。
 #[utoipa::path(
     post,
     path = "/admin-api/infra/file/upload",
@@ -112,25 +114,30 @@ struct FileUploadForm {
 async fn upload_file(
     State(ctx): State<InfraCtx>,
     caller: Caller,
-    request: Request,
+    mut form: MultipartForm,
 ) -> Result<CommonResult<String>> {
-    let mut file = None;
-    let mut directories: Vec<String> = Vec::new();
-    for part in multipart_parts(request).await?.unwrap_or_default() {
-        // 文件与表单字段按 Spring `ContentDisposition#parse` 区分（见 `disposition`）
-        let filename = disposition::filename(&part.disposition);
-        match part.name.as_str() {
-            "file" if filename.is_some() => {
-                file.get_or_insert((filename, part.content));
-            }
-            "directory" => directories.push(part.text()),
-            _ => {}
+    let file = form.take_file("file");
+    let texts = form.params.all("file").len();
+    if file.is_none() && texts > 0 {
+        let source = if texts > 1 {
+            "java.lang.String[]"
+        } else {
+            "java.lang.String"
+        };
+        let target = "org.springframework.web.multipart.MultipartFile";
+        return Err(inconvertible("file", source, target));
+    }
+    match form.file_type("directory") {
+        None => {}
+        Some(FILE_TYPE) => return Err(inconvertible("directory", FILE_TYPE, "java.lang.String")),
+        Some(source) => {
+            return Err(Error::invalid_param(&format!(
+                "Failed to convert property value of type '{source}' to required type 'java.lang.String' for property 'directory'; Failed to convert from type [{source}<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]"
+            )));
         }
     }
-    let Some((name, content)) = file else {
-        return Err(Error::invalid_param("文件附件不能为空"));
-    };
-    let directory = (!directories.is_empty()).then(|| directories.join(","));
+    let file = file.ok_or_else(|| Error::invalid_param("文件附件不能为空"))?;
+    let directory = form.params.optional("directory");
     if !is_directory_valid(directory.as_deref()) {
         return Err(Error::invalid_param("文件目录不正确"));
     }
@@ -138,12 +145,19 @@ async fn upload_file(
         &ctx.db,
         &ctx.file_clients,
         caller.operator(),
-        content.into(),
-        name,
+        file.content.into(),
+        file.filename,
         directory.as_deref(),
     )
     .await?;
     Ok(CommonResult::success(Some(url)))
+}
+
+/// Spring 绑定对象时没有可用转换器的提示。
+fn inconvertible(property: &str, source: &str, target: &str) -> Error {
+    Error::invalid_param(&format!(
+        "Failed to convert property value of type '{source}' to required type '{target}' for property '{property}'; Cannot convert value of type '{source}' to required type '{target}' for property '{property}': no matching editors or conversion strategy found"
+    ))
 }
 
 #[utoipa::path(get, path = "/admin-api/infra/file/presigned-url", tag = "管理后台 - 文件存储", summary = "获取文件预签名地址（上传）", params(("name" = String, Query), ("directory" = Option<String>, Query)), responses((status = 200, body = CommonResult<FilePresignedUrlRespVo>)))]
