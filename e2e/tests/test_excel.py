@@ -38,7 +38,7 @@ def disposition(filename):
 
 
 class Workbook:
-    """解析导出的 xlsx：只有一个工作表；单元格为 ("s", 文本) / ("n", 数值) / ("d", 日期格式数值)，没有单元格为 None。"""
+    """解析导出的 xlsx：只有一个工作表；单元格为 ("s", 文本) / ("n", 数值) / ("d", 日期格式数值)，没有单元格或单元格没有值为 None。"""
 
     def __init__(self, content):
         archive = zipfile.ZipFile(BytesIO(content))
@@ -64,7 +64,10 @@ class Workbook:
                 index = 0
                 for char in column:
                     index = index * 26 + ord(char) - 64
-                value = cell.find("m:v", NS).text
+                node = cell.find("m:v", NS)
+                if node is None:
+                    continue  # 值为 null 的列：Java 写只有样式、没有 <v> 的单元格
+                value = node.text
                 if cell.get("t") == "s":
                     cells[index - 1] = ("s", shared[int(value)])
                 elif cell.get("s") in date_styles:
