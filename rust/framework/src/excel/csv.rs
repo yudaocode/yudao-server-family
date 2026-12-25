@@ -1,6 +1,6 @@
 //! CSV 解析，规则同 commons-csv 1.14.1 `CSVFormat.DEFAULT`（Fesod 读取 CSV 的默认格式）。
 
-use crate::common::util::str::is_java_whitespace;
+use crate::common::util::str::{decode_utf8, is_java_whitespace};
 
 /// 按 UTF-8 解码（去掉开头的 BOM，非法字节替换为 U+FFFD）后逐条读取记录：
 /// - 逗号分隔，CR、LF、CRLF 都是换行，空行不算记录；
@@ -8,7 +8,7 @@ use crate::common::util::str::is_java_whitespace;
 /// - 结束的双引号之后只能是空白，否则报错；
 /// - 双引号到结尾都没有配对时，丢弃这条记录并正常结束（Fesod `isBenignCsvParseException`）。
 pub(super) fn read_records(content: &[u8]) -> Result<Vec<Vec<String>>, String> {
-    let text = String::from_utf8_lossy(content.strip_prefix(b"\xef\xbb\xbf").unwrap_or(content));
+    let text = decode_utf8(content.strip_prefix(b"\xef\xbb\xbf").unwrap_or(content));
     let mut chars = text.chars().peekable();
     let mut records = Vec::new();
     let mut record = Vec::new();

@@ -26,6 +26,26 @@ pub fn is_java_whitespace(c: char) -> bool {
         | '\u{2008}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{205f}' | '\u{3000}')
 }
 
+/// 按 UTF-8 解码，非法字节替换为 U+FFFD。与 `String::from_utf8_lossy` 只有一处不同：代理项的编码（`ED A0`～`ED BF`
+/// 开头，两到三个字节）整个替换成一个 U+FFFD，同 JDK 的解码器。
+pub fn decode_utf8(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Err(error) = std::str::from_utf8(rest) {
+        let (valid, invalid) = rest.split_at(error.valid_up_to());
+        text.push_str(&String::from_utf8_lossy(valid));
+        text.push(char::REPLACEMENT_CHARACTER);
+        let length = match invalid {
+            [0xed, 0xa0..=0xbf, 0x80..=0xbf, ..] => 3,
+            [0xed, 0xa0..=0xbf, ..] => 2,
+            _ => error.error_len().unwrap_or(invalid.len()),
+        };
+        rest = &invalid[length..];
+    }
+    text.push_str(&String::from_utf8_lossy(rest));
+    text
+}
+
 /// Spring `StringUtils.hasText`，用于 `likeIfPresent` 等只排除纯空白的条件。
 pub fn has_text(text: &str) -> bool {
     !text.chars().all(is_java_whitespace)
@@ -63,6 +83,15 @@ const JAVA_DIGIT_ZEROS: [u32; 37] = [
     0xFF10,
 ];
 
+/// 十进制数字的值，含上表里各种文字的数字，对应 JDK 17 `Character.digit(char, 10)`。
+pub fn decimal_digit(c: char) -> Option<u32> {
+    let c = u32::from(c);
+    JAVA_DIGIT_ZEROS
+        .iter()
+        .find(|zero| (**zero..**zero + 10).contains(&c))
+        .map(|zero| c - zero)
+}
+
 /// 对应 JDK 17 `Integer.parseInt(s, 10)`：可带一个 `+`/`-`，数字含上表的 BMP 十进制数字（BMP 外字符在 Java
 /// 里是代理对，必不合法），超出 `int` 范围失败。
 pub fn parse_java_int(s: &str) -> Option<i32> {
@@ -76,11 +105,9 @@ pub fn parse_java_int(s: &str) -> Option<i32> {
     // 与 Java 一样按负数累加，`Integer.MIN_VALUE` 才不会溢出
     let mut value: i32 = 0;
     for c in digits.chars() {
-        let c = u32::from(c);
-        let zero = JAVA_DIGIT_ZEROS
-            .iter()
-            .find(|zero| (**zero..**zero + 10).contains(&c))?;
-        value = value.checked_mul(10)?.checked_sub((c - zero) as i32)?;
+        value = value
+            .checked_mul(10)?
+            .checked_sub(decimal_digit(c)? as i32)?;
     }
     if negative {
         Some(value)
@@ -102,6 +129,24 @@ mod tests {
         );
         assert_eq!(trim_space_and_c0_controls(" \u{7f} "), "\u{7f}");
         assert_eq!(trim_space_and_c0_controls("   "), "");
+    }
+
+    /// 期望值取自 JDK 17 的 `new String(bytes, UTF_8)` 与 `InputStreamReader`。
+    #[test]
+    fn malformed_utf8_follows_jdk() {
+        for (bytes, expected) in [
+            (&b"a\xe7\x9b\xaeb"[..], "a目b"),
+            (b"a\xed\xa0\x80b", "a\u{fffd}b"),
+            (b"\xed\xaeb", "\u{fffd}b"),
+            (b"\xed\xbf", "\u{fffd}"),
+            (b"\xed\xed\xa0", "\u{fffd}\u{fffd}"),
+            (b"\xe7\x9b", "\u{fffd}"),
+            (b"\xe0\x80\x80", "\u{fffd}\u{fffd}\u{fffd}"),
+            (b"\xf0\x9f\x98a", "\u{fffd}a"),
+            (b"\xc0\x80", "\u{fffd}\u{fffd}"),
+        ] {
+            assert_eq!(decode_utf8(bytes), expected, "{bytes:?}");
+        }
     }
 
     #[test]

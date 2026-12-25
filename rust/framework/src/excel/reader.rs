@@ -9,7 +9,9 @@ use calamine::{Data, Reader, SheetType, open_workbook_auto_from_rs};
 use super::csv;
 use super::writer::java_number_string;
 use crate::common::exception::{Error, Result};
-use crate::common::util::str::{is_java_whitespace, trim_space_and_c0_controls};
+use crate::common::util::str::{
+    decimal_digit, is_java_whitespace, parse_java_int, trim_space_and_c0_controls,
+};
 
 /// 导入文件解压后的总字节上限。
 pub const MAX_UNZIPPED_BYTES: u64 = 256 * 1024 * 1024;
@@ -69,29 +71,35 @@ impl ExcelRow {
     }
 }
 
-/// Java `new BigDecimal(text).longValue()`：接受小数与科学计数法，只取整数部分，超出范围时取低 64 位。
+/// Java `new BigDecimal(text).longValue()`：接受小数、科学计数法与各种文字的数字，只取整数部分，超出范围时取低 64 位。
 fn parse_long(text: &str) -> Option<i64> {
     let (number, exponent) = match text.split_once(['e', 'E']) {
-        Some((number, exponent)) => (number, exponent.parse::<i32>().ok()?),
+        Some((number, exponent)) => (number, i64::from(parse_java_int(exponent)?)),
         None => (text, 0),
     };
-    let digits = number.strip_prefix(['+', '-']).unwrap_or(number);
-    let (integer, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-    let digits = [integer, fraction].concat();
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    let unsigned = number.strip_prefix(['+', '-']).unwrap_or(number);
+    let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = integer
+        .chars()
+        .chain(fraction.chars())
+        .map(decimal_digit)
+        .collect::<Option<Vec<_>>>()?;
+    if digits.is_empty() {
         return None;
     }
-    let length = integer.len() as i64 + i64::from(exponent);
+    let scale = fraction.chars().count() as i64 - exponent;
+    i32::try_from(scale).ok()?;
     // 末尾补 64 个以上的 0 时低 64 位全是 0
-    if length >= digits.len() as i64 + 64 {
+    if scale <= -64 {
         return Some(0);
     }
+    let length = (digits.len() as i64 - scale).max(0) as usize;
     let value = digits
-        .bytes()
-        .chain(std::iter::repeat(b'0'))
-        .take(length.max(0) as usize)
+        .into_iter()
+        .chain(std::iter::repeat(0))
+        .take(length)
         .fold(0_i64, |value, digit| {
-            value.wrapping_mul(10).wrapping_add(i64::from(digit - b'0'))
+            value.wrapping_mul(10).wrapping_add(i64::from(digit))
         });
     Some(if number.starts_with('-') {
         value.wrapping_neg()
@@ -390,6 +398,8 @@ mod tests {
             ("1e19", Some(-8446744073709551616)),
             ("1e64", Some(0)),
             ("1e2000000000", Some(0)),
+            ("１２.５e１", Some(125)),
+            ("٣", Some(3)),
             ("", None),
             (".", None),
             ("-", None),
@@ -398,6 +408,9 @@ mod tests {
             ("1 ", None),
             ("1.2.3", None),
             ("0x1", None),
+            ("1e2147483648", None),
+            ("1e-2147483648", None),
+            ("𝟏", None),
         ] {
             assert_eq!(parse_long(text), expected, "{text:?}");
         }
