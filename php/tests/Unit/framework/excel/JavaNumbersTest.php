@@ -53,7 +53,18 @@ final class JavaNumbersTest extends TestCase
         self::assertSame(0, JavaNumbers::longValue('18446744073709551616'));
         self::assertSame(5, JavaNumbers::longValue('18446744073709551621'));
         self::assertSame(PHP_INT_MIN, JavaNumbers::longValue('9223372036854775808'));
-        self::assertNull(JavaNumbers::longValue('abc'));
+        self::assertSame(-8446744073709551616, JavaNumbers::longValue('1e19'));
+        self::assertSame(0, JavaNumbers::longValue('1e64'));
+        self::assertSame(0, JavaNumbers::longValue('1e2000000000'));
+        self::assertSame(0, JavaNumbers::longValue('1e-2147483647'));
+        self::assertSame(100, JavaNumbers::longValue('1E+00000000002'));
+        self::assertSame(1, JavaNumbers::longValue('1.'));
+        // Character#isDigit：BMP 内各种文字的数字
+        self::assertSame(125, JavaNumbers::longValue('１２.５e１'));
+        self::assertSame(3, JavaNumbers::longValue('٣'));
+        foreach (['abc', '', '.', '-', '+-1', '1e', '1 ', '1 2', '1.2.3', '0x1', '1e2147483648', '1e-2147483648', '𝟏', "1\n"] as $bad) {
+            self::assertNull(JavaNumbers::longValue($bad), $bad);
+        }
     }
 
     public function testIsDecimal(): void

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\framework\excel;
 
+use app\framework\web\binding\SpringNumbers;
+
 /**
  * Java 数值转换的语义：Long#valueOf、Integer#valueOf、BigDecimal#toPlainString 与 BigDecimal#longValue。
  */
@@ -78,11 +80,15 @@ final class JavaNumbers
      */
     public static function longValue(string $raw): ?int
     {
-        $parts = self::decompose($raw);
+        $parts = self::parseDecimal($raw);
         if ($parts === null) {
             return null;
         }
         [$negative, $digits, $scale] = $parts;
+        if ($scale <= -64) {
+            // 末尾有 64 个以上的 0，低 64 位全是 0
+            return 0;
+        }
         if ($scale > 0) {
             $digits = strlen($digits) > $scale ? substr($digits, 0, -$scale) : '';
         }
@@ -120,27 +126,36 @@ final class JavaNumbers
     }
 
     /**
-     * 把十进制数拆成 [负号, 去掉小数点的全部数字, 小数位数 scale]：值 = ±数字 × 10^-scale（同 BigDecimal 的 unscaledValue
-     * 与 scale）。
+     * 要展开成不带指数文本的数值（isDecimal、plainString）：scale 的绝对值超过 10 万时视为不合法，避免展开成超长文本。
      *
      * @return array{0: bool, 1: string, 2: int}|null
      */
     private static function decompose(string $raw): ?array
     {
-        if (preg_match('/^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/D', $raw, $m) !== 1) {
-            return null;
-        }
-        $integer = $m[2];
-        $fraction = $m[3] ?? '';
-        if ($integer === '' && $fraction === '') {
-            return null;
-        }
-        $exponent = (int) ($m[4] ?? '0');
-        if (abs($exponent) > 100_000) {
-            return null;
-        }
-        $digits = $integer . $fraction;
+        $parts = self::parseDecimal($raw);
 
-        return [$m[1] === '-', $digits, strlen($fraction) - $exponent];
+        return $parts === null || abs($parts[2]) > 100_000 ? null : $parts;
+    }
+
+    /**
+     * `new BigDecimal(String)`：拆成 [负号, 去掉小数点的全部数字, 小数位数 scale]，值 = ±数字 × 10^-scale（同 BigDecimal 的
+     * unscaledValue 与 scale）。数字按 Character#isDigit，收 BMP 内各种文字的十进制数字；指数与 scale 超出 int 时不合法。
+     *
+     * @return array{0: bool, 1: string, 2: int}|null
+     */
+    private static function parseDecimal(string $raw): ?array
+    {
+        $ascii = preg_replace_callback('/[^\x00-\x7F]/u', static fn(array $m): string => SpringNumbers::javaDigits($m[0]) ?? $m[0], $raw);
+        if ($ascii === null || preg_match('/^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/D', $ascii, $m) !== 1) {
+            return null;
+        }
+        $digits = $m[2] . ($m[3] ?? '');
+        $exponent = self::parseInt($m[4] ?? '0');
+        if ($digits === '' || $exponent === null) {
+            return null;
+        }
+        $scale = strlen($m[3] ?? '') - $exponent;
+
+        return $scale > 2147483647 || $scale < -2147483648 ? null : [$m[1] === '-', $digits, $scale];
     }
 }

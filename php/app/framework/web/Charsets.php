@@ -53,7 +53,7 @@ final class Charsets
     }
 
     /**
-     * Java UTF-8 解码器的替换方式：非法序列的「最大有效前缀」（至少 1 个字节）替换为一个 U+FFFD，例如截断的 E4 B8 得到
+     * Java UTF-8 解码器的替换方式：每个非法序列（malformedLength）替换为一个 U+FFFD，例如截断的 E4 B8、代理码 ED A0 80 都得到
      * 一个 U+FFFD，C0 AF 得到两个（同 Go `web.JavaUTF8`）。
      */
     public static function decodeUtf8(string $data): string
@@ -71,7 +71,7 @@ final class Charsets
                 continue;
             }
             $out .= self::REPLACEMENT;
-            $i += self::maximalSubpart($data, $i, $length);
+            $i += self::malformedLength($data, $i, $length);
         }
 
         return $out;
@@ -127,13 +127,17 @@ final class Charsets
     }
 
     /**
-     * 非法序列开头可以作为合法序列前缀的字节数（Unicode 的 maximal subpart），至少为 1。
+     * 非法序列按 JDK 计的字节数：可以作为合法序列前缀的部分，至少为 1；代理码（ED A0..BF）按完整的三字节序列计。
      */
-    private static function maximalSubpart(string $data, int $offset, int $length): int
+    private static function malformedLength(string $data, int $offset, int $length): int
     {
-        [$need, $low, $high] = self::leadInfo(ord($data[$offset]));
+        $lead = ord($data[$offset]);
+        [$need, $low, $high] = self::leadInfo($lead);
         if ($need === 0) {
             return 1;
+        }
+        if ($lead === 0xED) {
+            $high = 0xBF;
         }
         $size = 1;
         for ($i = 1; $i <= $need && $offset + $i < $length; $i++) {
