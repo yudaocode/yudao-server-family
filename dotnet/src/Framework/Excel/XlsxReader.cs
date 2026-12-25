@@ -2,11 +2,12 @@ using System.Globalization;
 using System.Text;
 using System.Xml;
 using Yudao.Framework.Common.Util;
+using Yudao.Framework.Web.Multipart;
 
 namespace Yudao.Framework.Excel;
 
 /// <summary>
-/// 读取导入的 xlsx，对应 Java <c>ExcelUtils#read(file, head)</c>（Fesod <c>doReadAllSync</c>），规则同家族已验收的 Rust、Go：
+/// 读取导入的 xlsx、CSV，对应 Java <c>ExcelUtils#read(file, head)</c>（Fesod <c>doReadAllSync</c>），规则同家族已验收的 Rust、Go：
 /// <list type="bullet">
 /// <item>读<b>全部工作表</b>（按 workbook 顺序，关系类型不是 worksheet 的图表页不读），每张表第一行是表头，各表的数据行顺序拼接；
 /// 按表头文字匹配列（<see cref="ExcelRow"/>）。</item>
@@ -15,12 +16,19 @@ namespace Yudao.Framework.Excel;
 /// 单元格没有 <c>r</c> 时列号顺序递增，列号上限 16384。</item>
 /// <item>先过 <see cref="ZipGuard"/>（条目数、实际解压总量、压缩比、zip64、加密），再对<b>每个</b> <c>.xml</c> 与 <c>.rels</c> 条目严格解析到结尾
 /// （DTD 禁止、不解析外部实体），任何一个不良构、任何一张工作表解析失败都整体失败，调用方在读完全部工作表之后才写库。</item>
-/// <item>只支持 xlsx：内容为空返回空列表，不是以 <c>PK</c> 开头的（xls、csv）报 <see cref="ExcelException"/>。</item>
+/// <item>同 Fesod <c>ExcelTypeEnum#recognitionExcelType</c> 按文件头识别 xlsx、xls，其它内容都当 CSV 读（<see cref="CsvParser"/>）；
+/// 内容为空返回空列表，xls 不支持，报 <see cref="ExcelException"/>。</item>
 /// </list>
 /// </summary>
 public static class XlsxReader
 {
-    private const string UnsupportedFormat = "只支持 xlsx 格式的 Excel 文件";
+    private const string UnsupportedFormat = "不支持 xls 格式的 Excel 文件，请使用 xlsx 或 CSV";
+
+    private static ReadOnlySpan<byte> XlsxMagic => "PK\u0003\u0004"u8;
+
+    private static ReadOnlySpan<byte> XlsMagic => [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+    private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
     private static readonly XmlReaderSettings Settings = new()
     {
@@ -56,10 +64,15 @@ public static class XlsxReader
             return [];
         }
         stream.Position = 0;
-        Span<byte> magic = stackalloc byte[2];
-        if (stream.ReadAtLeast(magic, 2, throwOnEndOfStream: false) < 2 || magic[0] != (byte)'P' || magic[1] != (byte)'K')
+        Span<byte> buffer = stackalloc byte[8];
+        ReadOnlySpan<byte> head = buffer[..stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false)];
+        if (head.StartsWith(XlsMagic))
         {
             throw new ExcelException(UnsupportedFormat);
+        }
+        if (!head.StartsWith(XlsxMagic))
+        {
+            return ReadCsv(stream, options);
         }
         try
         {
@@ -70,6 +83,30 @@ public static class XlsxReader
             // XmlReader 的用法错误（例如元素里嵌套了子元素时读文本）：文件内容不合法
             throw new ExcelException("Excel 文件不是合法的 xlsx: " + exception.Message, exception);
         }
+    }
+
+    /// <summary>
+    /// 只有一张表，第一条记录为表头。按 UTF-8 解码（Java 取 JVM 默认字符集），跳过开头的 BOM。单元格都是文本：全是空白时为空单元格，
+    /// 否则按 <c>String#trim</c> 去首尾空白，只剩控制字符时得到空串。与工作表不同，全是空单元格的行（如 <c>,,</c>）也算一行数据。
+    /// </summary>
+    private static List<ExcelRow> ReadCsv(Stream stream, ExcelReadOptions options)
+    {
+        var content = new byte[stream.Length];
+        stream.Position = 0;
+        stream.ReadExactly(content);
+        var data = content.AsSpan();
+        var text = JavaCharsets.DecodeUtf8(data.StartsWith(Utf8Bom) ? data[Utf8Bom.Length..] : data);
+        var budget = new CellBudget(options.MaxCells);
+        var records = new List<ExcelCellValue[]>();
+        foreach (var record in CsvParser.Read(text))
+        {
+            budget.Reserve(record.Count);
+            records.Add([.. record.Select(value =>
+                StringUtils.HasText(value) ? new ExcelCellValue(ExcelCellValueKind.String, StringUtils.Trim(value)) : default)]);
+        }
+        var rows = new List<ExcelRow>();
+        AppendRows(rows, records, keepBlankRows: true);
+        return rows;
     }
 
     private static List<ExcelRow> ReadWorkbook(Stream stream, ZipLimits zipLimits, ExcelReadOptions options)
@@ -109,7 +146,7 @@ public static class XlsxReader
             {
                 throw new ExcelException($"Excel 工作表「{sheet.Name}」解析失败: {exception.Message}", exception);
             }
-            AppendRows(rows, sheetRows);
+            AppendRows(rows, sheetRows, keepBlankRows: false);
         }
         return rows;
     }
@@ -566,8 +603,8 @@ public static class XlsxReader
 
     // ---- 行 ----
 
-    /// <summary>第一行为表头，其余非空行为数据。</summary>
-    private static void AppendRows(List<ExcelRow> rows, List<ExcelCellValue[]> sheetRows)
+    /// <summary>第一行为表头，其余为数据；全空行只在 <paramref name="keepBlankRows"/> 时保留。</summary>
+    private static void AppendRows(List<ExcelRow> rows, List<ExcelCellValue[]> sheetRows, bool keepBlankRows)
     {
         if (sheetRows.Count == 0)
         {
@@ -592,7 +629,7 @@ public static class XlsxReader
         for (var i = 1; i < sheetRows.Count; i++)
         {
             var cells = sheetRows[i];
-            if (cells.Any(cell => cell.Kind != ExcelCellValueKind.Empty))
+            if (keepBlankRows || cells.Any(cell => cell.Kind != ExcelCellValueKind.Empty))
             {
                 rows.Add(new ExcelRow(columns, cells));
             }

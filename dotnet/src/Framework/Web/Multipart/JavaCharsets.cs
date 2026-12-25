@@ -33,16 +33,14 @@ internal static class JavaCharsets
     }
 
     /// <summary>
-    /// 按字符集名解码字节；字符集不支持时返回 null。UTF-8 的非法序列按 Java 解码器的方式替换：每个「最大有效前缀」
-    /// （至少 1 个字节）换成一个 U+FFFD，.NET 的 UTF-8 解码器遵循同一个 Unicode 规则（例如截断的 E4 B8 得到一个 U+FFFD）。
-    /// US-ASCII 的高位字节换成 U+FFFD。
+    /// 按字符集名解码字节；字符集不支持时返回 null。UTF-8 见 <see cref="DecodeUtf8"/>，US-ASCII 的高位字节换成 U+FFFD。
     /// </summary>
     public static string? Decode(byte[] data, string charset)
     {
         switch (Family(charset))
         {
             case "UTF-8":
-                return Encoding.UTF8.GetString(data);
+                return DecodeUtf8(data);
             case "ISO-8859-1":
                 return Encoding.Latin1.GetString(data);
             case "US-ASCII":
@@ -54,6 +52,40 @@ internal static class JavaCharsets
                 return builder.ToString();
             default:
                 return null;
+        }
+    }
+
+    /// <summary>
+    /// 按 Java 解码器的替换方式解码 UTF-8：每个非法序列的「最大有效前缀」（至少 1 个字节）换成一个 U+FFFD，.NET 的解码器遵循同一个规则
+    /// （截断的 E4 B8 得到一个）。只有代理码不同：<c>ED A0..BF</c> 连同其后的一个后续字节，JDK 整个换成一个，.NET 逐字节替换。
+    /// 不处理 BOM。
+    /// </summary>
+    public static string DecodeUtf8(ReadOnlySpan<byte> data)
+    {
+        var builder = new StringBuilder(data.Length);
+        while (true)
+        {
+            var at = 0;
+            for (; at < data.Length; at++)
+            {
+                // 0xED 只会是首字节，在这里断开不影响前后的序列
+                var next = data[at..].IndexOf((byte)0xED);
+                at = next < 0 ? data.Length : at + next;
+                if (at + 1 < data.Length && data[at + 1] is >= 0xA0 and <= 0xBF)
+                {
+                    break;
+                }
+            }
+            if (at >= data.Length)
+            {
+                return builder.Append(Encoding.UTF8.GetString(data)).ToString();
+            }
+            builder.Append(Encoding.UTF8.GetString(data[..at])).Append('\uFFFD');
+            data = data[(at + 2)..];
+            if (data.Length > 0 && data[0] is >= 0x80 and <= 0xBF)
+            {
+                data = data[1..];
+            }
         }
     }
 

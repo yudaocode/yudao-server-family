@@ -11,6 +11,6 @@ public sealed record ExcelReadOptions
     /// <summary>单个工作表的行数上限（xlsx 的工作表最多 1,048,576 行）。</summary>
     public int MaxRows { get; init; } = 1_048_576;
 
-    /// <summary>所有工作表物化的单元格总数上限（行内按最大列号分配的格子都计入）。</summary>
+    /// <summary>所有工作表物化的单元格总数上限（行内按最大列号分配的格子都计入），CSV 同样适用。</summary>
     public int MaxCells { get; init; } = 5_000_000;
 }

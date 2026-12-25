@@ -40,7 +40,7 @@ public sealed class ExcelRow
     }
 
     /// <summary>
-    /// Java <c>Long</c> 字段：数值取整数部分（<c>BigDecimal#longValue</c>），文本按 <c>Long#valueOf</c> 解析；空单元格为 null。
+    /// Java <c>Long</c> 字段：数值与文本都按 <c>new BigDecimal(text).longValue()</c> 只取整数部分（Fesod <c>NumberUtils#parseLong</c>）；空单元格为 null。
     /// 无法转换时抛 <see cref="ExcelException"/>：Fesod 抛 <c>ExcelDataConvertException</c>，整体失败、响应 code 500，不是逐行失败。
     /// </summary>
     public long? GetLong(string header)
@@ -53,12 +53,10 @@ public sealed class ExcelRow
             case ExcelCellValueKind.Number:
                 return ExcelNumber.ToLongValue(cell.Text!);
             case ExcelCellValueKind.String:
-                if (long.TryParse(cell.Text, System.Globalization.NumberStyles.AllowLeadingSign,
-                        System.Globalization.CultureInfo.InvariantCulture, out var value))
-                {
-                    return value;
-                }
-                throw new ExcelException($"Excel 列「{header}」的值({cell.Text}) 不能转换为 Long");
+                var number = ExcelNumber.ToAsciiDigits(cell.Text!);
+                return ExcelNumber.IsValid(number)
+                    ? ExcelNumber.ToLongValue(number)
+                    : throw new ExcelException($"Excel 列「{header}」的值({cell.Text}) 不能转换为 Long");
             default:
                 throw new ExcelException($"Excel 列「{header}」的布尔值不能转换为 Long");
         }

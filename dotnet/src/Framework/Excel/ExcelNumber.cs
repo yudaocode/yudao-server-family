@@ -21,6 +21,16 @@ internal static class ExcelNumber
     /// <summary>原文是否是合法的 BigDecimal 文法。</summary>
     public static bool IsValid(string raw) => TryScan(raw, out _, out _, out _, out _);
 
+    /// <summary>各种文字的十进制数字（如全角「１２」）换成 ASCII：<c>new BigDecimal(String)</c> 都接受，文本单元格转换前先换。</summary>
+    public static string ToAsciiDigits(string text) => string.Create(text.Length, text, static (span, source) =>
+    {
+        for (var i = 0; i < span.Length; i++)
+        {
+            var digit = StringUtils.Digit(source[i]);
+            span[i] = digit < 0 ? source[i] : (char)('0' + digit);
+        }
+    });
+
     /// <summary>
     /// <c>BigDecimal#toPlainString</c>（整数不带小数点，保留标度）。
     /// </summary>

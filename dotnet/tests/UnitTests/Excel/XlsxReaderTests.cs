@@ -112,13 +112,16 @@ public class XlsxReaderTests
             null,
             Rows(
                 Row(1, Inline("A1", "部门编号")),
-                Row(2, Inline("A2", "1.5")),
-                "<row r=\"3\"><c r=\"A3\" t=\"b\"><v>1</v></c></row>"));
+                Row(2, Inline("A2", "1.5x")),
+                "<row r=\"3\"><c r=\"A3\" t=\"b\"><v>1</v></c></row>",
+                Row(4, Inline("A4", "100.0"))));
         var rows = Read(content);
-        Assert.Equal(2, rows.Count);
+        Assert.Equal(3, rows.Count);
         Assert.Throws<ExcelException>(() => rows[0].GetLong("部门编号"));
         Assert.Throws<ExcelException>(() => rows[1].GetLong("部门编号"));
-        Assert.Equal("1.5", rows[0].GetString("部门编号"));
+        Assert.Equal("1.5x", rows[0].GetString("部门编号"));
+        // 文本同样按 BigDecimal 取整数部分
+        Assert.Equal(100L, rows[2].GetLong("部门编号"));
     }
 
     [Fact]
@@ -243,14 +246,16 @@ public class XlsxReaderTests
     }
 
     [Fact]
-    public void EmptyContentIsAnEmptyListAndOtherFormatsAreRejected()
+    public void TheFormatIsRecognizedByTheLeadingBytes()
     {
         Assert.Empty(Read([]));
-        var xls = Assert.Throws<ExcelException>(() => Read([0xD0, 0xCF, 0x11, 0xE0, 0x20, 0x78, 0x6C, 0x73]));
-        Assert.Contains("xlsx", xls.Message, StringComparison.Ordinal);
-        Assert.Throws<ExcelException>(() => Read(Encoding.UTF8.GetBytes("a,b\n1,2\n")));
-        Assert.Throws<ExcelException>(() => Read(Encoding.UTF8.GetBytes("PK not a zip")));
-        Assert.Throws<ExcelException>(() => Read([0x50]));
+        var xls = Assert.Throws<ExcelException>(() => Read([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0x00]));
+        Assert.Contains("不支持 xls", xls.Message, StringComparison.Ordinal);
+        Assert.Throws<ExcelException>(() => Read(Encoding.UTF8.GetBytes("PK\u0003\u0004 not a zip")));
+        // 文件头不完整的都是 CSV
+        Assert.Equal("1", Assert.Single(Read(Encoding.UTF8.GetBytes("PK\n1"))).GetString("PK"));
+        Assert.Equal("2", Assert.Single(Read([0xD0, 0xCF, 0x11, 0xE0, .. "a,b\n1,2"u8])).GetString("b"));
+        Assert.Empty(Read([0x50]));
     }
 
     [Fact]

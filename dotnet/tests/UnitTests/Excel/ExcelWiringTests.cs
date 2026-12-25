@@ -224,6 +224,21 @@ public class ExcelWiringTests
     }
 
     [Fact]
+    public async Task ImportReadsCsvWithDictLabelsAndQuotedText()
+    {
+        // 「CSV UTF-8」带 BOM；引号内的逗号、引号、换行保留
+        var content = System.Text.Encoding.UTF8.GetBytes("\uFEFF登录名称,用户名称,部门编号,用户邮箱,手机号码,用户性别,账号状态\r\n"
+            + "u1,新用户,100.0,u1@b.cn,15601690009,男,关闭\r\n\"u2\",\"a \"\"b\"\", c\nd\",,,,,\r\n");
+
+        var users = await UserExcel.ReadAsync(XlsxReader.Read(content), new DictConverter(Dicts()), TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, users.Count);
+        Assert.Equal(("u1", "新用户", 100L, "u1@b.cn", "15601690009", 1, 1),
+            (users[0].Username, users[0].Nickname, users[0].DeptId, users[0].Email, users[0].Mobile, users[0].Sex, users[0].Status));
+        Assert.Equal(("u2", "a \"b\", c\nd", null, null), (users[1].Username, users[1].Nickname, users[1].DeptId, users[1].Sex));
+    }
+
+    [Fact]
     public async Task ImportDeptIdThatIsNotANumberFailsTheWholeFile()
     {
         var header = XlsxBuilder.Row(1, XlsxBuilder.Inline("A1", "登录名称"), XlsxBuilder.Inline("B1", "部门编号"));
