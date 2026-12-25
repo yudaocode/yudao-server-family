@@ -52,7 +52,7 @@ class Workbook:
         ]
         styles = ET.fromstring(archive.read("xl/styles.xml"))
         date_formats = {fmt.get("numFmtId") for fmt in styles.findall("m:numFmts/m:numFmt", NS)
-                        if fmt.get("formatCode") == r"yyyy\-mm\-dd\ hh:mm:ss"}
+                        if fmt.get("formatCode").replace("\\", "").lower() == "yyyy-mm-dd hh:mm:ss"}  # 反斜杠只是转义
         date_styles = {str(i) for i, xf in enumerate(styles.findall("m:cellXfs/m:xf", NS))
                        if xf.get("numFmtId") in date_formats}
         self.rows = []
@@ -64,6 +64,9 @@ class Workbook:
                 index = 0
                 for char in column:
                     index = index * 26 + ord(char) - 64
+                if cell.get("t") == "inlineStr":  # Java 的文本写在单元格里，不用共享字符串
+                    cells[index - 1] = ("s", "".join(node.text or "" for node in cell.iter("{%s}t" % NS["m"])))
+                    continue
                 node = cell.find("m:v", NS)
                 if node is None:
                     continue  # 值为 null 的列：Java 写只有样式、没有 <v> 的单元格
