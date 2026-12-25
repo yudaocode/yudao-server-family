@@ -1,10 +1,12 @@
 """导出 Excel 与用户导入的 HTTP E2E（主实例）：文件名与响应头、工作表名、表头、单元格类型（Long 写文本、Integer 写数值、
 LocalDateTime 写日期格式数值）、字典列写标签；@Valid 与无 @Valid 的分页校验、权限、访问日志的操作分类 EXPORT；
-用户导入模板与导入（新增、更新、失败原因的顺序与文案、初始密码、禁用后吊销令牌、空表、缺文件、updateSupport）。
+用户导入模板与导入（新增、更新、失败原因的顺序与文案、初始密码、禁用后吊销令牌、空表、缺文件、updateSupport）；
+导入 CSV；导入请求的部件数、部件头、文件大小上限。
 
 断言来源（Java 基线 9be291b8）：各 Controller 的 exportXxxExcel、ExcelUtils#write/read、DictConvert、JsonConvert、
 各 RespVO 的 @ExcelProperty、UserController#importTemplate / importExcel、AdminUserServiceImpl#importUserList、
-UserImportExcelVO、ErrorCodeConstants。
+UserImportExcelVO、ErrorCodeConstants；application.yaml 的 spring.servlet.multipart、
+GlobalExceptionHandler#maxUploadSizeExceededExceptionHandler。CSV 与三项上限另经固定 Java 服务实跑核对。
 """
 
 import json
@@ -26,6 +28,7 @@ from test_system_admin import FORBIDDEN, SYSTEM_ERROR, error, granted_user, inva
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 CONTENT_TYPE = "application/vnd.ms-excel;charset=UTF-8"
+MIB = 1024 * 1024
 IMPORT_HEADERS = ["登录名称", "用户名称", "部门编号", "用户邮箱", "手机号码", "用户性别", "账号状态"]
 
 
@@ -110,8 +113,8 @@ def dict_label(dict_type, value):
     return rows[0][0] if rows else ""
 
 
-def xlsx(rows, headers=IMPORT_HEADERS, sheet="Sheet1"):
-    """最小的 xlsx：行内字符串单元格；值为 None 时不写单元格。"""
+def xlsx(rows, headers=IMPORT_HEADERS, sheet="Sheet1", size=None):
+    """最小的 xlsx：行内字符串单元格；值为 None 时不写单元格。size 为文件总字节数，用不压缩的附件补齐。"""
     def column(index):
         name = ""
         index += 1
@@ -127,26 +130,47 @@ def xlsx(rows, headers=IMPORT_HEADERS, sheet="Sheet1"):
             for c, value in enumerate(values) if value is not None)
         sheet_rows.append(f'<row r="{r}">{cells}</row>')
     parts = {
-        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
         "_rels/.rels": '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
         "xl/workbook.xml": f'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{sheet}" sheetId="1" r:id="rId1"/></sheets></workbook>',
         "xl/_rels/workbook.xml.rels": '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
         "xl/worksheets/sheet1.xml": '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + "".join(sheet_rows) + "</sheetData></worksheet>",
     }
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, content in parts.items():
-            archive.writestr(name, content)
-    return buffer.getvalue()
+
+    def build(padding=None):
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, content in parts.items():
+                archive.writestr(name, content)
+            if padding is not None:
+                archive.writestr("xl/media/pad.bin", bytes(padding), zipfile.ZIP_STORED)
+        return buffer.getvalue()
+
+    if size is None:
+        return build()
+    content = build(size - len(build(0)))
+    assert len(content) == size, len(content)
+    return content
 
 
-def import_users(token, tenant_id, content=None, query="", fields=()):
+def pad_part_header(data, size):
+    """把第一个部件的头补到 size 字节：Tomcat 从边界的下一行算起，含结尾的空行。"""
+    start, end = data.index(b"\r\n") + 2, data.index(b"\r\n\r\n") + 2
+    padding = size - (end - start) - len(b"X-Pad: \r\n\r\n")
+    data = data[:end] + b"X-Pad: " + b"p" * padding + b"\r\n" + data[end:]
+    assert data.index(b"\r\n\r\n") + 4 - start == size
+    return data
+
+
+def import_users(token, tenant_id, content=None, query="", fields=(), filename="users.xlsx", header_size=None, timeout=15):
     parts = list(fields)
     if content is not None:
-        parts.insert(0, ("file", "users.xlsx", content))
+        parts.insert(0, ("file", filename, content))
     content_type, data = multipart(parts or [("other", None, "x")])
+    if header_size is not None:
+        data = pad_part_header(data, header_size)
     headers = {**bearer(token, tenant_id), "Content-Type": content_type}
-    return request("POST", "/admin-api/system/user/import" + query, headers=headers, data=data)
+    return request("POST", "/admin-api/system/user/import" + query, headers=headers, data=data, timeout=timeout)
 
 
 def operate_types(agent, count):
@@ -256,6 +280,54 @@ class UserExcelTest(unittest.TestCase):
         plain = "imppl" + tag()
         create_user(self.tenant, plain, "pass1234")
         self.assertEqual(import_users(login_token(self.tenant, plain, "pass1234"), self.tenant, again), FORBIDDEN)
+
+    def test_import_csv(self):
+        # ExcelUtils#read 不指定类型，Fesod 按内容识别：不是 xlsx、xls 的按 CSV 读取
+        suffix = tag()
+        new_name, quoted_name, bom_name = "csva" + suffix, "csvb" + suffix, "csvc" + suffix
+        header = ",".join(IMPORT_HEADERS) + "\r\n"
+        female, disable = dict_label("system_user_sex", "2"), dict_label("common_status", "1")
+
+        def import_csv(text_content):
+            return import_users(self.token, self.tenant, text_content.encode("utf-8"), filename="users.csv")
+
+        body = import_csv(header + f"{new_name},新用户A,,{new_name}@example.com,15601690009,{female},{disable}\r\n"
+                          f'"{quoted_name}","a ""b"", c\nd",,,,,\r\n'
+                          f"{self.admin_name},已存在,,,,,\r\n")
+        self.assertEqual(body, {"code": 0, "msg": "", "data": {
+            "createUsernames": [new_name, quoted_name], "updateUsernames": [],
+            "failureUsernames": {self.admin_name: "用户账号已经存在"}}})
+        self.assertEqual(self.user(new_name), [["新用户A", "1", f"{new_name}@example.com", "[]", "2", "NULL",
+                                                str(self.admin_id)]], "性别、账号状态按字典标签转换")
+        page = request("GET", "/admin-api/system/user/page?pageNo=1&pageSize=10&username=" + quoted_name,
+                       headers=bearer(self.token, self.tenant))
+        self.assertEqual([row["nickname"] for row in page["data"]["list"]], ['a "b", c\nd'], "引号内的逗号、引号、换行")
+        # Excel 另存的「CSV UTF-8」带 BOM；只有表头
+        body = import_csv("\ufeff" + header + f"{bom_name},名字,,,,,\r\n")
+        self.assertEqual((body["code"], body["data"] and body["data"]["createUsernames"]), (0, [bom_name]), body)
+        self.assertEqual(import_csv(header), error(1_002_003_004, "导入用户数据不能为空！"))
+
+    def test_import_multipart_limits(self):
+        # Tomcat 默认最多 50 个部件、部件头 512 字节；application.yaml 的 max-file-size 为 16MB。
+        # 两侧都用能正常导入的 xlsx：等于上限时导入成功，超出时只可能因上限被拒绝。
+        def fields(count):
+            return [("other", None, "x")] * count
+
+        for index, (name, allowed, rejected) in enumerate((
+                ("部件数 50、51", {"fields": fields(49)}, {"fields": fields(50)}),
+                ("部件头 512、513 字节", {"header_size": 512}, {"header_size": 513}),
+                ("文件 16 MiB、多 1 字节", {"size": 16 * MIB}, {"size": 16 * MIB + 1}))):
+            with self.subTest(name):
+                username = f"lim{index}" + tag()
+
+                def send(size=None, **options):
+                    content = xlsx([[username, "上限", None, None, None, None, None]], size=size)
+                    return import_users(self.token, self.tenant, content, timeout=60, **options)
+
+                self.assertEqual(send(**rejected), error(400, "上传文件过大，请调整后重试"))
+                self.assertEqual(self.user(username), [], "被拒绝的请求不导入用户")
+                self.assertEqual(send(**allowed), {"code": 0, "msg": "", "data": {
+                    "createUsernames": [username], "updateUsernames": [], "failureUsernames": {}}})
 
 
 class ExportTest(unittest.TestCase):
