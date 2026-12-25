@@ -478,6 +478,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 租户名、套餐名查重照 Java `selectOne`，库里已有多个同名未删除行时按系统异常。
 - 租户 `websites` 的 null 成员查重时跳过，写库时成为文本 `null`，读回是普通的一段 `"null"`。
 - 更新用户：范围外的用户主行不变，但岗位关联照请求改变、「更新用户」日志照写，与 Java 相同，不声称关联已随主行隔离。
+- 用户导入只读 xlsx，xls（BIFF）与 CSV 按系统异常；Java 的 Fesod 按内容识别，三种都能读。是否补读取未定，公共用例 `test_import_csv` 在此之前按失败统计。
 - 多数 datetime 按秒截断写入；租户过期时间、API 日志的时间列带小数秒写入。
 
 ### 参数配置与 API 日志
@@ -488,6 +489,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 
 ### 文件
 
+- 上传的 `directory` 传成文件部件时当作没有传，Java 按类型错误报参数不正确。
 - 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 文件配置按 hutool `JSONUtil.toBean` 的规则转成 storage 对应的配置类，库里的 `config` 按 `@class` 解析，不认识时取最后一个 `.` 之后的类名。库里 `config` 为空白时读成 null，该行照常可查、可改、可删；非空白而解析不了时按系统异常。
 - 主配置切换、单删、批删照 Java 不加锁，切换与删除并发时，可能没有主配置，或删掉刚被设为主配置的行。
