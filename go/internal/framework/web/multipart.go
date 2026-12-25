@@ -214,9 +214,10 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 	}
 }
 
-// headerBytes 部分头的近似字节数（`名称: 值\r\n`）。
+// headerBytes 部件头的字节数，按 `名称: 值\r\n` 计，加上结尾的空行（Tomcat MultipartStream#readHeaders 从边界的下一行
+// 数到空行为止）。标准库只给出解析后的头，冒号后没有空格或折行的写法按这个格式折算。
 func headerBytes(part *multipart.Part) int {
-	size := 0
+	size := len("\r\n")
 	for key, values := range part.Header {
 		for _, value := range values {
 			size += len(key) + 2 + len(value) + 2

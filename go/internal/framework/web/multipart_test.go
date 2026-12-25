@@ -63,6 +63,20 @@ func TestMultipartSkipsNonFormDataParts(t *testing.T) {
 	}
 }
 
+// TestMultipartHeaderLimit 部件头含结尾空行最多 512 字节，对文件、文本和没有 name 的部件都生效（固定 Java 实跑：512 正常，
+// 513、514 返回超限）。
+func TestMultipartHeaderLimit(t *testing.T) {
+	for _, disposition := range []string{`form-data; name="a"; filename="a.txt"`, `form-data; name="a"`, "form-data"} {
+		for size, want := range map[int]error{512: nil, 513: errMultipartLimit, 514: errMultipartLimit} {
+			header := "Content-Disposition: " + disposition + "\r\nX-Pad: "
+			header += strings.Repeat("p", size-len(header)-len("\r\n\r\n")) + "\r\n\r\n"
+			if form := parseRaw(t, "--b\r\n"+header+"x\r\n--b--\r\n", 0); form.err != want {
+				t.Errorf("%s 部件头 %d 字节: %v", disposition, size, form.err)
+			}
+		}
+	}
+}
+
 // TestMultipartSpringDisposition Tomcat 接受的部件再按 Spring ContentDisposition#parse 解析：裸参数（如只有
 // `filename`）让整个请求失败；Tomcat 跳过的部件不检查；超限先于它报（Tomcat 读完全部部件之后 Spring 才解析）。
 func TestMultipartSpringDisposition(t *testing.T) {

@@ -2,6 +2,7 @@ package file
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -102,11 +103,16 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.Result[web.PageResult[FileRespVO]]())
 }
 
-// upload FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录）。
+// upload FileController#uploadFile：FileUploadReqVO 按请求参数绑定（file 必填，directory 须是合法目录）。没有 file 文件
+// 部件、但有同名的文本参数（表单或查询串）时，Spring 报类型错误，先于其它校验。
 func (h *Handler) upload(c *gin.Context) {
 	directory, _ := web.ParamsOf(c).String("directory")
 	file := web.FormFile(c, "file")
+	texts := web.ParamsOf(c).All("file")
 	switch {
+	case file == nil && len(texts) > 0:
+		web.Fail(c, fileMismatch(len(texts)))
+		return
 	case file == nil:
 		web.Fail(c, exception.InvalidParam("文件附件不能为空"))
 		return
@@ -123,6 +129,18 @@ func (h *Handler) upload(c *gin.Context) {
 	url, err := h.service.CreateFile(c.Request.Context(), web.Operator(c),
 		Upload{Name: file.Filename, Size: file.Size, Content: content}, directory)
 	web.Respond(c, url, err)
+}
+
+// fileMismatch 文本参数转不成 MultipartFile 时 Spring TypeMismatchException 的文案，同名参数出现多次时源类型是数组。
+func fileMismatch(count int) error {
+	source := "java.lang.String"
+	if count > 1 {
+		source += "[]"
+	}
+	const target = "org.springframework.web.multipart.MultipartFile"
+	return exception.InvalidParam(fmt.Sprintf("Failed to convert property value of type '%[1]s' to required type '%[2]s' for "+
+		"property 'file'; Cannot convert value of type '%[1]s' to required type '%[2]s' for property 'file': no matching "+
+		"editors or conversion strategy found", source, target))
 }
 
 func (h *Handler) presignedURL(c *gin.Context) {
