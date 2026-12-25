@@ -16,7 +16,8 @@
 //!   生成失败时返回 JSON `CommonResult`（前端按 `application/json` 识别失败）。
 //!
 //! 导入（[`read_excel`]）：读取全部工作表（`SheetType::WorkSheet`），每个工作表第一行为表头，按表头
-//! 文字（去首尾空白）匹配列，跳过空行；xls、xlsx 自动识别。任何一个工作表解析失败都整体报错（Java Fesod
+//! 文字（去首尾空白）匹配列，跳过空行；按文件头识别 xlsx、xls，其它内容都当 CSV 读（同 Fesod
+//! `ExcelTypeEnum#recognitionExcelType`），CSV 只有一张表。任何一个工作表解析失败都整体报错（Java Fesod
 //! `doReadAllSync` 同样先读完全部 sheet 才交给业务），调用方在解析成功之后才写库。
 //!
 //! 生成与解析都是同步 CPU 工作，[`ExcelFile::write`] 与 [`read_excel_blocking`] 放到阻塞线程池执行，
@@ -31,8 +32,9 @@
 //! 与 Java 的差异：列宽写入 `<col width>` 时，rust_xlsxwriter 按 Excel 界面习惯加了约 0.71 字符的内边距，
 //! POI 直接写入字符数；视觉上相差不到一个字符。
 //!
-//! 文件：`writer`（导出）、`reader`（导入与压缩包检查）。
+//! 文件：`writer`（导出）、`reader`（导入与压缩包检查）、`csv`（CSV 解析）。
 
+mod csv;
 mod reader;
 mod writer;
 

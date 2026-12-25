@@ -49,6 +49,7 @@
   - 字符串里单独的代理项转义（如 `"\ud800"`）报系统异常，Java 照收。
   - Rust 字段比 Java 窄（如 `u8`）放不下、必填（非 `Option`）字段缺失或为 null 时报 `请求参数类型错误:{字段}`，Java 照收或得到 null。
 - 上传的 multipart（`/system/user/import`、`/infra/file/upload`，`framework/src/web/binding/multipart.rs`）：上限、`multipart/*` 的识别、部件的取舍与固定 Java 实测一致，差异只有畸形请求。没有冒号的部件头行、最后一个边界写成 `--x` 且正文就此结束（既没有 `--` 也没有换行），Java 照常接受，Rust 的解析库按格式错误处理，报系统异常。部件头大小按解析后的头计算，每行固定算 `: ` 两个字节，冒号后没有空格或有多个空格时，512 字节的边界会差几个字节。
+- Excel 导入（`/system/user/import`）：不是 xlsx、xls 的内容当 CSV 读，规则与固定 Java 的 `ExcelUtils.read` 用四万余条样本逐条对照一致，差异只有编码与非 ASCII 数字。Rust 固定按 UTF-8 解码，Java 用 JVM 的默认字符集（JDK 17 随系统区域设置，`-Dfile.encoding=UTF-8` 时相同）；代理项的非法 UTF-8 编码（`ED A0` 至 `ED BF` 开头）替换成的 `U+FFFD` 个数不同。部门编号等数字列写全角或其它文字的数字（如 `１`）时，Java 的 `BigDecimal` 照常转换，Rust 报系统异常，xlsx、xls 的文本单元格也一样。
 - Excel 导入：解压总量 256 MB 上限是 Rust 额外加的（Java 只有 POI 压缩比检查）；`docProps` 等非工作表的 XML 条目损坏也整体失败。
 - 用户导入：Java 按数据权限查同名账号，查不到就插入，可能在数据权限外造出重名账号；Rust 在数据权限内查不到时再忽略数据权限查一次，存在则记该行「用户账号已经存在」、不插入也不越权更新。
 - 验证码：一级挑战与二级票据都用 `GETDEL` 原子取出（Java AJ-Captcha 先读后删，并发下可能多次通过）；非生成格式的 token 不查 Redis，直接按验证码失效处理；字体内嵌 Noto 子集（Java 用 JDK 自带字体与 AJ-Captcha 资源）。

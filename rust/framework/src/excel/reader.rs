@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use calamine::{Data, Reader, SheetType, open_workbook_auto_from_rs};
 
+use super::csv;
 use super::writer::java_number_string;
 use crate::common::exception::{Error, Result};
-use crate::common::util::str::trim_space_and_c0_controls;
+use crate::common::util::str::{is_java_whitespace, trim_space_and_c0_controls};
 
 /// 导入文件解压后的总字节上限。
 pub const MAX_UNZIPPED_BYTES: u64 = 256 * 1024 * 1024;
@@ -18,6 +19,10 @@ const ZIP_GRACE_ENTRY_BYTES: u64 = 100 * 1024;
 
 /// POI `ZipSecureFile.MIN_INFLATE_RATIO = 0.01`：解压后不超过压缩大小的 100 倍。
 const ZIP_MAX_INFLATE_RATIO: u64 = 100;
+
+/// Fesod `ExcelTypeEnum` 识别 xlsx、xls 的文件头。
+const XLSX_MAGIC: &[u8] = b"PK\x03\x04";
+const XLS_MAGIC: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
 /// 导入的一行数据。
 #[derive(Debug, Clone)]
@@ -47,7 +52,7 @@ impl ExcelRow {
         }
     }
 
-    /// `Long` 字段：文本去空白后解析，数值取整数部分；无法解析时报系统异常
+    /// `Long` 字段：数值取整数部分，文本按 [`parse_long`] 转换；无法转换时报系统异常
     /// （Java Fesod 抛 `ExcelDataConvertException`，由全局异常处理返回 500）。
     pub fn long(&self, header: &str) -> Result<Option<i64>> {
         match self.cell(header) {
@@ -56,16 +61,43 @@ impl ExcelRow {
             Some(Data::Float(value)) => Ok(Some(value.trunc() as i64)),
             Some(other) => {
                 let text = data_to_string(other);
-                let text = text.trim();
-                if text.is_empty() {
-                    return Ok(None);
-                }
-                text.parse::<i64>().map(Some).map_err(|_| {
+                parse_long(&text).map(Some).ok_or_else(|| {
                     Error::internal(format!("Excel 列「{header}」的值({text}) 不能转换为 Long"))
                 })
             }
         }
     }
+}
+
+/// Java `new BigDecimal(text).longValue()`：接受小数与科学计数法，只取整数部分，超出范围时取低 64 位。
+fn parse_long(text: &str) -> Option<i64> {
+    let (number, exponent) = match text.split_once(['e', 'E']) {
+        Some((number, exponent)) => (number, exponent.parse::<i32>().ok()?),
+        None => (text, 0),
+    };
+    let digits = number.strip_prefix(['+', '-']).unwrap_or(number);
+    let (integer, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let digits = [integer, fraction].concat();
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let length = integer.len() as i64 + i64::from(exponent);
+    // 末尾补 64 个以上的 0 时低 64 位全是 0
+    if length >= digits.len() as i64 + 64 {
+        return Some(0);
+    }
+    let value = digits
+        .bytes()
+        .chain(std::iter::repeat(b'0'))
+        .take(length.max(0) as usize)
+        .fold(0_i64, |value, digit| {
+            value.wrapping_mul(10).wrapping_add(i64::from(digit - b'0'))
+        });
+    Some(if number.starts_with('-') {
+        value.wrapping_neg()
+    } else {
+        value
+    })
 }
 
 fn data_to_string(data: &Data) -> String {
@@ -192,11 +224,57 @@ pub async fn read_excel_blocking(content: Vec<u8>) -> Result<Vec<ExcelRow>> {
         .map_err(Error::internal)?
 }
 
+/// 表头文字对应的列下标；重名时取第一列。
+fn header_columns(header: &[Data]) -> Arc<HashMap<String, usize>> {
+    let mut columns = HashMap::new();
+    for (index, cell) in header.iter().enumerate() {
+        let name = data_to_string(cell);
+        let name = trim_space_and_c0_controls(&name);
+        if !name.is_empty() {
+            columns.entry(name.to_owned()).or_insert(index);
+        }
+    }
+    Arc::new(columns)
+}
+
+/// CSV 的单元格都是文本：全是空白时为空单元格，否则去掉首尾 `<= ' '` 的字符（只剩控制字符时得到空字符串）。
+/// 与工作表不同，全是空单元格的行（如 `,,`）也算一行数据。
+fn read_csv(content: &[u8]) -> Result<Vec<ExcelRow>> {
+    let mut records = csv::read_records(content)
+        .map_err(Error::internal)?
+        .into_iter()
+        .map(|record| {
+            record
+                .into_iter()
+                .map(|value| {
+                    if value.chars().all(is_java_whitespace) {
+                        Data::Empty
+                    } else {
+                        Data::String(trim_space_and_c0_controls(&value).to_owned())
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+    let Some(header) = records.next() else {
+        return Ok(Vec::new());
+    };
+    let columns = header_columns(&header);
+    Ok(records
+        .map(|cells| ExcelRow {
+            columns: columns.clone(),
+            cells,
+        })
+        .collect())
+}
+
 /// 对应 `ExcelUtils.read(file, head)`：读取全部工作表，第一行为表头。文件为空时返回空列表；
 /// 无法解析的文件或任何一个工作表解析失败都报系统异常（不跳过坏工作表）。
 pub fn read_excel(content: &[u8]) -> Result<Vec<ExcelRow>> {
     if content.is_empty() {
         return Ok(Vec::new());
+    }
+    if !content.starts_with(XLSX_MAGIC) && !content.starts_with(XLS_MAGIC) {
+        return read_csv(content);
     }
     check_package(content, MAX_UNZIPPED_BYTES)?;
     let mut workbook =
@@ -217,13 +295,7 @@ pub fn read_excel(content: &[u8]) -> Result<Vec<ExcelRow>> {
         let Some(header) = iter.next() else {
             continue;
         };
-        let columns: HashMap<String, usize> = header
-            .iter()
-            .enumerate()
-            .map(|(index, cell)| (data_to_string(cell).trim().to_owned(), index))
-            .filter(|(name, _)| !name.is_empty())
-            .collect();
-        let columns = Arc::new(columns);
+        let columns = header_columns(header);
         for cells in iter {
             let cells: Vec<Data> = cells.iter().map(auto_trim).collect();
             if is_blank_row(&cells) {
@@ -256,7 +328,79 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].long("部门编号").is_err());
         assert!(read_excel(&[]).unwrap().is_empty());
-        assert!(read_excel(b"not an excel file").is_err());
+    }
+
+    /// 不是 xlsx、xls 的内容当 CSV 读。期望值取自固定 Java 9be291b8 的 `ExcelUtils.read`（列 a、b 为 String，n 为 Long）。
+    #[test]
+    fn csv_follows_fesod() {
+        let read = |content: &str| {
+            read_excel(content.as_bytes()).and_then(|rows| {
+                rows.iter()
+                    .map(|row| Ok((row.string("a"), row.string("b"), row.long("n")?)))
+                    .collect::<Result<Vec<_>>>()
+            })
+        };
+        let row = |a: Option<&str>, b: Option<&str>, n: Option<i64>| {
+            (a.map(str::to_owned), b.map(str::to_owned), n)
+        };
+        for (content, expected) in [
+            ("not an excel file", vec![]),
+            ("a,b,n\r\n", vec![]),
+            (
+                "a,b,n\r\n名,x,1\r\n",
+                vec![row(Some("名"), Some("x"), Some(1))],
+            ),
+            ("\u{feff}a,b,n\nx", vec![row(Some("x"), None, None)]),
+            // 其它表头：读到的行没有值
+            ("x\ny", vec![row(None, None, None)]),
+            // 空行跳过，只有空单元格的行保留
+            ("a,b,n\n\r\n,,\n", vec![row(None, None, None)]),
+            // 重名的表头取第一列
+            ("a,a\n1,2", vec![row(Some("1"), None, None)]),
+            (
+                "a,b,n\n\"x \"\"y\"\", z\nw\" ,b\"c,\" 7 \"",
+                vec![row(Some("x \"y\", z\nw"), Some("b\"c"), Some(7))],
+            ),
+            // 双引号没有配对：丢弃最后一条
+            ("a,b,n\nx,,\n\"y,1", vec![row(Some("x"), None, None)]),
+            // 全是空白为空单元格，只剩控制字符为空字符串
+            ("a,b,n\n\u{3000},\0,", vec![row(None, Some(""), None)]),
+        ] {
+            assert_eq!(read(content).unwrap(), expected, "{content:?}");
+        }
+        for content in ["a,b,n\n\"x\"y", "a,b,n\n,,z", "a,b,n\n,,\0"] {
+            assert!(read(content).is_err(), "{content:?}");
+        }
+    }
+
+    /// 期望值取自 JDK 17 的 `new BigDecimal(text).longValue()`。
+    #[test]
+    fn long_follows_big_decimal() {
+        for (text, expected) in [
+            ("1", Some(1)),
+            ("+1", Some(1)),
+            ("-1.9", Some(-1)),
+            ("1.", Some(1)),
+            (".5", Some(0)),
+            ("1.25e1", Some(12)),
+            ("1E+3", Some(1000)),
+            ("120e-1", Some(12)),
+            ("1e-9", Some(0)),
+            ("9223372036854775808", Some(i64::MIN)),
+            ("1e19", Some(-8446744073709551616)),
+            ("1e64", Some(0)),
+            ("1e2000000000", Some(0)),
+            ("", None),
+            (".", None),
+            ("-", None),
+            ("+-1", None),
+            ("1e", None),
+            ("1 ", None),
+            ("1.2.3", None),
+            ("0x1", None),
+        ] {
+            assert_eq!(parse_long(text), expected, "{text:?}");
+        }
     }
 
     /// 两个工作表的工作簿，各一行表头一行数据。
