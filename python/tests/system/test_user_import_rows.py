@@ -1,6 +1,12 @@
-"""用户导入的 Excel 行解析（ExcelUtils.read(file, UserImportExcelVO.class)）：表头匹配、字典标签转值、部门编号转换。"""
+"""用户导入的行解析（ExcelUtils.read(file, UserImportExcelVO.class)）：表头匹配、字典标签转值、部门编号转换；CSV 逐条
+对照固定 Java 9be291b8 的实跑结果（tests/framework/fixtures/csv_import_probe.jsonl，由同目录的 CsvImportProbe.java
+生成）。
+"""
 
 from __future__ import annotations
+
+import json
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +14,8 @@ from app.framework.dict import DictData, Dicts
 from app.framework.excel import EMPTY, Sheet, boolean, integer, text
 from app.system.user.router import IMPORT_HEADERS, read_import_rows
 from app.system.user.schemas import UserImportExcelVO
+
+CSV_PROBE = Path(__file__).parents[1] / "framework" / "fixtures" / "csv_import_probe.jsonl"
 
 
 class _FakeDicts:
@@ -56,3 +64,20 @@ async def test_dept_id_not_long_fails_whole_file() -> None:
 
 async def test_empty_content_has_no_rows() -> None:
     assert await read_import_rows(Dicts(_FakeDicts()), b"") == []
+
+
+async def test_csv_matches_java() -> None:
+    """每行为 [内容, 各行字段或根因异常的类名]；内容里单独的 U+DC80..U+DCFF 是原始字节。"""
+    lines = CSV_PROBE.read_text(encoding="utf-8").split("\n")[:-1]
+    assert len(lines) == 136
+    dicts = Dicts(_FakeDicts())
+    for line in lines:
+        text_content, expected = json.loads(line)
+        content = text_content.encode("utf-8", "surrogateescape")
+        if isinstance(expected, str):
+            with pytest.raises(ValueError):
+                await read_import_rows(dicts, content)
+            continue
+        rows = await read_import_rows(dicts, content)
+        fields = [[row.username, row.nickname, row.dept_id, row.email, row.mobile, row.sex, row.status] for row in rows]
+        assert fields == expected, text_content

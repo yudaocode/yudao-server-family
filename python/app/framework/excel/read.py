@@ -1,8 +1,9 @@
-"""Excel 导入，对应 Java ExcelUtils#read(file, head)，规则同 Go 参照 `go/internal/framework/excel/read.go`：
+"""Excel 导入，对应 Java ExcelUtils#read(file, head)，规则同 Go 参照 `go/internal/framework/excel/read.go`。
 
+同 Fesod 按文件头识别 XLSX、XLS，其它内容都按 CSV 读（`csv_records.py`、`_read_csv`）；XLS（BIFF）不支持。XLSX 的规则：
 读取全部工作表（不含图表页），每个工作表第一行为表头，按表头文字（同名时取第一列）匹配列，跳过空行；文本按 Java
 String#trim 去首尾空白（Fesod autoTrim），去完为空按空单元格。任何一个工作表解析失败都整体报错，调用方在解析成功之后
-才写库。只支持 XLSX（zip 包）：逐条目解压检查，实际解压总量不超过 MAX_UNZIPPED_BYTES，单个条目解压超过 100 KB 后
+才写库。压缩包逐条目解压检查，实际解压总量不超过 MAX_UNZIPPED_BYTES，单个条目解压超过 100 KB 后
 压缩比不超过 100 倍（POI ZipSecureFile 的最小压缩比 0.01）；`.xml`、`.rels` 条目按严格 XML 检查（结束标签与嵌套不对
 即失败，同 Java SAX）。
 """
@@ -18,6 +19,8 @@ from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree
 
 from app.framework.common.util.convert import NumberFormatError, big_decimal_int
+from app.framework.common.util.text import has_text
+from app.framework.excel.csv_records import read_records
 
 # 导入文件解压后的总字节上限（Java 没有总量上限，与 Go、Rust 一致）
 MAX_UNZIPPED_BYTES = 256 << 20
@@ -27,6 +30,9 @@ _ZIP_GRACE_ENTRY_BYTES = 100 << 10
 _ZIP_MAX_INFLATE_RATIO = 100
 _MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+# Fesod ExcelTypeEnum 识别 XLSX、XLS 的文件头
+_XLSX_MAGIC = b"PK\x03\x04"
+_XLS_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
 
 
@@ -35,10 +41,10 @@ class ExcelFormatError(ValueError):
 
 
 class UnsupportedFormatError(ExcelFormatError):
-    """不是 XLSX（Java Fesod 还能读 XLS 与 CSV）。"""
+    """内容是 XLS（BIFF），Java Fesod 能读。"""
 
     def __init__(self) -> None:
-        super().__init__("只支持 xlsx 格式的 Excel 文件")
+        super().__init__("不支持 xls（BIFF）格式的 Excel 文件")
 
 
 _EMPTY = 0
@@ -113,8 +119,10 @@ def read(content: bytes) -> list[Row]:
     """ExcelUtils#read(file, head)：内容为空时返回空列表。"""
     if not content:
         return []
-    if not content.startswith(b"PK"):
+    if content.startswith(_XLS_MAGIC):
         raise UnsupportedFormatError
+    if not content.startswith(_XLSX_MAGIC):
+        return _read_csv(content)
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
     except zipfile.BadZipFile as error:
@@ -131,8 +139,18 @@ def read(content: bytes) -> list[Row]:
             sheet_rows = _read_sheet(data, shared)
         except ExcelFormatError as error:
             raise ExcelFormatError(f"Excel 工作表「{name}」解析失败: {error}") from error
-        rows.extend(_to_rows(sheet_rows))
+        rows.extend(_to_rows(sheet_rows, skip_blank=True))
     return rows
+
+
+def _read_csv(content: bytes) -> list[Row]:
+    """第一条记录为表头。单元格都是文本：没有内容或全是空白（Character#isWhitespace）时为空单元格，否则按 String#trim
+    去首尾空白，只剩控制字符时是空串。与工作表不同，全是空单元格的行（如 `,,`）也算一行数据。"""
+    rows = [
+        [_Value(_STRING, _java_trim(value)) if value and has_text(value) else _NONE for value in record]
+        for record in read_records(content)
+    ]
+    return _to_rows(rows, skip_blank=False)
 
 
 def _check_package(archive: zipfile.ZipFile) -> dict[str, ElementTree.Element]:
@@ -354,8 +372,8 @@ def _java_trim(value: str) -> str:
     return value[start:end]
 
 
-def _to_rows(sheet_rows: list[list[_Value]]) -> list[Row]:
-    """第一行为表头，其余非空行为数据。"""
+def _to_rows(sheet_rows: list[list[_Value]], *, skip_blank: bool) -> list[Row]:
+    """第一行为表头，其余为数据；skip_blank 为真时跳过空行。"""
     if not sheet_rows:
         return []
     columns: dict[str, int] = {}
@@ -368,7 +386,9 @@ def _to_rows(sheet_rows: list[list[_Value]]) -> list[Row]:
             continue
         if name and name not in columns:
             columns[name] = index
-    return [Row(columns, cells) for cells in sheet_rows[1:] if any(cell.kind != _EMPTY for cell in cells)]
+    return [
+        Row(columns, cells) for cells in sheet_rows[1:] if not skip_blank or any(cell.kind != _EMPTY for cell in cells)
+    ]
 
 
 __all__ = ["MAX_UNZIPPED_BYTES", "ExcelFormatError", "Row", "UnsupportedFormatError", "read"]

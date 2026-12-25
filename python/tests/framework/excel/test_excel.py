@@ -194,9 +194,9 @@ def test_read_sheets_headers_and_cell_types() -> None:
 def test_read_rejects_broken_files() -> None:
     assert read(b"") == []
     with pytest.raises(UnsupportedFormatError):
-        read(b"\xd0\xcf\x11\xe0 xls")
+        read(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 xls")
     with pytest.raises(ExcelFormatError):
-        read(b"PK not a zip")
+        read(b"PK\x03\x04 not a zip")
     # 第二个工作表结束标签不匹配：整体失败
     good = '<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c></row>'
     with pytest.raises(ExcelFormatError):
