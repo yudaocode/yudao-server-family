@@ -1,198 +1,104 @@
-//! 按流读取上传的 multipart 请求，上限以及缺少部件与格式错误的区分同 Tomcat 与 Spring
-//! `StandardServletMultipartResolver`。
+//! 读取上传的 multipart 请求，上限以及缺少部件与格式错误的区分同 Tomcat 与 Spring
+//! `StandardServletMultipartResolver`。正文的切分见 [`super::multipart_stream`]。
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use axum::body::Bytes;
+use axum::extract::{FromRequest, Request};
+use axum::http::header::CONTENT_TYPE;
 
-use axum::body::Body;
-use axum::extract::{FromRequest, Multipart, Request};
-use axum::http::HeaderValue;
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
-use futures_util::StreamExt;
-
-use super::form::{
-    MAX_FORM_SIZE, MAX_PART_HEADER_SIZE, MAX_PARTS, disposition_parts, part_header_size,
-    upload_too_large,
-};
+use super::form::{MAX_FORM_SIZE, disposition_parts, upload_too_large};
+use super::multipart_stream::{Failure, split};
 use crate::common::exception::{Error, Result};
+use crate::common::util::str::decode_utf8;
 use crate::web::multipart_error;
 
-/// 单个部件的内容上限，对应 Java `spring.servlet.multipart.max-file-size`。
-const MAX_PART_SIZE: usize = 16 * 1024 * 1024;
-
-/// 读完的表单部件。
+/// 表单部件。
 pub struct Part {
     pub name: String,
     /// `Content-Disposition` 原文。
     pub disposition: String,
     /// `Content-Disposition` 带 `filename` 或 `filename*`，值可以为空。
     pub is_file: bool,
-    pub content: Vec<u8>,
+    pub content: Bytes,
 }
 
 impl Part {
     /// 文本字段的值。同 Tomcat，不看部件自己声明的字符集，一律按 UTF-8 解码。
     pub fn text(&self) -> String {
-        String::from_utf8_lossy(&self.content).into_owned()
+        decode_utf8(&self.content)
     }
 }
 
-/// `multipart/*` 请求的部件。部件头、部件数、单个部件、文本字段合计超过上限时报「上传文件过大」；格式错误（部件截断、
-/// 缺少 boundary、`Content-Disposition` 的参数没有等号）按系统异常返回，对应 Java `MultipartException`；正文里没有出现
-/// 边界时视为没有部件，由调用方按缺少文件处理。
-pub struct MultipartReader {
-    parts: Multipart,
-    /// 正文里出现过边界。解析库对「没有边界」与「部件头被截断」报同一个错误，由这里区分。
-    boundary_seen: Arc<AtomicBool>,
-    count: usize,
-    text_size: usize,
-    /// 有 `Content-Disposition` 的参数没有等号。Tomcat 先检查完全部上限，Spring 再解析这个头，所以读完才报错。
-    invalid_disposition: bool,
+/// `multipart/*` 请求的全部部件，不是 `multipart/*` 时返回 `None`。部件头、部件数、单个部件、文本字段合计超过上限时报
+/// 「上传文件过大」；格式错误（部件截断、缺少 boundary、`Content-Disposition` 的参数没有等号）按系统异常返回，对应 Java
+/// `MultipartException`；正文里没有边界时没有部件，由调用方按缺少文件处理。
+pub async fn multipart_parts(request: Request) -> Result<Option<Vec<Part>>> {
+    let content_type = request.headers().get(CONTENT_TYPE).cloned();
+    let Some(content_type) = content_type.filter(|value| {
+        value
+            .as_bytes()
+            .get(..10)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"multipart/"))
+    }) else {
+        return Ok(None);
+    };
+    let body = Bytes::from_request(request, &())
+        .await
+        .map_err(|error| multipart_error(error.status(), error))?;
+    parse_parts(content_type.as_bytes(), &body).map(Some)
 }
 
-impl MultipartReader {
-    /// 不是 `multipart/*` 时返回 `None`。
-    pub async fn open(mut request: Request) -> Result<Option<Self>> {
-        let content_type = request
-            .headers()
-            .get(CONTENT_TYPE)
-            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
-            .unwrap_or_default();
-        let params = disposition_parts(&content_type);
-        if !params[0].to_ascii_lowercase().starts_with("multipart/") {
-            return Ok(None);
-        }
-        let boundary = params
-            .iter()
-            .skip(1)
-            .filter_map(|param| param.split_once('='))
-            .find(|(name, _)| name.trim().eq_ignore_ascii_case("boundary"))
-            .map(|(_, value)| format!("--{}", value.trim().trim_matches('"')))
-            .ok_or_else(|| Error::internal("multipart 请求缺少 boundary"))?;
-        // Spring 对 `multipart/` 开头的类型都按表单解析，解析库只认 `multipart/form-data`
-        let content_type = format!("multipart/form-data; {}", params[1..].join("; "));
-        request.headers_mut().insert(
-            CONTENT_TYPE,
-            HeaderValue::from_str(&content_type).map_err(Error::internal)?,
-        );
-        let boundary_seen = Arc::new(AtomicBool::new(false));
-        let request = request.map(|body| {
-            let seen = boundary_seen.clone();
-            let mut tail = Vec::new();
-            Body::from_stream(body.into_data_stream().inspect(move |chunk| {
-                let Ok(chunk) = chunk else { return };
-                if seen.load(Ordering::Relaxed) {
-                    return;
-                }
-                // 边界可能跨两个数据块，保留末尾不足一个边界的字节
-                tail.extend_from_slice(chunk);
-                if tail
-                    .windows(boundary.len())
-                    .any(|window| window == boundary.as_bytes())
-                {
-                    seen.store(true, Ordering::Relaxed);
-                    tail = Vec::new();
-                } else {
-                    tail.drain(..tail.len().saturating_sub(boundary.len() - 1));
-                }
-            }))
-        });
-        let parts = Multipart::from_request(request, &())
-            .await
-            .map_err(Error::internal)?;
-        Ok(Some(Self {
-            parts,
-            boundary_seen,
-            count: 0,
-            text_size: 0,
-            invalid_disposition: false,
-        }))
+pub(super) fn parse_parts(content_type: &[u8], body: &Bytes) -> Result<Vec<Part>> {
+    let raw = split(content_type, body).map_err(|failure| match failure {
+        Failure::TooLarge => upload_too_large(),
+        Failure::Malformed(reason) => Error::internal(reason),
+    })?;
+    // 名称、值与各一个分隔符，算法同 Tomcat `Request#parseParts`
+    let text_size: usize = raw
+        .iter()
+        .filter(|part| !part.has_filename)
+        .map(|part| part.name.len() + part.content.len() + 2)
+        .sum();
+    if text_size > MAX_FORM_SIZE {
+        return Err(upload_too_large());
     }
-
-    /// 下一个有 `name` 的 `form-data` 部件，读入全部内容。其它部件跳过，只检查部件头大小。
-    pub async fn next_part(&mut self) -> Result<Option<Part>> {
-        loop {
-            let mut field = match self.parts.next_field().await {
-                Ok(Some(field)) => field,
-                Ok(None) => break,
-                Err(error) => {
-                    let error = multipart_error(error.status(), error);
-                    if matches!(error, Error::Internal(_))
-                        && !self.boundary_seen.load(Ordering::Relaxed)
-                    {
-                        return Ok(None);
-                    }
-                    return Err(error);
-                }
-            };
-            if part_header_size(field.headers()) > MAX_PART_HEADER_SIZE {
-                return Err(upload_too_large());
-            }
-            let disposition = field
-                .headers()
-                .get(CONTENT_DISPOSITION)
-                .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
-                .unwrap_or_default();
-            let params = disposition_parts(&disposition);
-            let Some(name) = field
-                .name()
-                .filter(|_| params[0].eq_ignore_ascii_case("form-data"))
-                .map(str::to_owned)
-            else {
-                continue;
-            };
-            self.count += 1;
-            if self.count > MAX_PARTS {
-                return Err(upload_too_large());
-            }
-            let mut content = Vec::new();
-            while let Some(chunk) = field
-                .chunk()
-                .await
-                .map_err(|error| multipart_error(error.status(), error))?
-            {
-                if content.len() + chunk.len() > MAX_PART_SIZE {
-                    return Err(upload_too_large());
-                }
-                content.extend_from_slice(&chunk);
-            }
-            let mut is_file = false;
-            for param in params.iter().skip(1).filter(|param| !param.is_empty()) {
-                match param.split_once('=') {
-                    Some((key, _)) => {
-                        is_file |= key.eq_ignore_ascii_case("filename")
-                            || key.eq_ignore_ascii_case("filename*");
-                    }
-                    None => self.invalid_disposition = true,
-                }
-            }
-            if !is_file {
-                self.text_size += name.len() + content.len() + 2;
-            }
-            return Ok(Some(Part {
-                name,
-                disposition,
+    let mut parts = Vec::with_capacity(raw.len());
+    for part in raw {
+        let is_file = has_filename(&part.disposition)?;
+        // Tomcat 与 Spring 判断不一致（如 `filename =a`）：既不是文件，也不是请求参数
+        if is_file == part.has_filename {
+            parts.push(Part {
+                name: part.name,
+                disposition: part.disposition,
                 is_file,
-                content,
-            }));
+                content: body.slice(part.content),
+            });
         }
-        if self.text_size > MAX_FORM_SIZE {
-            return Err(upload_too_large());
-        }
-        if self.invalid_disposition {
-            return Err(Error::internal("Content-Disposition 的参数没有等号"));
-        }
-        Ok(None)
     }
+    Ok(parts)
+}
+
+/// Spring `ContentDisposition#parse` 是否得到文件名；参数没有等号时报错。
+fn has_filename(disposition: &str) -> Result<bool> {
+    let mut found = false;
+    for param in disposition_parts(disposition)
+        .iter()
+        .skip(1)
+        .filter(|param| !param.is_empty())
+    {
+        let (key, _) = param
+            .split_once('=')
+            .ok_or_else(|| Error::internal("Content-Disposition 的参数没有等号"))?;
+        found |= key.eq_ignore_ascii_case("filename") || key.eq_ignore_ascii_case("filename*");
+    }
+    Ok(found)
 }
 
 #[cfg(test)]
 mod tests {
     use axum::Router;
-    use axum::body::Bytes;
+    use axum::body::Body;
     use axum::extract::DefaultBodyLimit;
     use axum::routing::post;
-    use futures_util::stream;
     use tower::ServiceExt;
 
     use super::*;
@@ -202,14 +108,8 @@ mod tests {
 
     /// 读完全部部件：返回部件数，或错误码。
     async fn read(request: Request) -> std::result::Result<usize, i32> {
-        let Some(mut parts) = MultipartReader::open(request).await.map_err(|e| e.code())? else {
-            return Ok(0);
-        };
-        let mut count = 0;
-        while parts.next_part().await.map_err(|e| e.code())?.is_some() {
-            count += 1;
-        }
-        Ok(count)
+        let parts = multipart_parts(request).await.map_err(|e| e.code())?;
+        Ok(parts.map_or(0, |parts| parts.len()))
     }
 
     fn request(content_type: &str, body: impl Into<Body>) -> Request {
@@ -234,6 +134,27 @@ mod tests {
             ("hello world".to_owned(), Ok(0)),
             ("--x--\r\n".to_owned(), Ok(0)),
             (FILE.replace("--x", "--y") + "\r\n--y--\r\n", Ok(0)),
+            // 边界之后不是换行就算结束
+            (format!("{FILE}\r\n--x"), Ok(1)),
+            (format!("{FILE}\r\n--x?"), Ok(1)),
+            (format!("{FILE}\r\n--xyz\r\n{FILE}"), Ok(1)),
+            // 没有冒号的部件头行忽略，折行接在上一行之后
+            (
+                format!("{FILE}\r\n--x--\r\n").replace("--x\r\nC", "--x\r\nbroken header\r\nC"),
+                Ok(1),
+            ),
+            (
+                format!("{FILE}\r\n--x--\r\n").replace("; name", ";\r\n name"),
+                Ok(1),
+            ),
+            // multipart/mixed 的部件是一组同名文件
+            (
+                "--x\r\nContent-Disposition: form-data; name=\"file\"\r\nContent-Type: multipart/mixed; boundary=y\r\n\r\n\
+                 --y\r\nContent-Disposition: attachment; filename=\"1\"\r\n\r\na\r\n\
+                 --y\r\nContent-Disposition: attachment; filename=\"2\"\r\n\r\nb\r\n--y--\r\n--x--\r\n"
+                    .to_owned(),
+                Ok(2),
+            ),
             // 格式错误
             (FILE.to_owned(), Err(500)),
             (format!("{FILE}\r\n"), Err(500)),
@@ -291,6 +212,8 @@ mod tests {
             let pad = "p".repeat(total - used);
             format!("--x\r\nContent-Disposition: {disposition}\r\nX-Pad: {pad}\r\n\r\nabc\r\n")
         };
+        // 冒号后没有空格，原始字节数少一
+        let compact = |total: usize| header(FILE, total + 1).replace("X-Pad: ", "X-Pad:");
         let app = Router::new()
             .route(
                 "/",
@@ -300,6 +223,8 @@ mod tests {
         for (name, body, expected) in [
             ("部件头 512", header(FILE, 512), Ok::<usize, i32>(1)),
             ("部件头 513", header(FILE, 513), Err(400)),
+            ("部件头 512，冒号后没有空格", compact(512), Ok(1)),
+            ("部件头 513，冒号后没有空格", compact(513), Err(400)),
             ("无 name 部件头 513", header("form-data", 513), Err(400)),
             ("部件 50", part(TEXT, 1).repeat(50), Ok(50)),
             ("部件 51", part(TEXT, 1).repeat(51), Err(400)),
@@ -349,9 +274,8 @@ mod tests {
                 "--x\r\nContent-Disposition: form-data; name=\"a\"\r\n{extra}\r\n{value}\r\n--x--\r\n"
             );
             let request = request("multipart/form-data; boundary=x", body);
-            let mut parts = MultipartReader::open(request).await.unwrap().unwrap();
-            let part = parts.next_part().await.unwrap().unwrap();
-            assert_eq!((part.text().as_str(), part.is_file), (value, false));
+            let parts = multipart_parts(request).await.unwrap().unwrap();
+            assert_eq!((parts[0].text().as_str(), parts[0].is_file), (value, false));
         }
     }
 
@@ -375,29 +299,5 @@ mod tests {
                 .unwrap();
             assert_eq!(text, "Err(400)");
         }
-    }
-
-    /// 边界逐字节到达时照样识别。
-    #[tokio::test]
-    async fn boundary_across_chunks() {
-        let chunks = |body: &str| {
-            let bytes: Vec<_> = body
-                .bytes()
-                .map(|byte| Ok::<_, std::io::Error>(Bytes::from(vec![byte])))
-                .collect();
-            Body::from_stream(stream::iter(bytes))
-        };
-        let content_type = "multipart/form-data; boundary=boundary";
-        let part = "--boundary\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n";
-        let complete = format!("{part}--boundary--\r\n");
-        assert_eq!(read(request(content_type, chunks(&complete))).await, Ok(1));
-        assert_eq!(
-            read(request(content_type, chunks(&part[..30]))).await,
-            Err(500)
-        );
-        assert_eq!(
-            read(request(content_type, chunks("--boundar"))).await,
-            Ok(0)
-        );
     }
 }

@@ -10,7 +10,7 @@ use validator::{ValidationErrors, ValidationErrorsKind};
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::excel::{ExcelRow, read_excel_blocking};
 use yudao_framework::security::{Authorize, Caller};
-use yudao_framework::web::{MultipartReader, RequestParams};
+use yudao_framework::web::{RequestParams, multipart_parts};
 use yudao_framework::{Error, Result};
 
 use super::dto::UserSaveReqVo;
@@ -258,15 +258,13 @@ pub(super) async fn import_users(
     request: Request,
 ) -> Result<CommonResult<UserImportResult>> {
     let mut params = RequestParams::from_query(request.uri().query().unwrap_or_default());
-    let mut file: Option<Vec<u8>> = None;
-    if let Some(mut multipart) = MultipartReader::open(request).await? {
-        while let Some(part) = multipart.next_part().await? {
-            if !part.is_file {
-                let value = part.text();
-                params.append(part.name, value);
-            } else if part.name == "file" {
-                file.get_or_insert(part.content);
-            }
+    let mut file = None;
+    for part in multipart_parts(request).await?.unwrap_or_default() {
+        if !part.is_file {
+            let value = part.text();
+            params.append(part.name, value);
+        } else if part.name == "file" {
+            file.get_or_insert(part.content);
         }
     }
     // 缺少文件部件（`MissingServletRequestPartException`）或不是 multipart（`MultipartException`）时，Java 由默认异常
@@ -275,7 +273,7 @@ pub(super) async fn import_users(
     let update_support = params.optional_bool("updateSupport")?.unwrap_or(false);
     // Spring 先绑定 file、updateSupport，再走 @PreAuthorize
     auth.has_permission("system:user:import").await?;
-    let rows = read_rows(&ctx, content).await?;
+    let rows = read_rows(&ctx, content.into()).await?;
     let actor = Actor::load(&ctx, caller).await?;
     let result = UserService::new(&ctx, &actor)
         .import_user_list(rows, update_support)

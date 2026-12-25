@@ -9,7 +9,7 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, MultipartReader, RequestParams, ValidatedJson};
+use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, RequestParams, ValidatedJson, multipart_parts};
 use yudao_framework::{Error, Result};
 
 use super::dto::{
@@ -114,19 +114,17 @@ async fn upload_file(
     caller: Caller,
     request: Request,
 ) -> Result<CommonResult<String>> {
-    let mut file: Option<(Option<String>, Vec<u8>)> = None;
+    let mut file = None;
     let mut directories: Vec<String> = Vec::new();
-    if let Some(mut multipart) = MultipartReader::open(request).await? {
-        while let Some(part) = multipart.next_part().await? {
-            // 文件与表单字段按 Spring `ContentDisposition#parse` 区分（见 `disposition`）
-            let filename = disposition::filename(&part.disposition);
-            match part.name.as_str() {
-                "file" if filename.is_some() => {
-                    file.get_or_insert((filename, part.content));
-                }
-                "directory" => directories.push(part.text()),
-                _ => {}
+    for part in multipart_parts(request).await?.unwrap_or_default() {
+        // 文件与表单字段按 Spring `ContentDisposition#parse` 区分（见 `disposition`）
+        let filename = disposition::filename(&part.disposition);
+        match part.name.as_str() {
+            "file" if filename.is_some() => {
+                file.get_or_insert((filename, part.content));
             }
+            "directory" => directories.push(part.text()),
+            _ => {}
         }
     }
     let Some((name, content)) = file else {
@@ -140,7 +138,7 @@ async fn upload_file(
         &ctx.db,
         &ctx.file_clients,
         caller.operator(),
-        content,
+        content.into(),
         name,
         directory.as_deref(),
     )
