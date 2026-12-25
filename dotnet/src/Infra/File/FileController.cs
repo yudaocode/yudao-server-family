@@ -17,9 +17,12 @@ namespace Yudao.Module.Infra.File;
 [Route("admin-api/infra/file")]
 public sealed partial class FileController(IFileService fileService, ILogger<FileController> logger) : ControllerBase
 {
+    private const string MultipartFileType = "org.springframework.web.multipart.MultipartFile";
+
     /// <summary>
     /// FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录，多个值逗号连接）。multipart 里有多个
-    /// file 部件时取第一个。上传是写入链，不接收请求取消信号。
+    /// file 部件时取第一个；没有文件部件、只有名为 file 的参数（文本字段或查询串）时是类型错误，先于必填与目录校验。上传是写入链，
+    /// 不接收请求取消信号。
     /// </summary>
     [EndpointSummary("上传文件")]
     [HttpPost("upload")]
@@ -28,6 +31,14 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
         // StandardMultipartHttpServletRequest#getFile：名为 file、Spring 取得到文件名的第一个文件部件（解析失败已由 SecurityGuard 报错）
         var form = await ServletMultipart.GetAsync(HttpContext);
         var file = form?.GetFile("file");
+        if (file is null && await ServletParameters.GetAllAsync(HttpContext, "file") is { Count: > 0 } texts)
+        {
+            var source = texts.Count > 1 ? "java.lang.String[]" : "java.lang.String";
+            throw ServiceException.InvalidParam(
+                $"Failed to convert property value of type '{source}' to required type '{MultipartFileType}' for property 'file'; "
+                + $"Cannot convert value of type '{source}' to required type '{MultipartFileType}' for property 'file': "
+                + "no matching editors or conversion strategy found");
+        }
         var directories = await ServletParameters.GetAllAsync(HttpContext, "directory");
         var directory = directories.Count == 0 ? null : string.Join(",", directories);
         if (file is null)

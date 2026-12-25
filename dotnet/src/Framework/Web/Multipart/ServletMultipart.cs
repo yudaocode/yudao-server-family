@@ -37,7 +37,7 @@ public static class ServletMultipart
     /// <summary>表单部件数上限（Tomcat Connector maxPartCount 默认 50）。</summary>
     internal const int MaxParts = 50;
 
-    /// <summary>部件头的字节数上限（Tomcat maxPartHeaderSize 512）。</summary>
+    /// <summary>部件头的字节数上限（Tomcat maxPartHeaderSize 512，含结尾的空行）。</summary>
     internal const int MaxHeaderBytes = 512;
 
     /// <summary>文本字段合计的字节数上限（Tomcat maxPostSize 2 MiB，只算文本字段）。</summary>
@@ -227,11 +227,11 @@ public static class ServletMultipart
         section.Headers is { } headers && headers.TryGetValue(name, out var values) && values.Count > 0 ? values[0] ?? "" : "";
 
     /// <summary>
-    /// 部件头的字节数（<c>名称: 值\r\n</c> 逐项累加，同 Go headerBytes）。
+    /// 部件头的字节数：<c>名称: 值\r\n</c> 逐项累加，再加结尾空行的 2 个字节（Tomcat MultipartStream#readHeaders 逐字节计到空行结束）。
     /// </summary>
     private static long HeaderBytes(MultipartSection section)
     {
-        long size = 0;
+        long size = 2;
         if (section.Headers is not { } headers)
         {
             return size;

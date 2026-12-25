@@ -347,6 +347,21 @@ public class MultipartParserTests
         withFile.Dispose();
     }
 
+    /// <summary>Tomcat 从边界的下一行数到空行为止，结尾的 <c>\r\n\r\n</c> 都算在内：512 字节通过，513 起超限。</summary>
+    [Theory]
+    [InlineData(512, MultipartFailure.None)]
+    [InlineData(513, MultipartFailure.TooLarge)]
+    [InlineData(514, MultipartFailure.TooLarge)]
+    [InlineData(515, MultipartFailure.TooLarge)]
+    public async Task PartHeaderLimitCountsTheBlankLine(int size, MultipartFailure expected)
+    {
+        const string prefix = "Content-Disposition: form-data; name=\"a\"; filename=\"a.txt\"\r\nX-Pad: ";
+        var part = MultipartBodies.Raw(prefix + new string('p', size - prefix.Length - "\r\n\r\n".Length), "");
+        Assert.Equal(size, part.Length);
+        using var form = await ParseAsync(MultipartBodies.Build("x", [part]));
+        Assert.Equal(expected, form.Failure);
+    }
+
     [Fact]
     public async Task PartHeaderOver512BytesFails()
     {
