@@ -28,6 +28,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 hmac = "0.13"
 lettre = { version = "0.11.25", default-features = false, features = ["smtp-transport", "builder", "tokio1", "tokio1-rustls", "rustls-native-certs", "ring"] }
+memchr = "2.8.3"
 percent-encoding = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # 推送 MQ 发送器（yudao-framework 的可选特性 kafka、rabbitmq、rocketmq），默认构建不引入

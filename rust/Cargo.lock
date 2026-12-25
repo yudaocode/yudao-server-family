@@ -7105,6 +7105,7 @@ dependencies = [
  "http-body-util",
  "image",
  "lapin",
+ "memchr",
  "quick-xml",
  "rand 0.10.4",
  "redis",

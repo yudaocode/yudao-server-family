@@ -7,6 +7,8 @@
 
 use std::ops::Range;
 
+use memchr::memmem::find;
+
 use crate::common::util::str::{decode_utf8, is_java_whitespace, trim_space_and_c0_controls};
 
 /// Tomcat Connector 默认的部件数、部件头大小上限（`maxPartCount`、`maxPartHeaderSize`）。
@@ -223,10 +225,4 @@ fn parameter(text: &str, separator: char, key: &str) -> Option<Option<String>> {
         }
     }
     found
-}
-
-fn find(content: &[u8], needle: &[u8]) -> Option<usize> {
-    content
-        .windows(needle.len())
-        .position(|window| window[0] == needle[0] && window == needle)
 }

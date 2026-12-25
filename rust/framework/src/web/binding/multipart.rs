@@ -360,6 +360,32 @@ mod tests {
         }
     }
 
+    /// 浏览器生成的边界：以一串 `-` 开头，文件内容里也可以有整行的 `-` 或边界的前半段。
+    #[tokio::test]
+    async fn browser_boundaries() {
+        for boundary in [
+            "----WebKitFormBoundary7MA4YWxkTrZu0gW",
+            "---------------------------735323031399963166993862150",
+        ] {
+            let content = format!(
+                "标题\r\n{}\r\n--{}\r\n正文\r\n",
+                "-".repeat(80),
+                &boundary[..30]
+            );
+            let body = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\n文档\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.md\"\r\nContent-Type: text/markdown\r\n\r\n{content}\r\n\
+                 --{boundary}--\r\n"
+            );
+            let request = request(&format!("multipart/form-data; boundary={boundary}"), body);
+            let parts = read_parts(request).await.unwrap();
+            assert_eq!(parts.len(), 2, "{boundary}");
+            assert_eq!(parts[0].text(), "文档");
+            assert_eq!(parts[1].filename.as_deref(), Some("a.md"));
+            assert_eq!(parts[1].text(), content);
+        }
+    }
+
     /// 部件声明的字符集不影响解码，字节顺序标记保留。
     #[tokio::test]
     async fn text_is_utf8() {
