@@ -149,19 +149,23 @@ impl RequestParams {
 
     /// 对应 `@RequestParam(required = false) Boolean name`：Spring `StringToBooleanConverter`，
     /// trim 后为空视同缺失；true/on/yes/1 与 false/off/no/0（忽略大小写）；其余为
-    /// `请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Boolean'; Invalid boolean value '…'`。
-    /// 多个值时只取第一个。
+    /// `请求参数类型错误:Method parameter '{name}': Failed to convert value of type 'java.lang.String' to required type 'java.lang.Boolean'; Invalid boolean value […]`。
+    /// 多个值时只取第一个；它不合法时 Spring 改用 `CustomBooleanEditor`，提示里是全部值用 `,` 连接。
     pub fn optional_bool(&self, name: &str) -> Result<Option<bool>> {
-        let Some(raw) = self.all(name).first().copied() else {
+        let values = self.all(name);
+        let Some(raw) = values.first() else {
             return Ok(None);
         };
         match raw.trim().to_ascii_lowercase().as_str() {
             "" => Ok(None),
             "true" | "on" | "yes" | "1" => Ok(Some(true)),
             "false" | "off" | "no" | "0" => Ok(Some(false)),
-            _ => Err(Error::bad_request(format!(
-                "请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Boolean'; Invalid boolean value '{raw}'"
-            ))),
+            _ => Err(type_mismatch(
+                name,
+                super::super::page::source_type(values.len()),
+                "java.lang.Boolean",
+                &format!("Invalid boolean value [{}]", values.join(",")),
+            )),
         }
     }
 
@@ -552,7 +556,17 @@ mod tests {
         assert_eq!(flag("flag=on&flag=0"), Ok(Some(true)));
         assert_eq!(flag("flag=0"), Ok(Some(false)));
         assert_eq!(flag("flag[]=no"), Ok(Some(false)));
-        assert_eq!(flag("flag=x"), Err("请求参数类型错误:Failed to convert value of type 'java.lang.String' to required type 'java.lang.Boolean'; Invalid boolean value 'x'".to_owned()));
+        for (query, source, value) in [
+            ("flag=+x", "java.lang.String", " x"),
+            ("flag=x&flag=true", "java.lang.String[]", "x,true"),
+        ] {
+            assert_eq!(
+                flag(query),
+                Err(format!(
+                    "请求参数类型错误:Method parameter 'flag': Failed to convert value of type '{source}' to required type 'java.lang.Boolean'; Invalid boolean value [{value}]"
+                ))
+            );
+        }
         let mut params = RequestParams::from_query("flag=yes");
         params.append("flag".into(), "false".into());
         assert_eq!(

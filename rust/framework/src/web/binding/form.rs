@@ -2,15 +2,15 @@
 
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Multipart, Request};
-use axum::http::StatusCode;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::{HeaderMap, StatusCode};
 
 use crate::common::exception::{Error, Result};
 
 /// Tomcat Connector 默认 maxPostSize 2 MiB，maxPartCount 50，maxPartHeaderSize 512。
-const MAX_FORM_SIZE: usize = 2 * 1024 * 1024;
-const MAX_PARTS: usize = 50;
-const MAX_PART_HEADER_SIZE: usize = 512;
+pub(super) const MAX_FORM_SIZE: usize = 2 * 1024 * 1024;
+pub(super) const MAX_PARTS: usize = 50;
+pub(super) const MAX_PART_HEADER_SIZE: usize = 512;
 
 /// 按 `;` 切分，双引号内的 `;` 不切（`\"` 不结束引号），各段去首尾空白。
 pub fn disposition_parts(header: &str) -> Vec<String> {
@@ -86,8 +86,17 @@ pub(crate) async fn form_parameter(request: &mut Request, key: &str) -> Result<O
     }
 }
 
-fn upload_too_large() -> Error {
+pub(super) fn upload_too_large() -> Error {
     Error::bad_request("上传文件过大，请调整后重试".to_owned())
+}
+
+/// 部件头的字节数，含每行的 `: `、换行与结尾的空行（Tomcat `MultipartStream#readHeaders` 的算法）。
+pub(super) fn part_header_size(headers: &HeaderMap) -> usize {
+    let lines: usize = headers
+        .iter()
+        .map(|(name, value)| name.as_str().len() + value.len() + 4)
+        .sum();
+    lines + 2
 }
 
 async fn multipart_parameter(copy: Request, key: &str) -> Result<Option<String>> {
@@ -98,12 +107,7 @@ async fn multipart_parameter(copy: Request, key: &str) -> Result<Option<String>>
     let mut count = 0;
     let mut text_size = 0;
     while let Some(field) = fields.next_field().await.map_err(Error::internal)? {
-        let header_size: usize = field
-            .headers()
-            .iter()
-            .map(|(k, v)| k.as_str().len() + v.len() + 4)
-            .sum();
-        if header_size > MAX_PART_HEADER_SIZE {
+        if part_header_size(field.headers()) > MAX_PART_HEADER_SIZE {
             return Err(upload_too_large());
         }
         let Some(name) = field.name() else { continue };
@@ -131,7 +135,7 @@ async fn multipart_parameter(copy: Request, key: &str) -> Result<Option<String>>
             continue;
         }
         let selected = name == key && result.is_none();
-        text_size += name.len() + 1;
+        text_size += name.len() + 2;
         let data = field.bytes().await.map_err(Error::internal)?;
         text_size += data.len();
         if text_size > MAX_FORM_SIZE {

@@ -1,7 +1,6 @@
 //! 用户导入，对应 Java `UserController#importExcel`、`UserImportExcelVO`、`UserImportRespVO`
 //! 与 `AdminUserServiceImpl#importUserList`（业务流程在 [`super::service`]）。
 
-use axum::extract::multipart::MultipartError;
 use axum::extract::{Request, State};
 use sea_orm::ActiveValue;
 use serde::Serialize;
@@ -11,7 +10,7 @@ use validator::{ValidationErrors, ValidationErrorsKind};
 use yudao_framework::common::pojo::CommonResult;
 use yudao_framework::excel::{ExcelRow, read_excel_blocking};
 use yudao_framework::security::{Authorize, Caller};
-use yudao_framework::web::{MultipartReader, RequestParams, multipart_error};
+use yudao_framework::web::{MultipartReader, RequestParams};
 use yudao_framework::{Error, Result};
 
 use super::dto::UserSaveReqVo;
@@ -261,19 +260,12 @@ pub(super) async fn import_users(
     let mut params = RequestParams::from_query(request.uri().query().unwrap_or_default());
     let mut file: Option<Vec<u8>> = None;
     if let Some(mut multipart) = MultipartReader::open(request).await? {
-        let failed = |error: MultipartError| multipart_error(error.status(), error);
-        while let Some(field) = multipart.next_field().await? {
-            match field.name().map(str::to_owned) {
-                Some(name) if name == "file" && field.file_name().is_some() => {
-                    if file.is_none() {
-                        file = Some(field.bytes().await.map_err(failed)?.to_vec());
-                    }
-                }
-                Some(name) if field.file_name().is_none() => {
-                    let value = field.text().await.map_err(failed)?;
-                    params.append(name, value);
-                }
-                _ => {}
+        while let Some(part) = multipart.next_part().await? {
+            if !part.is_file {
+                let value = part.text();
+                params.append(part.name, value);
+            } else if part.name == "file" {
+                file.get_or_insert(part.content);
             }
         }
     }

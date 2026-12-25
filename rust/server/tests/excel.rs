@@ -643,11 +643,14 @@ async fn import_without_file_part() {
     );
 }
 
-/// multipart 损坏时两个上传入口都按系统异常返回；正文里没有边界时算缺少文件，上传接口报 400。期望值取自固定 Java
+/// multipart 损坏时两个上传入口都按系统异常返回，超过上限报 400；正文里没有边界时算缺少文件，上传接口报 400。期望值取自固定 Java
 /// 9be291b8 的真实控制器与内嵌 Tomcat 对同样请求的返回。
 #[tokio::test]
 #[ignore = "需要 YUDAO_TEST_DATABASE_URL/YUDAO_TEST_REDIS_URL 指向专用 MySQL 与 Redis"]
-async fn broken_multipart_is_a_system_error() {
+async fn broken_or_oversized_multipart() {
+    const BROKEN: &str = "系统异常";
+    const TOO_LARGE: &str = "上传文件过大，请调整后重试";
+    const MISSING: &str = "请求参数不正确:文件附件不能为空";
     let app = TestApp::new().await;
     let fixture = Fixture::new("excmp");
     fixture.cleanup(&app.db).await;
@@ -661,26 +664,58 @@ async fn broken_multipart_is_a_system_error() {
         "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nabc";
     let form = "multipart/form-data; boundary=x";
     let mut differences = Vec::new();
-    for (name, content_type, body, upload) in [
-        ("文件没有结束边界", form, file.to_owned(), 500),
-        ("部件头被截断", form, file[..40].to_owned(), 500),
+    for (name, content_type, body, import, upload) in [
+        ("文件没有结束边界", form, file.to_owned(), BROKEN, BROKEN),
+        ("部件头被截断", form, file[..40].to_owned(), BROKEN, BROKEN),
         (
             "filename 没有等号",
             form,
             file.replace("=\"a.txt\"", "") + "\r\n--x--\r\n",
-            500,
+            BROKEN,
+            BROKEN,
         ),
         (
             "缺少 boundary",
             "multipart/form-data",
             format!("{file}\r\n--x--\r\n"),
-            500,
+            BROKEN,
+            BROKEN,
         ),
-        ("空请求体", form, String::new(), 400),
-        ("正文里没有边界", form, "hello".to_owned(), 400),
+        (
+            "multipart/mixed 截断",
+            "multipart/mixed; boundary=x",
+            file.to_owned(),
+            BROKEN,
+            BROKEN,
+        ),
+        ("空请求体", form, String::new(), BROKEN, MISSING),
+        ("正文里没有边界", form, "hello".to_owned(), BROKEN, MISSING),
+        (
+            "51 个部件",
+            form,
+            "--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\n1\r\n".repeat(50)
+                + file
+                + "\r\n--x--\r\n",
+            TOO_LARGE,
+            TOO_LARGE,
+        ),
+        (
+            "部件头超过 512 字节",
+            form,
+            file.replace("a.txt", &"a".repeat(512)) + "\r\n--x--\r\n",
+            TOO_LARGE,
+            TOO_LARGE,
+        ),
+        (
+            "文件超过 16 MiB",
+            form,
+            file.to_owned() + &"a".repeat(16 * 1024 * 1024) + "\r\n--x--\r\n",
+            TOO_LARGE,
+            TOO_LARGE,
+        ),
     ] {
         for (uri, expected) in [
-            ("/admin-api/system/user/import", 500),
+            ("/admin-api/system/user/import", import),
             ("/admin-api/infra/file/upload", upload),
         ] {
             let mut request = Request::post(uri).header(header::CONTENT_TYPE, content_type);
@@ -690,9 +725,7 @@ async fn broken_multipart_is_a_system_error() {
             let body = app
                 .call(request.body(Body::from(body.clone())).unwrap())
                 .await;
-            if body["code"] != expected
-                || (expected == 400 && body["msg"] != "请求参数不正确:文件附件不能为空")
-            {
+            if body["msg"] != expected {
                 differences.push(format!("{uri} {name}：{body}，应为 {expected}"));
             }
         }

@@ -1,6 +1,5 @@
 use axum::Router;
 use axum::body::Body;
-use axum::extract::multipart::MultipartError;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
@@ -10,9 +9,7 @@ use yudao_framework::common::util::json::JsonLong;
 use yudao_framework::common::util::time::JsonDateTime;
 use yudao_framework::security::Authorize;
 use yudao_framework::security::{Access, Caller, permission};
-use yudao_framework::web::{
-    MAX_REQUEST_BODY_BYTES, MultipartReader, RequestParams, ValidatedJson, multipart_error,
-};
+use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, MultipartReader, RequestParams, ValidatedJson};
 use yudao_framework::{Error, Result};
 
 use super::dto::{
@@ -24,9 +21,6 @@ use super::path::{decode_url_path, is_directory_valid};
 use super::{disposition, file_config, mime, service};
 use crate::InfraCtx;
 use crate::entity::file_config as file_config_entity;
-
-/// `spring.servlet.multipart.max-file-size`。
-const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
 /// 下载路径只有 GET（HEAD 随 GET）；其它方法与 Spring MVC 一样返回 405 的通用结果（HTTP 200）。
 async fn method_not_allowed(method: Method) -> Result<Response> {
@@ -123,33 +117,14 @@ async fn upload_file(
     let mut file: Option<(Option<String>, Vec<u8>)> = None;
     let mut directories: Vec<String> = Vec::new();
     if let Some(mut multipart) = MultipartReader::open(request).await? {
-        let failed = |error: MultipartError| multipart_error(error.status(), error);
-        while let Some(mut field) = multipart.next_field().await? {
+        while let Some(part) = multipart.next_part().await? {
             // 文件与表单字段按 Spring `ContentDisposition#parse` 区分（见 `disposition`）
-            let name = field.name().map(str::to_owned);
-            let filename = field
-                .headers()
-                .get(header::CONTENT_DISPOSITION)
-                .and_then(|value| {
-                    disposition::filename(&String::from_utf8_lossy(value.as_bytes()))
-                });
-            match name.as_deref() {
-                Some("file") if filename.is_some() => {
-                    // spring.servlet.multipart.max-file-size：单个部分最多 16 MiB
-                    let mut content = Vec::new();
-                    while let Some(chunk) = field.chunk().await.map_err(failed)? {
-                        if content.len() + chunk.len() > MAX_FILE_BYTES {
-                            return Err(Error::bad_request(
-                                "上传文件过大，请调整后重试".to_owned(),
-                            ));
-                        }
-                        content.extend_from_slice(&chunk);
-                    }
-                    file.get_or_insert((filename, content));
+            let filename = disposition::filename(&part.disposition);
+            match part.name.as_str() {
+                "file" if filename.is_some() => {
+                    file.get_or_insert((filename, part.content));
                 }
-                Some("directory") => {
-                    directories.push(field.text().await.map_err(failed)?);
-                }
+                "directory" => directories.push(part.text()),
                 _ => {}
             }
         }

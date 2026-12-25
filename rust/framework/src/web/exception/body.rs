@@ -16,7 +16,7 @@ pub(crate) fn body_read_error(status: StatusCode, error: impl std::fmt::Display)
 
 /// 读取上传的 multipart 失败。超过上限时与 Java `maxUploadSizeExceededExceptionHandler` 一致，
 /// 报 400「上传文件过大，请调整后重试」；格式错误对应 `MultipartException`，按系统异常返回。
-pub fn multipart_error(
+pub(crate) fn multipart_error(
     status: StatusCode,
     error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
 ) -> Error {

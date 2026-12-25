@@ -13,13 +13,12 @@ mod text;
 
 pub(crate) use binding::form_parameter;
 pub use binding::{
-    MAX_REQUEST_BODY_BYTES, MultipartReader, RequestParams, ServletParams, ValidatedJson,
+    MAX_REQUEST_BODY_BYTES, MultipartReader, Part, RequestParams, ServletParams, ValidatedJson,
     ValidatedQuery, disposition_parts, parse_json_body, validate,
 };
 pub use client::{ClientInfo, RequestMeta};
 pub use datetime::parse_date_time;
-pub(crate) use exception::body_read_error;
-pub use exception::multipart_error;
+pub(crate) use exception::{body_read_error, multipart_error};
 pub use json::jackson;
 pub use page::paginate;
 pub use text::TextBody;

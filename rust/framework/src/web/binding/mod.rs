@@ -10,6 +10,6 @@ mod validated;
 pub use form::disposition_parts;
 pub(crate) use form::form_parameter;
 pub use limit::MAX_REQUEST_BODY_BYTES;
-pub use multipart::MultipartReader;
+pub use multipart::{MultipartReader, Part};
 pub use params::{RequestParams, ServletParams};
 pub use validated::{ValidatedJson, ValidatedQuery, parse_json_body, validate};

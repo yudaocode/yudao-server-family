@@ -4,5 +4,4 @@
 mod body;
 mod handler;
 
-pub(crate) use body::body_read_error;
-pub use body::multipart_error;
+pub(crate) use body::{body_read_error, multipart_error};
