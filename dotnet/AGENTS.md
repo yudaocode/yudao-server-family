@@ -391,7 +391,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
   - `CONNECT`：Java 返回 501（实跑）；这里按方法不允许返回 400（按源码判断，没有实跑）。
   - `OPTIONS *`：Java 返回 200、空响应体和 `Allow` 头，不进应用（实跑）；这里中间件放行，继续进入后面的中间件与路由（按源码判断，Kestrel 上的响应没有实跑）。
 - LOCAL 读取时不存在或是目录返回 404；命名管道等特殊文件没有单独处理，打开时会阻塞（Go 按打开后的句柄判断，只读普通文件）。
-- 上传路径的日期按服务时区（`YUDAO_TIME_ZONE`），Java 按 JVM 默认时区。下载的 `Content-Type` 不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
+- 上传路径的日期按服务时区（`YUDAO_TIME_ZONE`），Java 按 JVM 默认时区。下载的 `Content-Type` 在识别类型后补 `;charset=UTF-8`，已有 MIME `charset` 参数时保留原值；代码生成 ZIP 同样返回 `application/zip;charset=UTF-8`，与 Java 实际响应一致（`server.servlet.encoding.force: true`，实跑）。
 - `removeUrlQuery` 照 Go：控制字符、主机不合法（`[` 开头没有 `]`、括号内不是 IPv6、括号后不是 `:端口`）与端口不是数字按系统异常「文件 URL 无法解析」（文案不带原地址；hutool `URLUtil#url` 会改按文件路径解析，E2E `test_unparsable_file_url_error_hides_url` 按家族规则要求系统异常），其余写法按 `java.net.URL` 的宽松规则去掉查询串、片段与用户信息；没有 scheme 的值照 Java 退回 `file:` 加工作目录。只对照了 Java 探针里的样本。
 - LOCAL 的符号链接检查是 Java 之上的加固（Java `LocalFileClient` 只做 `normalize` 加 `startsWith`），只沿目标文件自身的链接链解到最终目标再按词法比较：链接目标路径中间的目录链接不解析，检查与随后打开、改名之间换链接不防；`basePath` 的上级目录本身是符号链接时，指向 `basePath` 内的链接可能被误拒（按源码推断，未实跑）。前提是能在 `basePath` 内造链接的本机写权限。
 - 请求体总上限是 Kestrel 的 32 MiB + 1024 字节，比 Java `max-request-size`（32 MiB）宽 1 KiB。

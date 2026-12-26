@@ -443,7 +443,7 @@ JAVA_HOME=<JDK17> JAVA_SERVER_JAR=<jar> bash test/excel-compat/run.sh
 ### 文件配置与文件
 
 - 文件配置每次查库，改配置、换主配置后立即生效；Java 用 Guava 本地缓存，10 秒刷新。建过的客户端同 Java 不移除：本进程用过的配置删除后，其中的文件仍能下载、删除，直到重启；没用过的按系统异常。存储器类型以第一次使用时为准。之后配置换成别的类型时，DB 存储器仍能下载、删除，上传写入内容后报错，同 Java；其它存储器按系统异常。FTP、SFTP 的配置能解析就算用过，不看是否连得上；Java 第一次连不上时不算用过。
-- 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
+- 文件下载响应的 `Content-Type` 在识别类型后补 `;charset=UTF-8`，已有 MIME `charset` 参数时保留原值；代码生成 ZIP 同样返回 `application/zip;charset=UTF-8`，与 Java 实际响应一致（`server.servlet.encoding.force: true`，实跑）。
 - 主配置切换、单删、批删照 Java 不加锁，切换与删除并发时，可能没有主配置，或删掉刚被设为主配置的行。
 - 上传先写内容再登记，删除先删内容再删记录，都不开事务，同 Java：登记失败时内容留在存储器里。批量删除逐个校验路径并删除内容，中途失败时已删的内容不恢复、记录全部保留，全部成功后才删记录。
 - LOCAL 上传先写同目录的临时文件 `.upload.{随机}.tmp` 再改名替换（同 Go），写入失败不留半截文件；Java 直接截断原文件再写。Go 用 `os.Root` 拒绝经符号链接走出 basePath，Node 没有等价的 API：对已存在的各级目录与目标取 realpath，要求仍在 basePath 的 realpath 之内，越出时按系统异常；检查与使用之间仍有竞争窗口（basePath 下的目录被并发换成符号链接），basePath 不应交给不可信的写入方。

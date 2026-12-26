@@ -468,7 +468,7 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
     - `OPTIONS *` 以外的请求被拒时，Go 的响应体为空（net/http 先拒绝时是它自己的文案），Tomcat 是 HTML 错误页。
     - 绝对形式的地址里 IPv6 缺右方括号，如 `http://[::1.2.3.4:/`，net/http 先返回 400，Java 为 200（实跑）。写在 `Host` 头里时照 Tomcat 处理，`[::1.2.3.4:` 照常进入路由。
     - `OPTIONS *` 的 `Host` 含 `{` 等 net/http 不允许的字符时，两端都是 400，但由 net/http 先返回，不带 `Allow`，Java 带（实跑）。缺少或重复 `Host` 时也由 net/http 先拒绝，Go 这一侧只核对过源码。
-- 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
+- 文件下载响应的 `Content-Type` 在识别类型后补 `;charset=UTF-8`，已有 MIME `charset` 参数时保留原值；代码生成 ZIP 同样返回 `application/zip;charset=UTF-8`，与 Java 实际响应一致（`server.servlet.encoding.force: true`，实跑）。
 - 上传路径里的日期按 `YUDAO_TIME_ZONE`，Java 按 JVM 默认时区；两边按同一时区部署时相同。
 - 请求里 `config` 的字段值是 JSON 对象或数组、目标字段是字符串时，Go 输出紧凑 JSON；hutool `toString` 在键顺序与数字格式上的边角没有逐一对照（字符串、整数、小数、布尔的转换已按实跑对照）。小数沿用 `Double#toString` 的已知差异（`1e23` 写成 `1.0E+23`，Java 为 `9.999999999999999E+22`）。请求里的 `config` 是普通 Map，经 `encoding/json` 读取，不检查 Jackson `StreamReadConstraints` 的长度与深度上限，Java 超限时按系统异常。
 
