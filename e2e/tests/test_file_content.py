@@ -353,7 +353,8 @@ class FileUploadDownloadTest(unittest.TestCase):
             self.assertEqual((status, len(body), hashlib.sha256(body).hexdigest()), (200, TEST_IMAGE_SIZE, TEST_IMAGE_SHA256))
             self.assertEqual((headers["Content-Type"], headers["Content-Disposition"], headers["X-Content-Type-Options"],
                               headers.get("Content-Security-Policy")),
-                             ("image/jpeg", f"inline;filename=\"{filename}\";filename*=UTF-8''{filename}", "nosniff", None))
+                             ("image/jpeg;charset=UTF-8", f"inline;filename=\"{filename}\";filename*=UTF-8''{filename}",
+                              "nosniff", None))
 
     def test_local_upload_download_delete(self):
         try:
@@ -367,7 +368,7 @@ class FileUploadDownloadTest(unittest.TestCase):
             with open(on_disk, "rb") as stored:
                 self.assertEqual(stored.read(), PNG)
             status, headers, body = download(url)
-            self.assertEqual((status, body, headers["Content-Type"]), (200, PNG, "image/png"))
+            self.assertEqual((status, body, headers["Content-Type"]), (200, PNG, "image/png;charset=UTF-8"))
             # 查询串不属于路径
             self.assertEqual(download(url + "?x=1")[2], PNG)
             # 同路径再传：替换磁盘上的内容，目录里不留临时文件
@@ -425,7 +426,7 @@ class FileUploadDownloadTest(unittest.TestCase):
         row = uploaded_row(url)
         self.assertEqual((row[2], row[4], row[5]), (hashlib.sha256(TEXT).hexdigest() + ".txt", "text/plain", len(TEXT)))
         status, headers, body = download(url)
-        self.assertEqual((status, body, headers["Content-Type"]), (200, TEXT, "text/plain"))
+        self.assertEqual((status, body, headers["Content-Type"]), (200, TEXT, "text/plain;charset=UTF-8"))
         self.assertEqual(headers["Content-Disposition"],
                          f"attachment;filename=\"{row[2]}\";filename*=UTF-8''{row[2]}")
         self.assertEqual(upload(None, b"", directory), invalid("文件附件不能为空"))

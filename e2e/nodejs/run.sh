@@ -78,7 +78,7 @@ while [[ $# -gt 0 ]]; do
     --docker-context) DOCKER_CONTEXT_NAME="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|sqlserver)$ ]] || { echo "--db 不支持 $DB_KIND（见 --help）" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|sqlserver)$ ]] || { echo "--db 不支持 ${DB_KIND}（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --tidb-image) TIDB_IMAGE="${2:?--tidb-image 需要参数}"; shift 2 ;;
@@ -208,11 +208,6 @@ SUCCEEDED=0
 
 mkdir -p "$RUN_DIR"
 chmod 700 "$RUN_DIR"
-if [[ "$DB_PRODUCT" == gaussdb ]]; then
-  # GaussDB 内置 dual 视图，导入时跳过脚本开头建 dual 表的一段，做法同 sql/tools/gaussdb/create_schema.sh
-  awk '/^-- Table structure for dual$/ { skip = 1 } !skip { print } /^-- @formatter:on$/ { skip = 0 }' "$INIT_SQL" >"$RUN_DIR/init.sql"
-  INIT_SQL="$RUN_DIR/init.sql"
-fi
 ENV_FILE="$RUN_DIR/db.env"
 # Redis 密码写在只读挂载的配置文件里，不出现在容器命令行
 REDIS_CONF="$RUN_DIR/redis.conf"

@@ -14,7 +14,8 @@ start_polardb() {
       exec postgres -D "$PGDATA" -c listen_addresses="*" -c shared_buffers=128MB
     ')"
   DB_PORT="$(docker_cmd port "$CONTAINER_ID" 5432/tcp | sed -n 's/^127\.0\.0\.1://p' | head -n 1)"
-  local admin=(/u01/polardb_pg/bin/psql -X -d postgres -v ON_ERROR_STOP=1 -q)
+  # 镜像设置了 PGHOST=127.0.0.1，管理员走 TCP 需要口令，这里指定本机套接字。
+  local admin=(/u01/polardb_pg/bin/psql -X -h /tmp -d postgres -v ON_ERROR_STOP=1 -q)
   deadline=$((SECONDS + DB_TIMEOUT_SECONDS))
   until docker_cmd exec -u postgres "$CONTAINER_ID" "${admin[@]}" -c 'SELECT 1' >/dev/null 2>&1; do
     [[ "$(docker_cmd inspect -f '{{.State.Running}}' "$CONTAINER_ID")" == true ]] || fail "PolarDB 容器已退出"

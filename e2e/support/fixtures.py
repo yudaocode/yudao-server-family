@@ -255,7 +255,9 @@ def _sqlserver(sql):
         "sqlcmd", env("E2E_DB_USER"), env("E2E_DB_NAME"),
         input_bytes=("SET NOCOUNT ON;\n" + sql).encode("utf-8"), extra_env={"SQLCMDPASSWORD": env("E2E_DB_PASSWORD")},
     )
-    return [line.split("\t") for line in output.splitlines()]
+    # datetime2 固定输出 7 位小数，整秒时去掉，与 MySQL 客户端一致
+    return [[re.sub(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.0000000$", r"\1", value) for value in line.split("\t")]
+            for line in output.splitlines()]
 
 
 def run_sql(sql, rewrite=True):

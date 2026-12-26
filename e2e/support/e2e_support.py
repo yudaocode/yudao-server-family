@@ -6,7 +6,7 @@ import time
 
 from support.fixtures import (
     SEQUENCE_OVERRIDES, _docker, _redis_cli, aes_encrypt, bcrypt_hash, create_admin, create_menu,
-    create_role, create_tenant, create_user, env, grant_menu, grant_role, is_mariadb, is_postgres, json_long, mysql_client,
+    create_role, create_tenant, create_user, env, grant_menu, grant_role, is_mariadb, is_postgres, is_sqlserver, json_long, mysql_client,
     lock_key, postgres_sql, redis_get, redis_ttl, request, root_admin, run_sql, server_env, sql_string,
 )
 
@@ -110,7 +110,12 @@ def _mysql_root(sql):
 
 
 def oceanbase_sessions(statement):
-    """OceanBase 将 DO 的 INFO 替换为内部执行状态，TOP_INFO 保留含本次随机标记的原语句。"""
+    """正停在 statement（DO SLEEP、DO GET_LOCK）的会话编号，用于 PROCESSLIST 不适用的 OceanBase、SQL Server。
+
+    OceanBase 将 DO 的 INFO 替换为内部执行状态，TOP_INFO 保留含本次随机标记的原语句。"""
+    if is_sqlserver():
+        from support.sqlserver import session_wait_sql
+        return [int(row[0]) for row in run_sql(session_wait_sql(statement), rewrite=False) if row and row[0]]
     rows = _mysql_root("SELECT id FROM oceanbase.GV$OB_PROCESSLIST WHERE id <> CONNECTION_ID() "
                        f"AND db = '{env('E2E_DB_NAME')}' AND state = 'ACTIVE' "
                        f"AND COALESCE(top_info, info) = {sql_string(statement)};")
@@ -176,6 +181,9 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
     if is_postgres():
         sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
                f"AND {postgres_lock_wait(holder)} AND ({like});")
+    elif is_sqlserver():
+        from support.sqlserver import lock_wait_sql
+        sql = lock_wait_sql(table, statement, holder)
     elif env("E2E_DB_KIND") == "tidb":
         from support.tidb import lock_wait_sql
         sql = lock_wait_sql(table, holder, like)

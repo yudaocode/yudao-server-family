@@ -12,7 +12,8 @@ S3 / FTP / SFTP 的真实读写在 test_infra_file_storage.py（需要本轮专�
 - FileController（upload 只需登录；`/{configId}/get/**` 免登录、忽略租户，文件不存在 HTTP 404）
 - FileServiceImpl（validateFileName、validateContentType、appendExtension、generateUploadPath、createFile 登记时
   name 与 path 的类型须一致、removeUrlQuery；deleteFile 先删存储再删记录）、FileTypeUtils#writeAttachment
-- 类型识别与下载响应头的期望值取自 Java 探针（go/internal/infra/file/testdata/upload_probe.tsv.gz 的同类样本）
+- 类型识别与下载响应头的期望值取自 Java 探针（go/internal/infra/file/testdata/upload_probe.tsv.gz 的同类样本），
+  Content-Type 的字符集取自真实服务的返回
 - FileConfigDO、FileDO 标注 @TenantIgnore；infra ErrorCodeConstants 的业务码与文案
 """
 
@@ -255,7 +256,8 @@ class FileConfigTest(unittest.TestCase):
             prefix = f"{base}/admin-api/infra/file/{config_id}/get/public/"
             self.assertRegex(url, "^" + re.escape(prefix) + "[0-9a-f]{32}\\.jpg$")
             status, headers, content = download(url)
-            self.assertEqual((status, headers["Content-Type"], content[:2]), (200, "image/jpeg", b"\xff\xd8"))
+            self.assertEqual((status, headers["Content-Type"], content[:2]),
+                             (200, "image/jpeg;charset=UTF-8", b"\xff\xd8"))
             filename = url[len(prefix):]
             self.assertEqual(headers["Content-Disposition"],
                              f"inline;filename=\"{filename}\";filename*=UTF-8''{filename}")
@@ -311,11 +313,12 @@ class FileUploadTest(unittest.TestCase):
         return url, rows[0]
 
     def assert_download(self, url, content, content_type, disposition, sandbox=False):
+        # application.yaml 的 server.servlet.encoding.force 让 CharacterEncodingFilter 先设响应编码，Tomcat 给所有类型补上字符集
         status, headers, body = download(url)
         self.assertEqual((status, body), (200, content))
         self.assertEqual((headers["Content-Type"], headers["Content-Disposition"], headers["X-Content-Type-Options"],
                           headers.get("Content-Security-Policy")),
-                         (content_type, disposition, "nosniff", "sandbox" if sandbox else None))
+                         (content_type + ";charset=UTF-8", disposition, "nosniff", "sandbox" if sandbox else None))
 
     def test_image_inline_and_directory(self):
         directory = unique_dir()
@@ -524,8 +527,10 @@ class FileRecordTest(unittest.TestCase):
         self.assertEqual(self.record(name="x/a.png"), FILE_PATH_INVALID)
         self.assertEqual(self.record(configId=None), invalid("文件配置编号不能为空"))
         self.assertEqual(self.record(url=None), invalid("文件 URL不能为空"))
-        # 控制字符：家族约定按系统异常（dotnet/AGENTS.md 第 13 节）
-        self.assertEqual(self.record(url="http://cdn.example/a\x01.png?x=1"), SYSTEM_ERROR)
+        # HttpUtils#removeUrlQuery 用 hutool UrlBuilder 重新拼接，java.net.URL 不拒绝路径里的控制字符，编码后保留
+        created = self.record(url="http://cdn.example/a\x01.png?x=1")
+        self.assertEqual(created["code"], 0, created)
+        self.assertEqual(file_call("GET", "/get", id=created["data"])["data"]["url"], "http://cdn.example/a%01.png")
         self.assertEqual(file_call("GET", "/get", id=999_999_999), FILE_NOT_EXISTS)
 
     def test_delete_removes_content(self):
@@ -609,7 +614,8 @@ class FileRecordTest(unittest.TestCase):
             with open(on_disk, "rb") as stored:
                 self.assertEqual(stored.read(), PNG)
             status, headers, body = download(url)
-            self.assertEqual((status, body, headers["Content-Type"]), (200, PNG, "image/png"))
+            self.assertEqual((status, body, headers["Content-Type"]),
+                             (200, PNG, "image/png;charset=UTF-8"))
             # 同路径再传：先写同目录的临时文件再改名替换，目录里不留临时文件
             self.assertEqual(upload("a.png", PNG + b"\0", directory)["data"], url)
             with open(on_disk, "rb") as stored:

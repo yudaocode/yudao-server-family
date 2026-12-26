@@ -55,9 +55,13 @@ start_gauss_product() {
         >/tmp/gs_initdb.log 2>&1 || { echo "gs_initdb 失败，退出码 $?"; exit 1; }
       rm -f /tmp/initial-password
       unset GS_PASSWORD
+      # GaussDB 的配置文件叫 gaussdb.conf、gs_hba.conf。
+      conf="$PGDATA/gaussdb.conf" hba="$PGDATA/gs_hba.conf"
+      [[ -f "$conf" ]] || conf="$PGDATA/postgresql.conf"
+      [[ -f "$hba" ]] || hba="$PGDATA/pg_hba.conf"
       printf "%s\n" "listen_addresses='"'*'"'" password_encryption_type=0 shared_buffers=64MB max_process_memory=2GB \
-        max_connections=100 synchronous_commit=off >>"$PGDATA/postgresql.conf"
-      echo "host all all 0.0.0.0/0 md5" >>"$PGDATA/pg_hba.conf"
+        max_connections=100 synchronous_commit=off >>"$conf"
+      echo "host all all 0.0.0.0/0 md5" >>"$hba"
       for server in mogdb vastbase gaussdb; do
         [[ ! -x "$GAUSSHOME/bin/$server" ]] || exec "$GAUSSHOME/bin/$server" --single_node -D "$PGDATA"
       done
@@ -87,10 +91,13 @@ SQL
   # 保持独立库时区与应用时区不同，验证删除审计时间的来源。
   docker_cmd exec -u "$os_user" "$CONTAINER_ID" "${admin[@]}" -d postgres -c "ALTER DATABASE $DB_NAME SET timezone TO 'UTC'"
   docker_cmd exec -u "$os_user" "$CONTAINER_ID" "${admin[@]}" -d "$DB_NAME" -c "GRANT ALL ON SCHEMA public TO $DB_USER"
+  # GaussDB 自带 dual 视图，与 sql/tools/gaussdb/create_schema.sh 一样跳过脚本里建 dual 表的一段，其余原样导入。
+  local filter=(cat)
+  if [[ "$DB_PRODUCT" == gaussdb ]]; then filter=(sed '/^-- Table structure for dual$/,/^-- @formatter:on$/d'); fi
   (
     export PGPASSWORD="$DB_PASSWORD"
-    docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" psql -X -h127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -q -v ON_ERROR_STOP=1 \
-      <"$INIT_SQL" >"$RUN_DIR/import.log" 2>&1 || fail "$DB_PRODUCT 导入失败，见 $RUN_DIR/import.log"
+    "${filter[@]}" "$INIT_SQL" | docker_cmd exec -i -e PGPASSWORD "$CONTAINER_ID" psql -X -h127.0.0.1 -U "$DB_USER" \
+      -d "$DB_NAME" -q -v ON_ERROR_STOP=1 >"$RUN_DIR/import.log" 2>&1 || fail "$DB_PRODUCT 导入失败，见 $RUN_DIR/import.log"
   )
 }
 

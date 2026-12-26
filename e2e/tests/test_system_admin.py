@@ -461,7 +461,7 @@ class HeldSession:
 
     def sleeping(self):
         """目标会话此刻是否正在执行它的 SLEEP。"""
-        if env("E2E_DB_KIND") == "oceanbase":
+        if env("E2E_DB_KIND") in ("oceanbase", "sqlserver"):
             return bool(oceanbase_sessions(self.statement))
         if is_postgres():
             seconds = self.statement[len("DO SLEEP("):-1]
@@ -522,7 +522,7 @@ class GatedSession(HeldSession):
 
     def waiters(self):
         """此刻在等闸门的会话的连接编号。"""
-        if env("E2E_DB_KIND") == "oceanbase":
+        if env("E2E_DB_KIND") in ("oceanbase", "sqlserver"):
             return oceanbase_sessions(self.statement)
         if is_postgres():
             probe = ("SELECT pid FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
@@ -731,12 +731,15 @@ class DeptLockCase(unittest.TestCase):
         self.lock = f"SELECT id FROM system_dept WHERE id = {self.dept} FOR UPDATE"
 
     def row_locked(self):
-        """另一个会话 NOWAIT 取这一行的写锁：取不到（MySQL 3572，MariaDB 与 OceanBase 1205，PostgreSQL 55P03）为 True。"""
+        """另一个会话 NOWAIT 取这一行的写锁：取不到（MySQL 3572，MariaDB 与 OceanBase 1205，PostgreSQL 55P03，
+        SQL Server 1222）为 True。"""
         try:
             run_sql(f"BEGIN; {self.lock} NOWAIT; COMMIT;")
         except RuntimeError as error:
-            expected = (r"ERROR 1205 \(HY000\).*Lock wait timeout exceeded"
-                        if env("E2E_DB_KIND") in ("mariadb", "oceanbase") else "3572|could not obtain lock")
+            expected = {"mariadb": r"ERROR 1205 \(HY000\).*Lock wait timeout exceeded",
+                        "oceanbase": r"ERROR 1205 \(HY000\).*Lock wait timeout exceeded",
+                        "sqlserver": r"Msg 1222, [^\n]*\nLock request time out period exceeded",
+                        }.get(env("E2E_DB_KIND"), "3572|could not obtain lock")
             self.assertRegex(str(error), expected)
             return True
         return False

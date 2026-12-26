@@ -51,7 +51,32 @@ _CALLS = {
 
 def _delay(seconds):
     whole, _, fraction = seconds.partition(".")
-    return f"WAITFOR DELAY '00:{int(whole) // 60:02d}:{int(whole) % 60:02d}.{(fraction + '000')[:3]}'"
+    # WAITFOR 只到毫秒，原语句留在注释里，供 session_wait_sql 按本次的随机尾数定位会话
+    return (f"WAITFOR DELAY '00:{int(whole) // 60:02d}:{int(whole) % 60:02d}.{(fraction + '000')[:3]}' "
+            f"/* DO SLEEP({seconds}) */")
+
+
+def session_wait_sql(statement):
+    """查询正停在 statement（DO SLEEP 或阻塞的 DO GET_LOCK）的会话编号。加锁语句按锁名定位，且只认在等应用锁的会话。"""
+    marker = statement.split("'")[1] if "'" in statement else f"/* {statement} */"
+    waiting = "r.wait_resource LIKE 'APPLICATION:%'" if "'" in statement else "r.wait_type = 'WAITFOR'"
+    return ("SELECT r.session_id FROM sys.dm_exec_requests r "
+            "CROSS APPLY sys.dm_exec_input_buffer(r.session_id, r.request_id) b "
+            f"WHERE r.session_id <> @@SPID AND {waiting} AND CHARINDEX('{marker}', b.event_info) > 0;")
+
+
+def lock_wait_sql(table, statement, holder=None):
+    """查询正被行锁挡在该表上的语句数，参数同 e2e_support.wait_blocked_update。"""
+    normalized = "LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(t.text, '\"', ''), '[', ''), ']', ''), CHAR(13), ''), CHAR(10), ' '))"
+    if statement == "SELECT":
+        # 各端的表提示不同（XLOCK、UPDLOCK、REPEATABLEREAD），表后可能有别名
+        patterns = [f"%select %from {table} %with (%"]
+    else:
+        patterns = [f"%{statement.lower()} {table} %", f"%{statement.lower()} {table}(%"]
+    like = " OR ".join(f"{normalized} LIKE '{pattern}'" for pattern in patterns)
+    blocker = f"AND r.blocking_session_id = {int(holder)} " if holder is not None else ""
+    return ("SELECT COUNT(*) FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t "
+            f"WHERE r.session_id <> @@SPID AND r.wait_type LIKE 'LCK%' {blocker}AND ({like});")
 
 
 def _statement(statement):
