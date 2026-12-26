@@ -293,7 +293,7 @@ Cron 解析：
 ### Excel
 
 - `app/framework/excel/` 自写最小 XLSX，不引入 PhpSpreadsheet、OpenSpout（两者都要求 ext-zip，镜像没有）。`ZipWriter`、`ZipReader` 只用 zlib。
-- 写出照 EasyExcel `ExcelUtils.write`：工作表「数据列表」、表头样式、列宽、Long 与 String 为文本、Integer 为数值、LocalDateTime 为日期数值、null 不写。文件名照 URLEncoder，类型 `application/vnd.ms-excel;charset=UTF-8`（`ExcelResponses`）。
+- 写出照 EasyExcel `ExcelUtils.write`：工作表「数据列表」、表头样式、列宽、Long 与 String 为文本、Integer 为数值、LocalDateTime 为日期数值、null 不写。响应没有 `Content-Type` 与 `Content-Disposition`（`ExcelResponses`）：Java 设置这两个头时响应已提交，不生效。
 - 读取照 `ExcelUtils.read`，由 `ExcelReader` 按文件头识别：`50 4B 03 04` 为 XLSX，`D0 CF 11 E0 A1 B1 1A E1` 为 XLS（报错），其它内容都按 CSV，不看文件名。
 - 转 Long 时数值与文本都按 `new BigDecimal(原文).longValue()`：只取整数部分，超出 long 取低 64 位；公式单元格用缓存值。
 - CSV（`CsvReader`）照 Fesod 的 commons-csv `CSVFormat.DEFAULT`：开头的 BOM 跳过，非法 UTF-8 按 JDK 换成 U+FFFD；空行跳过，全是空单元格的行（如 `,,`）保留；双引号没有配对时丢弃该条并结束，配对之后有非空白字符时报错。不用 `fgetcsv`、`str_getcsv`，它们的引号与换行规则不同。Java 实跑样本在 `tests/fixtures/framework/excel/csv-java.txt`。
@@ -482,7 +482,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 更新用户：范围外的用户主行不变，但岗位关联照请求改变、「更新用户」日志照写，与 Java 相同，不声称关联已随主行隔离。
 - 用户导入读 xlsx 与 CSV，xls（BIFF）按系统异常，Java 的 Fesod 能读。
 - 用户导入的 CSV 固定按 UTF-8 解码。Java 用 JVM 的默认字符集：是 UTF-8 时两边相同，设成其它字符集时 Java 随之改变，PHP 不变。
-- 用户导入的行全部读入内存，受 `memory_limit`（镜像为 256M）限制，Java 受 JVM 堆限制。CSV 只算解析，4 MiB（约 5.5 万行）约用 64 MiB；16 MiB（约 22 万行）约用 242 MiB，可能超限使请求失败。
+- 用户导入的行全部读入内存，受 `memory_limit`（镜像为 256M）限制，Java 受 JVM 堆限制。CSV 只算解析，普通内容 4 MiB（约 5.5 万行）约用 64 MiB，16 MiB（约 22 万行）约用 242 MiB；每行只有一个字符时，1 MiB（约 52 万行）约用 190 MiB，4 MiB（约 210 万行）约用 745 MiB。超限时请求失败。
 - 多数 datetime 按秒截断写入；租户过期时间、API 日志的时间列带小数秒写入。
 
 ### 参数配置与 API 日志

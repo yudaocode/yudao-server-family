@@ -126,12 +126,8 @@ final class SheetTest extends TestCase
         $response = ExcelResponses::write('API 访问日志.xls', $sheet);
 
         self::assertSame(200, $response->getCode());
-        self::assertSame('attachment;filename=API+%E8%AE%BF%E9%97%AE%E6%97%A5%E5%BF%97.xls', $response->getHeader('Content-Disposition'));
-        self::assertSame('application/vnd.ms-excel;charset=UTF-8', $response->getHeader('Content-Type'));
-    }
-
-    public function testUrlEncodeFollowsJavaUrlEncoder(): void
-    {
-        self::assertSame('a+b*c%7E.-_', ExcelResponses::urlEncode('a b*c~.-_'));
+        self::assertSame($sheet->xlsx(), $response->getContent());
+        // Java 设置这两个头时响应已提交，不生效；空的 Content-Type 用来去掉 PHP 的默认值
+        self::assertSame(['Content-Type' => ''], $response->getHeader());
     }
 }

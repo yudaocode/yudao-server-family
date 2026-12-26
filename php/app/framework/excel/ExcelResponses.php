@@ -7,32 +7,17 @@ namespace app\framework\excel;
 use think\Response;
 
 /**
- * Java ExcelUtils#write 的响应：`Content-Disposition: attachment;filename=<URLEncoder 编码>`、
- * `Content-Type: application/vnd.ms-excel;charset=UTF-8`。整个文件在内存里生成后一次写出；生成失败时抛出异常，
- * 由统一的异常处理转成 JSON 错误响应（Java 在写完之后才设置响应头，失败时同样是 JSON）。
+ * Java ExcelUtils#write 的响应：没有 Content-Type 与 Content-Disposition。Java 在 Fesod 写出并刷新响应之后才设置这两个头，
+ * 响应已提交，设置不生效。整个文件在内存里生成后一次写出；生成失败时抛出异常，由统一的异常处理转成 JSON 错误响应。
  */
 final class ExcelResponses
 {
-    public const string CONTENT_TYPE = 'application/vnd.ms-excel;charset=UTF-8';
-
+    /**
+     * filename 对应 Java 同名参数，不写进响应。
+     */
     public static function write(string $filename, Sheet $sheet): Response
     {
-        $content = $sheet->xlsx();
-
-        return Response::create($content, 'html', 200)->header([
-            'Content-Disposition' => 'attachment;filename=' . self::urlEncode($filename),
-            'Content-Type' => self::CONTENT_TYPE,
-        ]);
-    }
-
-    /**
-     * java.net.URLEncoder.encode(text, UTF-8)：字母数字与 `.-*_` 原样，空格为 `+`，其余按 UTF-8 字节写成大写的 %XX。
-     */
-    public static function urlEncode(string $text): string
-    {
-        $encoded = rawurlencode(mb_scrub($text, 'UTF-8'));
-
-        // rawurlencode 保留 `-._~`、空格为 %20；Java 保留 `-._*`，`~` 编码为 %7E，空格为 `+`
-        return strtr($encoded, ['%20' => '+', '%2A' => '*', '~' => '%7E']);
+        // 空的 Content-Type 用来去掉 PHP 默认的 text/html，nginx 不会发出空值
+        return Response::create($sheet->xlsx(), 'html', 200)->header(['Content-Type' => '']);
     }
 }
