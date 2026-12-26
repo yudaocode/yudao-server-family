@@ -163,7 +163,17 @@ func cleanupMultipart(c *gin.Context) {
 	}
 }
 
-func parseMultipart(r *http.Request, contentType string) *multipartForm {
+func parseMultipart(r *http.Request, contentType string) (form *multipartForm) {
+	// Boundary metering runs alongside mime/multipart. Keep a malformed body from
+	// escaping as a panic and clean files already written on unexpected failures.
+	defer func() {
+		if recover() != nil {
+			if form != nil {
+				form.removeFiles()
+			}
+			form = &multipartForm{err: errMultipartMalformed}
+		}
+	}()
 	// FileItemIteratorImpl#init：声明的长度超过整包上限时不解析，直接失败；长度未知（分块）时由下面的流式上限兜底；
 	// 之后才取 boundary，取不到时失败。Content-Type 参数用标准库解析，不合法同样按缺 boundary 处理
 	if r.ContentLength > multipartMaxRequestBytes {
@@ -174,7 +184,7 @@ func parseMultipart(r *http.Request, contentType string) *multipartForm {
 		return &multipartForm{err: errMultipartBoundary}
 	}
 	r.Body = http.MaxBytesReader(nil, r.Body, multipartMaxRequestBytes)
-	form := &multipartForm{values: url.Values{}}
+	form = &multipartForm{values: url.Values{}}
 	meter := newPartHeaderMeter(r.Body, params["boundary"])
 	if err := form.read(multipart.NewReader(meter, params["boundary"]), meter); err != nil {
 		form.removeFiles()
@@ -206,6 +216,9 @@ func (f *multipartForm) read(reader *multipart.Reader, meter *partHeaderMeter) e
 		}
 		if err != nil {
 			return err
+		}
+		if index >= len(meter.sizes) {
+			return errMultipartMalformed
 		}
 		if meter.sizes[index] > multipartMaxHeaderBytes {
 			return errMultipartLimit

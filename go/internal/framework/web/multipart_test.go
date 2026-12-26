@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +122,27 @@ func TestPartHeaderMeter(t *testing.T) {
 			if count != len(c.want) || !slices.Equal(meter.sizes, c.want) {
 				t.Errorf("%s: %d 个部件，头 %v，应为 %v", name, count, meter.sizes, c.want)
 			}
+		}
+	}
+}
+
+// TestMultipartBoundaryMeterMismatch covers boundary spellings accepted by
+// mime/multipart but previously missed by partHeaderMeter. Before the length
+// guard in multipartForm.read, these inputs indexed meter.sizes past its end.
+func TestMultipartBoundaryMeterMismatch(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	cases := map[string]string{
+		"LF 前导边界":   "preamble\n--b\r\nContent-Disposition: form-data; name=upload; filename=a.txt\r\n\r\ndata\r\n--b\r\nContent-Disposition: form-data; name=token\r\n\r\ntenant\r\n--b--\r\n",
+		"边界后空白加 LF": "--b \nContent-Disposition: form-data; name=upload; filename=a.txt\n\ndata\n--b\nContent-Disposition: form-data; name=token\n\ntenant\n--b--\n",
+	}
+	for name, body := range cases {
+		form := parseRaw(t, body, 0)
+		if form.err == nil {
+			t.Errorf("%s: 应拒绝无法量出部件头的请求", name)
+		}
+		if left, _ := filepath.Glob(filepath.Join(tempDir, "yudao-multipart-*")); len(left) > 0 {
+			t.Errorf("%s: 临时文件没有删除: %v", name, left)
 		}
 	}
 }
