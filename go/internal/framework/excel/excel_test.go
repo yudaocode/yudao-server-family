@@ -142,11 +142,35 @@ func TestWriteResponse(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatal(recorder.Code)
 	}
-	if got := recorder.Header().Get("Content-Disposition"); got != "attachment;filename=API+%E8%AE%BF%E9%97%AE%E6%97%A5%E5%BF%97.xls" {
-		t.Errorf("Content-Disposition = %q", got)
+	// 固定 Java 的导出响应没有这两个头（ExcelUtils#write 在响应提交之后才设置）
+	for _, name := range []string{"Content-Disposition", "Content-Type"} {
+		if got, ok := recorder.Header()[name]; ok && len(got) > 0 {
+			t.Errorf("%s = %q，应没有", name, got)
+		}
 	}
-	if got := recorder.Header().Get("Content-Type"); got != "application/vnd.ms-excel;charset=UTF-8" {
-		t.Errorf("Content-Type = %q", got)
+	if !bytes.HasPrefix(recorder.Body.Bytes(), []byte("PK\x03\x04")) {
+		t.Error("响应体应是 xlsx")
+	}
+}
+
+// TestWriteResponseNoSniff 真实的 net/http 也不能按内容补 Content-Type。
+func TestWriteResponseNoSniff(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.GET("/x", func(c *gin.Context) {
+		sheet := NewSheet("数据", "名称")
+		sheet.Add(Text("x"))
+		Write(c, "x.xls", sheet)
+	})
+	server := httptest.NewServer(engine)
+	defer server.Close()
+	response, err := http.Get(server.URL + "/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if _, ok := response.Header["Content-Type"]; ok {
+		t.Errorf("Content-Type = %q，应没有", response.Header.Get("Content-Type"))
 	}
 }
 

@@ -1,4 +1,4 @@
-"""导出 Excel 与用户导入的 HTTP E2E（主实例）：文件名与响应头、工作表名、表头、单元格类型（Long 写文本、Integer 写数值、
+"""导出 Excel 与用户导入的 HTTP E2E（主实例）：响应头、工作表名、表头、单元格类型（Long 写文本、Integer 写数值、
 LocalDateTime 写日期格式数值）、字典列写标签；@Valid 与无 @Valid 的分页校验、权限、访问日志的操作分类 EXPORT；
 用户导入模板与导入（新增、更新、失败原因的顺序与文案、初始密码、禁用后吊销令牌、空表、缺文件、updateSupport）；
 导入 CSV；导入请求的部件数、部件头、文件大小上限。
@@ -27,14 +27,14 @@ from test_system_admin import FORBIDDEN, SYSTEM_ERROR, error, granted_user, inva
 
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-CONTENT_TYPE = "application/vnd.ms-excel;charset=UTF-8"
 MIB = 1024 * 1024
 IMPORT_HEADERS = ["登录名称", "用户名称", "部门编号", "用户邮箱", "手机号码", "用户性别", "账号状态"]
 
 
-def disposition(filename):
-    """ExcelUtils#write：attachment;filename= 加 URLEncoder#encode（空格为 +，`*` 不编码）。"""
-    return "attachment;filename=" + urllib.parse.quote_plus(filename, safe="*")
+def file_headers(headers):
+    """导出响应的 Content-Type 与 Content-Disposition。ExcelUtils#write 在 Fesod 写出并刷新响应之后才设置这两个头，
+    响应已提交，设置不生效：固定 Java 实跑的 15 个导出接口与导入模板都没有这两个头（chunked 传输）。"""
+    return headers.get("Content-Type"), headers.get("Content-Disposition")
 
 
 class Workbook:
@@ -200,8 +200,7 @@ class UserExcelTest(unittest.TestCase):
 
     def test_export_user(self):
         headers, book = workbook("/system/user/export-excel", self.token, self.tenant)
-        self.assertEqual(headers["Content-Type"], CONTENT_TYPE)
-        self.assertEqual(headers["Content-Disposition"], disposition("用户数据.xls"))
+        self.assertEqual(file_headers(headers), (None, None))
         self.assertEqual(book.sheet, "数据")
         self.assertEqual(book.header(), ["用户编号", "用户名称", "用户昵称", "部门名称", "用户邮箱", "手机号码", "用户性别",
                                          "帐号状态", "最后登录IP", "最后登录时间"])
@@ -224,7 +223,7 @@ class UserExcelTest(unittest.TestCase):
         self.assertEqual(export("/system/user/export-excel", plain_token, self.tenant), FORBIDDEN)
         # 模板只需登录
         headers, template = workbook("/system/user/get-import-template", plain_token, self.tenant)
-        self.assertEqual(headers["Content-Disposition"], disposition("用户导入模板.xls"))
+        self.assertEqual(file_headers(headers), (None, None))
         self.assertEqual(template.sheet, "用户列表")
         self.assertEqual(template.header(), IMPORT_HEADERS)
         self.assertEqual(template.data(), [
@@ -342,10 +341,9 @@ class ExportTest(unittest.TestCase):
     def setUp(self):
         self.tenant = str(root_admin()["tenant_id"])
 
-    def check(self, path, filename, sheet, header, query=None, agent=None):
+    def check(self, path, sheet, header, query=None, agent=None):
         headers, book = workbook(path, query=query, agent=agent)
-        self.assertEqual(headers["Content-Type"], CONTENT_TYPE)
-        self.assertEqual(headers["Content-Disposition"], disposition(filename))
+        self.assertEqual(file_headers(headers), (None, None))
         self.assertEqual(book.sheet, sheet)
         self.assertEqual(book.header(), header)
         for row in book.data():
@@ -365,53 +363,53 @@ class ExportTest(unittest.TestCase):
     def test_every_export_writes_headers_and_logs_export(self):
         agent = "e2e-excel-" + tag()
         cases = [
-            ("/system/dict-type/export-excel", "字典类型.xls", "数据", ["字典主键", "字典名称", "字典类型", "状态"]),
-            ("/system/dict-data/export-excel", "字典数据.xls", "数据",
+            ("/system/dict-type/export-excel", "数据", ["字典主键", "字典名称", "字典类型", "状态"]),
+            ("/system/dict-data/export-excel", "数据",
              ["字典编码", "字典排序", "字典标签", "字典键值", "字典类型", "状态"]),
-            ("/system/post/export-excel", "岗位数据.xls", "岗位列表", ["岗位序号", "岗位名称", "岗位编码", "岗位排序", "状态"]),
-            ("/system/role/export-excel", "角色数据.xls", "数据",
+            ("/system/post/export-excel", "岗位列表", ["岗位序号", "岗位名称", "岗位编码", "岗位排序", "状态"]),
+            ("/system/role/export-excel", "数据",
              ["角色序号", "角色名称", "角色标志", "角色排序", "角色状态", "数据范围"]),
-            ("/system/tenant/export-excel", "租户.xls", "数据", ["租户编号", "租户名", "联系人", "联系手机", "状态", "创建时间"]),
-            ("/system/login-log/export-excel", "登录日志.xls", "数据列表",
+            ("/system/tenant/export-excel", "数据", ["租户编号", "租户名", "联系人", "联系手机", "状态", "创建时间"]),
+            ("/system/login-log/export-excel", "数据列表",
              ["日志主键", "日志类型", "用户账号", "登录结果", "登录 IP", "浏览器 UA", "登录时间"]),
-            ("/system/operate-log/export-excel", "操作日志.xls", "数据列表",
+            ("/system/operate-log/export-excel", "数据列表",
              ["日志编号", "操作人", "用户类型", "操作模块类型", "操作名", "操作模块业务编号"]),
-            ("/system/sms-template/export-excel", "短信模板.xls", "数据",
+            ("/system/sms-template/export-excel", "数据",
              ["编号", "短信签名", "开启状态", "模板编码", "模板名称", "模板内容", "备注", "短信 API 的模板编号", "短信渠道编号",
               "短信渠道编码", "创建时间"]),
-            ("/system/sms-log/export-excel", "短信日志.xls", "数据",
+            ("/system/sms-log/export-excel", "数据",
              ["编号", "短信渠道编号", "短信渠道编码", "模板编号", "模板编码", "短信类型", "短信内容", "短信参数",
               "短信 API 的模板编号", "手机号", "用户编号", "用户类型", "发送状态", "发送时间", "短信 API 发送结果的编码",
               "短信 API 发送失败的提示", "短信 API 发送返回的唯一请求 ID", "短信 API 发送返回的序号", "接收状态", "接收时间",
               "API 接收结果的编码", "API 接收结果的说明", "创建时间"]),
-            ("/system/user/export-excel", "用户数据.xls", "数据",
+            ("/system/user/export-excel", "数据",
              ["用户编号", "用户名称", "用户昵称", "部门名称", "用户邮箱", "手机号码", "用户性别", "帐号状态", "最后登录IP",
               "最后登录时间"]),
-            ("/infra/config/export-excel", "参数配置.xls", "数据",
+            ("/infra/config/export-excel", "数据",
              ["参数配置序号", "参数分类", "参数名称", "参数键名", "参数键值", "参数类型", "是否可见", "备注", "创建时间"]),
-            ("/infra/job/export-excel", "定时任务.xls", "数据",
+            ("/infra/job/export-excel", "数据",
              ["任务编号", "任务名称", "任务状态", "处理器的名字", "处理器的参数", "CRON 表达式", "监控超时时间", "创建时间"]),
-            ("/infra/job-log/export-excel", "任务日志.xls", "数据",
+            ("/infra/job-log/export-excel", "数据",
              ["日志编号", "任务编号", "处理器的名字", "处理器的参数", "第几次执行", "开始执行时间", "结束执行时间", "执行时长",
               "任务状态", "结果数据", "创建时间"]),
-            ("/infra/api-access-log/export-excel", "API 访问日志.xls", "数据",
+            ("/infra/api-access-log/export-excel", "数据",
              ["日志主键", "链路追踪编号", "用户编号", "用户类型", "应用名", "请求方法名", "请求地址", "请求参数", "响应结果",
               "用户 IP", "浏览器 UA", "操作模块", "操作名", "操作分类", "开始请求时间", "结束请求时间", "执行时长", "结果码",
               "结果提示"]),
-            ("/infra/api-error-log/export-excel", "API 错误日志.xls", "数据",
+            ("/infra/api-error-log/export-excel", "数据",
              ["编号", "链路追踪编号", "用户编号", "用户类型", "应用名", "请求方法名", "请求地址", "请求参数", "用户 IP",
               "浏览器 UA", "异常发生时间", "异常名", "异常导致的消息", "异常导致的根消息", "异常的栈轨迹", "异常发生的类全名",
               "异常发生的类文件", "异常发生的方法名", "异常发生的方法所在行", "处理状态", "处理时间", "处理用户编号",
               "创建时间"]),
         ]
-        for path, filename, sheet, header in cases:
+        for path, sheet, header in cases:
             with self.subTest(path=path):
-                self.check(path, filename, sheet, header, agent=agent)
+                self.check(path, sheet, header, agent=agent)
         self.assertEqual(operate_types(agent, len(cases)), ["5"] * len(cases), "@ApiAccessLog(operateType = EXPORT)")
 
     def test_values_and_cell_types(self):
         # 参数配置：没有 @Valid（pageNo=0 照常导出）；布尔字典列按 String#valueOf 找标签
-        book = self.check("/infra/config/export-excel", "参数配置.xls", "数据",
+        book = self.check("/infra/config/export-excel", "数据",
                           ["参数配置序号", "参数分类", "参数名称", "参数键名", "参数键值", "参数类型", "是否可见", "备注", "创建时间"],
                           query={"key": "system.user.init-password", "pageNo": "0"})
         row = book.data()[0]
@@ -421,7 +419,7 @@ class ExportTest(unittest.TestCase):
                                     text(dict_label("infra_boolean_string", "false"))])
         self.assertEqual(row[8][0], "d")
         # 定时任务：Long 为文本、Integer 为数值；@Valid 分页校验
-        for row in self.check("/infra/job/export-excel", "定时任务.xls", "数据",
+        for row in self.check("/infra/job/export-excel", "数据",
                               ["任务编号", "任务名称", "任务状态", "处理器的名字", "处理器的参数", "CRON 表达式", "监控超时时间",
                                "创建时间"]).data():
             self.assertEqual((row[0][0], row[6][0], row[7][0]), ("s", "n", "d"), row)

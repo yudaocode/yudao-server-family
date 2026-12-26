@@ -10,9 +10,9 @@
 //   - 列宽同 ColumnWidthMatchStyleStrategy：表头与各单元格的 UTF-8 字节数加 2 取最大，上限 255，按 POI
 //     `setColumnWidth(width * 256)` 写成 `<col width>` 的字符数；数值按 BigDecimal#toString、日期按
 //     LocalDateTime#toString 计长度；
-//   - 响应头 `Content-Disposition: attachment;filename=<URLEncoder 编码>`、
-//     `Content-Type: application/vnd.ms-excel;charset=UTF-8`。整个文件在内存里生成后一次写出，生成失败时
-//     按统一的 JSON 错误响应（Java 在写完之后才设置响应头，失败时同样是 JSON）。
+//   - 响应没有 `Content-Type` 与 `Content-Disposition`：Java 在 Fesod 写出并刷新响应之后才设置这两个头，
+//     响应已提交，设置不生效（固定 Java 实跑，导出与导入模板都如此）。整个文件在内存里生成后一次写出，生成失败时
+//     按统一的 JSON 错误响应（Java 失败时同样是 JSON）。
 package excel
 
 import (
@@ -35,7 +35,6 @@ import (
 )
 
 const (
-	contentType = "application/vnd.ms-excel;charset=UTF-8"
 	// maxColumnWidth ColumnWidthMatchStyleStrategy.MAX_COLUMN_WIDTH。
 	maxColumnWidth = 255
 	// maxCellLength POI SpreadsheetVersion.EXCEL2007#getMaxTextLength：超过时 POI 抛 IllegalArgumentException。
@@ -227,15 +226,17 @@ func (s *Sheet) Add(cells ...Cell) {
 	s.Rows = append(s.Rows, cells)
 }
 
-// Write ExcelUtils#write：生成文件并以附件响应；生成失败时按系统异常响应 JSON。
+// Write ExcelUtils#write：生成文件并写出，不带 Content-Type 与 Content-Disposition（见包注释）；生成失败时按系统异常
+// 响应 JSON。filename 只是调用处与 Java 对应的文件名，不写进响应。
 func Write(c *gin.Context, filename string, sheet *Sheet) {
 	content, err := sheet.XLSX()
 	if err != nil {
 		web.Fail(c, err)
 		return
 	}
-	c.Header("Content-Disposition", "attachment;filename="+web.URLEncode(filename))
-	c.Data(http.StatusOK, contentType, content)
+	c.Writer.Header()["Content-Type"] = nil // 不让 net/http 按内容推断类型
+	c.Status(http.StatusOK)
+	_, _ = c.Writer.Write(content)
 }
 
 // XLSX 生成 XLSX 文件的字节。单元格文本超过 32767 个字符时报错（POI 同样抛异常，响应为系统异常）。
