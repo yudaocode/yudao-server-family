@@ -102,7 +102,7 @@ struct FileUploadForm {
 }
 
 /// `FileUploadReqVO`：`file` 必填，`directory` 可选，也可以放在查询串。`file` 有多个时取第一个，`directory` 有多个时用
-/// `,` 连接；`file` 传成文本或 `directory` 传成文件时是类型错误，与 Spring 绑定一致。
+/// `,` 连接；`file` 传成文本或 `directory` 传成文件时是类型错误，与 Spring 绑定一致。`directory` 同时有文本和文件部件时，先报 directory。
 #[utoipa::path(
     post,
     path = "/admin-api/infra/file/upload",
@@ -118,6 +118,20 @@ async fn upload_file(
 ) -> Result<CommonResult<String>> {
     let file = form.take_file("file");
     let texts = form.params.all("file").len();
+    let directory_texts = form.params.all("directory").len();
+    if directory_texts > 0 {
+        match form.file_type("directory") {
+            None => {}
+            Some(FILE_TYPE) => {
+                return Err(inconvertible("directory", FILE_TYPE, "java.lang.String"));
+            }
+            Some(source) => {
+                return Err(Error::invalid_param(&format!(
+                    "Failed to convert property value of type '{source}' to required type 'java.lang.String' for property 'directory'; Failed to convert from type [{source}<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]"
+                )));
+            }
+        }
+    }
     if file.is_none() && texts > 0 {
         let source = if texts > 1 {
             "java.lang.String[]"

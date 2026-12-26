@@ -32,6 +32,18 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
         // StandardMultipartHttpServletRequest#getFile：名为 file、Spring 取得到文件名的第一个文件部件（解析失败已由 SecurityGuard 报错）
         var form = await ServletMultipart.GetAsync(HttpContext);
         var file = form?.GetFile("file");
+        var directories = await ServletParameters.GetAllAsync(HttpContext, "directory");
+        var directoryFileCount = form?.CountFiles("directory") ?? 0;
+        // Spring 按属性绑定：directory 同时有文本和文件部件时，先于 file 的文本类型错误报告 directory。
+        if (directoryFileCount > 0 && directories.Count > 0)
+        {
+            throw ServiceException.InvalidParam(directoryFileCount == 1
+                ? $"Failed to convert property value of type '{MultipartFile.SpringType}' to required type 'java.lang.String' for property 'directory'; "
+                    + $"Cannot convert value of type '{MultipartFile.SpringType}' to required type 'java.lang.String' for property 'directory': "
+                    + "no matching editors or conversion strategy found"
+                : "Failed to convert property value of type 'java.util.ArrayList' to required type 'java.lang.String' for property 'directory'; "
+                    + "Failed to convert from type [java.util.ArrayList<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]");
+        }
         if (file is null && await ServletParameters.GetAllAsync(HttpContext, "file") is { Count: > 0 } texts)
         {
             var source = texts.Count > 1 ? "java.lang.String[]" : "java.lang.String";
@@ -50,7 +62,6 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
                 : "Failed to convert property value of type 'java.util.ArrayList' to required type 'java.lang.String' for property 'directory'; "
                     + "Failed to convert from type [java.util.ArrayList<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]");
         }
-        var directories = await ServletParameters.GetAllAsync(HttpContext, "directory");
         var directory = directories.Count == 0 ? null : string.Join(",", directories);
         if (file is null)
         {

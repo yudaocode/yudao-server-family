@@ -40,6 +40,7 @@ func TestUploadFileParameter(t *testing.T) {
 		{"两个文件 directory", "", multipartType, directory + directory + file + end, twoFiles},
 		{"directory 是文件且没有 file", "", multipartType, directory + end, isFile},
 		{"directory 是文件且 file 是文本", "", multipartType, directory + text + end, mismatch("java.lang.String")},
+		{"directory 同时有文本和文件且 file 是文本", "", multipartType, text + badDirectory + directory + end, isFile},
 		{"文本", "", multipartType, text + end, mismatch("java.lang.String")},
 		{"空文本", "", multipartType, part(`name="file"`, "") + end, mismatch("java.lang.String")},
 		{"两个文本", "", multipartType, text + text + end, mismatch("java.lang.String[]")},

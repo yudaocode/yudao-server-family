@@ -446,6 +446,13 @@ class FileUploadTest(unittest.TestCase):
             with self.subTest(first="文本" if parts[0] is text else "文件"):
                 directory = unique_dir()
                 self.assert_stored(self.post_parts([*parts, ("directory", None, directory)]), TEXT, "a.txt", directory)
+        # directory 同时有文本和文件部件时，Spring 先报告 directory 的类型错误，即使 file 也只有文本。
+        directory_file = ("directory", "d.txt", "x")
+        self.assertEqual(self.post_parts([text, ("directory", None, unique_dir()), directory_file]), invalid(
+            "Failed to convert property value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile' "
+            "to required type 'java.lang.String' for property 'directory'; Cannot convert value of type "
+            "'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile' to required type "
+            "'java.lang.String' for property 'directory': no matching editors or conversion strategy found"))
 
     def test_multipart_limits(self):
         # Tomcat 10.1.55 Connector 默认 maxPartCount=50、maxPartHeaderSize=512（含结尾空行），单个部件上限 16 MiB 取自

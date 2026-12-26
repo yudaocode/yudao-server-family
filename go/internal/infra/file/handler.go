@@ -104,13 +104,22 @@ func (h *Handler) Register(routes web.RouteGroup) {
 }
 
 // upload FileController#uploadFile：FileUploadReqVO 按请求参数绑定（file 必填，directory 须是合法目录）。file 只有同名的
-// 文本参数（表单或查询串）、directory 有文件部件时，Spring 报类型错误，先于其它校验；两者都错时报 file。
+// 文本参数（表单或查询串）、directory 有文件部件时，Spring 报类型错误，先于其它校验；directory 同时有文本和文件部件时，先报 directory。
 func (h *Handler) upload(c *gin.Context) {
 	directory, _ := web.ParamsOf(c).String("directory")
 	file := web.FormFile(c, "file")
 	texts := web.ParamsOf(c).All("file")
 	directories := web.FormFiles(c, "directory")
+	directoryTexts := web.ParamsOf(c).All("directory")
 	switch {
+	case len(directoryTexts) > 0 && len(directories) == 1:
+		web.Fail(c, propertyMismatch("directory", web.UploadedFileType, "java.lang.String"))
+		return
+	case len(directoryTexts) > 0 && len(directories) > 1:
+		web.Fail(c, exception.InvalidParam("Failed to convert property value of type 'java.util.ArrayList' to required type "+
+			"'java.lang.String' for property 'directory'; Failed to convert from type [java.util.ArrayList<?>] to type "+
+			"[@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]"))
+		return
 	case file == nil && len(texts) > 0:
 		source := "java.lang.String"
 		if len(texts) > 1 {
