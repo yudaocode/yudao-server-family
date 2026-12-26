@@ -64,8 +64,9 @@ final class UserImportController
     #[ResponseVO('array{createUsernames: list<string>, updateUsernames: list<string>, failureUsernames: array<string, string>}')]
     public function importExcel(HttpRequest $request): Response
     {
-        $file = $request->multipartForm()?->file('file') ?? throw new \RuntimeException('缺少文件部件 file');
-        $updateSupport = $request->parameters()->optionalBool('updateSupport') ?? false;
+        $form = $request->multipartForm();
+        $file = $form?->file('file') ?? throw new \RuntimeException('缺少文件部件 file');
+        $updateSupport = $request->parameters()->optionalBool('updateSupport', $form) ?? false;
         $tenant = WebSecurity::tenantScope($request);
         $data = WebSecurity::dataPermission($request);
         $rows = array_map(

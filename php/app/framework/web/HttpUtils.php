@@ -85,194 +85,154 @@ final class HttpUtils
     }
 
     /**
-     * HttpUtils#removeUrlQuery：不含 `?` 时原样返回；否则按 hutool UrlBuilder 重新拼出 `协议://主机[:端口]路径`：协议转小写，
-     * 用户信息、查询串与片段去掉，路径逐段先解码（`+` 保持字面）再按路径段编码。没有协议的相对地址 Java 退回
-     * `new File(url).toURI()`（拼上进程的工作目录），这里同样拼工作目录后按 file 协议输出。
-     *
-     * 地址的语法按 Go url.Parse 检查（同 Go，php/AGENTS.md 第 13 节）：控制字符、协议位置的 `:`、主机里不允许的字符、
-     * 不合法的端口与 `%` 转义、缺 `]` 的 IPv6 地址等按系统异常「文件 URL 无法解析」，消息不带原地址（前端直传后登记的
-     * 地址可能带预签名查询串，系统异常会写进应用日志与 API 错误日志）。路径按原文逐段处理（Go 先整体解码再取转义形式，
-     * 两者只在同一路径里既有 `%2F` 又有需要转义的字符时不同，这里与 Java 先切段再解码一致）。
+     * HttpUtils#removeUrlQuery：不含 `?` 时原样返回；否则照 hutool `UrlBuilder.of(url)` 去掉用户信息、查询串与片段，按
+     * `协议://主机[:端口]路径` 重新拼出，协议转小写，路径逐段解码后再编码。java.net.URL 解析不了的（没有协议、协议不认识、
+     * 主机或端口不合法）照 hutool 当作本地文件，按 `new File(url).toURI()` 输出，查询串留在路径里。`classpath:` 开头时
+     * Java 找不到资源、抛空指针，这里同样按系统异常。
      */
     public static function removeUrlQuery(string $url): string
     {
         if (!str_contains($url, '?')) {
             return $url;
         }
-        $trimmed = self::goTrimSpace($url);
-        $hash = strpos($trimmed, '#');
-        $rest = $hash === false ? $trimmed : substr($trimmed, 0, $hash);
-        if (($hash !== false && !self::validEscapes(substr($trimmed, $hash + 1))) || preg_match('/[\x00-\x1F\x7F]/', $rest) === 1) {
-            throw self::unparsable();
+        $url = self::trimBlank($url);
+        if (str_starts_with($url, 'classpath:')) {
+            throw new \RuntimeException('文件 URL 无法解析');
         }
-        $scheme = '';
-        if (preg_match('/^([A-Za-z][A-Za-z0-9+.\-]*):/', $rest, $matches) === 1) {
-            $scheme = strtolower($matches[1]);
-            $rest = substr($rest, strlen($matches[0]));
-        } elseif (str_starts_with($rest, ':')) {
-            throw self::unparsable();
+        $parts = self::parseUrl($url);
+        if ($parts === null) {
+            return self::fileUri($url);
         }
-        if (str_ends_with($rest, '?') && substr_count($rest, '?') === 1) {
-            $rest = substr($rest, 0, -1);
-        } else {
-            $rest = explode('?', $rest, 2)[0];
+        [$scheme, $authority, $path] = $parts;
+
+        return $scheme . ':' . ($authority === '' ? '' : '//' . $authority) . self::rebuildPath($path);
+    }
+
+    /**
+     * java.net.URL(String)：返回小写协议、`主机[:端口]`（没有主机时为空串）与未解码的路径，MalformedURLException 时返回
+     * null。只认 http、https、ftp、file、mailto。
+     *
+     * @return array{0: string, 1: string, 2: string}|null
+     */
+    private static function parseUrl(string $url): ?array
+    {
+        $spec = trim($url, "\x00..\x20");
+        if (strncasecmp($spec, 'url:', 4) === 0) {
+            $spec = substr($spec, 4);
         }
-        $opaque = null;
-        if (!str_starts_with($rest, '/')) {
-            if ($scheme !== '') {
-                $opaque = $rest;
-            } elseif (str_contains(explode('/', $rest, 2)[0], ':')) {
-                throw self::unparsable();
+        if (preg_match('/^(https?|ftp|file|mailto):/i', $spec, $matches) !== 1) {
+            return null;
+        }
+        $scheme = strtolower($matches[1]);
+        $rest = explode('#', substr($spec, strlen($matches[0])), 2)[0];
+        if ($scheme === 'mailto') {
+            // mailto 的处理器不解析主机，路径截到最后一个 `?`；内容为空时报错
+            $query = strrpos($rest, '?');
+
+            return trim($rest) === '' ? null : [$scheme, '', $query === false ? $rest : substr($rest, 0, $query)];
+        }
+        $rest = explode('?', $rest, 2)[0];
+        $authority = '';
+        // `////` 开头是 UNC 路径，没有主机
+        if (str_starts_with($rest, '//') && !str_starts_with($rest, '////')) {
+            $length = strcspn($rest, '/', 2);
+            $authority = self::parseAuthority(substr($rest, 2, $length));
+            if ($authority === null) {
+                return null;
             }
+            $rest = substr($rest, 2 + $length);
         }
-        $host = '';
-        if ($opaque === null && ($scheme !== '' || !str_starts_with($rest, '///')) && str_starts_with($rest, '//')) {
-            $slash = strpos($rest, '/', 2);
-            $host = self::parseAuthority($slash === false ? substr($rest, 2) : substr($rest, 2, $slash - 2));
-            $rest = $slash === false ? '' : substr($rest, $slash);
+
+        return [$scheme, $authority, $rest];
+    }
+
+    /**
+     * URLStreamHandler#parseURL 的主机部分：去掉用户信息，返回 `主机[:端口]`，不合法时返回 null。有多个 `@` 时没有主机；
+     * 端口按 Integer.parseInt 取值，为空或 -1 时不带端口。
+     */
+    private static function parseAuthority(string $authority): ?string
+    {
+        $parts = explode('@', $authority);
+        if (count($parts) > 2) {
+            return '';
         }
-        if ($opaque === null && !self::validEscapes($rest)) {
-            throw self::unparsable();
+        $host = $parts[count($parts) - 1];
+        $port = '';
+        if (str_starts_with($host, '[')) {
+            $close = strpos($host, ']');
+            if ($close === false) {
+                return null;
+            }
+            $port = substr($host, $close + 1);
+            $host = substr($host, 0, $close + 1);
+            $address = explode('%', substr($host, 1, -1), 2);
+            if (($address[1] ?? null) === '' || filter_var($address[0], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                return null;
+            }
+        } elseif (str_contains($host, ':')) {
+            $port = strstr($host, ':');
+            $host = substr($host, 0, -strlen($port));
         }
-        if ($scheme === '') {
+        // IPAddressUtil 拒绝的主机字符：控制字符，以及兼容分解后含 `/`、`?`、`#`、`:`、`@` 的字符
+        if (preg_match('/[\x00-\x1F\x7F\x{2047}-\x{2049}\x{2100}\x{2101}\x{2105}\x{2106}\x{2A74}\x{FE55}\x{FE56}\x{FE5F}\x{FE6B}\x{FF03}\x{FF0F}\x{FF1A}\x{FF1F}\x{FF20}]/u', $host) !== 0) {
+            return null;
+        }
+        if ($port === '' || $port === ':') {
+            return $host;
+        }
+        if (preg_match('/^:([+-]?[0-9]+)$/D', $port, $matches) !== 1) {
+            return null;
+        }
+        $number = (int) $matches[1];
+        if ($number < -1 || $number > 0x7FFFFFFF) {
+            return null;
+        }
+
+        return $number === -1 ? $host : $host . ':' . $number;
+    }
+
+    /**
+     * hutool UrlPath：首尾各去掉一个 `/` 与空白，按 `/` 切段（保留空段），每段解码后按路径段编码；原路径以 `/` 结尾时
+     * 保留结尾的 `/`。`%` 之后不是两个十六进制字符时，`%` 按字面处理。
+     */
+    private static function rebuildPath(string $path): string
+    {
+        $trimmed = self::trimBlank($path);
+        $trimmed = str_starts_with($trimmed, '/') ? substr($trimmed, 1) : $trimmed;
+        $trimmed = str_ends_with($trimmed, '/') ? substr($trimmed, 0, -1) : $trimmed;
+        $trimmed = self::trimBlank($trimmed);
+        $out = '';
+        foreach ($trimmed === '' ? [] : explode('/', $trimmed) as $segment) {
+            $bytes = preg_replace_callback('/%([0-9A-Fa-f]{2})/', static fn(array $match): string => chr((int) hexdec($match[1])), $segment);
+            $out .= '/' . self::encodePathSegment(Charsets::decodeUtf8($bytes ?? $segment));
+        }
+
+        return str_ends_with($path, '/') && !str_ends_with($out, '/') ? $out . '/' : $out;
+    }
+
+    /**
+     * `new File(path).toURI()`：相对路径拼进程的工作目录，合并重复的 `/`，去掉结尾的 `/`，`.` 与 `..` 保留。
+     */
+    private static function fileUri(string $path): string
+    {
+        if (!str_starts_with($path, '/')) {
             $directory = getcwd();
             if ($directory === false) {
                 throw new \RuntimeException('无法取得工作目录');
             }
-
-            return 'file:' . self::rebuildPath(self::cleanPath($directory . '/' . $url));
-        }
-        $out = $scheme . ':';
-        if ($host !== '' || $opaque === null) {
-            $out .= '//' . $host;
+            $path = $directory . '/' . $path;
         }
 
-        return $out . self::rebuildPath($opaque === null ? $rest : '/' . $opaque);
+        return 'file:' . self::encodeUrlPath(rtrim(preg_replace('#/{2,}#', '/', $path) ?? $path, '/'));
     }
 
     /**
-     * hutool UrlPath：按 `/` 切段（保留空段与结尾的 `/`），每段解码后按路径段编码。解码失败或结果不是合法 UTF-8 的段
-     * 原样保留。
+     * hutool StrUtil.trim：去掉首尾的空白字符，字符范围同 Validation::isHutoolBlank。
      */
-    public static function rebuildPath(string $path): string
+    private static function trimBlank(string $text): string
     {
-        $segments = explode('/', $path);
-        foreach ($segments as $index => $segment) {
-            try {
-                $decoded = self::decodeUrlPath($segment);
-            } catch (\InvalidArgumentException) {
-                continue;
-            }
-            if (mb_check_encoding($decoded, 'UTF-8')) {
-                $segments[$index] = self::encodePathSegment($decoded);
-            }
-        }
+        $blank = '[\t\n\x{0B}\f\r\x{1C}-\x{1F}\p{Z}\x{FEFF}\x{202A}\x{0000}\x{3164}\x{2800}\x{200C}\x{180E}]';
 
-        return implode('/', $segments);
-    }
-
-    private static function unparsable(): \RuntimeException
-    {
-        return new \RuntimeException('文件 URL 无法解析');
-    }
-
-    /**
-     * 用户信息与主机（Go parseAuthority）：返回解码后的主机（含端口），用户信息只做校验。
-     */
-    private static function parseAuthority(string $authority): string
-    {
-        $at = strrpos($authority, '@');
-        if ($at === false) {
-            return self::parseHost($authority);
-        }
-        $userinfo = substr($authority, 0, $at);
-        if (preg_match('/^[A-Za-z0-9\-._:~!$&\'()*+,;=%@]*$/', $userinfo) !== 1 || !self::validEscapes($userinfo)) {
-            throw self::unparsable();
-        }
-
-        return self::parseHost(substr($authority, $at + 1));
-    }
-
-    /**
-     * Go parseHost：`[IPv6]` 须有 `]`，端口只能是数字；主机里只允许字母数字、`-._~`、子分隔符、`:[]<>"` 与非 ASCII 字节，
-     * `%` 转义须完整且不能编码 ASCII（`%25` 除外）。返回解码后的主机。
-     */
-    private static function parseHost(string $host): string
-    {
-        if (str_starts_with($host, '[')) {
-            $close = strrpos($host, ']');
-            if ($close === false || !self::validOptionalPort(substr($host, $close + 1))) {
-                throw self::unparsable();
-            }
-        } else {
-            $colon = strrpos($host, ':');
-            if ($colon !== false && !self::validOptionalPort(substr($host, $colon))) {
-                throw self::unparsable();
-            }
-        }
-        $out = '';
-        $length = strlen($host);
-        for ($i = 0; $i < $length;) {
-            $char = $host[$i];
-            if ($char === '%') {
-                if ($i + 2 >= $length || !ctype_xdigit($host[$i + 1]) || !ctype_xdigit($host[$i + 2])
-                    || (hexdec($host[$i + 1]) < 8 && substr($host, $i, 3) !== '%25')) {
-                    throw self::unparsable();
-                }
-                $out .= chr((int) hexdec(substr($host, $i + 1, 2)));
-                $i += 3;
-                continue;
-            }
-            if (ord($char) < 0x80 && !ctype_alnum($char) && !str_contains("!$&'()*+,;=:[]<>\"-_.~", $char)) {
-                throw self::unparsable();
-            }
-            $out .= $char;
-            $i++;
-        }
-
-        return $out;
-    }
-
-    private static function validOptionalPort(string $port): bool
-    {
-        return $port === '' || preg_match('/^:[0-9]*$/', $port) === 1;
-    }
-
-    /**
-     * 每个 `%` 之后都是两个十六进制字符。
-     */
-    private static function validEscapes(string $text): bool
-    {
-        return preg_match('/%(?![0-9A-Fa-f]{2})/', $text) !== 1;
-    }
-
-    /**
-     * Go strings.TrimSpace：去掉首尾的 Unicode 空白。
-     */
-    private static function goTrimSpace(string $text): string
-    {
-        $space = '[\t\n\x0B\f\r \x{85}\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]';
-
-        return preg_replace('/^' . $space . '+|' . $space . '+$/u', '', $text) ?? trim($text, "\t\n\x0B\f\r ");
-    }
-
-    /**
-     * Go filepath.Clean（绝对路径）：合并重复的 `/`，去掉 `.`，按字面处理 `..`，去掉结尾的 `/`。
-     */
-    private static function cleanPath(string $path): string
-    {
-        $parts = [];
-        foreach (explode('/', $path) as $part) {
-            if ($part === '' || $part === '.') {
-                continue;
-            }
-            if ($part === '..') {
-                array_pop($parts);
-                continue;
-            }
-            $parts[] = $part;
-        }
-
-        return '/' . implode('/', $parts);
+        return preg_replace('/\A' . $blank . '+|' . $blank . '+\z/u', '', $text) ?? $text;
     }
 }

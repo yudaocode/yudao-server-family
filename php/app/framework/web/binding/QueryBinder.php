@@ -19,7 +19,7 @@ use app\framework\web\PageParam;
  * false、数组为空数组、其余为 null）；都没有时 `name[]` 改名为 `name` 追加在最后。前一步生效后，后面的写法被丢弃。
  *
  * 绑定错误的先后：ServletRequestParameterPropertyValues 按参数名排序（TreeMap），多个字段转换失败时取参数名最小的一个；
- * 追加在最后的属性（`!name` 一批，其后 `name[]` 一批）的错误排在全部按名字排序的错误之后，先按批次、再按名字。没有转换
+ * 追加在最后的属性（没有同名参数的文件部件、`!name`、`name[]` 依次各一批）的错误排在全部按名字排序的错误之后，先按批次、再按名字。没有转换
  * 错误时才看校验错误（BindException#getFieldError 取第一个）。BeanWrapper 抛出的属性路径异常（下标不是整数、越界、嵌套
  * 路径）不是绑定错误，当场按系统异常抛出。
  *
@@ -44,11 +44,12 @@ final class QueryBinder
     private const string LOCAL_DATE_TIME = 'java.time.LocalDateTime';
     private const string LOCAL_DATE = 'java.time.LocalDate';
 
-    /** 字段取值的来源：按参数名排序的位置、`!name`、`_name`、`name[]`。 */
+    /** 字段取值的来源：按参数名排序的位置、没有同名参数的文件部件、`!name`、`_name`、`name[]`。 */
     private const int NAMED = -1;
-    private const int DEFAULTED = 0;
-    private const int MARKED = 1;
-    private const int ADAPTED = 2;
+    private const int UPLOADED = 0;
+    private const int DEFAULTED = 1;
+    private const int MARKED = 2;
+    private const int ADAPTED = 3;
 
     /** @var array<string, ServiceException> 参数名 → 第一条绑定错误 */
     private array $errors = [];
@@ -77,6 +78,26 @@ final class QueryBinder
         $values = $this->field($name)[0];
 
         return $values === [] ? null : implode(',', $values);
+    }
+
+    /**
+     * multipart 表单里的 String 字段：有同名文件部件时文件覆盖文本（WebDataBinder#bindMultipart），转不成 String，报类型错误；
+     * 多个文件时来源是 ArrayList，目标类型带字段上的 `@Schema`。
+     */
+    public function formString(string $name, ?MultipartForm $form): ?string
+    {
+        $count = $form?->countFiles($name) ?? 0;
+        if ($count === 0) {
+            return $this->string($name);
+        }
+        $source = $count === 1 ? UploadedFile::JAVA_TYPE : 'java.util.ArrayList';
+        $types = "value of type '" . $source . "' to required type 'java.lang.String' for property '" . $name . "'";
+        $this->record($name, ServiceException::invalidParam('Failed to convert property ' . $types . '; ' . ($count === 1
+            ? 'Cannot convert ' . $types . ': no matching editors or conversion strategy found'
+            : 'Failed to convert from type [java.util.ArrayList<?>] to type [' . self::annotated([self::SCHEMA], 'java.lang.String')
+                . '] for value [[...]]')), $this->params->has($name) ? self::NAMED : self::UPLOADED);
+
+        return null;
     }
 
     public function int(string $name): ?int
@@ -296,7 +317,7 @@ final class QueryBinder
     }
 
     /**
-     * 第一个绑定错误（按参数名排序；追加在最后的 `!name`、`name[]` 排在最后，先按批次再按名字），没有时执行校验。
+     * 第一个绑定错误（按参数名排序；追加在最后的文件部件、`!name`、`name[]` 排在最后，先按批次再按名字），没有时执行校验。
      */
     public function check(): void
     {

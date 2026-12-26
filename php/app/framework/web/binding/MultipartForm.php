@@ -118,6 +118,17 @@ final class MultipartForm
     }
 
     /**
+     * StandardMultipartHttpServletRequest#getFiles 的个数：名为 field、Spring 取得到文件名的文件部件。
+     */
+    public function countFiles(string $field): int
+    {
+        return $this->error !== null ? 0 : count(array_filter(
+            $this->files,
+            static fn(array $file): bool => $file['field'] === $field && $file['filename'] !== null,
+        ));
+    }
+
+    /**
      * DispatcherServlet#checkMultipart：解析失败时抛出（超限是 400 业务异常，其它是系统异常），成功时什么都不做。
      */
     public function failure(): ?\Throwable

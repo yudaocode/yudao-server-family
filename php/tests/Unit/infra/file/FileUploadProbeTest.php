@@ -54,7 +54,10 @@ final class FileUploadProbeTest extends TestCase
             self::assertSame($data, $response->getContent());
             self::assertSame('nosniff', $response->getHeader('X-Content-Type-Options'));
             $disposition = explode(';', (string) $response->getHeader('Content-Disposition'), 2)[0];
-            $result = $response->getHeader('Content-Type') . ' ' . $disposition;
+            // 探针记的是传给 setContentType 的类型，Tomcat 再补字符集
+            $contentType = (string) $response->getHeader('Content-Type');
+            self::assertStringEndsWith(';charset=UTF-8', $contentType);
+            $result = substr($contentType, 0, -strlen(';charset=UTF-8')) . ' ' . $disposition;
             if ($response->getHeader('Content-Security-Policy') === 'sandbox') {
                 $result .= ' sandbox';
             }
@@ -63,5 +66,14 @@ final class FileUploadProbeTest extends TestCase
         }
         // 377 份语料各配 59 个文件名：读取中断或文件被截短时测试失败，而不是少比对几条
         self::assertSame(377 * 59, $cases);
+    }
+
+    /**
+     * 期望来自 Tomcat 10.1.55 实跑：setCharacterEncoding("UTF-8") 之后 setContentType。
+     */
+    public function testAttachmentKeepsOwnCharset(): void
+    {
+        $response = FileTypeUtils::attachment('a', 'BA' . str_repeat("\0", 12) . 'BM');
+        self::assertSame('image/x-os2-graphics;charset=binary', $response->getHeader('Content-Type'));
     }
 }

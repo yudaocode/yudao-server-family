@@ -249,12 +249,18 @@ final class SequenceCheckTest extends IntegrationTestCase
 
     public function testNonDefaultStepIsUndetermined(): void
     {
-        $this->requireRole();
+        self::requirePostgres();
         $admin = self::admin();
-        $admin->execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA {$this->schema} TO {$this->role}");
+        // 没有 CREATEROLE 权限时只用建库账号检查
+        $accounts = $this->role === '' ? [false] : [true, false];
         foreach ([5, -1] as $step) {
-            $admin->execute("ALTER SEQUENCE {$this->schema}.system_tenant_seq INCREMENT BY {$step} MINVALUE 1");
-            foreach ([true, false] as $asRole) {
+            // MogDB 不支持用 ALTER SEQUENCE 改步长，删掉重建；递减序列的默认上限是 -1，要写明范围
+            $admin->execute("DROP SEQUENCE {$this->schema}.system_tenant_seq");
+            $admin->execute("CREATE SEQUENCE {$this->schema}.system_tenant_seq INCREMENT BY {$step} MINVALUE 1 MAXVALUE 1000 START 172");
+            if ($this->role !== '') {
+                $admin->execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA {$this->schema} TO {$this->role}");
+            }
+            foreach ($accounts as $asRole) {
                 $tenant = $this->inspect($asRole)['system_tenant_seq'];
                 self::assertNull($tenant['next']);
                 self::assertStringStartsWith('步长是 ' . $step . '，', (string) $tenant['unknown']);

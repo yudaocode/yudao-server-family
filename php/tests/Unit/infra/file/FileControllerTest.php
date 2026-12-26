@@ -20,11 +20,18 @@ final class FileControllerTest extends TestCase
     private const string MISMATCH = "Failed to convert property value of type 'java.lang.String' to required type 'org.springframework.web.multipart.MultipartFile' for property 'file'; "
         . "Cannot convert value of type 'java.lang.String' to required type 'org.springframework.web.multipart.MultipartFile' for property 'file': no matching editors or conversion strategy found";
 
+    private const string DIRECTORY_FILE = "Failed to convert property value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest\$StandardMultipartFile' to required type 'java.lang.String' for property 'directory'; "
+        . "Cannot convert value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest\$StandardMultipartFile' to required type 'java.lang.String' for property 'directory': no matching editors or conversion strategy found";
+
+    private const string DIRECTORY_FILES = "Failed to convert property value of type 'java.util.ArrayList' to required type 'java.lang.String' for property 'directory'; "
+        . 'Failed to convert from type [java.util.ArrayList<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]';
+
     public function testUploadRejections(): void
     {
         $text = "--b\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nx\r\n";
         $file = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nx\r\n";
         $directory = "--b\r\nContent-Disposition: form-data; name=\"directory\"\r\n\r\n../a\r\n";
+        $directoryFile = "--b\r\nContent-Disposition: form-data; name=\"directory\"; filename=\"d.txt\"\r\n\r\nx\r\n";
         $cases = [
             'file 是文本部件' => ['', $text, self::MISMATCH],
             '类型错误先于目录校验' => ['', $text . $directory, self::MISMATCH],
@@ -35,6 +42,13 @@ final class FileControllerTest extends TestCase
             // 同时有文本与文件部件时取文件，走到目录校验
             '文本在前' => ['', $text . $file . $directory, '文件目录不正确'],
             '文件在前' => ['', $file . $text . $directory, '文件目录不正确'],
+            // directory 传成文件，Java（Spring 6.2.19）实跑
+            'directory 是文件' => ['', $file . $directoryFile, self::DIRECTORY_FILE],
+            'directory 是多个文件' => ['', $file . $directoryFile . $directoryFile, self::DIRECTORY_FILES],
+            'directory 文件先于必填' => ['', $directoryFile, self::DIRECTORY_FILE],
+            'directory 文件覆盖文本' => ['', $file . $directoryFile . $directory, self::DIRECTORY_FILE],
+            '没有 directory 文本时 file 的错误在前' => ['', $directoryFile . $text, self::MISMATCH],
+            '有 directory 文本时按参数名排序' => ['', $text . $directory . $directoryFile, self::DIRECTORY_FILE],
         ];
         foreach ($cases as $name => [$query, $parts, $message]) {
             try {

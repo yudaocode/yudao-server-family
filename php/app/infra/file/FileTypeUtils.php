@@ -31,17 +31,18 @@ final class FileTypeUtils
      * FileTypeUtils#writeAttachment(HttpServletResponse, String, InputStream)：类型按头部内容与文件名识别，内容本身是
      * SVG、HTML、XML 等可携带脚本的类型时以内容为准；普通图片 inline，其它 attachment，可携带脚本的类型另加
      * `Content-Security-Policy: sandbox`。与 Java 的流式输出一样不设 Content-Length、Accept-Ranges，不支持 Range。
-     * Content-Type 只写识别出的类型：PHP 默认给 `text/*` 补 `;charset=UTF-8`（default_charset），这里在本次请求里关掉。
+     * 类型后面都带 `;charset=UTF-8`：Java 开启了 `server.servlet.encoding.force`，Tomcat 给 Content-Type 补上字符集；
+     * 类型自带 charset 参数时（`image/x-os2-graphics; charset=binary`）用它自己的，分号后的空格去掉。
      */
     public static function attachment(string $filename, string $content): Response
     {
-        ini_set('default_charset', '');
         $mimeType = self::getMineType($content, $filename);
         $contentType = self::getMineType($content, null);
         if (!FileTypes::isScriptable($mimeType) && FileTypes::isScriptable($contentType)) {
             $mimeType = $contentType;
         }
-        $headers = ['Content-Type' => $mimeType, 'X-Content-Type-Options' => 'nosniff'];
+        $header = str_contains($mimeType, '; charset=') ? str_replace('; charset=', ';charset=', $mimeType) : $mimeType . ';charset=UTF-8';
+        $headers = ['Content-Type' => $header, 'X-Content-Type-Options' => 'nosniff'];
         if (FileTypes::isImage($mimeType) && !FileTypes::isScriptable($mimeType)) {
             $headers['Content-Disposition'] = self::contentDisposition('inline', $filename);
         } else {

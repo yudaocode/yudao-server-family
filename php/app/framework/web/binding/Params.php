@@ -238,10 +238,23 @@ final class Params
 
     /**
      * `@RequestParam(required = false) Boolean`：去空白后为空视同缺失；失败时按 CustomBooleanEditor 的文案（原值不去空白，
-     * 多个值用 `,` 连接）。
+     * 多个值用 `,` 连接）。form 里有同名文件部件时取文件（RequestParamMethodArgumentResolver#resolveName），转不成 Boolean，
+     * 报类型错误。
      */
-    public function optionalBool(string $name): ?bool
+    public function optionalBool(string $name, ?MultipartForm $form = null): ?bool
     {
+        $count = $form?->countFiles($name) ?? 0;
+        if ($count === 1) {
+            $source = UploadedFile::JAVA_TYPE;
+
+            throw self::paramMismatch($name, $source, 'java.lang.Boolean', "Cannot convert value of type '" . $source
+                . "' to required type 'java.lang.Boolean' for property '" . $name
+                . "': PropertyEditor [org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type '" . $source . "'");
+        }
+        if ($count > 1) {
+            throw self::paramMismatch($name, 'java.util.ArrayList', 'java.lang.Boolean', 'Failed to convert from type [java.util.ArrayList<?>] to type '
+                . '[@org.springframework.web.bind.annotation.RequestParam java.lang.Boolean] for value [[...]]');
+        }
         $values = $this->requestValues($name);
         if ($values === []) {
             return null;
@@ -318,16 +331,6 @@ final class Params
         }
 
         return array_map(static fn(string $part): string => trim($part, "\x00..\x20"), explode(',', $values[0]));
-    }
-
-    /**
-     * 查询对象的 String 字段（Spring 数据绑定）：不存在为 null；多个值用 `,` 连接；空串原样保留。
-     */
-    public function propString(string $name): ?string
-    {
-        $values = $this->requestValues($name);
-
-        return $values === [] ? null : implode(',', $values);
     }
 
     /**

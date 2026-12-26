@@ -493,8 +493,6 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 
 ### 文件
 
-- 上传的 `directory` 传成文件部件时当作没有传，Java 按类型错误报参数不正确。
-- 下载响应的 `Content-Type` 只写识别出的类型，不带 charset；Java 实际响应带 `;charset=UTF-8`（`server.servlet.encoding.force: true`，实跑）。
 - 文件配置按 hutool `JSONUtil.toBean` 的规则转成 storage 对应的配置类，库里的 `config` 按 `@class` 解析，不认识时取最后一个 `.` 之后的类名。库里 `config` 为空白时读成 null，该行照常可查、可改、可删；非空白而解析不了时按系统异常。
 - 主配置切换、单删、批删照 Java 不加锁，切换与删除并发时，可能没有主配置，或删掉刚被设为主配置的行。
 - 文件客户端每次按库里的配置新建，修改立即生效；Java 的客户端留在进程内，10 秒刷新配置，改 `storage` 后仍用原来的存储器。
@@ -502,7 +500,7 @@ e2e/run.sh php --only test_job_cluster --db mysql --server-env YUDAO_JOB_CLUSTER
 - 删除文件同 Java：逐个校验路径、取存储器并删除内容，任一失败即停止，全部成功后才逻辑删除记录，没有事务。批量删除按编号升序，Java 不指定顺序。
 - LOCAL 写入先写同目录临时文件再改名。读写删前按 realpath 确认落点在 basePath 之内，经符号链接走出时按系统异常拒绝。PHP 没有 openat，检查与打开之间的竞态不在防护范围内。
 - 类型识别移植 Go 的 `filetype` 包（内嵌 tika-core 3.3.1 的类型表），已知局限见 `FileTypes` 类注释。
-- 前端直传登记的 URL 去用户信息、查询串与片段，不合法的地址按系统异常，固定文案不带原 URL；hutool 能处理的部分写法不同。
+- 前端直传登记的 URL 带 `?` 时照 hutool 去用户信息、查询串与片段，`java.net.URL` 解析不了的地址（如 `s3://`、端口不是数字）同样存成 `file:工作目录/原地址`，Java 实跑样本在 `tests/fixtures/infra/file/url_probe.jsonl`。以下写法不同：Java 还认识 `jar`、`jrt`、`jmod` 协议；端口接受非 ASCII 数字；IPv6 地址每段可以有多余的前导零。
 - 下载 `/admin-api/infra/file/{configId}/get/**` 免登录、忽略租户，内容整体读入后输出，不设 `Content-Length`、不支持 Range。结尾 `/**` 匹配零个或多个路径段，`/get` 进入控制器后按系统异常（同 Java）。
 - `HttpFirewall` 中间件最先执行，照 StrictHttpFirewall 与 Tomcat 返回 HTTP 400、空响应体：
   - 原始路径含 `//`、`.`/`..` 段、分号、`%3b`、`%2e`、`%2f`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029，或百分号编码不完整、解码后不是合法 UTF-8。

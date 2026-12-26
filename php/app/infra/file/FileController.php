@@ -28,7 +28,8 @@ final class FileController
     ) {}
 
     /**
-     * FileUploadReqVO 按表单绑定：file 必填（第一个取得到文件名的 file 部件，传成文本时是类型错误），directory 须是合法目录。
+     * FileUploadReqVO 按表单绑定：file 必填（第一个取得到文件名的 file 部件，传成文本时是类型错误），directory 须是合法目录，
+     * 传成文件时是类型错误。
      */
     #[OA\Parameter(name: 'directory', in: 'query', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\RequestBody(required: true, content: new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(required: ['file'], properties: [
@@ -38,9 +39,10 @@ final class FileController
     #[ResponseVO('string')]
     public function uploadFile(HttpRequest $request): Response
     {
-        $directory = $request->parameters()->propString('directory');
+        $form = $request->multipartForm();
         $binder = QueryBinder::of($request, $this->config->zone());
-        $file = $binder->file('file', $request->multipartForm());
+        $directory = $binder->formString('directory', $form);
+        $file = $binder->file('file', $form);
         $binder->check();
         if ($file === null) {
             throw ServiceException::invalidParam('文件附件不能为空');

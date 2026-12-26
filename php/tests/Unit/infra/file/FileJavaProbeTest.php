@@ -21,6 +21,11 @@ final class FileJavaProbeTest extends TestCase
 {
     private const string PROBE = __DIR__ . '/../../../fixtures/infra/file/java_probe.jsonl';
 
+    /**
+     * HttpUtils#removeUrlQuery 的补充样本，同一 JDK 与 hutool 实跑，格式相同；抛异常时结果为 ERR。
+     */
+    private const string URL_PROBE = __DIR__ . '/../../../fixtures/infra/file/url_probe.jsonl';
+
     public function testMatchesJava(): void
     {
         $lines = file(self::PROBE, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
@@ -40,6 +45,25 @@ final class FileJavaProbeTest extends TestCase
             $checked++;
         }
         self::assertSame(379, $checked);
+    }
+
+    public function testRemoveUrlQueryMatchesJava(): void
+    {
+        $lines = file(self::URL_PROBE, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        self::assertIsArray($lines);
+        self::assertCount(257, $lines);
+        foreach ($lines as $line) {
+            $item = json_decode($line, true, 4, JSON_THROW_ON_ERROR);
+            self::assertIsArray($item);
+            [, $input, $want] = $item;
+            self::assertIsString($input);
+            try {
+                $got = self::removeQuery($input);
+            } catch (\RuntimeException) {
+                $got = 'ERR';
+            }
+            self::assertSame($want, $got, $line);
+        }
     }
 
     private static function probe(string $kind, string $input): string
@@ -88,7 +112,7 @@ final class FileJavaProbeTest extends TestCase
         $got = HttpUtils::removeUrlQuery($input);
         $cwd = getcwd();
         self::assertIsString($cwd);
-        $prefix = 'file:' . HttpUtils::rebuildPath($cwd) . '/';
+        $prefix = 'file:' . HttpUtils::encodeUrlPath($cwd) . '/';
 
         return str_starts_with($got, $prefix) ? 'file:{workdir}/' . substr($got, strlen($prefix)) : $got;
     }

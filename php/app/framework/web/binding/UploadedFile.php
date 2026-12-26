@@ -10,6 +10,9 @@ namespace app\framework\web\binding;
  */
 final readonly class UploadedFile
 {
+    /** 类型错误文案里的 Java 类名。 */
+    public const string JAVA_TYPE = 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile';
+
     public int $size;
 
     public function __construct(
