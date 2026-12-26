@@ -344,7 +344,7 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
 
 - `Framework/Excel` 手写 OOXML（各模块 `*Excel.cs` 定义列）：15 个 `export-excel`（System 的 user、tenant、login-log、operate-log、sms-template、sms-log、post、role、dict-data、dict-type，Infra 的 config、job、job-log、api-access-log、api-error-log）与用户 `get-import-template`（不要权限）、`import`（`system:user:import`）照 Java Controller 的权限与校验；查询条件照分页校验后把 `pageSize` 改成 -1 全量导出（Role 导出要校验，Config 导出 `Validate = false` 同 Java 不带 `@Valid`），`dict-type/export-excel` 的权限照 Java 用 `system:dict:query`。与 Java 的差异：
   - 只读写 xlsx，非 xlsx 内容按系统异常；导入前按 zip 中央目录预检与解压上限（第 12 节）。
-  - 导出的字典标签只在请求内缓存，没有 Java 的 1 分钟全局缓存；响应头总是写出（Java 大文件流提交后头可能丢失）。
+  - 导出的字典标签只在请求内缓存，没有 Java 的 1 分钟全局缓存；响应不设置 `Content-Type` 与 `Content-Disposition`（Java 写出后设置头时响应已提交）。
   - 导入多条校验违规按属性声明顺序、再按特性顺序用 `, ` 连接（`BeanValidator`，「属性: 文案」），Hibernate 多条时顺序不定，单条一致；属性已有违规时仍执行 `IValidatableObject`，新增场景密码为空同时报 `password` 与 `passwordValid`。
   - 导入新用户 `status` 为空取开启（Java 取列默认值），`post_ids` 写 `[]`，不检查账号额度、不查岗位；`nickname` 为空时 NOT NULL 写库失败，整批回滚按系统异常（同 Java）。按账号查已有用户与更新受部门数据权限约束，范围外的已有用户走插入分支、可能撞唯一索引。
   - 用户导入缺少 `file` 部件（含请求体不是 multipart）时按系统异常，同 Java。先后不同：Java 解析参数早于权限判断，没有权限时也按系统异常（实跑）；这里先判断权限，按源码返回 403，没有用例。

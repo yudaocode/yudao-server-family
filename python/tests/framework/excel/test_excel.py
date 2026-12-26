@@ -115,8 +115,8 @@ async def test_write_response() -> None:
     sheet.add(text("x"))
     response = await write("API 访问日志.xls", sheet)
     assert response.status_code == 200
-    assert response.headers["content-disposition"] == "attachment;filename=API+%E8%AE%BF%E9%97%AE%E6%97%A5%E5%BF%97.xls"
-    assert response.headers["content-type"] == "application/vnd.ms-excel;charset=UTF-8"
+    assert "content-disposition" not in response.headers
+    assert "content-type" not in response.headers
 
 
 def build_xlsx(shared: list[str], *sheets: str) -> bytes:

@@ -8,8 +8,7 @@
   null 不写；
 - 列宽同 ColumnWidthMatchStyleStrategy：表头与各单元格的 UTF-8 字节数加 2 取最大，上限 255；数值按 BigDecimal#toString、
   日期按 LocalDateTime#toString 计长度；
-- 响应头 `Content-Disposition: attachment;filename=<URLEncoder 编码>`、
-  `Content-Type: application/vnd.ms-excel;charset=UTF-8`。整个文件在内存里生成后一次写出（放线程池），生成失败时按统一的
+- 响应不设置 `Content-Type` 与 `Content-Disposition`。整个文件在内存里生成后一次写出（放线程池），生成失败时按统一的
   JSON 错误响应（Java 写完才设置响应头，失败同样是 JSON）。
 """
 
@@ -28,9 +27,6 @@ from xml.sax.saxutils import escape as _xml_escape
 
 from starlette.responses import Response
 
-from app.framework.web.request import java_url_encode
-
-CONTENT_TYPE = "application/vnd.ms-excel;charset=UTF-8"
 # ColumnWidthMatchStyleStrategy.MAX_COLUMN_WIDTH
 _MAX_COLUMN_WIDTH = 255
 # POI SpreadsheetVersion.EXCEL2007#getMaxTextLength：超过时 POI 抛 IllegalArgumentException
@@ -305,8 +301,7 @@ def _workbook_xml(sheet_name: str) -> str:
 async def write(filename: str, sheet: Sheet) -> Response:
     """ExcelUtils#write：生成文件并以附件响应；生成失败时抛出，由统一异常处理按系统异常响应 JSON。"""
     content = await asyncio.to_thread(sheet.xlsx)
-    headers = {"Content-Disposition": "attachment;filename=" + java_url_encode(filename)}
-    return Response(content, headers=headers, media_type=CONTENT_TYPE)
+    return Response(content)
 
 
 _XML_HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'

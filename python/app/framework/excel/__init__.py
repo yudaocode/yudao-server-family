@@ -9,7 +9,6 @@ from app.framework.common.pojo import PAGE_SIZE_NONE, PageParam
 from app.framework.excel.dict_convert import dict_cell, dict_int, java_string, multi_dict_cell
 from app.framework.excel.read import MAX_UNZIPPED_BYTES, ExcelFormatError, Row, UnsupportedFormatError, read
 from app.framework.excel.write import (
-    CONTENT_TYPE,
     EMPTY,
     Cell,
     Sheet,
@@ -31,7 +30,6 @@ def export_page(page: PageParam) -> PageParam:
 
 
 __all__ = [
-    "CONTENT_TYPE",
     "EMPTY",
     "MAX_UNZIPPED_BYTES",
     "Cell",

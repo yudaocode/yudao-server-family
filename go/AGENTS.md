@@ -300,7 +300,7 @@ internal/system/permission/
   - 管理端 `social-user/get`、`page` 不返回令牌、授权码与 state，原始数据去掉凭据字段。
   - E2E 用本机社交平台替身（`e2e/support/social_fake.py`，只实现钉钉新版的换码与取用户，只绑 127.0.0.1 随机端口）：`run.sh` 先启动它，再把地址经测试开关 `YUDAO_SOCIAL_API_BASE_OVERRIDE` 传给服务（只接受 `http://127.0.0.1:端口`，Host 头保留平台域名），并以 `E2E_SOCIAL_FAKE_URL` 传给用例。其它平台的请求构造与响应解析只有单元测试。
 - **Excel**（`framework/excel`，不引入依赖）：
-  - 导出照 `ExcelUtils#write`：响应头 `Content-Disposition: attachment;filename=` 加 `URLEncoder#encode` 的文件名、`Content-Type: application/vnd.ms-excel;charset=UTF-8`，文件名沿用 Java 的 `.xls`，内容是 xlsx。只有一个工作表；表头宋体 14 号加粗、25% 灰底、细边框、居中换行（Fesod 默认头样式）；列宽按单元格 UTF-8 字节数加 2 取最大、上限 255（`LongestMatchColumnWidthStyleStrategy`）。
+  - 导出照 `ExcelUtils#write`：响应不设置 `Content-Type` 与 `Content-Disposition`（Java 写出后设置头时响应已提交），文件名沿用 Java 的 `.xls`，内容是 xlsx。只有一个工作表；表头宋体 14 号加粗、25% 灰底、细边框、居中换行（Fesod 默认头样式）；列宽按单元格 UTF-8 字节数加 2 取最大、上限 255（`LongestMatchColumnWidthStyleStrategy`）。
   - 单元格按 Java 字段类型：Long 写文本（`ExcelUtils` 登记的 Long 转换器），Integer 写数值，LocalDateTime 写 `yyyy-MM-dd HH:mm:ss` 格式的日期序列值（POI `getExcelDate`），null 不写单元格。字典列（`DictConvert`）按 `String#valueOf` 找第一条值相同的字典数据（含停用、按 sort），找不到写空串，值为 null 时不写；短信日志的参数列（`JsonConvert`）写 JSON；操作日志的用户类型有 `@DictFormat` 没有转换器，写整数。文本超过 32767 个 UTF-16 码元时报错。
   - 导出先绑定分页参数（接口有 `@Valid`/`@Validated` 时校验；参数配置导出没有，角色导出有而角色分页没有），再判定权限，`pageSize` 置为 -1 查全部。访问日志的操作分类为 EXPORT（5）。
   - 读取照 `ExcelUtils#read` + Fesod：读全部工作表，每个工作表第一行为表头，按去首尾空白的文本匹配字段（同名取第一列），单元格按 Java `String#trim` 去空白，空行跳过；字符串、数值（按 BigDecimal 的 plain 字符串）、布尔与公式缓存值都能读成 String，Long 列对数值截断、对文本按 `Long.parseLong`，失败为系统异常；字典列只认文本单元格。zip 解压合计不超过 256 MiB，单个条目超过 100 KiB 时压缩比不超过 100，XML 须格式正确。

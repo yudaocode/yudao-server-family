@@ -1,25 +1,20 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Yudao.Framework.Common.Util;
 
 namespace Yudao.Framework.Excel;
 
 /// <summary>
 /// 导出的下载响应，对应 Java <c>ExcelUtils#write</c> 设置响应的部分（<c>ServletUtils#writeAttachment</c>）：
-/// <c>Content-Disposition: attachment;filename=</c> 加 <c>URLEncoder#encode</c>（空格为 <c>+</c>），
-/// <c>Content-Type: application/vnd.ms-excel;charset=UTF-8</c>。
-/// 响应头直接写原文，不能用 <c>File(bytes, contentType)</c>（会被规范化成 <c>; charset=utf-8</c>）。
+/// Java 在响应写出后设置文件头，实际响应没有 <c>Content-Type</c> 与 <c>Content-Disposition</c>。
 /// </summary>
 public static class ExcelResults
 {
-    /// <summary>响应的 Content-Type（原文）。</summary>
-    public const string ContentType = "application/vnd.ms-excel;charset=UTF-8";
-
     /// <summary>已经生成好的文件内容。文件名沿用 Java 的 <c>.xls</c>，内容是 xlsx。</summary>
     public static IActionResult Download(string filename, byte[] content)
     {
         ArgumentNullException.ThrowIfNull(content);
-        return new ExcelFileResult(filename, _ => Task.FromResult(content));
+        _ = filename;
+        return new ExcelFileResult(_ => Task.FromResult(content));
     }
 
     /// <summary>
@@ -29,10 +24,11 @@ public static class ExcelResults
     public static IActionResult Download(string filename, Func<CancellationToken, Task<byte[]>> content)
     {
         ArgumentNullException.ThrowIfNull(content);
-        return new ExcelFileResult(filename, content);
+        _ = filename;
+        return new ExcelFileResult(content);
     }
 
-    private sealed class ExcelFileResult(string filename, Func<CancellationToken, Task<byte[]>> content) : IActionResult
+    private sealed class ExcelFileResult(Func<CancellationToken, Task<byte[]>> content) : IActionResult
     {
         public async Task ExecuteResultAsync(ActionContext context)
         {
@@ -45,8 +41,6 @@ public static class ExcelResults
                 bytes = await content(cancellationToken).ConfigureAwait(false);
             }
             response.StatusCode = StatusCodes.Status200OK;
-            response.Headers["Content-Disposition"] = "attachment;filename=" + StringUtils.UrlEncode(filename);
-            response.ContentType = ContentType;
             if (bytes is not null)
             {
                 response.ContentLength = bytes.Length;

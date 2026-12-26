@@ -18,7 +18,6 @@ import {
 } from '../../test/support/excel-wire.js';
 import { SystemError } from '../framework/common/exception/service-exception.js';
 import { JavaValue } from '../framework/common/util/json/json-value.js';
-import { contentDisposition, EXCEL_CONTENT_TYPE } from '../framework/excel/excel-writer.js';
 import { initRequestState } from '../framework/web/request-state.js';
 import { DictController } from './dict/dict.controller.js';
 import { LoginLogController } from './logger/login-log.controller.js';
@@ -151,10 +150,8 @@ describe('用户导出与导入路由', () => {
     await user(calls).importTemplate(out.response);
     expect(calls).toEqual([]);
     expect(out.statusCode).toBe(200);
-    expect(out.headers).toEqual({
-      'Content-Type': EXCEL_CONTENT_TYPE,
-      'Content-Disposition': contentDisposition('用户导入模板.xls'),
-    });
+    expect(out.headers).not.toHaveProperty('Content-Type');
+    expect(out.headers).not.toHaveProperty('Content-Disposition');
     expect((out.body as Buffer).subarray(0, 2).toString('latin1')).toBe('PK');
   });
 

@@ -5,8 +5,7 @@
  * - 单元格类型见 `excel-column.ts`；日期是序列值（POI `DateUtil.getExcelDate`）加日期格式；
  * - 列宽同 `ColumnWidthMatchStyleStrategy`：表头与各单元格的 UTF-8 字节数加 2 取最大，上限 255；数值按 `toString`、日期按
  *   `LocalDateTime#toString` 计长度；
- * - 响应头 `Content-Type: application/vnd.ms-excel;charset=UTF-8`、`Content-Disposition: attachment;filename=` 加
- *   `URLEncoder.encode(filename, UTF-8)`；整个文件在内存里生成后返回，生成失败时抛异常（Java 在写完之后才设置响应头，
+ * - 响应不设置 `Content-Type` 与 `Content-Disposition`（Java 在写完之后才设置响应头，
  *   失败时同样是统一的 JSON 错误响应）。
  *
  * 与 Java 的差异（默认值照 E2E 与 Go、Rust 的输出，`poiExactCells` 为真时同 POI）：
@@ -18,9 +17,6 @@ import ExcelJS from 'exceljs';
 import { SystemError } from '../common/exception/service-exception.js';
 import type { ExcelCell, ExcelColumn, ExcelSheetDef, ExcelWriteContext } from './excel-column.js';
 import { javaLocalDateTimeToString, poiExcelSerial } from './local-date-time.js';
-
-/** `ExcelUtils#write` 设置的响应内容类型。 */
-export const EXCEL_CONTENT_TYPE = 'application/vnd.ms-excel;charset=UTF-8';
 
 /** ColumnWidthMatchStyleStrategy.MAX_COLUMN_WIDTH。 */
 const MAX_COLUMN_WIDTH = 255;
@@ -38,10 +34,6 @@ export interface ExcelWriteOptions {
 
 /** 导出的响应：头与内容，由控制器写出。 */
 export interface ExcelDownload {
-  readonly headers: {
-    readonly 'Content-Type': string;
-    readonly 'Content-Disposition': string;
-  };
   readonly body: Buffer;
 }
 
@@ -51,11 +43,6 @@ export function javaUrlEncode(text: string): string {
   return encodeURIComponent(wellFormed)
     .replace(/[!'()~]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
     .replaceAll('%20', '+');
-}
-
-/** `HttpUtils.encodeUtf8` 后的 Content-Disposition 值。 */
-export function contentDisposition(filename: string): string {
-  return `attachment;filename=${javaUrlEncode(filename)}`;
 }
 
 function isEscapeAt(text: string, index: number): boolean {
@@ -191,8 +178,5 @@ export async function exportExcel<T>(
   options: ExcelWriteOptions = {},
 ): Promise<ExcelDownload> {
   const body = await writeExcel(sheet, rows, context, options);
-  return {
-    headers: { 'Content-Type': EXCEL_CONTENT_TYPE, 'Content-Disposition': contentDisposition(sheet.fileName) },
-    body,
-  };
+  return { body };
 }

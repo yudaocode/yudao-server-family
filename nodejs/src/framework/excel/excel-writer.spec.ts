@@ -19,7 +19,7 @@ import {
   stringColumn,
   timeColumn,
 } from './excel-column.js';
-import { exportExcel, escapeOoxmlText, EXCEL_CONTENT_TYPE, javaUrlEncode, writeExcel } from './excel-writer.js';
+import { exportExcel, escapeOoxmlText, javaUrlEncode, writeExcel } from './excel-writer.js';
 import { javaLocalDateTimeToString, parseWallTime, poiExcelSerial } from './local-date-time.js';
 
 const DICTS: Record<string, readonly DictDataItem[]> = {
@@ -238,12 +238,9 @@ describe('日期序列值（POI 5.5.1 DateUtil.getExcelDate）', () => {
   });
 });
 
-describe('响应头与文件名', () => {
-  it('Content-Type 与 Content-Disposition（URLEncoder 编码的文件名）', async () => {
+describe('导出文件', () => {
+  it('不设置响应头并生成文件内容', async () => {
     const download = await exportExcel(USER_SHEET, ROWS, context());
-    expect(download.headers['Content-Type']).toBe('application/vnd.ms-excel;charset=UTF-8');
-    expect(EXCEL_CONTENT_TYPE).toBe('application/vnd.ms-excel;charset=UTF-8');
-    expect(download.headers['Content-Disposition']).toBe('attachment;filename=%E7%94%A8%E6%88%B7%E6%95%B0%E6%8D%AE.xls');
     expect(download.body.subarray(0, 2).toString()).toBe('PK');
   });
 

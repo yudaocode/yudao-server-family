@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 
 import type { DictDataItem, DictDataSource } from '../../src/framework/dict/dict-data-source.js';
 import { DictFrameworkUtils } from '../../src/framework/dict/dict-framework-utils.js';
-import { contentDisposition, EXCEL_CONTENT_TYPE } from '../../src/framework/excel/excel-writer.js';
 import { optionalBool, type ParamSource, QueryBinder } from '../../src/framework/web/binding/request-params.js';
 import { registeredRoutes } from '../../src/framework/web/route.js';
 import type { WebContext } from '../../src/framework/web/web-context.js';
@@ -131,7 +130,7 @@ export function routeLines(path: string): string[] {
 }
 
 /**
- * 每条导出路由共同的断言：登记（方法、路径、权限码）、先鉴权再查数据、分页改成不分页、下载头原样写出、
+ * 每条导出路由共同的断言：登记（方法、路径、权限码）、先鉴权再查数据、分页改成不分页、文件内容正确、
  * 参数不合法时在鉴权与查询之前报错（`validated` 为假的路由除外）。
  */
 export function describeExportCases(title: string, cases: readonly ExportCase[], skipInvalid: readonly string[] = []): void {
@@ -143,7 +142,7 @@ export function describeExportCases(title: string, cases: readonly ExportCase[],
     });
 
     describe.each(cases)('$route', (item) => {
-      it('先鉴权再查数据，分页参数改成不分页，下载头原样写出', async () => {
+      it('先鉴权再查数据，分页参数改成不分页，下载内容正确', async () => {
         const calls: Call[] = [];
         const out = fakeResponse();
         await invoke(item.make(calls), item.handler, fakeCtx(calls, { pageNo: '2', pageSize: '5' }), out.response);
@@ -155,10 +154,8 @@ export function describeExportCases(title: string, cases: readonly ExportCase[],
         const query = calls.find(([name]) => name === item.service)![1].at(-1) as { page: { pageNo: number; pageSize: number } };
         expect(query.page).toEqual({ pageNo: 2, pageSize: -1 });
         expect(out.statusCode).toBe(200);
-        expect(out.headers).toEqual({
-          'Content-Type': EXCEL_CONTENT_TYPE,
-          'Content-Disposition': contentDisposition(item.fileName),
-        });
+        expect(out.headers).not.toHaveProperty('Content-Type');
+        expect(out.headers).not.toHaveProperty('Content-Disposition');
         expect(Buffer.isBuffer(out.body)).toBe(true);
         expect((out.body as Buffer).subarray(0, 2).toString('latin1')).toBe('PK');
       });

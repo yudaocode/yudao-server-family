@@ -1,6 +1,6 @@
 //! Excel 导出：单元格、sheet 与文件响应，对应 Java `ExcelUtils#write`。
 
-use axum::http::{HeaderValue, header};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use rust_xlsxwriter::{Color, Format, FormatAlign, FormatBorder, FormatPattern, Workbook};
@@ -12,8 +12,6 @@ const MAX_COLUMN_WIDTH: usize = 255;
 const DATE_TIME_FORMAT: &str = r"yyyy\-mm\-dd\ hh:mm:ss";
 
 const DATE_FORMAT: &str = "yyyy-MM-dd";
-
-const CONTENT_TYPE: &str = "application/vnd.ms-excel;charset=UTF-8";
 
 /// 导出的单元格。
 #[derive(Debug, Clone, PartialEq)]
@@ -363,20 +361,16 @@ fn write_empty_text(data: Vec<u8>, key: &str) -> Result<Vec<u8>> {
 
 /// 导出的文件，作为 handler 的返回值。
 pub struct ExcelFile {
-    filename: String,
     content: Vec<u8>,
 }
 
 impl ExcelFile {
     /// 对应 `ExcelUtils.write(response, filename, sheetName, head, data)`；在阻塞线程池生成。
-    pub async fn write(filename: &str, sheet: ExcelSheet) -> Result<Self> {
+    pub async fn write(_filename: &str, sheet: ExcelSheet) -> Result<Self> {
         let content = tokio::task::spawn_blocking(move || sheet.to_xlsx())
             .await
             .map_err(Error::internal)??;
-        Ok(Self {
-            filename: filename.to_owned(),
-            content,
-        })
+        Ok(Self { content })
     }
 
     pub fn content(&self) -> &[u8] {
@@ -385,19 +379,15 @@ impl ExcelFile {
 }
 
 /// `URLEncoder.encode(value, UTF-8)`：表单编码，空格为 `+`。
+#[cfg(test)]
 fn url_encode(value: &str) -> String {
     form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
 impl IntoResponse for ExcelFile {
     fn into_response(self) -> Response {
-        let disposition = format!("attachment;filename={}", url_encode(&self.filename));
         let mut response = self.content.into_response();
-        let headers = response.headers_mut();
-        if let Ok(value) = HeaderValue::from_str(&disposition) {
-            headers.insert(header::CONTENT_DISPOSITION, value);
-        }
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE));
+        response.headers_mut().remove(header::CONTENT_TYPE);
         response
     }
 }
@@ -583,11 +573,8 @@ mod tests {
         assert_eq!(rows[1].long("不存在").unwrap(), None);
 
         let response = file.into_response();
-        assert_eq!(
-            response.headers()[header::CONTENT_DISPOSITION],
-            "attachment;filename=%E5%B2%97%E4%BD%8D+%E6%95%B0%E6%8D%AE.xls"
-        );
-        assert_eq!(response.headers()[header::CONTENT_TYPE], CONTENT_TYPE);
+        assert!(!response.headers().contains_key("Content-Disposition"));
+        assert!(!response.headers().contains_key("Content-Type"));
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert!(body.starts_with(b"PK"), "XLSX 是 zip");
     }

@@ -72,7 +72,6 @@ describe('demo01 联系人导出', () => {
       context(),
     );
     expect(seen!.page.pageSize).toBe(-1);
-    expect(download.headers['Content-Disposition']).toContain('attachment');
     expect(download.body.length).toBeGreaterThan(0);
   });
 });

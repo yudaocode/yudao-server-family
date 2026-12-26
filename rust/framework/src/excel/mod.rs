@@ -11,8 +11,7 @@
 //!   日期按 `LocalDateTime.toString()` 计长度（`LocalDate` 按当天零点，如 `2000-01-02T00:00`），布尔按
 //!   `true`/`false`，`Double` 按 `BigDecimal.valueOf(value).toString()`（`Double.toString` 按最短表示近似）。
 //!   这几类的单元格类型、格式与列宽对照了 Fesod 2.1.0-incubating 的实际写出（rust/DIFF.md 代码生成一节）；
-//! - 响应头 `Content-Disposition: attachment;filename=<URLEncoder 编码>`（空格为 `+`）、
-//!   `Content-Type: application/vnd.ms-excel;charset=UTF-8`。整个文件在内存里生成后一次返回，
+//! - 响应不设置 `Content-Type` 与 `Content-Disposition`，与 Java 响应提交后的实际结果一致。整个文件在内存里生成后一次返回，
 //!   生成失败时返回 JSON `CommonResult`（前端按 `application/json` 识别失败）。
 //!
 //! 导入（[`read_excel`]）：读取全部工作表（`SheetType::WorkSheet`），每个工作表第一行为表头，按表头

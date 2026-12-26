@@ -1,4 +1,4 @@
-//! Excel 导出与用户导入的真实 MySQL + Redis 集成测试：响应头、sheet 名、表头、单元格类型、字典
+//! Excel 导出与用户导入的真实 MySQL + Redis 集成测试：sheet 名、表头、单元格类型、字典
 //! label、导出不分页、无权限 403、访问日志操作类型为导出（5）；用户导入的新增、更新、逐行失败原因、
 //! 失败键覆盖保持位置、禁用后令牌失效、`updateSupport` 取查询串或表单、空文件与缺少文件。
 
@@ -63,8 +63,8 @@ impl Workbook {
     }
 }
 
-/// GET 导出接口：断言 200、Excel 响应头与文件名，返回解析后的工作簿。
-async fn export(app: &TestApp, session: &Session, uri: &str, filename: &str) -> Workbook {
+/// GET 导出接口：断言 200 且返回可读工作簿。Java 实际响应没有两个文件响应头。
+async fn export(app: &TestApp, session: &Session, uri: &str, _filename: &str) -> Workbook {
     let request = common::build(Method::GET, uri, &session.headers(), None);
     let (status, headers, bytes) = app.raw(request).await;
     assert_eq!(
@@ -73,14 +73,8 @@ async fn export(app: &TestApp, session: &Session, uri: &str, filename: &str) -> 
         "{uri}: {}",
         String::from_utf8_lossy(&bytes)
     );
-    assert_eq!(
-        headers[header::CONTENT_TYPE],
-        "application/vnd.ms-excel;charset=UTF-8"
-    );
-    assert_eq!(
-        headers[header::CONTENT_DISPOSITION].to_str().unwrap(),
-        format!("attachment;filename={}", common::encode(filename))
-    );
+    assert!(!headers.contains_key(header::CONTENT_TYPE));
+    assert!(!headers.contains_key(header::CONTENT_DISPOSITION));
     let mut workbook = calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).unwrap();
     let names = workbook.sheet_names();
     assert_eq!(names.len(), 1);

@@ -251,7 +251,7 @@ src/permission/role/
 
 ### Excel
 
-- `framework::excel` 用 `rust_xlsxwriter` 写、`calamine` 读。导出一律写 XLSX、文件名沿用 Java 的 `.xls`，`Content-Disposition: attachment;filename=<URL 编码>`、`Content-Type: application/vnd.ms-excel;charset=UTF-8`；表头样式与列宽按 Java `DefaultStyle`/列宽策略。
+- `framework::excel` 用 `rust_xlsxwriter` 写、`calamine` 读。导出一律写 XLSX、文件名沿用 Java 的 `.xls`，响应不设置 `Content-Type` 与 `Content-Disposition`（Java 写出后设置头时响应已提交）；表头样式与列宽按 Java `DefaultStyle`/列宽策略。
 - 单元格按 Java 字段类型：Long 文本、Integer/Double 数值、Boolean 布尔、LocalDate 日期、LocalDateTime 日期时间、null 空、字典值找不到写空串。
 - 导出接口先按分页接口校验参数，再 `PageParam::without_paging()`（`PAGE_SIZE_NONE`）查全量；路由用 `apilog::with_operate_type(.., operate_type::EXPORT)` 把访问日志的操作类型记为导出（5）。字典列经 framework 的 `dict::DictDataApi` trait 取数（system 实现，server 注入 infra），包含停用项。
 - 读取按表头文字匹配列、读全部工作表、跳过空行、文本按 Java `String.trim()` 去首尾空白（Fesod `autoTrim`）。任何一个工作表解析失败都整体报错，解析完成后才进入业务写库。

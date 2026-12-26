@@ -54,11 +54,8 @@ export function insertAuditKeeping(now: string, operator: bigint | null, supplie
   };
 }
 
-/** 写出导出响应（头与内容同 ExcelUtils#write）。 */
+/** 写出导出响应（只写状态和内容，与 Java 实际响应一致）。 */
 export function writeExcelDownload(response: Response, download: ExcelDownload): void {
   response.status(200);
-  for (const [name, value] of Object.entries(download.headers)) {
-    response.setHeader(name, value);
-  }
   response.end(download.body);
 }

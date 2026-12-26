@@ -87,7 +87,7 @@ public class ExcelExporterTests
     }
 
     [Fact]
-    public async Task DownloadWritesTheJavaResponseHeadersAndTheFile()
+    public async Task DownloadWritesTheJavaResponseBodyWithoutFileHeaders()
     {
         var context = new DefaultHttpContext();
         context.Response.Body = new MemoryStream();
@@ -96,15 +96,15 @@ public class ExcelExporterTests
         await result.ExecuteResultAsync(new ActionContext(context, new RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()));
 
         Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
-        Assert.Equal("attachment;filename=API+%E8%AE%BF%E9%97%AE%E6%97%A5%E5%BF%97.xls", context.Response.Headers["Content-Disposition"].ToString());
-        Assert.Equal("application/vnd.ms-excel;charset=UTF-8", context.Response.Headers["Content-Type"].ToString());
+        Assert.False(context.Response.Headers.ContainsKey("Content-Disposition"));
+        Assert.False(context.Response.Headers.ContainsKey("Content-Type"));
         var body = ((MemoryStream)context.Response.Body).ToArray();
         Assert.Equal((long)body.Length, context.Response.ContentLength);
         Assert.Equal("数据", new TestWorkbook(body).Sheet);
     }
 
     [Fact]
-    public async Task HeadRequestWritesHeadersWithoutBuildingTheFile()
+    public async Task HeadRequestWritesNoFileHeadersWithoutBuildingTheFile()
     {
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Head;
@@ -119,8 +119,8 @@ public class ExcelExporterTests
 
         Assert.False(built);
         Assert.Equal(0L, context.Response.Body.Length);
-        Assert.Equal("attachment;filename=%E7%94%A8%E6%88%B7%E6%95%B0%E6%8D%AE.xls", context.Response.Headers["Content-Disposition"].ToString());
-        Assert.Equal(ExcelResults.ContentType, context.Response.Headers["Content-Type"].ToString());
+        Assert.False(context.Response.Headers.ContainsKey("Content-Disposition"));
+        Assert.False(context.Response.Headers.ContainsKey("Content-Type"));
     }
 
     [Fact]

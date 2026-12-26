@@ -21,7 +21,7 @@ import secrets
 import time
 import unittest
 import zipfile
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote
 from xml.etree import ElementTree
 
 from e2e_support import bcrypt_hash, create_tenant, is_postgres, request, root_admin, run_sql, sql_string
@@ -238,8 +238,8 @@ class CodegenNativeCrud(unittest.TestCase):
     def export(self, path, filename, headers=None):
         status, response_headers, content = request("GET", path, headers=headers or self.headers, raw=True)
         self.assertEqual(status, 200, content[:300])
-        self.assertEqual(response_headers["Content-Type"], "application/vnd.ms-excel;charset=UTF-8", content[:300])
-        self.assertEqual(response_headers["Content-Disposition"], "attachment;filename=" + quote_plus(filename))
+        self.assertNotIn("Content-Type", response_headers, content[:300])
+        self.assertNotIn("Content-Disposition", response_headers, content[:300])
         names, rows = read_export(content)
         self.assertEqual(names, ["数据"])
         return rows
