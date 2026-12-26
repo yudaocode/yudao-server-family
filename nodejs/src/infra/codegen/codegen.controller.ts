@@ -10,7 +10,7 @@ import { requirePermission, Route } from '../../framework/web/route.js';
 import { Ctx, type WebContext } from '../../framework/web/web-context.js';
 import { type CommonResult, success } from '../../framework/common/pojo/common-result.js';
 import { SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
-import { attachmentHeaders } from '../file/file.controller.js';
+import { attachmentHeaders, responseContentType } from '../file/file.controller.js';
 import {
   codegenColumnResp,
   CodegenCreateListReqVO,
@@ -159,7 +159,7 @@ export class CodegenController {
     // 用 setHeader 原样写出：Express 的 res.set 会给 text 类型的 Content-Type 补上 charset
     response.status(200);
     for (const [name, value] of Object.entries(attachmentHeaders('codegen.zip', content))) {
-      response.setHeader(name, value);
+      response.setHeader(name, name === 'Content-Type' ? responseContentType(value) : value);
     }
     response.end(content);
   }

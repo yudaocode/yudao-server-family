@@ -197,7 +197,7 @@ public sealed class FileHttpTests(ServerFixture fixture)
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
                 Assert.Equal(Jpeg, await response.Content.ReadAsByteArrayAsync(Http.Ct));
-                Assert.Equal("image/jpeg", response.Content.Headers.ContentType!.ToString());
+                Assert.Equal("image/jpeg;charset=UTF-8", response.Content.Headers.ContentType!.ToString());
                 Assert.StartsWith("inline;filename=", RawDisposition(response), StringComparison.Ordinal);
                 Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
             }

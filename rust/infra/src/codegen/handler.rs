@@ -701,7 +701,7 @@ async fn download_codegen(
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static("application/zip"),
+        HeaderValue::from_static("application/zip;charset=UTF-8"),
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

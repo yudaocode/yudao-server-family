@@ -811,7 +811,7 @@ async fn codegen_end_to_end() {
         ))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers["content-type"], "application/zip");
+    assert_eq!(headers["content-type"], "application/zip;charset=UTF-8");
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert_eq!(
         headers["content-disposition"],

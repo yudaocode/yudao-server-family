@@ -22,7 +22,9 @@ internal static partial class FileAttachments
             mimeType = contentMimeType;
         }
         response.StatusCode = StatusCodes.Status200OK;
-        response.ContentType = mimeType;
+        response.ContentType = mimeType.Contains("charset=", StringComparison.OrdinalIgnoreCase)
+            ? mimeType
+            : mimeType + ";charset=UTF-8";
         response.Headers["X-Content-Type-Options"] = "nosniff";
         if (FileTypeUtils.IsImage(mimeType) && !FileTypeUtils.IsScriptable(mimeType))
         {

@@ -101,6 +101,8 @@ describe('代码生成与 Java 对照', () => {
       const call = [['authorize', []], ['generationCodes', [123n]]];
       expect(calls).toEqual([...call, ...call]);
       const files = readZip(out.body as Buffer);
+      expect(out.headers['Content-Type']).toBe('application/zip;charset=UTF-8');
+      expect(out.headers['Content-Disposition']).toBe(`attachment;filename="codegen.zip";filename*=UTF-8''codegen.zip`);
       expect([...files.keys()].filter((path) => path.startsWith('yudao-ui-' + root + '-vben/src/'))).toHaveLength(4);
       expect([...files].map(([filePath, code]) => ({ filePath, code: Buffer.from(code).toString('utf8') }))).toEqual(preview.data);
     }

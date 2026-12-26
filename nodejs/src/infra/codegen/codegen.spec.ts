@@ -8,7 +8,7 @@ import { readZip } from '../../../test/support/zip.js';
 import { SystemError, type ServiceException } from '../../framework/common/exception/service-exception.js';
 import { decodeJsonBytes, type JsonValue } from '../../framework/web/json/json-decode.js';
 import { registeredRoutes } from '../../framework/web/route.js';
-import { attachmentHeaders } from '../file/file.controller.js';
+import { attachmentHeaders, responseContentType } from '../file/file.controller.js';
 import { buildColumns, buildTable } from './builder.js';
 import { CodegenTemplateType } from '../enums/codegen-template-type.js';
 import { CodegenUpdateBody, parseCodegenUpdate } from './codegen.dto.js';
@@ -415,6 +415,7 @@ describe('下载的 zip（对照 hutool ZipUtil）', () => {
   it('响应头按附件下载', () => {
     const headers = attachmentHeaders('codegen.zip', zip([{ path: 'a.txt', content: Buffer.from('a') }], '2026-12-08 00:00:00'));
     expect(headers['Content-Type']).toBe('application/zip');
+    expect(responseContentType(headers['Content-Type'])).toBe('application/zip;charset=UTF-8');
     expect(headers['Content-Disposition']).toBe(`attachment;filename="codegen.zip";filename*=UTF-8''codegen.zip`);
   });
 });

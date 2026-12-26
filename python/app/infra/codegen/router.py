@@ -266,6 +266,7 @@ def register(routes: RouteGroup, service: CodegenService) -> None:
         modified = datetime.now(request.app.state.time_zone)
         content = await asyncio.to_thread(zip_files, files, modified)
         headers = {
+            "Content-Type": "application/zip;charset=UTF-8",
             "X-Content-Type-Options": "nosniff",
             "Content-Disposition": content_disposition("attachment", "codegen.zip"),
         }

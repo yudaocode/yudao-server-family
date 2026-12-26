@@ -423,7 +423,7 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
         status, headers, payload = request("GET", "/admin-api/infra/codegen/download?" + query,
                                            headers=bearer(root_token(), None), raw=True)
         self.assertEqual(status, 200)
-        self.assertEqual(headers.get_content_type(), "application/zip")
+        self.assertEqual(headers.get("Content-Type"), "application/zip;charset=UTF-8")
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(headers.get("Content-Disposition"),
                          "attachment;filename=\"codegen.zip\";filename*=UTF-8''codegen.zip")
@@ -535,7 +535,7 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
             query = urllib.parse.urlencode({"tableId": table_id})
             status, headers, payload = request("GET", "/admin-api/infra/codegen/download?" + query,
                                                headers=bearer(root_token(), None), raw=True)
-            self.assertEqual((status, headers.get_content_type()), (200, "application/zip"))
+            self.assertEqual((status, headers.get("Content-Type")), (200, "application/zip;charset=UTF-8"))
             with zipfile.ZipFile(io.BytesIO(payload)) as archive:
                 self.assertIsNone(archive.testzip())
                 for item in preview["data"]:

@@ -275,7 +275,13 @@ public class FileProbeTests
         Assert.Equal("nosniff", context.Response.Headers["X-Content-Type-Options"].ToString());
         var disposition = context.Response.Headers.ContentDisposition.ToString();
         var separator = disposition.IndexOf(';', StringComparison.Ordinal);
-        var result = context.Response.ContentType + " " + (separator < 0 ? disposition : disposition[..separator]);
+        // HTTP 响应会由实现补上 charset，Java 探针直接调用 FileTypeUtils，不经过 CharacterEncodingFilter；比较时去掉过滤器追加的后缀。
+        var contentType = context.Response.ContentType;
+        if (contentType?.EndsWith(";charset=UTF-8", StringComparison.Ordinal) == true)
+        {
+            contentType = contentType[..^";charset=UTF-8".Length];
+        }
+        var result = contentType + " " + (separator < 0 ? disposition : disposition[..separator]);
         return context.Response.Headers.ContentSecurityPolicy.ToString() == "sandbox" ? result + " sandbox" : result;
     }
 
@@ -289,7 +295,7 @@ public class FileProbeTests
         context.Response.Body = body;
         using var content = new MemoryStream(jpeg);
         await FileAttachments.WriteAsync(context.Response, "照片.jpg", content, NullLogger.Instance, TestContext.Current.CancellationToken);
-        Assert.Equal("image/jpeg", context.Response.ContentType);
+        Assert.Equal("image/jpeg;charset=UTF-8", context.Response.ContentType);
         Assert.Equal("inline;filename=\"__.jpg\";filename*=UTF-8''%E7%85%A7%E7%89%87.jpg", context.Response.Headers.ContentDisposition.ToString());
         Assert.Equal("nosniff", context.Response.Headers["X-Content-Type-Options"].ToString());
         Assert.False(context.Response.Headers.ContainsKey("Content-Security-Policy"));
