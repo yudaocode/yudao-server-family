@@ -271,6 +271,10 @@ final class Db
         }
         if (self::isPostgres($query->getConnection())) {
             $sql = 'CAST("' . str_replace('"', '""', $column) . '" AS jsonb) @> CAST(? AS jsonb)';
+            if ($negate) {
+                // MogDB 把 NOT (a @> b) 改写成 a <@ b，结果不对
+                return $query->whereRaw('(' . $sql . ') IS FALSE', [json_encode($value, JSON_THROW_ON_ERROR)]);
+            }
         } else {
             $sql = 'JSON_CONTAINS(`' . str_replace('`', '``', $column) . '`, ?)';
         }
