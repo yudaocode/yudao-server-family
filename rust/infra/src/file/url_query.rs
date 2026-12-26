@@ -24,8 +24,18 @@ pub(super) fn remove_url_query(url: String) -> Result<String> {
     }
     match parse(text) {
         Some((prefix, path)) => Ok(prefix + &rebuild_path(path)),
+        // Hutool's UrlBuilder rejects malformed bracketed HTTP(S) authorities.
+        // Treat those as a system error instead of silently turning a caller
+        // supplied URL into a local `file:` URL. Other legacy fallbacks remain.
+        None if looks_like_absolute_url(text) => Err(Error::internal("文件 URL 无法解析")),
         None => local_file_url(text),
     }
+}
+
+fn looks_like_absolute_url(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    (lower.starts_with("http://[") || lower.starts_with("https://["))
+        && !text[8..].contains(']')
 }
 
 /// `URL(String)` 与 `URLStreamHandler#parseURL`：返回 `协议:[//主机[:端口]]` 与路径，解析不了时为 `None`。
@@ -241,7 +251,6 @@ mod tests {
             ("../a//b?x", "/../a/b%3Fx"),
             ("s3://bucket/a.png?x=1", "/s3:/bucket/a.png%3Fx=1"),
             ("http://a.com:x/y?z", "/http:/a.com:x/y%3Fz"),
-            ("https://[::1/a.png?x", "/https:/%5B::1/a.png%3Fx"),
             ("http://a\u{1}b.com/y?z", "/http:/a%01b.com/y%3Fz"),
         ] {
             assert_eq!(
@@ -252,6 +261,8 @@ mod tests {
         }
         assert_eq!(remove_url_query("/a/b?x".into()).unwrap(), "file:/a/b%3Fx");
         let error = remove_url_query("classpath:a?sig=secret".into()).unwrap_err();
+        assert_eq!(error.to_string(), "文件 URL 无法解析");
+        let error = remove_url_query("https://[::1/a.png?sig=secret".into()).unwrap_err();
         assert_eq!(error.to_string(), "文件 URL 无法解析");
     }
 }
