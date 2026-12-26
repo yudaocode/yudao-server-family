@@ -21,6 +21,17 @@ import (
 // ErrLockBusy 命名锁正被其它会话持有（WithNamedLock 不等待），或 LockOceanBaseRow 等锁超时。
 var ErrLockBusy = errors.New("命名锁正被占用")
 
+// isOceanBaseNamedLockBusy 识别 OceanBase 首次并发 GET_LOCK 时返回的瞬时 4016。
+// 该错误表示本次取锁没有得到可用结果，调用方应按竞争失败重试；其它数据库错误仍保留原有的系统错误语义。
+func isOceanBaseNamedLockBusy(gdb *gorm.DB, err error) bool {
+	dialector, ok := gdb.Dialector.(*gormmysql.Dialector)
+	if !ok || !strings.Contains(dialector.ServerVersion, "OceanBase") {
+		return false
+	}
+	var mysqlErr *mysql.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 4016
+}
+
 // namedLockReleaseTimeout MySQL RELEASE_LOCK 的等待上限。释放不随请求取消，但服务端一直不应答时不能无限期占着连接、
 // 拖住调用方提交之后的步骤（如短信在锁外发送）；超时即丢弃连接，会话结束时服务端释放锁。测试里改短。
 var namedLockReleaseTimeout = 3 * time.Second
@@ -92,6 +103,9 @@ func WithNamedLock(ctx context.Context, gdb *gorm.DB, name string, fn func(tx *g
 	var locked sql.NullInt64
 	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 0)", key).Scan(&locked); err != nil {
 		discardConn(conn)
+		if isOceanBaseNamedLockBusy(gdb, err) {
+			return ErrLockBusy
+		}
 		return fmt.Errorf("取命名锁失败: %w", err)
 	}
 	switch {

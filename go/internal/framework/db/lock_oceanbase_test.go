@@ -82,6 +82,19 @@ func TestLockOceanBaseRow(t *testing.T) {
 	}
 }
 
+func TestOceanBaseNamedLockQueryErrorIsBusy(t *testing.T) {
+	gdb := (&dbtest.OceanBase{}).Open(t)
+	if !isOceanBaseNamedLockBusy(gdb, &mysql.MySQLError{Number: 4016}) {
+		t.Fatal("OceanBase GET_LOCK 的 4016 应按忙锁处理")
+	}
+	if isOceanBaseNamedLockBusy(gdb, &mysql.MySQLError{Number: 1064}) {
+		t.Fatal("其它 OceanBase 错误不能按忙锁处理")
+	}
+	if isOceanBaseNamedLockBusy(dbtest.WithIDs(t), &mysql.MySQLError{Number: 4016}) {
+		t.Fatal("非 OceanBase 不能按忙锁处理")
+	}
+}
+
 // TestLockOceanBaseRowLive 在 YUDAO_TEST_MYSQL_URL 指向 OceanBase 测试库时运行：每轮换新锁名，加行锁后不能同时执行；
 // 只用 GET_LOCK 时的次数写入日志，偶然不出现也不算失败。
 func TestLockOceanBaseRowLive(t *testing.T) {

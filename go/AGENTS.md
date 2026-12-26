@@ -269,7 +269,7 @@ internal/system/permission/
   - 客户端（`client.go`）：阿里云 ACS3-HMAC-SHA256、腾讯云 TC3-HMAC-SHA256、华为云 SDK-HMAC-SHA256、七牛云 Qiniu 签名、钉钉调试渠道，地址、头、请求体与签名对照 Java 源码，时间、随机数可注入，单元测试与 Java 实测的样本逐字节一致；用到的 HashMap 遍历顺序、Hutool JSON 取值与 `decodeParamMap` 在 `map_utils.go`，期望值来自 Java 实跑。华为云的模板查询照 Java 不联网，只校验「模板编号 发送方」格式。
   - 验证码额度照 `SmsCodeServiceImpl` 与 `SmsCodeRedisDAO`：发送间隔按手机号加场景，当日条数按手机号，再用 Lua 原子占用 IP 当日与当前小时的额度（键 `sms_code_send_ip_count:{yyyyMMdd}:{ip}`、`sms_code_send_ip_hour_count:{yyyyMMddHH}:{ip}`，小时额度不足时归还当日额度）。IP 取 `X-Forwarded-For`。
   - 验证码签发按手机号串行：查最新一条到插入验证码，在持有数据库命名锁（`db.WithNamedLock`，锁名 `sms_code_send:{mobile}`）的读已提交事务里完成，提交后才释放，锁被占用时报发送过快。锁随会话或事务存在，不按租约过期。事务内只用该事务与 Redis，不另取连接。
-    - MySQL 用独占连接上的 `GET_LOCK(SHA1(CONCAT(DATABASE(), ':', 锁名)), 0)`，先取锁再开事务，提交或回滚后 `RELEASE_LOCK`。只有返回 0 算被占用，NULL 等其它返回值与查询出错按系统异常；结果不确定时服务端可能已取得锁，丢弃该连接。释放不随请求取消、最多等 3 秒，出错、超时或返回值不是 1 时只记 WARN 并丢弃连接，返回值仍是事务的结果，已提交的验证码照常发送。
+    - MySQL 用独占连接上的 `GET_LOCK(SHA1(CONCAT(DATABASE(), ':', 锁名)), 0)`，先取锁再开事务，提交或回滚后 `RELEASE_LOCK`。只有返回 0 算被占用，NULL 等其它返回值与查询出错按系统异常；OceanBase 首次并发 `GET_LOCK` 可能返回 4016，此一瞬时竞争错误按忙锁重试，其他查询错误仍按系统异常；结果不确定时服务端可能已取得锁，丢弃该连接。释放不随请求取消、最多等 3 秒，出错、超时或返回值不是 1 时只记 WARN 并丢弃连接，返回值仍是事务的结果，已提交的验证码照常发送。
     - OceanBase 首次并发 `GET_LOCK` 同一名字时，几个会话可能都返回 1，所以持锁事务开头再调用 `db.LockOceanBaseRow`：插入由锁名算出的负数主键并随即删除，行锁保留到事务结束，同名的另一个事务在插入处等待，等锁超时（1205）按锁被占用处理。其它库上它直接返回。平时仍由 `GET_LOCK` 立即拒绝。新增使用 `db.WithNamedLock` 的功能时一并调用，参数里列出该表没有默认值的非空列。
     - PostgreSQL 用事务内的 `pg_try_advisory_xact_lock(hashtextextended(锁名, 0))`。
   - 验证码校验只认该手机号与场景最新的一条（跨租户取），租户不一致时报不存在，先于过期、已使用与错误次数；按记录编号计错误次数（`sms_code_validate_count:{id}`，达到 5 次报 1_002_014_006）。认领用「未使用」且手机号、场景、租户一致的更新，并发时只有一个成功。验证码写入请求的租户。
