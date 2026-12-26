@@ -20,7 +20,7 @@ namespace Yudao.Framework.Web.Multipart;
 /// <item>Tomcat 读完全部部件后，Spring 再对每个表单部件执行 ContentDisposition#parse（<see cref="SpringContentDisposition.IsValid"/>），失败时
 /// 整个请求按 MultipartException 失败，但前提是 Tomcat 先读完、没有超限，所以记下第一个不合法的部件、读到结尾再报。</item>
 /// <item>上限取固定 Java 的实际配置：整个请求 32 MiB（声明的 Content-Length 超过时不读，长度未知时按流式计数）、每个部件 16 MiB
-/// （spring.servlet.multipart.max-file-size），Tomcat Connector 默认的部件数 50（第 51 个合法表单部件即失败）、部件头 512 字节、
+/// （spring.servlet.multipart.max-file-size），Tomcat Connector 默认的部件数 50（第 51 个合法表单部件即失败）、部件头 512 字节（按原始字节，<see cref="PartHeaderMeter"/>）、
 /// 文本字段合计 2 MiB（maxPostSize，每个字段按 name 字节数 + 1 + value 字节数 + 1 累加）。</item>
 /// <item>解析失败时没有任何 multipart 参数（参数表只剩查询串），已写的临时文件立即删除；超限或格式错误按 <see cref="CheckAsync"/>
 /// 在 DispatcherServlet#checkMultipart 的位置报错。</item>
@@ -111,11 +111,12 @@ public static class ServletMultipart
         }
         var form = new MultipartForm();
         context.Response.RegisterForDispose(form);
-        var counter = new CountingStream(request.Body, MaxRequestBytes);
+        var meter = new PartHeaderMeter(boundary);
+        var counter = new CountingStream(request.Body, MaxRequestBytes, meter);
         MultipartFailure failure;
         try
         {
-            failure = await ReadAsync(form, boundary, counter, context.RequestAborted).ConfigureAwait(false);
+            failure = await ReadAsync(form, boundary, counter, meter, context.RequestAborted).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException)
         {
@@ -155,7 +156,8 @@ public static class ServletMultipart
     /// <summary>
     /// 逐个读取部件，规则见类说明。成功返回 None；读取过程中的流错误以异常抛出，由调用方归类。
     /// </summary>
-    private static async Task<MultipartFailure> ReadAsync(MultipartForm form, string boundary, CountingStream body, CancellationToken cancellationToken)
+    private static async Task<MultipartFailure> ReadAsync(MultipartForm form, string boundary, CountingStream body, PartHeaderMeter meter,
+        CancellationToken cancellationToken)
     {
         var reader = new MultipartReader(boundary, body, Math.Max(ReaderBufferSize, boundary.Length + 16))
         {
@@ -181,7 +183,7 @@ public static class ServletMultipart
             {
                 return dispositionInvalid ? MultipartFailure.InvalidDisposition : MultipartFailure.None;
             }
-            if (HeaderBytes(section) > MaxHeaderBytes)
+            if (meter.Take() > MaxHeaderBytes)
             {
                 return MultipartFailure.TooLarge;
             }
@@ -219,32 +221,12 @@ public static class ServletMultipart
             {
                 return MultipartFailure.TooLarge;
             }
-            form.AddValue(part.Name, Encoding.UTF8.GetString(value.GetBuffer(), 0, (int)value.Length));
+            form.AddValue(part.Name, JavaCharsets.DecodeUtf8(value.GetBuffer().AsSpan(0, (int)value.Length)));
         }
     }
 
     private static string HeaderValue(MultipartSection section, string name) =>
         section.Headers is { } headers && headers.TryGetValue(name, out var values) && values.Count > 0 ? values[0] ?? "" : "";
-
-    /// <summary>
-    /// 部件头的字节数：<c>名称: 值\r\n</c> 逐项累加，再加结尾空行的 2 个字节（Tomcat MultipartStream#readHeaders 逐字节计到空行结束）。
-    /// </summary>
-    private static long HeaderBytes(MultipartSection section)
-    {
-        long size = 2;
-        if (section.Headers is not { } headers)
-        {
-            return size;
-        }
-        foreach (var (key, values) in headers)
-        {
-            foreach (var value in values)
-            {
-                size += Encoding.UTF8.GetByteCount(key) + 2 + Encoding.UTF8.GetByteCount(value ?? "") + 2;
-            }
-        }
-        return size;
-    }
 
     private static async Task<bool> CopyLimitedAsync(Stream source, Stream destination, long limit, CancellationToken cancellationToken)
     {
@@ -271,9 +253,9 @@ public static class ServletMultipart
     }
 
     /// <summary>
-    /// 统计读到的字节数，超过上限时抛 IOException（对应 Go http.MaxBytesReader）。
+    /// 统计读到的字节数，超过上限时抛 IOException（对应 Go http.MaxBytesReader）；读到的原始字节同时交给部件头计数。
     /// </summary>
-    private sealed class CountingStream(Stream inner, long limit) : Stream
+    private sealed class CountingStream(Stream inner, long limit, PartHeaderMeter meter) : Stream
     {
         public long Total { get; private set; }
 
@@ -302,6 +284,7 @@ public static class ServletMultipart
                 Exceeded = true;
                 throw new IOException("multipart 请求体超出上限");
             }
+            meter.Feed(buffer.Span[..read]);
             return read;
         }
 

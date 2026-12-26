@@ -8,6 +8,9 @@ namespace Yudao.Framework.Web.Multipart;
 /// </summary>
 public sealed class MultipartFile : IDisposable
 {
+    /// <summary>Spring 里文件部件的实际类型，用在参数类型错误的文案里。</summary>
+    public const string SpringType = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile";
+
     /// <summary>超过这个字节数时内容写入临时文件。</summary>
     internal const int SpillThreshold = 256 * 1024;
 

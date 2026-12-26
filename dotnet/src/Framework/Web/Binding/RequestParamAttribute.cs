@@ -37,7 +37,8 @@ public sealed class RequestParamAttribute : ModelBinderAttribute
 /// <list type="bullet">
 /// <item>string：多个值用 <c>,</c> 连接（String[] 转 String）；</item>
 /// <item>long / long? / int / int?：取第一个值，去掉全部空白后为空视为 null（必填时报缺参）；失败时单值报原值，多值报逗号拼接后的整串；</item>
-/// <item>bool?：StringToBooleanConverter，失败文案按 CustomBooleanEditor（Invalid boolean value [原值]）；</item>
+/// <item>bool?：StringToBooleanConverter，失败文案按 CustomBooleanEditor（Invalid boolean value [原值]）；multipart 里有同名文件部件时
+/// 先取文件（RequestParamMethodArgumentResolver#resolveName），转不成 Boolean，报类型错误；</item>
 /// <item><see cref="LongList"/>：单个值按 <c>,</c> 拆分、多个值逐个转换，空段为 null 成员，<c>ids=</c> 为空集合；</item>
 /// <item><c>List&lt;string&gt;</c>：单个值按 <c>,</c> 拆分并按 String#trim 去空白，多个值原样。</item>
 /// </list>
@@ -51,8 +52,14 @@ internal sealed class RequestParamBinder : IModelBinder
             ?? throw new InvalidOperationException($"参数 {bindingContext.FieldName} 缺少 [RequestParam]");
         var name = attribute.Name!;
         var values = await ServletParameters.GetAllAsync(bindingContext.HttpContext, name).ConfigureAwait(false);
+        var files = (await ServletMultipart.GetAsync(bindingContext.HttpContext).ConfigureAwait(false))?.CountFiles(name) ?? 0;
         try
         {
+            var type = Nullable.GetUnderlyingType(bindingContext.ModelType) ?? bindingContext.ModelType;
+            if (files > 0 && type == typeof(bool))
+            {
+                throw FileToBoolean(name, files);
+            }
             var model = Convert(bindingContext.ModelType, name, values, attribute);
             if (model is Missing)
             {
@@ -69,6 +76,22 @@ internal sealed class RequestParamBinder : IModelBinder
             bindingContext.ModelState.TryAddModelException(name, exception);
             bindingContext.Result = ModelBindingResult.Failed();
         }
+    }
+
+    /// <summary>
+    /// 文件部件转 Boolean：一个文件时 CustomBooleanEditor 返回的仍是文件，多个文件时是 ArrayList，转换服务没有对应的转换器
+    /// （同 Rust <c>MultipartForm::optional_bool</c>，原值在 Spring 6.2 的消息里按 <c>[...]</c> 省略）。其它类型的参数没有对照，照旧取文本。
+    /// </summary>
+    private static ServiceException FileToBoolean(string name, int files)
+    {
+        if (files > 1)
+        {
+            return SpringConversion.ParamMismatch(name, "java.util.ArrayList", "java.lang.Boolean",
+                "Failed to convert from type [java.util.ArrayList<?>] to type [@org.springframework.web.bind.annotation.RequestParam java.lang.Boolean] for value [[...]]");
+        }
+        return SpringConversion.ParamMismatch(name, MultipartFile.SpringType, "java.lang.Boolean",
+            $"Cannot convert value of type '{MultipartFile.SpringType}' to required type 'java.lang.Boolean' for property '{name}': "
+            + $"PropertyEditor [org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type '{MultipartFile.SpringType}'");
     }
 
     /// <summary>参数缺失（或转换后为 null）的标记。</summary>

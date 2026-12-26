@@ -21,7 +21,8 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
 
     /// <summary>
     /// FileController#uploadFile：FileUploadReqVO 按表单绑定（file 必填，directory 须是合法目录，多个值逗号连接）。multipart 里有多个
-    /// file 部件时取第一个；没有文件部件、只有名为 file 的参数（文本字段或查询串）时是类型错误，先于必填与目录校验。上传是写入链，
+    /// file 部件时取第一个；没有文件部件、只有名为 file 的参数（文本字段或查询串）时是类型错误，directory 传成文件时同样是类型错误，
+    /// 都先于必填与目录校验（顺序同 Rust）。上传是写入链，
     /// 不接收请求取消信号。
     /// </summary>
     [EndpointSummary("上传文件")]
@@ -38,6 +39,16 @@ public sealed partial class FileController(IFileService fileService, ILogger<Fil
                 $"Failed to convert property value of type '{source}' to required type '{MultipartFileType}' for property 'file'; "
                 + $"Cannot convert value of type '{source}' to required type '{MultipartFileType}' for property 'file': "
                 + "no matching editors or conversion strategy found");
+        }
+        // 同名文件部件优先于文本（WebDataBinder#bindMultipart），转不成 String
+        if (form?.CountFiles("directory") is > 0 and var directoryFiles)
+        {
+            throw ServiceException.InvalidParam(directoryFiles == 1
+                ? $"Failed to convert property value of type '{MultipartFile.SpringType}' to required type 'java.lang.String' for property 'directory'; "
+                    + $"Cannot convert value of type '{MultipartFile.SpringType}' to required type 'java.lang.String' for property 'directory': "
+                    + "no matching editors or conversion strategy found"
+                : "Failed to convert property value of type 'java.util.ArrayList' to required type 'java.lang.String' for property 'directory'; "
+                    + "Failed to convert from type [java.util.ArrayList<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]");
         }
         var directories = await ServletParameters.GetAllAsync(HttpContext, "directory");
         var directory = directories.Count == 0 ? null : string.Join(",", directories);

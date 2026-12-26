@@ -68,6 +68,22 @@ public class FileUploadBindingTests
         Assert.Equal("请求参数不正确:文件目录不正确", await UploadAsync("", TextPart, FilePart, BadDirectory));
     }
 
+    /// <summary>directory 传成文件时优先于同名文本，转不成 String；文案同 Rust 上传接口（对照过固定 Java）。</summary>
+    [Fact]
+    public async Task DirectorySentAsFileIsTypeMismatch()
+    {
+        const string file = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile";
+        const string single = $"请求参数不正确:Failed to convert property value of type '{file}' to required type 'java.lang.String' for property 'directory'; "
+            + $"Cannot convert value of type '{file}' to required type 'java.lang.String' for property 'directory': no matching editors or conversion strategy found";
+        const string many = "请求参数不正确:Failed to convert property value of type 'java.util.ArrayList' to required type 'java.lang.String' for property 'directory'; "
+            + "Failed to convert from type [java.util.ArrayList<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]";
+        var directory = MultipartBodies.Part("form-data; name=\"directory\"; filename=\"d\"", "x");
+        Assert.Equal(single, await UploadAsync("?directory=a", FilePart, directory));
+        Assert.Equal(many, await UploadAsync("", FilePart, directory, directory));
+        // Spring 取不到文件名的部件不是文件，也不是参数
+        Assert.Equal("a.txt", await UploadAsync("", FilePart, MultipartBodies.Part("form-data; name=\"directory\"; filename =\"d\"", "../x")));
+    }
+
     [Fact]
     public async Task MissingFileKeepsRequiredMessage()
     {

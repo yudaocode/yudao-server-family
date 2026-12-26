@@ -56,6 +56,13 @@ public sealed class MultipartForm : IDisposable
     public MultipartFile? GetFile(string field) =>
         _files.FirstOrDefault(file => file.FileName is not null && string.Equals(file.Field, field, StringComparison.Ordinal));
 
+    /// <summary>
+    /// StandardMultipartHttpServletRequest#getFiles：名为 <paramref name="field"/>、Spring 取得到文件名的文件部件个数。Spring 绑定请求参数时
+    /// 这些文件优先于同名的文本参数。
+    /// </summary>
+    public int CountFiles(string field) =>
+        _files.Count(file => file.FileName is not null && string.Equals(file.Field, field, StringComparison.Ordinal));
+
     internal void AddValue(string name, string value)
     {
         if (!_values.TryGetValue(name, out var list))

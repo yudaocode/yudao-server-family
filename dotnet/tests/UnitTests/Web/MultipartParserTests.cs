@@ -280,7 +280,10 @@ public class MultipartParserTests
         // 截断的 E4 B8 得到一个 U+FFFD（Java 解码器），完整字符与 BOM 原样
         var invalid = MultipartBodies.Part("form-data; name=\"a\"", [0xE4, 0xB8, (byte)'o', (byte)'k']);
         var valid = MultipartBodies.Part("form-data; name=\"b\"", "中文\uFEFF");
-        var form = await ParseAsync(MultipartBodies.Build("x", [invalid, valid]));
+        // 代理码整个换成一个
+        var surrogate = MultipartBodies.Part("form-data; name=\"c\"", [0xED, 0xA0, 0x80, (byte)'c']);
+        var form = await ParseAsync(MultipartBodies.Build("x", [invalid, valid, surrogate]));
+        AssertSeq(form.GetValues("c"), "\uFFFDc");
         AssertSeq(form.GetValues("a"), "\uFFFDok");
         AssertSeq(form.GetValues("b"), "中文\uFEFF");
     }
@@ -360,6 +363,37 @@ public class MultipartParserTests
         Assert.Equal(size, part.Length);
         using var form = await ParseAsync(MultipartBodies.Build("x", [part]));
         Assert.Equal(expected, form.Failure);
+    }
+
+    /// <summary>按原始字节计：冒号后没有空格、多出的空白都照算；前导内容、正文里不在行首的分隔符不影响后面部件的计数。</summary>
+    [Theory]
+    [InlineData("Content-Disposition:form-data; name=\"a\"\r\nX-Pad:", 512, MultipartFailure.None)]
+    [InlineData("Content-Disposition:form-data; name=\"a\"\r\nX-Pad:", 513, MultipartFailure.TooLarge)]
+    [InlineData("Content-Disposition:  form-data; name=\"a\"\r\nX-Pad:   ", 512, MultipartFailure.None)]
+    [InlineData("Content-Disposition:  form-data; name=\"a\"\r\nX-Pad:   ", 513, MultipartFailure.TooLarge)]
+    public async Task PartHeaderLimitCountsRawBytes(string prefix, int size, MultipartFailure expected)
+    {
+        var first = MultipartBodies.Part("form-data; name=\"b\"; filename=\"b.txt\"", "a--x\r\n-x--\r\n\r\n--y\r\r\n");
+        var part = MultipartBodies.Raw(prefix + new string('p', size - prefix.Length - "\r\n\r\n".Length), "1");
+        using var form = await ParseAsync([.. "前导 --y\r\n"u8, .. MultipartBodies.Build("x", [first, part])]);
+        Assert.Equal(expected, form.Failure);
+        AssertSeq(form.GetValues("a"), expected == MultipartFailure.None ? ["1"] : []);
+    }
+
+    /// <summary>请求体逐字节到达、边界本身有重复前缀时，分段与 MultipartReader 一致。</summary>
+    [Theory]
+    [InlineData("x")]
+    [InlineData("----WebKitFormBoundary7MA4YWxkTrZu0gW")]
+    [InlineData("--a--a--ab")]
+    public async Task PartHeaderCountSurvivesSplitReads(string boundary)
+    {
+        var parts = Enumerable.Range(0, 20).Select(index =>
+            MultipartBodies.Part($"form-data; name=\"f{index}\"", $"\r\n--{boundary[..^1]}\r\n\r\n--\r\n{index}\r"));
+        var context = Context(MultipartBodies.Build(boundary, parts), "multipart/form-data; boundary=" + boundary);
+        context.Request.Body = new OneByteStream(context.Request.Body);
+        using var form = (await ServletMultipart.GetAsync(context))!;
+        Assert.Equal(MultipartFailure.None, form.Failure);
+        Assert.Equal(20, form.Names.Count);
     }
 
     [Fact]
@@ -494,8 +528,15 @@ public class MultipartParserTests
         await ServletMultipart.CheckAsync(Context([], "application/json"));
     }
 
+    /// <summary>每次只给一个字节。</summary>
+    private sealed class OneByteStream(Stream inner) : ThrowingStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            inner.ReadAsync(buffer[..Math.Min(1, buffer.Length)], cancellationToken);
+    }
+
     /// <summary>读取即抛出，验证声明长度超限时不读请求体。</summary>
-    private sealed class ThrowingStream : Stream
+    private class ThrowingStream : Stream
     {
         public override bool CanRead => true;
 
