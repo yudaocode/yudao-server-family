@@ -99,6 +99,11 @@ final class HttpUtils
         if (str_starts_with($url, 'classpath:')) {
             throw new \RuntimeException('文件 URL 无法解析');
         }
+        // java.net.URL rejects an HTTP(S) authority with an unclosed IPv6 bracket.
+        // Do not fall back to a local file URI for this malformed remote URL.
+        if (preg_match('/^https?:\/\/\\[[^\/?#\\]]*(?:[\/?#]|$)/i', $url) === 1) {
+            throw new \RuntimeException('文件 URL 无法解析');
+        }
         $parts = self::parseUrl($url);
         if ($parts === null) {
             return self::fileUri($url);
