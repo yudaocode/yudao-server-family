@@ -520,7 +520,7 @@ func (h *Handler) download(c *gin.Context) {
 	header := c.Writer.Header()
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Disposition", `attachment;filename="codegen.zip";filename*=UTF-8''codegen.zip`)
-	c.Data(http.StatusOK, "application/zip", content)
+	c.Data(http.StatusOK, "application/zip;charset=UTF-8", content) // 字符集同文件下载，由 server.servlet.encoding.force 补上
 }
 
 func zipFiles(files []genFile, modified time.Time) ([]byte, error) {

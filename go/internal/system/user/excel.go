@@ -197,7 +197,7 @@ func (h *Handler) importTemplate(c *gin.Context) {
 }
 
 // importExcel UserController#importExcel：`@RequestParam("file") MultipartFile file`、`updateSupport`（查询串或
-// multipart 文本字段，缺省 false）先绑定，再判定权限，然后读取 Excel、导入。缺少文件部件或不是 multipart 请求时，
+// multipart 文本字段，缺省 false，传成文件时报类型错误）先绑定，再判定权限，然后读取 Excel、导入。缺少文件部件或不是 multipart 请求时，
 // GlobalExceptionHandler 没有对应的处理器，按系统异常（实跑：output/opus56-go/java-import）。
 func (h *Handler) importExcel(c *gin.Context) {
 	file := web.FormFile(c, "file")
@@ -205,7 +205,7 @@ func (h *Handler) importExcel(c *gin.Context) {
 		web.Fail(c, errors.New("用户导入缺少 file 文件部件"))
 		return
 	}
-	updateSupport, err := web.ParamsOf(c).OptionalBool("updateSupport")
+	updateSupport, err := web.OptionalFormBool(c, "updateSupport")
 	if err != nil {
 		web.Fail(c, err)
 		return

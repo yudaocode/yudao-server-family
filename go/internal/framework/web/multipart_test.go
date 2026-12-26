@@ -1,11 +1,15 @@
 package web
 
 import (
+	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/gin-gonic/gin"
 )
@@ -70,8 +74,52 @@ func TestMultipartHeaderLimit(t *testing.T) {
 		for size, want := range map[int]error{512: nil, 513: errMultipartLimit, 514: errMultipartLimit} {
 			header := "Content-Disposition: " + disposition + "\r\nX-Pad: "
 			header += strings.Repeat("p", size-len(header)-len("\r\n\r\n")) + "\r\n\r\n"
+			// 冒号后没有空格、有两个空格、折行：按原始字节计，总数相同
+			for _, padding := range []string{"X-Pad:p", "X-Pad:  ", "X-Pad: p\r\n "} {
+				raw := "Content-Disposition: " + disposition + "\r\n" + padding
+				raw += strings.Repeat("p", size-len(raw)-len("\r\n\r\n")) + "\r\n\r\n"
+				if form := parseRaw(t, "--b\r\n"+raw+"x\r\n--b--\r\n", 0); form.err != want {
+					t.Errorf("%s %q 部件头 %d 字节: %v", disposition, padding, size, form.err)
+				}
+			}
 			if form := parseRaw(t, "--b\r\n"+header+"x\r\n--b--\r\n", 0); form.err != want {
 				t.Errorf("%s 部件头 %d 字节: %v", disposition, size, form.err)
+			}
+		}
+	}
+}
+
+// TestPartHeaderMeter 各部件头的原始字节数与标准库返回的部件一一对应，与每次读到的字节数无关：前导、空内容、没有头的
+// 部件、内容里像边界的文字、边界行的空白、整个请求只用 LF 换行。
+func TestPartHeaderMeter(t *testing.T) {
+	for name, c := range map[string]struct {
+		body string
+		want []int
+	}{
+		"普通":       {"--b\r\nA: 1\r\n\r\nx\r\n--b\r\nLonger:1\r\n\r\ny\r\n--b--\r\n", []int{8, 12}},
+		"前导":       {"preamble\r\n--b\r\nA: 1\r\n\r\nx\r\n--b--\r\n", []int{8}},
+		"空内容":      {"--b\r\nA: 1\r\n\r\n\r\n--b\r\nA: 12\r\n\r\n--b--\r\n", []int{8, 9}},
+		"没有头":      {"--b\r\n\r\nx\r\n--b\r\nA: 1\r\n\r\nx\r\n--b--", []int{2, 8}},
+		"内容里像边界":   {"--b\r\nA: 1\r\n\r\nx\r\n--bc\r\n\n--b\r\n\r\n--\r\n--b\r\nA: 12\r\n\r\nx\r\n--b--\r\n", []int{8, 9}},
+		"边界行的空白":   {"--b \t\r\nA: 1\r\n\r\nx\r\n--b  \r\nA: 12\r\n\r\nx\r\n--b--\r\n", []int{8, 9}},
+		"只用 LF 换行": {"--b\nA: 1\n\nx\n--b\nA: 12\n\nx\n--b--\n", []int{6, 7}},
+	} {
+		for _, reader := range []io.Reader{strings.NewReader(c.body), iotest.OneByteReader(strings.NewReader(c.body))} {
+			meter := newPartHeaderMeter(reader, "b")
+			parts := multipart.NewReader(meter, "b")
+			count := 0
+			for ; ; count++ {
+				if _, err := parts.NextRawPart(); err == io.EOF {
+					break
+				} else if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if len(meter.sizes) <= count {
+					t.Fatalf("%s: 第 %d 个部件返回时还没有量完头", name, count+1)
+				}
+			}
+			if count != len(c.want) || !slices.Equal(meter.sizes, c.want) {
+				t.Errorf("%s: %d 个部件，头 %v，应为 %v", name, count, meter.sizes, c.want)
 			}
 		}
 	}

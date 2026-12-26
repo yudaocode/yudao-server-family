@@ -2,11 +2,9 @@ package file
 
 import (
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"yudao-server-family/go/internal/framework/web"
 )
@@ -51,8 +49,8 @@ func encodeURLPath(path string) string {
 
 var errIllegalEscape = errors.New("URL 路径里的 % 转义不合法")
 
-// errFileURLParse 登记的文件 URL 无法解析（按系统异常）：固定文案，不带 url.Parse 错误里的原 URL——前端直传后登记的
-// 地址可能带预签名查询串或用户信息，系统异常会写进应用日志与 API 错误日志。
+// errFileURLParse 登记的文件 URL 无法解析（按系统异常）：固定文案，不带原 URL——前端直传后登记的地址可能带预签名查询串
+// 或用户信息，系统异常会写进应用日志与 API 错误日志。
 var errFileURLParse = errors.New("文件 URL 无法解析")
 
 // decodeURLPath HttpUtils#decodeUrlPath：`+` 保持字面（先换成 %2B），其余按 java.net.URLDecoder（UTF-8）解码。
@@ -112,47 +110,73 @@ func removeURLPathQueryAndFragment(path string) string {
 }
 
 // removeURLQuery HttpUtils#removeUrlQuery：不含 `?` 时原样返回；否则按 hutool UrlBuilder 重新拼出
-// `协议://主机[:端口]路径`：协议转小写，用户信息、查询串与片段去掉，路径逐段先解码（`+` 保持字面）再按路径段编码。
-// 没有协议的相对地址 Java 退回 `new File(url).toURI()`（拼上进程的工作目录），这里同样拼工作目录后按 file 协议输出。
+// `协议://主机[:端口]路径`：协议转小写，用户信息、查询串与片段去掉，路径逐段先解码（`+` 保持字面，不完整的 `%` 原样保留）
+// 再按路径段编码。java.net.URL 解析不了的地址（没有协议、协议不认识、主机或端口不合法），hutool 退回
+// `new File(url).toURI()`：整串当作工作目录下的文件路径。
 func removeURLQuery(raw string) (string, error) {
 	if !strings.Contains(raw, "?") {
 		return raw, nil
 	}
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return "", errFileURLParse
+	text := hutoolTrim(raw)
+	if strings.HasPrefix(text, "classpath:") {
+		return "", errFileURLParse // hutool 按类路径资源查找，查不到时 Java 抛空指针
 	}
-	if parsed.Scheme == "" {
+	if prefix, path, ok := web.SplitURL(text); ok {
+		return prefix + rebuildPath(path), nil
+	}
+	return localFileURL(text)
+}
+
+// rebuildPath hutool UrlPath：去掉首尾各一个 `/` 与空白后按 `/` 切段（保留空段），每段解码后按路径段编码，结尾的 `/` 保留。
+func rebuildPath(path string) string {
+	trimmed := hutoolTrim(strings.TrimSuffix(strings.TrimPrefix(hutoolTrim(path), "/"), "/"))
+	var builder strings.Builder
+	if trimmed != "" {
+		for _, segment := range strings.Split(trimmed, "/") {
+			builder.WriteByte('/')
+			builder.WriteString(encodeURLPathSegment(decodeSegment(segment)))
+		}
+	}
+	if strings.HasSuffix(path, "/") && !strings.HasSuffix(builder.String(), "/") {
+		builder.WriteByte('/')
+	}
+	return builder.String()
+}
+
+// decodeSegment hutool URLDecoder#decodeForPath：不完整或不是十六进制的 `%` 原样保留。
+func decodeSegment(segment string) string {
+	decoded := make([]byte, 0, len(segment))
+	for i := 0; i < len(segment); i++ {
+		if segment[i] == '%' && i+2 < len(segment) {
+			high, okHigh := hexValue(segment[i+1])
+			low, okLow := hexValue(segment[i+2])
+			if okHigh && okLow {
+				decoded = append(decoded, high<<4|low)
+				i += 2
+				continue
+			}
+		}
+		decoded = append(decoded, segment[i])
+	}
+	return web.JavaUTF8(decoded)
+}
+
+// localFileURL `new File(text).toURI()`：相对路径拼在进程的工作目录之后，合并重复的 `/`，不处理 `.` 与 `..`。
+func localFileURL(text string) (string, error) {
+	if !strings.HasPrefix(text, "/") {
 		dir, err := os.Getwd()
 		if err != nil {
 			return "", err
 		}
-		return "file:" + rebuildPath(filepath.Join(dir, raw)), nil
-	}
-	path := parsed.EscapedPath()
-	if parsed.Opaque != "" {
-		path = "/" + parsed.Opaque
+		text = filepath.ToSlash(dir) + "/" + text
 	}
 	var builder strings.Builder
-	builder.WriteString(strings.ToLower(parsed.Scheme))
-	builder.WriteString(":")
-	if parsed.Host != "" || parsed.Opaque == "" {
-		builder.WriteString("//")
-		builder.WriteString(parsed.Host)
-	}
-	builder.WriteString(rebuildPath(path))
-	return builder.String(), nil
-}
-
-// rebuildPath hutool UrlPath：按 `/` 切段（保留空段与结尾的 `/`），每段解码后按路径段编码。解码失败的段原样保留。
-func rebuildPath(path string) string {
-	segments := strings.Split(path, "/")
-	for i, segment := range segments {
-		decoded, err := decodeURLPath(segment)
-		if err != nil || !utf8.ValidString(decoded) {
-			continue
+	builder.WriteString("file:")
+	for _, segment := range strings.Split(text, "/") {
+		if segment != "" {
+			builder.WriteByte('/')
+			builder.WriteString(encodeURLPathSegment(segment))
 		}
-		segments[i] = encodeURLPathSegment(decoded)
 	}
-	return strings.Join(segments, "/")
+	return builder.String(), nil
 }

@@ -148,7 +148,10 @@ func TestWithNamedLockMySQLOutcomes(t *testing.T) {
 		{name: "释放出错", getLock: int64(1), release: failure, wantErr: isNil, wantFn: true, wantClosed: 1, wantWarn: true},
 		{name: "释放无应答", getLock: int64(1), release: hang, wantErr: isNil, wantFn: true, wantClosed: 1, wantWarn: true},
 		{name: "释放无应答时 fn 的错误原样返回", getLock: int64(1), release: hang, fnErr: failure, wantErr: isFailure(failure), wantFn: true, wantClosed: 1, wantWarn: true},
-		{name: "调用方取消后仍释放", getLock: int64(1), release: int64(1), cancelInFn: true, wantErr: func(err error) bool { return errors.Is(err, context.Canceled) }, wantFn: true},
+		// 取消后 database/sql 在后台回滚，先于提交完成时提交返回 ErrTxDone，否则返回 Canceled，都没有提交
+		{name: "调用方取消后仍释放", getLock: int64(1), release: int64(1), cancelInFn: true, wantErr: func(err error) bool {
+			return errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrTxDone)
+		}, wantFn: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

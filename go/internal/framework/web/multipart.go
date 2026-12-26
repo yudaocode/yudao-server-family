@@ -73,16 +73,45 @@ func (f *UploadedFile) Open() (*os.File, error) {
 // FormFile 取 multipart 请求里名为 field 的第一个文件部分（StandardMultipartHttpServletRequest#getFile：只含 Spring
 // 取得到文件名的部件）；不是 multipart 请求、解析失败或没有该部分时返回 nil。
 func FormFile(c *gin.Context, field string) *UploadedFile {
+	if files := FormFiles(c, field); len(files) > 0 {
+		return files[0]
+	}
+	return nil
+}
+
+// FormFiles 取 multipart 请求里名为 field 的全部文件部分（MultipartHttpServletRequest#getFiles），条件同 FormFile。
+func FormFiles(c *gin.Context, field string) []*UploadedFile {
 	form := multipartFormOf(c)
 	if form == nil || form.err != nil {
 		return nil
 	}
+	var files []*UploadedFile
 	for _, file := range form.files {
 		if file.field == field && file.filename != nil {
-			return &UploadedFile{Filename: *file.filename, Size: file.size, path: file.path}
+			files = append(files, &UploadedFile{Filename: *file.filename, Size: file.size, path: file.path})
 		}
 	}
-	return nil
+	return files
+}
+
+// UploadedFileType 文件部分在 Spring 类型转换错误文案里的类型名。
+const UploadedFileType = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile"
+
+// OptionalFormBool 对应上传接口的 `@RequestParam(required = false) Boolean name`：有同名文件部分时
+// RequestParamMethodArgumentResolver 先取文件，转不成 Boolean 报类型错误，不看同名文本；否则同 Params.OptionalBool。
+func OptionalFormBool(c *gin.Context, name string) (*bool, error) {
+	const target = "java.lang.Boolean"
+	switch files := FormFiles(c, name); len(files) {
+	case 0:
+		return ParamsOf(c).OptionalBool(name)
+	case 1:
+		return nil, paramMismatch(name, UploadedFileType, target, "Cannot convert value of type '"+UploadedFileType+
+			"' to required type '"+target+"' for property '"+name+"': PropertyEditor "+
+			"[org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type '"+UploadedFileType+"'")
+	default:
+		return nil, paramMismatch(name, "java.util.ArrayList", target, "Failed to convert from type [java.util.ArrayList<?>] "+
+			"to type [@org.springframework.web.bind.annotation.RequestParam "+target+"] for value [[...]]")
+	}
 }
 
 // multipartFormOf 解析并缓存本次请求的 multipart 内容（只解析一次）。Content-Type 不以 `multipart/form-data` 开头
@@ -146,7 +175,8 @@ func parseMultipart(r *http.Request, contentType string) *multipartForm {
 	}
 	r.Body = http.MaxBytesReader(nil, r.Body, multipartMaxRequestBytes)
 	form := &multipartForm{values: url.Values{}}
-	if err := form.read(multipart.NewReader(r.Body, params["boundary"])); err != nil {
+	meter := newPartHeaderMeter(r.Body, params["boundary"])
+	if err := form.read(multipart.NewReader(meter, params["boundary"]), meter); err != nil {
 		form.removeFiles()
 		var tooLarge *http.MaxBytesError
 		if !errors.Is(err, errMultipartLimit) && !errors.Is(err, errMultipartDisposition) && !errors.As(err, &tooLarge) {
@@ -165,10 +195,10 @@ func parseMultipart(r *http.Request, contentType string) *multipartForm {
 // Tomcat 读完全部部件后，Spring StandardMultipartHttpServletRequest#parseRequest 再对每个表单部件的
 // Content-Disposition 执行 ContentDisposition#parse（springDispositionValid）；它失败时整个请求按 MultipartException
 // 失败，但前提是 Tomcat 先读完、没有超限，所以这里记下第一个不合法的部件、读到结尾再报。
-func (f *multipartForm) read(reader *multipart.Reader) error {
+func (f *multipartForm) read(reader *multipart.Reader, meter *partHeaderMeter) error {
 	var postSize int64
 	var dispositionErr error
-	for count := 0; ; {
+	for index, count := 0, 0; ; index++ {
 		// 原样读取部分内容，不做 quoted-printable 解码（Tomcat 按字节取值）
 		part, err := reader.NextRawPart()
 		if errors.Is(err, io.EOF) {
@@ -177,7 +207,7 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 		if err != nil {
 			return err
 		}
-		if headerBytes(part) > multipartMaxHeaderBytes {
+		if meter.sizes[index] > multipartMaxHeaderBytes {
 			return errMultipartLimit
 		}
 		disposition := part.Header.Get("Content-Disposition")
@@ -212,18 +242,6 @@ func (f *multipartForm) read(reader *multipart.Reader) error {
 		}
 		f.values.Add(name, string(value))
 	}
-}
-
-// headerBytes 部件头的字节数，按 `名称: 值\r\n` 计，加上结尾的空行（Tomcat MultipartStream#readHeaders 从边界的下一行
-// 数到空行为止）。标准库只给出解析后的头，冒号后没有空格或折行的写法按这个格式折算。
-func headerBytes(part *multipart.Part) int {
-	size := len("\r\n")
-	for key, values := range part.Header {
-		for _, value := range values {
-			size += len(key) + 2 + len(value) + 2
-		}
-	}
-	return size
 }
 
 func (f *multipartForm) saveFile(field string, filename *string, content io.Reader) error {

@@ -10,7 +10,8 @@ import (
 )
 
 // TestUploadFileParameter file 没有文件部件但有同名文本参数时报类型错误，两者都没有时才是「文件附件不能为空」；有文件部件时
-// 取文件，与先后无关（用目录校验失败证明已通过 file 的绑定）。期望值是固定 Java 9be291b8 的实跑返回。
+// 取文件，与先后无关（用目录校验失败证明已通过 file 的绑定）。directory 有文件部件时同样报类型错误，不看同名文本。期望值是
+// 固定 Java 9be291b8 的实跑返回。
 func TestUploadFileParameter(t *testing.T) {
 	const multipartType, formType = "multipart/form-data; boundary=b", "application/x-www-form-urlencoded"
 	part := func(disposition, content string) string {
@@ -25,7 +26,20 @@ func TestUploadFileParameter(t *testing.T) {
 			"Cannot convert value of type '" + source + "' to required type '" + target + "' for property 'file': " +
 			"no matching editors or conversion strategy found"
 	}
+	directory, emptyName := part(`name="directory"; filename="d.txt"`, "0"), part(`name="directory"; filename=""`, "0")
+	const (
+		partType = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile"
+		isFile   = "Failed to convert property value of type '" + partType + "' to required type 'java.lang.String' for property 'directory'; Cannot convert value of type '" + partType + "' to required type 'java.lang.String' for property 'directory': no matching editors or conversion strategy found"
+		twoFiles = "Failed to convert property value of type 'java.util.ArrayList' to required type 'java.lang.String' for property 'directory'; Failed to convert from type [java.util.ArrayList<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]"
+	)
 	for _, c := range []struct{ name, query, contentType, body, want string }{
+		{"directory 是文件", "", multipartType, directory + file + end, isFile},
+		{"directory 是空文件名的文件", "", multipartType, emptyName + file + end, isFile},
+		{"directory 有文本也有文件", "", multipartType, badDirectory + directory + file + end, isFile},
+		{"directory 有文件也有查询串", "?directory=1", multipartType, directory + file + end, isFile},
+		{"两个文件 directory", "", multipartType, directory + directory + file + end, twoFiles},
+		{"directory 是文件且没有 file", "", multipartType, directory + end, isFile},
+		{"directory 是文件且 file 是文本", "", multipartType, directory + text + end, mismatch("java.lang.String")},
 		{"文本", "", multipartType, text + end, mismatch("java.lang.String")},
 		{"空文本", "", multipartType, part(`name="file"`, "") + end, mismatch("java.lang.String")},
 		{"两个文本", "", multipartType, text + text + end, mismatch("java.lang.String[]")},

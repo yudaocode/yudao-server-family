@@ -53,6 +53,19 @@ func TestJavaURLValid(t *testing.T) {
 		{"http://a.com:٨٠/", true},
 		{"http://a.com:0x50/", false},
 		{"http:\\\\a.com:8x", true},
+		{"http://a\x01b.com/", false},
+		{"http://a\x7fb.com/", false},
+		{"http://a\u0085b.com/", true},
+		{"http://a\u2047b.com/", false},
+		{"http://a\uff20b.com/", false},
+		{"http://a\u2103b.com/", true},
+		{"ftp://a\x01b.com/", false},
+		{"jar:http://a\x01b.com/x!/y", false},
+		{"mailto:a\x01b", true},
+		{"mailto: ?x", true},
+		{"mailto:", false},
+		{"http://us\x01er@a.com/", true},
+		{"http://a.com/\x01", true},
 	}
 	for _, item := range cases {
 		if got := javaURLValid(item.spec); got != item.ok {

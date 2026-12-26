@@ -112,7 +112,12 @@ func attachResult(t *testing.T, data []byte, name string) string {
 	}
 	header := recorder.Header()
 	disposition, _, _ := strings.Cut(header.Get("Content-Disposition"), ";")
-	result := header.Get("Content-Type") + " " + disposition
+	// 探针直接调用 FileTypeUtils，不经过设置响应编码的过滤器，期望值里没有字符集
+	contentType, ok := strings.CutSuffix(header.Get("Content-Type"), ";charset=UTF-8")
+	if !ok {
+		t.Fatalf("attach %q 的 Content-Type 没有字符集: %q", name, contentType)
+	}
+	result := contentType + " " + disposition
 	if header.Get("Content-Security-Policy") == "sandbox" {
 		result += " sandbox"
 	}

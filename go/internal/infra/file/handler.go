@@ -103,15 +103,28 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.Result[web.PageResult[FileRespVO]]())
 }
 
-// upload FileController#uploadFile：FileUploadReqVO 按请求参数绑定（file 必填，directory 须是合法目录）。没有 file 文件
-// 部件、但有同名的文本参数（表单或查询串）时，Spring 报类型错误，先于其它校验。
+// upload FileController#uploadFile：FileUploadReqVO 按请求参数绑定（file 必填，directory 须是合法目录）。file 只有同名的
+// 文本参数（表单或查询串）、directory 有文件部件时，Spring 报类型错误，先于其它校验；两者都错时报 file。
 func (h *Handler) upload(c *gin.Context) {
 	directory, _ := web.ParamsOf(c).String("directory")
 	file := web.FormFile(c, "file")
 	texts := web.ParamsOf(c).All("file")
+	directories := web.FormFiles(c, "directory")
 	switch {
 	case file == nil && len(texts) > 0:
-		web.Fail(c, fileMismatch(len(texts)))
+		source := "java.lang.String"
+		if len(texts) > 1 {
+			source += "[]"
+		}
+		web.Fail(c, propertyMismatch("file", source, "org.springframework.web.multipart.MultipartFile"))
+		return
+	case len(directories) == 1:
+		web.Fail(c, propertyMismatch("directory", web.UploadedFileType, "java.lang.String"))
+		return
+	case len(directories) > 1:
+		web.Fail(c, exception.InvalidParam("Failed to convert property value of type 'java.util.ArrayList' to required type "+
+			"'java.lang.String' for property 'directory'; Failed to convert from type [java.util.ArrayList<?>] to type "+
+			"[@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]"))
 		return
 	case file == nil:
 		web.Fail(c, exception.InvalidParam("文件附件不能为空"))
@@ -131,16 +144,11 @@ func (h *Handler) upload(c *gin.Context) {
 	web.Respond(c, url, err)
 }
 
-// fileMismatch 文本参数转不成 MultipartFile 时 Spring TypeMismatchException 的文案，同名参数出现多次时源类型是数组。
-func fileMismatch(count int) error {
-	source := "java.lang.String"
-	if count > 1 {
-		source += "[]"
-	}
-	const target = "org.springframework.web.multipart.MultipartFile"
-	return exception.InvalidParam(fmt.Sprintf("Failed to convert property value of type '%[1]s' to required type '%[2]s' for "+
-		"property 'file'; Cannot convert value of type '%[1]s' to required type '%[2]s' for property 'file': no matching "+
-		"editors or conversion strategy found", source, target))
+// propertyMismatch 表单对象的字段没有可用的类型转换时，Spring TypeMismatchException 的文案。
+func propertyMismatch(property, source, target string) error {
+	return exception.InvalidParam(fmt.Sprintf("Failed to convert property value of type '%[2]s' to required type '%[3]s' for "+
+		"property '%[1]s'; Cannot convert value of type '%[2]s' to required type '%[3]s' for property '%[1]s': no matching "+
+		"editors or conversion strategy found", property, source, target))
 }
 
 func (h *Handler) presignedURL(c *gin.Context) {
@@ -275,6 +283,7 @@ func (h *Handler) download(c *gin.Context) {
 
 // writeAttachment FileTypeUtils#writeAttachment：类型按头部内容与文件名识别，内容本身是 SVG、HTML、XML 等可执行脚本
 // 的类型时以内容为准；普通图片 inline，其它 attachment，可执行脚本的类型另加 `Content-Security-Policy: sandbox`。
+// Content-Type 带 `;charset=UTF-8`：server.servlet.encoding.force 让过滤器先设响应编码，Tomcat 给所有类型补上。
 // 流式输出，不设 Content-Length、Accept-Ranges，不支持 Range（带 Range 也返回完整内容）。
 func writeAttachment(c *gin.Context, filename string, content io.Reader) {
 	head, err := io.ReadAll(io.LimitReader(content, filetype.DetectLimit))
@@ -287,7 +296,7 @@ func writeAttachment(c *gin.Context, filename string, content io.Reader) {
 		mimeType = contentType
 	}
 	header := c.Writer.Header()
-	header.Set("Content-Type", mimeType)
+	header.Set("Content-Type", mimeType+";charset=UTF-8")
 	header.Set("X-Content-Type-Options", "nosniff")
 	if filetype.IsImage(mimeType) && !filetype.IsScriptable(mimeType) {
 		header.Set("Content-Disposition", contentDisposition("inline", filename))

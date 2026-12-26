@@ -84,6 +84,44 @@ func TestImportWithoutFile(t *testing.T) {
 	}
 }
 
+// updateSupport 有文件部件时报类型错误，不看同名文本；缺少 file 文件部件仍先按系统异常。期望值是固定 Java 9be291b8 的实跑返回。
+func TestImportUpdateSupportFile(t *testing.T) {
+	part := func(disposition string) string {
+		return "--b\r\nContent-Disposition: form-data; " + disposition + "\r\n\r\ntrue\r\n"
+	}
+	const (
+		partType = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile"
+		prefix   = "请求参数类型错误:Method parameter 'updateSupport': Failed to convert value of type '"
+		one      = prefix + partType + "' to required type 'java.lang.Boolean'; Cannot convert value of type '" + partType + "' to required type 'java.lang.Boolean' for property 'updateSupport': PropertyEditor [org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type '" + partType + "'"
+		two      = prefix + "java.util.ArrayList' to required type 'java.lang.Boolean'; Failed to convert from type [java.util.ArrayList<?>] to type [@org.springframework.web.bind.annotation.RequestParam java.lang.Boolean] for value [[...]]"
+	)
+	file, support, text := part(`name="file"; filename="a.xlsx"`), part(`name="updateSupport"; filename=""`), part(`name="updateSupport"`)
+	for _, c := range []struct {
+		name, query, body string
+		code              int
+		msg               string
+	}{
+		{"文件", "", support + file, 400, one},
+		{"有文本也有文件", "", text + support + file, 400, one},
+		{"查询串与文件", "?updateSupport=1", support + file, 400, one},
+		{"两个文件", "", support + support + file, 400, two},
+		{"没有 file", "", support, 500, "系统异常"},
+	} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest("POST", "/admin-api/system/user/import"+c.query, strings.NewReader(c.body+"--b--\r\n"))
+		ctx.Request.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		(&Handler{}).importExcel(ctx)
+		var body struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || body.Code != c.code || body.Msg != c.msg {
+			t.Errorf("%s：HTTP %d %s", c.name, recorder.Code, recorder.Body)
+		}
+	}
+}
+
 func TestHutoolBlank(t *testing.T) {
 	for text, want := range map[string]bool{"": true, " \t": true, "\u3000": true, "\ufeff\u3164": true, " a ": false} {
 		if got := hutoolBlank(text); got != want {
