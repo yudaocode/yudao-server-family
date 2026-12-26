@@ -92,6 +92,8 @@
   - 元数据一致性见 [AGENTS.md](AGENTS.md) 第 7 节「事务」：上传与 Java 一样不开事务，登记失败时保留已写入的内容；SFTP 远端文件缺失时删除返回业务码 500 并保留记录（`test_infra_file_storage.SftpTest.test_missing_file_and_delete_missing`）。单个与批量删除的先后、共享对象的处理与 Java 相同；批量删除按编号从小到大处理（Java `selectByIds` 不指定排序）。
   - 上传到 S3 时，SVG、HTML 等可携带脚本的类型带 `Content-Disposition: attachment`，公开桶的直链按附件下载；Java 上传接口走的
     流式上传不带（字节数组版带），直链会直接打开。公共用例断言现在的行为。
+  - 登记文件的 URL 带查询串、又不是合法地址时，与 Java 一样当作本地文件路径、存成 `file:` 地址。这时文件路径首尾的零宽字符（U+FEFF、U+200C 等，如 `/` 之后的第一个字符）Java 会去掉，Rust 编码后保留；`jar:` 地址按协议不认识处理，Java 能解析。
+  - 下载响应带 `Content-Length`；Java 用 `Transfer-Encoding: chunked`，HEAD 时两者都不带。
   - S3 删除返回 404 时视为成功。下载不存在的文件：LOCAL、FTP、DB 为 404，SFTP、S3 与 Java 一样为 500。
   - FTP、SFTP 每次操作新建连接（Java 上传复用长连接）；超时为连接 3 秒、单步 10 秒、传输整体 300 秒（Java 为 SO 超时 10 秒）。SFTP 不支持 Java 额外开启的 `ssh-dss` 主机密钥算法。FTP 主动模式按 suppaftp 实现，未在容器网络下验证。
   - S3 服务端上传、删除、下载用查询串签名（15 分钟，`UNSIGNED-PAYLOAD`），Java SDK 用请求头签名；预签名 URL（24 小时）、domain、region、预签名节点的推导与 Java 一致。只验证了 MinIO 路径风格（公开与私有桶）和公网 HTTPS 握手；阿里云、腾讯云、七牛、AWS 等真实账号的虚拟主机风格未验证。

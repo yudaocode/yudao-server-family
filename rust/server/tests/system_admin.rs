@@ -814,7 +814,7 @@ async fn dict_config_file_and_api_log_round_trip() {
         .raw(Request::get(download).body(Body::empty()).unwrap())
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png;charset=UTF-8");
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert!(
         headers[header::CONTENT_DISPOSITION]

@@ -290,7 +290,11 @@ async fn get_file_content(
     let mut response = Response::new(Body::from(content));
     let headers = response.headers_mut();
     let value = |text: &str| HeaderValue::from_str(text).map_err(Error::internal);
-    headers.insert(header::CONTENT_TYPE, value(mime)?);
+    // Java 开启了 server.servlet.encoding.force，Tomcat 给所有类型补上字符集
+    headers.insert(
+        header::CONTENT_TYPE,
+        value(&format!("{mime};charset=UTF-8"))?,
+    );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

@@ -24,9 +24,8 @@ use super::dto::{FileCreateReqVo, FilePageQuery};
 use super::file_config::{get_file_client, get_master_file_client};
 use super::filetype::{self, Content};
 use super::mime;
-use super::path::{
-    ext_name, file_name, remove_url_query, validate_directory, validate_file_name, validate_path,
-};
+use super::path::{ext_name, file_name, validate_directory, validate_file_name, validate_path};
+use super::url_query::remove_url_query;
 use crate::entity::file::{ActiveModel, Column, Entity, Model};
 use crate::enums::error_code::{FILE_IS_EMPTY, FILE_NOT_EXISTS, FILE_TYPE_NOT_ALLOWED};
 
@@ -136,7 +135,7 @@ pub(super) async fn create_file_record<C: ConnectionTrait>(
     if mime != validate_file_type(file_name(&path))? {
         return Err(Error::service(FILE_TYPE_NOT_ALLOWED));
     }
-    // 移除签名参数等查询串；地址无法解析时按系统异常（见 `remove_url_query`）
+    // 移除签名参数等查询串
     let url = remove_url_query(req.url.unwrap_or_default())?;
     let now = yudao_framework::common::util::time::now();
     let model = ActiveModel {

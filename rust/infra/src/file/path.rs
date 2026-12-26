@@ -123,104 +123,6 @@ pub(super) fn decode_url_path(path: &str) -> Result<String> {
     Ok(percent_decode_str(path).decode_utf8_lossy().into_owned())
 }
 
-/// 文件 URL 无法解析（按系统异常）：固定文案，不带原 URL。前端直传后登记的地址可能带预签名查询串或
-/// 用户信息，系统异常会写进应用日志与 API 错误日志。
-fn url_unparsable() -> Error {
-    Error::internal("文件 URL 无法解析")
-}
-
-/// `HttpUtils.removeUrlQuery`：不含 `?` 时原样返回；否则按 hutool `UrlBuilder` 重新拼出
-/// `协议://主机[:端口]路径`：协议转小写，用户信息、查询串与片段去掉，路径逐段先解码（`+` 保持字面）再按路径段
-/// 编码。没有协议的相对地址 Java 退回 `new File(url).toURI()`（拼上进程的工作目录），这里同样拼工作目录后按
-/// `file:` 输出。无法解析的地址（控制字符、不完整的 IPv6 字面量、端口不是数字、`%` 转义不完整）报系统异常。
-pub(super) fn remove_url_query(url: String) -> Result<String> {
-    if !url.contains('?') {
-        return Ok(url);
-    }
-    let text = url.trim();
-    if text.chars().any(|c| c < ' ' || c == '\u{7f}') {
-        return Err(url_unparsable());
-    }
-    let before_fragment = text.split_once('#').map_or(text, |(head, _)| head);
-    let before_query = before_fragment
-        .split_once('?')
-        .map_or(before_fragment, |(head, _)| head);
-    let Some((scheme, rest)) = split_scheme(before_query)? else {
-        // 相对地址：原文（含查询串）拼在工作目录之后
-        let cwd = std::env::current_dir().map_err(|_| url_unparsable())?;
-        let joined = normalize_joined(&cwd.to_string_lossy(), &url);
-        return Ok(format!("file:{}", rebuild_path(&joined)));
-    };
-    let mut result = scheme.to_ascii_lowercase();
-    result.push(':');
-    if !rest.starts_with('/') {
-        // 不透明地址（如 `mailto:`）：没有主机，路径是 `/` 加原文
-        result.push_str(&rebuild_path(&format!("/{rest}")));
-        return Ok(result);
-    }
-    let (host, path) = match rest.strip_prefix("//") {
-        Some(authority_and_path) => {
-            let (authority, path) = authority_and_path.split_at(
-                authority_and_path
-                    .find('/')
-                    .unwrap_or(authority_and_path.len()),
-            );
-            (parse_host(authority)?, path)
-        }
-        None => ("", rest),
-    };
-    check_escapes(path)?;
-    result.push_str("//");
-    result.push_str(host);
-    result.push_str(&rebuild_path(path));
-    Ok(result)
-}
-
-/// 取出 `scheme:` 之后的部分；没有合法协议返回 `None`。第一段含冒号又不是协议时无法解析（同 Go `net/url`）。
-fn split_scheme(text: &str) -> Result<Option<(&str, &str)>> {
-    let Some(colon) = text.find(':') else {
-        return Ok(None);
-    };
-    let scheme = &text[..colon];
-    let valid = scheme
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    if valid {
-        return Ok(Some((scheme, &text[colon + 1..])));
-    }
-    if colon == 0 || !scheme.contains('/') {
-        return Err(url_unparsable());
-    }
-    Ok(None)
-}
-
-/// 主机（含 `[..]` 形式的 IPv6 字面量与端口），丢弃用户信息；端口必须是数字。
-fn parse_host(authority: &str) -> Result<&str> {
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    if host.chars().any(|c| {
-        c.is_whitespace() || matches!(c, '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}')
-    }) {
-        return Err(url_unparsable());
-    }
-    let port = if host.starts_with('[') {
-        let end = host.find(']').ok_or_else(url_unparsable)?;
-        &host[end + 1..]
-    } else {
-        host.rfind(':').map_or("", |index| &host[index..])
-    };
-    if port.is_empty() || (port.starts_with(':') && port[1..].bytes().all(|b| b.is_ascii_digit())) {
-        Ok(host)
-    } else {
-        Err(url_unparsable())
-    }
-}
-
 /// `%` 之后必须是两位十六进制数字。
 fn check_escapes(path: &str) -> Result<()> {
     let bytes = path.as_bytes();
@@ -229,33 +131,10 @@ fn check_escapes(path: &str) -> Result<()> {
             && !(bytes.get(index + 1).is_some_and(u8::is_ascii_hexdigit)
                 && bytes.get(index + 2).is_some_and(u8::is_ascii_hexdigit))
         {
-            return Err(url_unparsable());
+            return Err(Error::internal("URL 路径的 % 转义不完整"));
         }
     }
     Ok(())
-}
-
-/// hutool `UrlPath`：按 `/` 切段（保留空段与结尾的 `/`），每段解码（`+` 保持字面）后按路径段重新编码。
-fn rebuild_path(path: &str) -> String {
-    path.split('/')
-        .map(|segment| encode_url_path_segment(&percent_decode_str(segment).decode_utf8_lossy()))
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// `filepath.Join(dir, relative)`：词法规范化（去 `.`、折叠 `..` 与重复的 `/`）。
-fn normalize_joined(dir: &str, relative: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in dir.split('/').chain(relative.split('/')) {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            other => parts.push(other),
-        }
-    }
-    format!("/{}", parts.join("/"))
 }
 
 #[cfg(test)]
@@ -323,66 +202,5 @@ mod tests {
             compared += 1;
         }
         assert_eq!(compared, 336);
-    }
-
-    /// 期望取自 Java `HttpUtils.removeUrlQuery`（hutool 5.8.48）的实跑结果，
-    /// 见 `go/internal/infra/file/testdata/java_probe.jsonl`。
-    #[test]
-    fn remove_query_follows_hutool_url_builder() {
-        for (input, expected) in [
-            ("http://a.com/b.png", "http://a.com/b.png"),
-            ("http://a.com/b.png?x=1", "http://a.com/b.png"),
-            ("http://a.com/b.png?x=1#f", "http://a.com/b.png"),
-            (
-                "https://a.com:8443/b/c.png?sig=1",
-                "https://a.com:8443/b/c.png",
-            ),
-            ("http://a.com?x=1", "http://a.com"),
-            ("http://a.com/?x=1", "http://a.com/"),
-            ("http://user:pw@a.com/b?x=1", "http://a.com/b"),
-            (
-                "http://a.com/%E4%B8%AD.png?x=1",
-                "http://a.com/%E4%B8%AD.png",
-            ),
-            (
-                "http://a.com/中文.png?x=1",
-                "http://a.com/%E4%B8%AD%E6%96%87.png",
-            ),
-            ("http://a.com/a b.png?x=1", "http://a.com/a%20b.png"),
-            ("http://a.com/a%20b.png?x=1", "http://a.com/a%20b.png"),
-            ("http://a.com/a+b.png?x=1", "http://a.com/a+b.png"),
-            ("http://a.com/a%2Fb.png?x=1", "http://a.com/a%2Fb.png"),
-            ("ftp://a.com/x?y", "ftp://a.com/x"),
-            ("http://a.com/x/?y=1", "http://a.com/x/"),
-            ("http://a.com//x?y=1", "http://a.com//x"),
-            ("HTTP://A.COM/X?y=1", "http://A.COM/X"),
-            ("http://a.com/x#f?y", "http://a.com/x"),
-            ("http://[::1]:80/x?y=1", "http://[::1]:80/x"),
-            ("http://a.com/x;p=1?y=1", "http://a.com/x;p=1"),
-            ("http://a.com/~x?y", "http://a.com/~x"),
-            ("http://a.com/x%7E?y", "http://a.com/x~"),
-            ("http://a.com/a%25b?y", "http://a.com/a%25b"),
-            ("http://a.com:80/x?y", "http://a.com:80/x"),
-            ("http://a.com/x?", "http://a.com/x"),
-            ("mailto:a@b.com?x=1", "mailto:/a@b.com"),
-            ("http://a.com/a'b?x", "http://a.com/a'b"),
-        ] {
-            assert_eq!(remove_url_query(input.into()).unwrap(), expected, "{input}");
-        }
-        // 没有查询串时原样返回，不做任何解析
-        assert_eq!(
-            remove_url_query("not a url #x".into()).unwrap(),
-            "not a url #x"
-        );
-        // 无法解析：系统异常，文案固定、不带原地址
-        for input in [
-            "https://[::1/a.png?sig=secret",
-            "http://cdn.example/a\u{1}.png?x=1",
-            "http://a.com:x/y?z",
-            "http://a.com/a%zz?z",
-        ] {
-            let error = remove_url_query(input.into()).unwrap_err();
-            assert_eq!(error.to_string(), "文件 URL 无法解析", "{input}");
-        }
     }
 }

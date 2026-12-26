@@ -11,6 +11,7 @@ pub(crate) mod handler;
 mod mime;
 mod path;
 mod service;
+mod url_query;
 
 pub(crate) use client::FileClients;
 pub(crate) use handler::admin_router;
