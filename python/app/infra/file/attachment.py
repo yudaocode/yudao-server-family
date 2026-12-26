@@ -49,12 +49,17 @@ def content_disposition(disposition_type: str, filename: str) -> str:
 
 
 def attachment_headers(filename: str, head: bytes) -> dict[str, str]:
-    """按头部内容（至多 DETECT_LIMIT 字节）与文件名决定下载响应头。Content-Type 只写识别出的类型，不带 charset。"""
+    """按头部内容（至多 DETECT_LIMIT 字节）与文件名决定下载响应头。
+
+    Java 的 `FileTypeUtils.writeAttachment` 通过 Spring `ResponseEntity` 写出媒体类型时会补
+    `charset=UTF-8`，即使内容本身是图片或其它二进制类型。显式写入完整值，避免 Starlette
+    根据媒体类型自行省略 charset，保持管理端和公共 E2E 的响应契约一致。
+    """
     mime_type = filetype.detect(head, filename)
     content_type = filetype.detect(head, None)
     if not filetype.is_scriptable(mime_type) and filetype.is_scriptable(content_type):
         mime_type = content_type
-    headers = {"Content-Type": mime_type, "X-Content-Type-Options": "nosniff"}
+    headers = {"Content-Type": f"{mime_type};charset=UTF-8", "X-Content-Type-Options": "nosniff"}
     if filetype.is_image(mime_type) and not filetype.is_scriptable(mime_type):
         headers["Content-Disposition"] = content_disposition("inline", filename)
     else:

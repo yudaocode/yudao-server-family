@@ -15,7 +15,7 @@ from starlette.responses import Response
 from app.framework.common.exception import ServiceException, invalid_param
 from app.framework.common.pojo import PageResult
 from app.framework.security import AUTHENTICATED, PATH_PERMIT_ALL_TENANT_IGNORE, require_permission
-from app.framework.web.multipart import multipart_form
+from app.framework.web.multipart import MULTIPART_FILE_TYPE, multipart_form
 from app.framework.web.params import QueryBinder, property_mismatch, required_long, required_long_list
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
@@ -166,6 +166,22 @@ def _file_type_mismatch(texts: list[str]) -> ServiceException:
     return property_mismatch("file", target, texts[0], source, detail)
 
 
+def _multipart_string_mismatch(name: str, source: str) -> ServiceException:
+    """文件部件绑定到 String 字段时的 Spring 类型错误文案。
+
+    WebDataBinder 按字段名排序收集 multipart 转换错误。上传接口同时收到名为
+    ``directory`` 的文件部件和文本 ``file`` 时，Java 先报告 directory 的错误，
+    即使 file 也无法转换。先把这个错误单独构造出来，避免 Python 路由按必填
+    file 的顺序提前返回。
+    """
+    target = "java.lang.String"
+    detail = (
+        f"Cannot convert value of type '{source}' to required type '{target}' for property '{name}': "
+        f"no matching editors or conversion strategy found"
+    )
+    return property_mismatch(name, target, "", source, detail)
+
+
 def register_file(routes: RouteGroup, service: FileService) -> None:
     @routes.route("POST", "/infra/file/upload", AUTHENTICATED, upload=True, query={"directory": str | None}, result=str)
     async def upload_file(request: Request) -> Response:
@@ -176,6 +192,9 @@ def register_file(routes: RouteGroup, service: FileService) -> None:
         params = await Params.of(request)
         directory = params.string("directory")
         form = multipart_form(request.scope)
+        directory_file_type = form.file_type("directory") if form is not None else None
+        if directory_file_type is not None:
+            raise _multipart_string_mismatch("directory", directory_file_type)
         uploaded = form.file("file") if form is not None else None
         if uploaded is None:
             texts = params.all("file")

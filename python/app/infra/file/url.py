@@ -206,14 +206,13 @@ def remove_url_query(raw: str) -> str:
     查询串与片段去掉，路径逐段先解码（`+` 保持字面）再按路径段编码。没有协议的相对地址 Java 退回
     `new File(url).toURI()`（拼上进程的工作目录），这里同样拼工作目录后按 file 协议输出。
 
-    地址按 Go net/url 的规则解析（与 Go 参照一致）：含控制字符、不合法的 `%` 转义、端口不是数字、主机含空格、未闭合的
-    IPv6 方括号等时抛 FileUrlParseError（按系统异常，python/AGENTS.md 第 13 节）；hutool 对这些输入不抛异常。
+    地址按 Go net/url 的规则解析（与 Go 参照一致）：不合法的 `%` 转义、端口不是数字、主机含空格、未闭合的 IPv6
+    方括号等时抛 FileUrlParseError（按系统异常，python/AGENTS.md 第 13 节）。路径中的控制字符沿用 Java
+    `java.net.URL` 行为，交给路径编码处理，不提前拒绝。
     """
     if "?" not in raw:
         return raw
     text, _, fragment = _go_trim_space(raw).partition("#")
-    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
-        raise FileUrlParseError
     _check_escapes(fragment)
     scheme, rest = _scheme(text)
     scheme = scheme.lower()
