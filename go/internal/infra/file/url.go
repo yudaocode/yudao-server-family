@@ -124,7 +124,18 @@ func removeURLQuery(raw string) (string, error) {
 	if prefix, path, ok := web.SplitURL(text); ok {
 		return prefix + rebuildPath(path), nil
 	}
+	// Hutool's UrlBuilder rejects malformed bracketed HTTP(S) authorities. Keep
+	// that system error instead of silently registering a local file URL.
+	if looksLikeMalformedHTTPBracket(text) {
+		return "", errFileURLParse
+	}
 	return localFileURL(text)
+}
+
+func looksLikeMalformedHTTPBracket(text string) bool {
+	lower := strings.ToLower(text)
+	return (strings.HasPrefix(lower, "http://[") || strings.HasPrefix(lower, "https://[")) &&
+		!strings.Contains(text[8:], "]")
 }
 
 // rebuildPath hutool UrlPath：去掉首尾各一个 `/` 与空白后按 `/` 切段（保留空段），每段解码后按路径段编码，结尾的 `/` 保留。

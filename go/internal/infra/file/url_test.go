@@ -98,7 +98,6 @@ func TestRemoveURLQueryFollowsJava(t *testing.T) {
 		"a?x":                                   "file:{workdir}/a%3Fx",
 		"/?x":                                   "file:/%3Fx",
 		"//a/b?x":                               "file:/a/b%3Fx",
-		"https://[::1/a.png?x":                  "file:{workdir}/https:/%5B::1/a.png%3Fx",
 	} {
 		want = strings.Replace(want, "{workdir}", encodeURLPath(dir), 1)
 		if got, err := removeURLQuery(input); err != nil || got != want {
@@ -112,6 +111,9 @@ func TestRemoveURLQueryFollowsJava(t *testing.T) {
 func TestParseErrorsHideInput(t *testing.T) {
 	if _, err := removeURLQuery("classpath:a.png?sig=secret-sig"); !errors.Is(err, errFileURLParse) || strings.Contains(err.Error(), "secret") {
 		t.Errorf("removeURLQuery 的错误: %v", err)
+	}
+	if _, err := removeURLQuery("https://[::1/a.png?sig=secret-sig"); !errors.Is(err, errFileURLParse) || strings.Contains(err.Error(), "secret") {
+		t.Errorf("畸形 HTTP URL 的错误: %v", err)
 	}
 	// 溢出的小数照 Java 写成 Infinity（config_number_probe.tsv），这里只剩无法解析的数字文本
 	if _, err := convertString(json.Number("secret.1")); !errors.Is(err, errNumberFormat) || strings.Contains(err.Error(), "secret") {
