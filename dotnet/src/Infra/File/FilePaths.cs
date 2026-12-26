@@ -219,8 +219,8 @@ internal static class FilePaths
     /// <summary>
     /// HttpUtils#removeUrlQuery：不含 <c>?</c> 时原样返回；否则按 hutool UrlBuilder 重新拼出 <c>协议://主机[:端口]路径</c>：协议转小写，
     /// 用户信息、查询串与片段去掉，路径逐段先解码（<c>+</c> 保持字面）再按路径段编码。没有协议的相对地址 Java 退回
-    /// <c>new File(url).toURI()</c>（拼上进程的工作目录），这里同样拼工作目录后按 file 协议输出。含控制字符的地址按系统异常，
-    /// 异常文案固定、不带原地址（可能带预签名查询串或用户信息）。
+    /// <c>new File(url).toURI()</c>（拼上进程的工作目录），这里同样拼工作目录后按 file 协议输出。路径中的控制字符沿用
+    /// Java <c>java.net.URL</c> 行为，交给路径编码处理；主机与端口解析失败时异常文案固定、不带原地址（可能带预签名查询串或用户信息）。
     /// </summary>
     public static string RemoveUrlQuery(string raw)
     {
@@ -229,10 +229,6 @@ internal static class FilePaths
             return raw;
         }
         var url = raw.Trim();
-        if (url.Any(c => c < 0x20 || c == 0x7F))
-        {
-            throw SafeMessage.Mark(new FormatException("文件 URL 无法解析"));
-        }
         var hash = url.IndexOf('#', StringComparison.Ordinal);
         if (hash >= 0)
         {
