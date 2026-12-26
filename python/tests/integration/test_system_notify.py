@@ -56,7 +56,9 @@ async def test_notice_crud_defaults_and_tenant_isolation(env: Env) -> None:
     )
     assert await admin.call("DELETE", "/system/notice/delete", id=notice_id) == ok(True)
     assert await env.sql(
-        "SELECT deleted + 0, updater, update_time > :old FROM system_notice WHERE id = :id", old=OLD, id=notice_id
+        "SELECT deleted + 0, updater, CASE WHEN update_time > :old THEN 1 ELSE 0 END FROM system_notice WHERE id = :id",
+        old=OLD,
+        id=notice_id,
     ) == [(1, str(admin.user_id), 1)]
 
 
@@ -104,7 +106,8 @@ async def test_send_wire_format_and_message_tenant(env: Env) -> None:
     assert sent["code"] == 0, sent
     stored = '{"a":"9007199254740991","b":1.5,"c":9223372036854775808,"d":{"x":[100.0,null]}}'
     assert await env.sql(
-        "SELECT user_id, user_type, template_type, template_content, template_params, read_status = TRUE, tenant_id "
+        "SELECT user_id, user_type, template_type, template_content, template_params, "
+        f"CASE WHEN read_status = {env.flag(True)} THEN 1 ELSE 0 END, tenant_id "
         "FROM system_notify_message WHERE id = :id",
         id=sent["data"],
     ) == [(42, 2, 7, "9007199254740991|1.5|9223372036854775808|{x=[100.0, null]}", stored, 0, admin.tenant_id)]
@@ -147,7 +150,8 @@ async def test_my_messages_unread_and_read(env: Env) -> None:
     assert await user.call("PUT", "/system/notify-message/update-read", ids=ids_param) == ok(True)
     assert await user.call("PUT", "/system/notify-message/update-read", ids="") == SYSTEM_ERROR
     rows = await env.sql(
-        "SELECT id, read_status = TRUE, read_time IS NOT NULL, updater FROM system_notify_message "
+        f"SELECT id, CASE WHEN read_status = {env.flag(True)} THEN 1 ELSE 0 END, "
+        "CASE WHEN read_time IS NOT NULL THEN 1 ELSE 0 END, updater FROM system_notify_message "
         "WHERE id IN (:a, :b, :c) ORDER BY id",
         a=ids[0],
         b=member,

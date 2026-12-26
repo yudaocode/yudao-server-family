@@ -19,7 +19,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.postgresql]
 async def test_bit_columns_read_as_bool_and_deleted_filter(env: Env) -> None:
     menu_id = await env.insert(
         "INSERT INTO system_menu (name, permission, type, sort, parent_id, path, icon, status, visible, keep_alive, "
-        "always_show) VALUES ('it-bit', 'it:bit', 2, 0, 0, '', '#', 0, FALSE, TRUE, FALSE)"
+        "always_show) VALUES ('it-bit', 'it:bit', 2, 0, 0, '', '#', 0, "
+        f"{env.flag(False)}, {env.flag(True)}, {env.flag(False)})"
     )
     async with env.db.session() as session:
         row = (await session.execute(select(menu).where(menu.c.id == menu_id))).mappings().one()
@@ -50,5 +51,6 @@ async def test_datetime_round_trip_uses_configured_zone(env: Env) -> None:
     utc_value = datetime.fromisoformat("2031-01-01T00:00:00+00:00")
     async with env.db.session() as session, session.begin():
         await session.execute(update(tenant).where(tenant.c.id == tenant_id).values(expire_time=utc_value))
-    rows = await env.sql("SELECT CAST(expire_time AS CHAR(19)) FROM system_tenant WHERE id = :id", id=tenant_id)
-    assert rows == [("2031-01-01 08:00:00",)]
+    # 不经应用的列类型，直接读驱动返回的值
+    rows = await env.sql("SELECT expire_time FROM system_tenant WHERE id = :id", id=tenant_id)
+    assert rows == [(datetime(2031, 1, 1, 8),)]

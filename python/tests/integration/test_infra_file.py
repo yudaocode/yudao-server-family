@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from app.framework.db import POSTGRESQL
+from app.framework.db import MYSQL
 
 from .conftest import Env
 from .test_system_admin import Admin, ok, super_admin
@@ -62,7 +62,9 @@ async def register(admin: Admin, config_id: int, path: str) -> int:
 
 async def deleted_rows(env: Env, table: str, condition: str, **params: Any) -> list[tuple[Any, ...]]:
     rows = await env.sql(
-        f"SELECT deleted + 0, updater, update_time > :old FROM {table} WHERE {condition}", old=OLD, **params
+        f"SELECT deleted + 0, updater, CASE WHEN update_time > :old THEN 1 ELSE 0 END FROM {table} WHERE {condition}",
+        old=OLD,
+        **params,
     )
     return [tuple(row) for row in rows]
 
@@ -117,10 +119,10 @@ async def test_delete_marks_rows_and_removes_content(env: Env, tmp_path: Path) -
     assert await admin.call("DELETE", "/infra/file/delete-list", ids=f"{db_file},{local_file}") == ok(True)
     # 文件记录按编号删除（deleteById、deleteByIds）同时写 updater 与 update_time；DB 内容行按条件删除
     # （delete(Wrapper)）只改 deleted（MyBatis-Plus 3.5.18 逻辑删除），updater 不变；update_time 在 MySQL 由列定义的
-    # ON UPDATE CURRENT_TIMESTAMP 刷新，PostgreSQL 根 SQL 没有对应触发器、保持原值（Java 在两种库上相同）
+    # ON UPDATE CURRENT_TIMESTAMP 刷新，其它库的根 SQL 没有对应触发器、保持原值（Java 相同）
     for file_id in (db_file, local_file):
         assert await deleted_rows(env, "infra_file", "id = :id", id=file_id) == [(1, str(admin.user_id), 1)]
-    refreshed = 0 if env.db.kind == POSTGRESQL else 1
+    refreshed = 1 if env.db.kind == MYSQL else 0
     assert await deleted_rows(env, "infra_file_content", "config_id = :c AND path = :p", c=db, p=db_stored) == [
         (1, "it-old", refreshed)
     ]

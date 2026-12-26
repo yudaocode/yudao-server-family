@@ -28,7 +28,7 @@ async def create_menu(env: Env, permission: str) -> int:
     return await env.insert(
         "INSERT INTO system_menu (name, permission, type, sort, parent_id, path, icon, component, component_name, "
         "status, visible, keep_alive, always_show) VALUES (:name, :permission, 3, 0, 0, '', '#', NULL, NULL, 0, "
-        "TRUE, TRUE, TRUE)",
+        f"{env.flag(True)}, {env.flag(True)}, {env.flag(True)})",
         name="it 菜单 " + permission,
         permission=permission,
     )
@@ -80,7 +80,7 @@ async def test_package_crud_and_validation(env: Env) -> None:
     got = await admin.call("GET", "/system/tenant-package/get", id=package_id)
     assert got["data"]["menuIds"] == hash_set_order(menus)
     # remark 为 null 时 MyBatis-Plus 插入不带该列，取列默认值 ''
-    assert (got["data"]["name"], got["data"]["status"], got["data"]["remark"]) == (name, 0, "")
+    assert (got["data"]["name"], got["data"]["status"], got["data"]["remark"]) == (name, 0, env.empty)
     assert await admin.call("POST", "/system/tenant-package/create", {"name": name, "status": 0, "menuIds": []}) == (
         error(1_002_016_003, "已经存在该名字的租户套餐")
     )

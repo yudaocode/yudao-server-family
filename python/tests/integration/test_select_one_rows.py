@@ -127,7 +127,7 @@ async def test_global_table_duplicates(env: Env) -> None:
 
     config_sql = (
         "INSERT INTO infra_config (category, type, name, config_key, value, visible) "
-        "VALUES ('it', 2, 'it', :k, :v, TRUE)"
+        f"VALUES ('it', 2, 'it', :k, :v, {env.flag(True)})"
     )
     config_id = await env.insert(config_sql, k="it.dup." + tag, v="one")
     await env.insert(config_sql, k="it.dup." + tag, v="two")

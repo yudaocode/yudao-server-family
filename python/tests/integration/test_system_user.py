@@ -261,7 +261,7 @@ async def test_account_count_page_filters_and_data_scope(env: Env) -> None:
     assert [item["id"] for item in listed["data"]] == [in_root, outside]
     simple = (await admin.call("GET", "/system/user/simple-list", deptId=child))["data"]
     assert simple == [
-        {"id": in_child, "nickname": "测试", "avatar": "", "sex": 0, "deptId": child, "deptName": "子" + tag}
+        {"id": in_child, "nickname": "测试", "avatar": env.empty, "sex": 0, "deptId": child, "deptName": "子" + tag}
     ]
     assert (await admin.call("GET", "/system/user/list-by-nickname", nickname=" \t"))["data"] == []
     assert await admin.call("GET", "/system/user/list-by-nickname") == error(400, "请求参数缺失:nickname")

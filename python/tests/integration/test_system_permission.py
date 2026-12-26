@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -54,9 +55,10 @@ async def package_tenant(env: Env, menu_ids: list[int]) -> int:
     )
     return await env.insert(
         "INSERT INTO system_tenant (name, contact_name, status, websites, package_id, expire_time, account_count)"
-        " VALUES (:n, 'it', 0, '', :p, '2099-01-01 00:00:00', 100)",
+        " VALUES (:n, 'it', 0, '', :p, :e, 100)",
         n="it-" + suffix(),
         p=package_id,
+        e=datetime(2099, 1, 1),
     )
 
 
@@ -236,7 +238,7 @@ async def test_menu_crud_and_validation(env: Env) -> None:
         "createTime",
     ]
     # 按钮的组件、组件名、图标、路由地址置空串；可选布尔取列默认值
-    assert (got["path"], got["componentName"], got["icon"], got["component"]) == ("", "", "", "")
+    assert (got["path"], got["componentName"], got["icon"], got["component"]) == (env.empty,) * 4
     assert (got["visible"], got["keepAlive"], got["alwaysShow"]) == (True, True, True)
 
     assert await admin.call("POST", "/system/menu/create", menu_body("目录" + tag)) == error(

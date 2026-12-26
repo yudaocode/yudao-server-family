@@ -9,11 +9,12 @@
 from __future__ import annotations
 
 import secrets
+from datetime import datetime
 from typing import Any
 
 import pytest
 
-from app.framework.db import POSTGRESQL
+from app.framework.db import ORACLE, POSTGRESQL, SQLSERVER
 
 from .conftest import Env
 from .test_auth_flow import bearer, login
@@ -323,7 +324,7 @@ async def test_dict_type_and_data(env: Env) -> None:
         if item["dictType"] == type_name
     ]
     assert [item["value"] for item in simple] == ["2", "1"]
-    assert simple[1] == {"dictType": type_name, "value": "1", "label": "L1", "colorType": "", "cssClass": "c"}
+    assert simple[1] == {"dictType": type_name, "value": "1", "label": "L1", "colorType": env.empty, "cssClass": "c"}
     # AppDictDataController：免登录、需要租户，只返回该类型下启用的数据。
     app_path = "/app-api/system/dict-data/type"
     disabled = await admin.created("/system/dict-data/create", data("3", 0, status=1))
@@ -362,7 +363,9 @@ async def test_dict_type_and_data(env: Env) -> None:
     assert await admin.call("DELETE", "/system/dict-type/delete-list", ids="") == SYSTEM_ERROR
     assert await admin.call("DELETE", "/system/dict-type/delete-list", ids=f"{type_id},") == ok(True)
     rows = await env.sql(
-        "SELECT deleted + 0, deleted_time > '2000-01-01' FROM system_dict_type WHERE id = :id", id=type_id
+        "SELECT deleted + 0, CASE WHEN deleted_time > :old THEN 1 ELSE 0 END FROM system_dict_type WHERE id = :id",
+        old=datetime(2000, 1, 1),
+        id=type_id,
     )
     assert rows == [(1, 1)]
 
@@ -391,23 +394,29 @@ async def test_infra_config(env: Env) -> None:
     )
     explicit = int((await env.sql("SELECT COALESCE(MAX(id), 0) FROM infra_config"))[0][0]) + 1000
     explicit += secrets.randbelow(1000)
-    if env.db.kind == POSTGRESQL:
-        # PostgreSQL 上 Java 为 IdType.INPUT + @KeySequence：插入前无条件取 infra_config_seq，请求里的 id 不生效
+    if env.db.kind in (POSTGRESQL, ORACLE):
+        # PostgreSQL、Oracle 上 Java 为 IdType.INPUT + @KeySequence：插入前无条件取 infra_config_seq，请求里的 id 不生效
         # （framework.db.insert_returning_id），同一个 id 再建也成功
+        previous = await env.next_id("infra_config")
         created = (await admin.call("POST", "/infra/config/create", body(key + ".e", id=explicit)))["data"]
-        assert created != explicit
-        assert await env.sql("SELECT last_value FROM infra_config_seq") == [(created,)]
+        assert created == previous + 1 != explicit
         explicit = created
         again = (await admin.call("POST", "/infra/config/create", body(key + ".f", id=explicit)))["data"]
         assert again > explicit
         assert await admin.call("DELETE", "/infra/config/delete", id=again) == ok(True)
+    elif env.db.kind == SQLSERVER:
+        # SQL Server 的自增列不接受显式编号：IdType.AUTO 照样把非 null 的 id 写进 INSERT，由数据库拒绝
+        for number in (explicit, 0):
+            assert await admin.call("POST", "/infra/config/create", body(key + ".e", id=number)) == SYSTEM_ERROR
+        explicit = await admin.created("/infra/config/create", body(key + ".e"))
     else:
         # MySQL 为 IdType.AUTO：正数的 id 照写，重复时主键冲突按系统异常
         assert await admin.call("POST", "/infra/config/create", body(key + ".e", id=explicit)) == ok(explicit)
         assert await admin.call("POST", "/infra/config/create", body(key + ".f", id=explicit)) == SYSTEM_ERROR
-    zero = (await admin.call("POST", "/infra/config/create", body(key + ".z", id=0)))["data"]
-    assert zero > explicit
-    assert await admin.call("DELETE", "/infra/config/delete", id=zero) == ok(True)
+    if env.db.kind != SQLSERVER:
+        zero = (await admin.call("POST", "/infra/config/create", body(key + ".z", id=0)))["data"]
+        assert zero > explicit
+        assert await admin.call("DELETE", "/infra/config/delete", id=zero) == ok(True)
 
     page = await admin.call("GET", "/infra/config/page", key=key, type=2, pageSize=10)
     assert [item["id"] for item in page["data"]["list"]] == [explicit, hidden, config_id]
@@ -421,7 +430,7 @@ async def test_infra_config(env: Env) -> None:
     assert await admin.call("PUT", "/infra/config/update", {**body(key, value="v2"), "id": config_id}) == ok(True)
     assert await admin.call("GET", "/infra/config/get-value-by-key", key=key) == ok("v2")
 
-    builtin = int((await env.sql("SELECT id FROM infra_config WHERE type = 1 AND deleted = 0 LIMIT 1"))[0][0])
+    builtin = int((await env.sql("SELECT MIN(id) FROM infra_config WHERE type = 1 AND deleted = 0"))[0][0])
     assert await admin.call("DELETE", "/infra/config/delete", id=builtin) == error(
         1001000003, "不能删除类型为系统内置的参数配置"
     )

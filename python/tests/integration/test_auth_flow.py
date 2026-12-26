@@ -10,13 +10,16 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+from datetime import datetime
 from typing import Any
 
 import pytest
+from sqlalchemy import insert, select
 
 from app.framework.captcha import engine as captcha_engine
 from app.framework.captcha.codec import encrypt
-from app.framework.db import POSTGRESQL
+from app.framework.db import insert_returning_id, not_deleted
+from app.system.models.tables import oauth2_client
 from app.system.oauth2 import token_repository
 from app.system.user import repository as user_repository
 
@@ -84,17 +87,17 @@ async def test_login_permission_refresh_logout(env: Env) -> None:
         t=tenant_id,
     )
     # 匿名登录：DefaultDBFieldHandler 没有当前用户，creator 写 NULL（公共 E2E test_login_audit_fields_and_ip_width）
-    assert rows == [(100, 0, user_id, "10.1.2.3", "", None)]
+    assert rows == [(100, 0, user_id, "10.1.2.3", env.empty, None)]
 
     info = (await env.client.get(INFO, headers=bearer(access, tenant_id))).json()
     assert info["code"] == 0
     assert info["data"]["user"] == {
         "id": user_id,
         "nickname": username,
-        "avatar": "",
+        "avatar": env.empty,
         "deptId": None,
         "username": username,
-        "email": "",
+        "email": env.empty,
     }
     assert info["data"]["roles"] == ["super_admin"]
     assert "system:user:query" in info["data"]["permissions"] and info["data"]["menus"]
@@ -159,7 +162,8 @@ async def test_refresh_expired_and_disabled_user(env: Env) -> None:
         await env.client.post(f"{REFRESH}?refreshToken={refresh}", headers={"tenant-id": str(tenant_id)})
     ).json() == {"code": 400, "data": None, "msg": "无效的刷新令牌"}
     await env.sql(
-        "UPDATE system_oauth2_refresh_token SET expires_time = '2020-01-01 00:00:00' WHERE refresh_token = :r",
+        "UPDATE system_oauth2_refresh_token SET expires_time = :expired WHERE refresh_token = :r",
+        expired=datetime(2020, 1, 1),
         r=refresh,
     )
     assert (
@@ -241,7 +245,9 @@ async def test_cancelled_issue_rolls_back(env: Env, monkeypatch: pytest.MonkeyPa
     assert await env.sql("SELECT COUNT(*) FROM system_oauth2_refresh_token WHERE user_id = :u", u=user_id) == [(0,)]
     # 成功日志、最后登录信息与签发同一事务：一起回滚
     assert await env.sql("SELECT COUNT(*) FROM system_login_log WHERE tenant_id = :t", t=tenant_id) == [(0,)]
-    assert await env.sql("SELECT login_ip, login_date FROM system_users WHERE id = :id", id=user_id) == [("", None)]
+    assert await env.sql("SELECT login_ip, login_date FROM system_users WHERE id = :id", id=user_id) == [
+        (env.empty, None)
+    ]
 
 
 async def test_duplicate_oauth_client_is_system_error_without_success_log(env: Env) -> None:
@@ -249,30 +255,19 @@ async def test_duplicate_oauth_client_is_system_error_without_success_log(env: E
     签发失败时不留成功日志、不改最后登录时间。"""
     tenant_id = await env.create_tenant()
     user_id, username, password = await env.create_admin(tenant_id)
-    schema = "current_schema()" if env.db.kind == POSTGRESQL else "DATABASE()"
-    columns = [
-        row[0]
-        for row in await env.sql(
-            f"SELECT column_name FROM information_schema.columns WHERE table_schema = {schema} "
-            "AND table_name = 'system_oauth2_client' AND column_name <> 'id' ORDER BY ordinal_position"
-        )
-    ]
-    listed = ", ".join(columns)
-    source = "FROM system_oauth2_client WHERE client_id = 'default' AND deleted = 0 ORDER BY id LIMIT 1"
-    if env.db.kind == POSTGRESQL:
-        # 表的主键没有默认值：编号取 system_oauth2_client_seq（同 insert_returning_id）
-        [(duplicate,)] = await env.sql(
-            f"INSERT INTO system_oauth2_client (id, {listed}) "
-            f"SELECT nextval('system_oauth2_client_seq'), {listed} {source} RETURNING id"
-        )
-    else:
-        duplicate = await env.insert(f"INSERT INTO system_oauth2_client ({listed}) SELECT {listed} {source}")
+    async with env.db.session() as session, session.begin():
+        stmt = select(oauth2_client).where(oauth2_client.c.client_id == "default", not_deleted(oauth2_client))
+        source = (await session.execute(stmt)).mappings().one()
+        values = {name: value for name, value in source.items() if name != "id"}
+        duplicate = await insert_returning_id(session, insert(oauth2_client).values(values))
     try:
         assert await login(env, tenant_id, username, password) == {"code": 500, "data": None, "msg": "系统异常"}
     finally:
         await env.sql("DELETE FROM system_oauth2_client WHERE id = :id", id=duplicate)
     assert await env.sql("SELECT COUNT(*) FROM system_login_log WHERE tenant_id = :t", t=tenant_id) == [(0,)]
-    assert await env.sql("SELECT login_ip, login_date FROM system_users WHERE id = :id", id=user_id) == [("", None)]
+    assert await env.sql("SELECT login_ip, login_date FROM system_users WHERE id = :id", id=user_id) == [
+        (env.empty, None)
+    ]
     assert await env.sql("SELECT COUNT(*) FROM system_oauth2_refresh_token WHERE user_id = :u", u=user_id) == [(0,)]
 
 

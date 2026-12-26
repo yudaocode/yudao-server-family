@@ -81,7 +81,7 @@ async def test_log_written_once_after_request_cancelled(env: Env, monkeypatch: p
 async def test_overlong_log_is_lost_without_affecting_business(env: Env) -> None:
     """超出列宽的日志由数据库拒绝，只丢这一条，业务照常成功（Java 不截断，异步写入失败）。"""
     admin = await super_admin(env)
-    for length, expected in ((512, 1), (513, 0)):
+    for length, expected in ((env.width(512), 1), (env.width(512) + 1, 0)):
         code = f"it_long_{length}_" + suffix()
         body = {"name": "超长" + code, "code": code, "sort": 1, "status": 0}
         headers = {**bearer(admin.token, admin.tenant_id), "User-Agent": "a" * length}
@@ -140,9 +140,7 @@ async def test_user_delete_log_written_when_cancelled_during_cache_cleanup(
         "SELECT sub_type, action FROM system_operate_log WHERE tenant_id = :t AND biz_id = :b "
         "AND type = 'SYSTEM 用户' ORDER BY id"
     )
-    # deleted：MySQL bit(1) 读成字节，PostgreSQL 是 int2
-    deleted = 1 if env.db.kind == "postgresql" else b"\x01"
-    assert await env.sql("SELECT deleted FROM system_users WHERE id = :id", id=user_id) == [(deleted,)]
+    assert await env.sql("SELECT deleted + 0 FROM system_users WHERE id = :id", id=user_id) == [(1,)]
     assert await env.sql(query, t=admin.tenant_id, b=user_id) == []
     release.set()
     await env.app.state.post_commit.drain(10)

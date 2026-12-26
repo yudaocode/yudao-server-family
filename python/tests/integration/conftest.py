@@ -47,24 +47,38 @@ class Env:
     def db(self) -> Database:
         return self.resources.database
 
+    @property
+    def empty(self) -> str | None:
+        """写入空串后读回的值：Oracle 把空串存成 NULL。"""
+        return None if self.db.kind == ORACLE else ""
+
+    def width(self, length: int) -> int:
+        """按 MySQL 的列宽给出本库的列宽：SQL Server 的根 SQL 把 varchar(n) 建成 nvarchar(2n)。"""
+        return length * 2 if self.db.kind == SQLSERVER else length
+
+    def flag(self, value: bool) -> str:
+        """布尔列的字面量：PostgreSQL 是 TRUE、FALSE，其它库的列是 bit 或数值，写 1、0。"""
+        return str(value).upper() if self.db.kind == POSTGRESQL else str(int(value))
+
     async def sql(self, statement: str, **params: Any) -> list[Any]:
         async with self.db.session() as session, session.begin():
             result = await session.execute(text(statement), params)
             return list(result.fetchall()) if result.returns_rows else []
 
+    async def next_id(self, table: str) -> int:
+        """取该表序列（`sequence_name`）的下一个值，只用于 PostgreSQL、Oracle。"""
+        sequence = sequence_name(table)
+        postgresql = self.db.kind == POSTGRESQL
+        statement = f"SELECT nextval('{sequence}')" if postgresql else f"SELECT {sequence}.nextval FROM dual"
+        return int((await self.sql(statement))[0][0])
+
     async def insert(self, statement: str, **params: Any) -> int:
         """执行一条 `INSERT INTO 表 (列…) VALUES (…)`，返回主键：MySQL、SQL Server 取自增值；PostgreSQL、Oracle 的表没有
-        默认值，先取该表序列（`sequence_name`）的 nextval 补上 id 列（同 `framework.db.insert_returning_id`）。"""
+        默认值，先取该表序列的下一个值补上 id 列（同 `framework.db.insert_returning_id`）。"""
+        table = statement.split()[2]
+        new_id = await self.next_id(table) if self.db.kind in (POSTGRESQL, ORACLE) else None
         async with self.db.session() as session, session.begin():
-            if self.db.kind in (POSTGRESQL, ORACLE):
-                table = statement.split()[2]
-                sequence = sequence_name(table)
-                next_sql = (
-                    f"SELECT nextval('{sequence}')"
-                    if self.db.kind == POSTGRESQL
-                    else f"SELECT {sequence}.nextval FROM dual"
-                )
-                new_id = int((await session.execute(text(next_sql))).scalar_one())
+            if new_id is not None:
                 with_id = statement.replace(f"INSERT INTO {table} (", f"INSERT INTO {table} (id, ", 1)
                 with_id = with_id.replace(" VALUES (", " VALUES (:_id, ", 1)
                 assert with_id.count(":_id") == 1 and "(id, " in with_id, statement

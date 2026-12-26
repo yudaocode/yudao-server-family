@@ -128,7 +128,7 @@ async def test_social_login_bind_flow(env: Env) -> None:
     )
     assert len(rows) == 1
     openid, token, code, saved_state, nickname, raw_token, raw_user = rows[0]
-    assert (openid, token, code, saved_state) == ("u-c1", None, "", None)
+    assert (openid, token, code, saved_state) == ("u-c1", None, env.empty, None)
     assert nickname == "钉" * 32
     assert "AT-c1" not in raw_token and "AT-c1" not in raw_user and '"accessToken":null' in raw_token
 

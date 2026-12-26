@@ -125,7 +125,7 @@ async def test_job_log_get_and_page(env: Env) -> None:
         None,
         None,
         0,
-        "",
+        env.empty,
         2,
     )
     assert (await admin.call("GET", "/infra/job-log/get", id=second))["data"]["handlerParam"] is None

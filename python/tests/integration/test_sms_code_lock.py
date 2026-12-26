@@ -24,8 +24,8 @@ import pytest
 from sqlalchemy import text
 
 from app.framework.common.exception import ServiceException
-from app.framework.db import MYSQL_LOCK_NAME_SQL, Database, LockRow, NamedLockBusyError
-from app.framework.db.database import _advisory_lock_key, _lock_row
+from app.framework.db import MYSQL_LOCK_NAME_SQL, POSTGRESQL, Database, LockRow, NamedLockBusyError
+from app.framework.db.database import _lock_row, _try_transaction_lock
 from app.framework.tenant import TenantScope
 from app.system.enums import SMS_CODE_SEND_TOO_FAST
 from app.system.sms import repository
@@ -98,8 +98,8 @@ async def codes(env: Env, mobile: str) -> list[tuple[int, int]]:
 
 
 async def lock_free(env: Env, mobile: str) -> bool:
-    """没有连接持有该手机号的签发锁：MySQL 的 IS_USED_LOCK 为 NULL；PostgreSQL 另一个事务能立即拿到同键的咨询锁
-    （事务结束即释放）。作废的连接由服务端稍后释放，最多等 3 秒。"""
+    """没有连接持有该手机号的签发锁：MySQL 的 IS_USED_LOCK 为 NULL；其它库由另一个事务立即拿到同名锁（事务结束
+    即释放）。作废的连接由服务端稍后释放，最多等 3 秒。"""
     for _ in range(30):
         if is_mysql(env):
             rows = await env.sql(
@@ -107,8 +107,8 @@ async def lock_free(env: Env, mobile: str) -> bool:
             )
             free = rows[0][0] is None
         else:
-            key = _advisory_lock_key(SEND_ADVISORY_LOCK_NAME.format(mobile))
-            free = bool((await env.sql("SELECT pg_try_advisory_xact_lock(:k)", k=key))[0][0])
+            async with env.db.engine.begin() as conn:
+                free = await _try_transaction_lock(conn, env.db.kind, SEND_ADVISORY_LOCK_NAME.format(mobile))
         if free:
             return True
         await asyncio.sleep(0.1)
@@ -357,13 +357,13 @@ async def test_oceanbase_row_lock_wait_times_out_as_busy(env: Env) -> None:
 async def test_postgres_advisory_lock_shared_with_previous_version(env: Env) -> None:
     """b90cf6d 的 PostgreSQL 签发锁是 `pg_try_advisory_xact_lock(SHA-256("sms_code_send_lock:手机号") 前 8 字节)`：另一
     个事务按旧版本的写法持有该锁时，新版本同一手机号按发送过快拒绝、不写验证码；旧事务结束后照常签发。"""
-    if is_mysql(env):
-        pytest.skip("MySQL 锁名已改为带库名，混版切换按排空旧版签发处理（python/AGENTS.md 第 13 节）")
+    if env.db.kind != POSTGRESQL:
+        pytest.skip("旧版本只有 PostgreSQL 用这个咨询锁（MySQL 混版切换按排空旧版签发处理，python/AGENTS.md 第 13 节）")
     scope = TenantScope.of(await env.create_tenant())
     sms = RecordingSms()
     codes_service = service(env, sms)
     mobile = new_mobile()
-    # 按 b90cf6d 的公式独立计算（不经当前的 _advisory_lock_key，固定向量见 test_db_dialect.py）
+    # 按 b90cf6d 的公式独立计算（不经当前实现，固定向量见 test_db_dialect.py）
     digest = hashlib.sha256(("sms_code_send_lock:" + mobile).encode()).digest()
     legacy_key = int.from_bytes(digest[:8], "big", signed=True)
     async with env.db.engine.connect() as old_version, old_version.begin():

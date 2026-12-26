@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 
+from app.framework.db import ORACLE
+
 from .conftest import Env
 from .test_auth_flow import INFO, bearer
 from .test_system_admin import FORBIDDEN, SYSTEM_ERROR, Admin, error, granted_user, ok, super_admin
@@ -78,7 +80,7 @@ async def test_access_and_error_logs_written(env: Env) -> None:
         "operate_name": "获取登录用户的权限信息",
         "operate_type": 1,
         "result_code": 0,
-        "result_msg": "",
+        "result_msg": env.empty,
         # 访问日志在 Spring Security 外层提交，登录用户已清空：DefaultDBFieldHandler 不填，MyBatis-Plus 按 NULL 写入
         # （Java 9be291b8 实跑同为 NULL，output/shared-e2e/full/jrun.x142vT/result:364）
         "creator": None,
@@ -160,13 +162,15 @@ async def test_json_body_sanitized_and_family_keys(env: Env) -> None:
 async def test_overlong_columns_follow_mysql_strict(env: Env) -> None:
     admin = await super_admin(env)
     kept, spaced, dropped, long_params = marker(), marker(), marker(), marker()
-    for agent, ip in ((kept, "1" * 50), (spaced, "1" * 50 + "  "), (dropped, "1" * 50 + " 2")):
+    full = "1" * env.width(50)
+    for agent, ip in ((kept, full), (spaced, full + "  "), (dropped, full + " 2")):
         out = await request(env, admin, "GET", INFO, agent, headers={"X-Forwarded-For": ip})
         assert out["code"] == 0
-    assert [row["user_ip"] for row in await rows(env, "infra_api_access_log", kept)] == ["1" * 50]
-    # 超出 varchar(50) 的部分只有空白：MySQL strict 截掉并告警、PostgreSQL 按 SQL 标准截掉，照常写入；有其它字符：
-    # 两种库都写库失败、这条丢失（与 Java 一致）
-    assert [row["user_ip"] for row in await rows(env, "infra_api_access_log", spaced)] == ["1" * 50]
+    assert [row["user_ip"] for row in await rows(env, "infra_api_access_log", kept)] == [full]
+    # 超出列宽的部分只有空白：MySQL strict 截掉并告警、PostgreSQL 按 SQL 标准截掉，照常写入；有其它字符：
+    # 写库失败、这条丢失（与 Java 一致）。Oracle 对任何超长内容都报 ORA-12899，只有空白也丢失
+    stored = [] if env.db.kind == ORACLE else [full]
+    assert [row["user_ip"] for row in await rows(env, "infra_api_access_log", spaced)] == stored
     assert await rows(env, "infra_api_access_log", dropped) == []
     out = await request(
         env, admin, "POST", "/admin-api/infra/config/create", long_params, json={"category": "x" * 9000}

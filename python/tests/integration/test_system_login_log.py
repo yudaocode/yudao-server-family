@@ -62,7 +62,7 @@ async def test_login_log_page_and_get(env: Env) -> None:
         100,
         admin.user_id,
         2,
-        "",
+        env.empty,
         0,
         "10.1.2.3",
     )
