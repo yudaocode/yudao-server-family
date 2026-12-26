@@ -117,7 +117,20 @@ export function removeUrlQuery(raw: string, cwd: string = process.cwd()): string
     throw new SystemError('文件 URL 无法解析');
   }
   const url = parseJavaUrl(text);
-  return url === null ? localFileUrl(text, cwd) : url.prefix + rebuildPath(url.path);
+  if (url !== null) {
+    return url.prefix + rebuildPath(url.path);
+  }
+  // Hutool's UrlBuilder rejects malformed bracketed HTTP(S) authorities.
+  // Do not silently register such a caller supplied URL as a local file.
+  if (looksLikeMalformedHttpBracket(text)) {
+    throw new SystemError('文件 URL 无法解析');
+  }
+  return localFileUrl(text, cwd);
+}
+
+function looksLikeMalformedHttpBracket(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (lower.startsWith('http://[') || lower.startsWith('https://[')) && !text.slice(8).includes(']');
 }
 
 /** JDK 自带、构造 `java.net.URL` 时认识的协议（`jar:` 等嵌套地址不支持，按不认识处理），其余报 unknown protocol。 */

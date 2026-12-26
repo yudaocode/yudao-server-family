@@ -139,7 +139,6 @@ describe('文件路径、URL 与配置（对照 Java 探针）', () => {
     ['../a//b?x', 'file:/work%20dir/../a/b%3Fx'],
     ['s3://bucket/a.png?x=1', 'file:/work%20dir/s3:/bucket/a.png%3Fx=1'],
     ['http://a.com:x/y?z', 'file:/work%20dir/http:/a.com:x/y%3Fz'],
-    ['https://[::1/a.png?x', 'file:/work%20dir/https:/%5B::1/a.png%3Fx'],
     ['http://a\x01b.com/y?z', 'file:/work%20dir/http:/a%01b.com/y%3Fz'],
     // 开头的 `/` 之后的零宽字符被 hutool 去掉，编码过的空格保留
     ['/\ufeffa?x', 'file:/a%3Fx'],
@@ -150,6 +149,7 @@ describe('文件路径、URL 与配置（对照 Java 探针）', () => {
 
   it('URL 与配置数字无法解析时只返回固定分类，不带原值', () => {
     expect(() => removeUrlQuery('classpath:a.png?sig=secret-sig')).toThrow(/^文件 URL 无法解析$/);
+    expect(() => removeUrlQuery('https://[::1/a.png?sig=secret-sig')).toThrow(/^文件 URL 无法解析$/);
     const error = (() => {
       try {
         convertClientConfig(11, parseJavaJson('{"port":"secret.1x"}'));
