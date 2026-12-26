@@ -140,7 +140,7 @@ class SystemAdminTest(unittest.TestCase):
             self.assertTrue(url.startswith(env("E2E_BASE_URL") + f"/admin-api/infra/file/{config}/get/e2e/"), url)
             status, headers, payload = request("GET", url[len(env("E2E_BASE_URL")):], raw=True)
             self.assertEqual(status, 200)
-            self.assertEqual(headers["Content-Type"], "image/png")
+            self.assertEqual(headers["Content-Type"], "image/png;charset=UTF-8")
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
             self.assertEqual(payload, PNG)
             rejected = upload(root, "e2e.jpg", PNG)

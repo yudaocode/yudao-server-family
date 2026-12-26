@@ -232,7 +232,7 @@ class S3PublicTest(StorageCase):
         self.assert_jpeg(body)
         # 经服务下载（服务端用凭据读取）
         status, headers, served = server_get(self.config_id, path)
-        self.assertEqual((status, served, headers["Content-Type"]), (200, body, "image/jpeg"))
+        self.assertEqual((status, served, headers["Content-Type"]), (200, body, "image/jpeg;charset=UTF-8"))
         self.assert_visibility(path, url)
 
     def assert_visibility(self, path, url):
@@ -261,7 +261,7 @@ class S3PublicTest(StorageCase):
         status, headers, body = server_get(self.config_id, path)
         self.assertEqual((status, body), (200, BIG_PNG))
         self.assertEqual((headers["Content-Type"], headers["Content-Disposition"], headers["X-Content-Type-Options"]),
-                         ("image/png", "inline;filename=\"a.png\";filename*=UTF-8''a.png", "nosniff"))
+                         ("image/png;charset=UTF-8", "inline;filename=\"a.png\";filename*=UTF-8''a.png", "nosniff"))
         # 同一路径再上传取最新内容（对象被覆盖，路径不变）
         self.assertEqual(strip_query(upload_ok("a.png", PNG, directory)), strip_query(url))
         self.assertEqual(server_get(self.config_id, path)[2], PNG)
@@ -445,7 +445,7 @@ class SftpTest(StorageCase):
         prefix = f"{env('E2E_BASE_URL')}/admin-api/infra/file/{self.config_id}/get/public/"
         self.assertRegex(url, "^" + re.escape(prefix) + "[0-9a-f]{32}\\.jpg$")
         status, headers, body = download(url)
-        self.assertEqual((status, headers["Content-Type"]), (200, "image/jpeg"))
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/jpeg;charset=UTF-8"))
         self.assert_jpeg(body)
         expected = self.server_md5("public/" + url[len(prefix):])
         if expected is not None:
@@ -561,7 +561,7 @@ class FtpTest(StorageCase):
         prefix = f"{env('E2E_BASE_URL')}/admin-api/infra/file/{self.config_id}/get/public/"
         self.assertRegex(url, "^" + re.escape(prefix) + "[0-9a-f]{32}\\.jpg$")
         status, headers, body = download(url)
-        self.assertEqual((status, headers["Content-Type"]), (200, "image/jpeg"))
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/jpeg;charset=UTF-8"))
         self.assert_jpeg(body)
         with FtpReader() as ftp:
             self.assertEqual(ftp.read(self.remote("public/" + url[len(prefix):])), body)

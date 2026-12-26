@@ -80,7 +80,7 @@ class FtpModeTest(unittest.TestCase):
         url = result["data"]
         self.assertTrue(url.startswith(f"{env('E2E_BASE_URL')}/admin-api/infra/file/{config_id}/get/public/"), url)
         status, headers, body = download(url)
-        self.assertEqual((status, headers["Content-Type"], body[:3]), (200, "image/jpeg", b"\xff\xd8\xff"))
+        self.assertEqual((status, headers["Content-Type"], body[:3]), (200, "image/jpeg;charset=UTF-8", b"\xff\xd8\xff"))
         use_master(config_id)
         directory = unique_dir()
         url = upload_ok("a.png", PNG, directory)

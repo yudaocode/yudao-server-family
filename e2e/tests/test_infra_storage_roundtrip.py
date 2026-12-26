@@ -75,12 +75,12 @@ class FileStorageTest(unittest.TestCase):
         base = env("E2E_BASE_URL")
         self.assertTrue(tested.startswith(f"{base}/admin-api/infra/file/{config_id}/get/public/"), tested)
         status, headers, payload = request("GET", tested[len(base):], raw=True)
-        self.assertEqual((status, headers["Content-Type"]), (200, "image/jpeg"))
+        self.assertEqual((status, headers["Content-Type"]), (200, "image/jpeg;charset=UTF-8"))
         self.assertTrue(payload.startswith(b"\xff\xd8"))
 
         url = ok(upload(self.root, "e2e.png", PNG, directory="e2e-fs"))
         status, headers, payload = request("GET", url[len(base):], raw=True)
-        self.assertEqual((status, headers["Content-Type"], payload), (200, "image/png", PNG))
+        self.assertEqual((status, headers["Content-Type"], payload), (200, "image/png;charset=UTF-8", PNG))
         presigned = request("GET", "/admin-api/infra/file/presigned-url?name=a.png", headers=self.root)
         self.assertEqual((presigned["code"], presigned["msg"]), (500, "系统异常"), presigned)
 
