@@ -9,7 +9,7 @@ import { ZoneClock } from '../../framework/db/zone-clock.js';
 import { DictFrameworkUtils } from '../../framework/dict/dict-framework-utils.js';
 import type { ExcelWriteContext } from '../../framework/excel/excel-column.js';
 import { sendExcel } from '../../framework/excel/excel-response.js';
-import { formFile } from '../../framework/web/binding/multipart.js';
+import { fileAsBooleanError, formFile } from '../../framework/web/binding/multipart.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { sendSuccessJson } from '../../framework/web/json/json-response.js';
 import { ApiFile } from '../../framework/web/openapi-response.js';
@@ -179,6 +179,11 @@ export class UserController {
     const file = formFile(request, 'file');
     if (file === null) {
       throw new SystemError('用户导入的请求里没有 file 文件部件');
+    }
+    // Spring 的 `@RequestParam` 先取同名文件，没有才取文本
+    const updateSupportError = fileAsBooleanError(request, 'updateSupport');
+    if (updateSupportError !== null) {
+      throw updateSupportError;
     }
     const updateSupport = ctx.optionalBool('updateSupport') ?? false;
     const ts = await ctx.tenantScope();

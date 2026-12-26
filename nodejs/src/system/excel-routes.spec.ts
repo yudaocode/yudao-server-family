@@ -217,6 +217,32 @@ describe('用户导出与导入路由', () => {
       expect(calls).toEqual([]);
     });
 
+    // 文案取自 Spring 6.2.19 RequestParamMethodArgumentResolver 实跑
+    it.each([
+      [
+        1,
+        "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile",
+        "Cannot convert value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile' to required type 'java.lang.Boolean' for property 'updateSupport': PropertyEditor [org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile'",
+      ],
+      [2, 'java.util.ArrayList', 'Failed to convert from type [java.util.ArrayList<?>] to type [@org.springframework.web.bind.annotation.RequestParam java.lang.Boolean] for value [[...]]'],
+    ])('updateSupport 传成 %i 个文件时是类型错误，先于权限，同名文本不影响', async (count, type, cause) => {
+      const part = (disposition: string): string => `--b\r\nContent-Disposition: form-data; ${disposition}\r\n\r\ntrue\r\n`;
+      const body =
+        part('name="file"; filename="a.csv"') + part('name="updateSupport"') + part('name="updateSupport"; filename="u.txt"').repeat(count) + '--b--\r\n';
+      const calls: Call[] = [];
+      await expect(
+        controllerWith(calls, null).importExcel(
+          fakeCtx(calls, { updateSupport: 'true' }),
+          request('multipart/form-data; boundary=b', Buffer.from(body)),
+          fakeResponse().response,
+        ),
+      ).rejects.toMatchObject({
+        code: 400,
+        message: `请求参数类型错误:Method parameter 'updateSupport': Failed to convert value of type '${type}' to required type 'java.lang.Boolean'; ${cause}`,
+      });
+      expect(calls).toEqual([]);
+    });
+
     it('先鉴权，读 Excel 后导入（updateSupport 缺省 false），成功响应保持 failureUsernames 的顺序', async () => {
       // 用导入模板自身作为上传文件：两行示例数据
       const calls: Call[] = [];

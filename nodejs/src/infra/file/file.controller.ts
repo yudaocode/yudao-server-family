@@ -5,7 +5,7 @@ import type { Request, Response } from 'express';
 import type { PageResult } from '../../framework/common/pojo/page-result.js';
 import { invalidParam, SystemError } from '../../framework/common/exception/service-exception.js';
 import { getLogger } from '../../framework/config/logger.js';
-import { formFile } from '../../framework/web/binding/multipart.js';
+import { fileParamType, formFile, MULTIPART_FILE_TYPE } from '../../framework/web/binding/multipart.js';
 import { allParameterValues } from '../../framework/web/binding/params.js';
 import { JsonBody } from '../../framework/web/binding/request-body.js';
 import { type ParamSource, requiredLong, SCHEMA_THEN_DATE_TIME_FORMAT } from '../../framework/web/binding/request-params.js';
@@ -78,17 +78,34 @@ export function attachmentHeaders(filename: string, content: Buffer): Record<str
   return headers;
 }
 
-/** `file` 没有文件部件：有同名文本参数时，Spring 绑定报 String 转不成 MultipartFile；都没有时为 `@NotNull` 的文案。 */
-function missingFile(request: Request): Error {
-  const texts = allParameterValues(request, 'file');
-  if (texts.length === 0) {
-    return invalidParam('文件附件不能为空');
-  }
-  const types = `value of type '${texts.length > 1 ? 'java.lang.String[]' : 'java.lang.String'}' to required type 'org.springframework.web.multipart.MultipartFile'`;
+/** Spring 绑定对象字段时没有可用转换器的错误。 */
+function inconvertible(property: string, source: string, target: string): Error {
+  const types = `value of type '${source}' to required type '${target}'`;
   return invalidParam(
-    `Failed to convert property ${types} for property 'file'; ` +
-      `Cannot convert ${types} for property 'file': no matching editors or conversion strategy found`,
+    `Failed to convert property ${types} for property '${property}'; ` +
+      `Cannot convert ${types} for property '${property}': no matching editors or conversion strategy found`,
   );
+}
+
+/**
+ * FileUploadReqVO 的绑定错误，没有时为 null：`file` 只传成文本、`directory` 传成文件都是类型错误，先于 `@Valid`。
+ * 文本参数按名称排序先绑定，文件部件在后并替换同名文本，所以 `directory` 同时有文本时它的错误在 `file` 之前。
+ */
+function uploadBindError(request: Request): Error | null {
+  const texts = formFile(request, 'file') === null ? allParameterValues(request, 'file').length : 0;
+  const source = fileParamType(request, 'directory');
+  if (texts > 0 && (source === null || allParameterValues(request, 'directory').length === 0)) {
+    return inconvertible('file', texts > 1 ? 'java.lang.String[]' : 'java.lang.String', 'org.springframework.web.multipart.MultipartFile');
+  }
+  if (source === null) {
+    return null;
+  }
+  return source === MULTIPART_FILE_TYPE
+    ? inconvertible('directory', source, 'java.lang.String')
+    : invalidParam(
+        `Failed to convert property value of type '${source}' to required type 'java.lang.String' for property 'directory'; ` +
+          `Failed to convert from type [${source}<?>] to type [@io.swagger.v3.oas.annotations.media.Schema java.lang.String] for value [[...]]`,
+      );
 }
 
 /**
@@ -105,11 +122,15 @@ export class FileController {
   @ApiQuery({ name: 'directory', type: 'string', required: false })
   @Route('POST', '/infra/file/upload', AUTHENTICATED)
   async uploadFile(@Ctx() ctx: WebContext, @Req() request: Request): Promise<CommonResult<string>> {
-    const directory = ctx.optionalString('directory') ?? '';
+    const bindError = uploadBindError(request);
+    if (bindError !== null) {
+      throw bindError;
+    }
     const file = formFile(request, 'file');
     if (file === null) {
-      throw missingFile(request);
+      throw invalidParam('文件附件不能为空');
     }
+    const directory = ctx.optionalString('directory') ?? '';
     if (!isDirectoryValid(directory)) {
       throw invalidParam('文件目录不正确');
     }
@@ -183,10 +204,10 @@ export class FileController {
     }
     const file = await this.files.getFileByConfigIdAndPath(configId, path);
     const filename = file?.name ? file.name : getName(path);
-    // 用 setHeader 原样写出：Express 的 res.set 会给 text 类型的 Content-Type 补上 charset
     response.status(200);
     for (const [name, value] of Object.entries(attachmentHeaders(filename, content))) {
-      response.setHeader(name, value);
+      // Java 开启了 server.servlet.encoding.force，Tomcat 给所有类型补上字符集。用 setHeader 原样写出，不经 Express 的 res.set 改写
+      response.setHeader(name, name === 'Content-Type' ? `${value};charset=UTF-8` : value);
     }
     response.end(content);
   }

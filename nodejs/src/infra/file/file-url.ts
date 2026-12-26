@@ -6,7 +6,9 @@ import { isIPv6 } from 'node:net';
 import path from 'node:path';
 
 import { SystemError } from '../../framework/common/exception/service-exception.js';
+import { hasText, hutoolTrim, javaTrim } from '../../framework/common/util/string/string.js';
 import { javaUtf8 } from '../../framework/web/binding/content-disposition.js';
+import { javaParseInteger } from '../../framework/web/json/json-decode.js';
 
 const UPPER_HEX = '0123456789ABCDEF';
 
@@ -101,156 +103,120 @@ export function removeUrlPathQueryAndFragment(value: string): string {
 }
 
 /**
- * 登记的文件 URL 无法解析（按系统异常）：固定文案，不带原 URL——前端直传后登记的地址可能带预签名查询串或用户信息，
- * 系统异常会写进应用日志与 API 错误日志。
- */
-function urlParseError(): SystemError {
-  return new SystemError('文件 URL 无法解析');
-}
-
-/**
- * HttpUtils#removeUrlQuery：不含 `?` 时原样返回；否则按 hutool UrlBuilder 重新拼出 `协议://主机[:端口]路径`：协议转小写，
- * 用户信息、查询串与片段去掉，路径逐段先解码（`+` 保持字面）再按路径段编码。没有协议的相对地址 Java 退回
- * `new File(url).toURI()`（拼上进程的工作目录），这里同样拼工作目录后按 file 协议输出。
- *
- * 解析的取舍同 Go `url.Parse`：含控制字符、主机含空白、路径里的 `%` 转义不合法时按「无法解析」。
+ * HttpUtils#removeUrlQuery：不含 `?` 时原样返回；否则由 hutool UrlBuilder 用 `java.net.URL` 解析后重新拼出
+ * `协议://主机[:端口]路径`：协议转小写，用户信息、查询串与片段去掉，路径逐段先解码（`+` 保持字面，不完整的 `%` 原样保留）
+ * 再按路径段编码。`java.net.URL` 解析不了的地址，hutool 当作本地文件路径，得到 `file:` 加绝对路径（相对路径拼进程的工作目录）。
  */
 export function removeUrlQuery(raw: string, cwd: string = process.cwd()): string {
   if (!raw.includes('?')) {
     return raw;
   }
-  const text = raw.trim();
-  if ([...text].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
-    throw urlParseError();
+  const text = hutoolTrim(raw);
+  if (text.startsWith('classpath:')) {
+    // hutool 按类路径资源查找，找不到时 Java 抛空指针。文案固定、不带原地址：系统异常会写进日志，地址可能带预签名查询串
+    throw new SystemError('文件 URL 无法解析');
   }
-  const withoutFragment = text.split('#', 1)[0]!;
-  const beforeQuery = withoutFragment.split('?', 1)[0]!;
-  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(beforeQuery);
-  if (scheme === null) {
-    if (beforeQuery.slice(0, beforeQuery.indexOf('/') < 0 ? undefined : beforeQuery.indexOf('/')).includes(':')) {
-      throw urlParseError(); // 相对地址的第一段不能含 `:`
-    }
-    let joined = path.posix.normalize(`${cwd.split(path.sep).join('/')}/${raw}`);
-    if (joined.length > 1 && joined.endsWith('/')) {
-      joined = joined.slice(0, -1);
-    }
-    return `file:${rebuildPath(joined)}`;
-  }
-  let rest = beforeQuery.slice(scheme[0].length);
-  let host = '';
-  let hasAuthority = false;
-  let opaque = '';
-  if (rest.startsWith('//')) {
-    hasAuthority = true;
-    const authorityEnd = rest.indexOf('/', 2);
-    const authority = authorityEnd < 0 ? rest.slice(2) : rest.slice(2, authorityEnd);
-    rest = authorityEnd < 0 ? '' : rest.slice(authorityEnd);
-    host = authority.slice(authority.lastIndexOf('@') + 1);
-    if (!validHost(scheme[1]!.toLowerCase(), host)) {
-      throw urlParseError();
-    }
-  } else if (!rest.startsWith('/')) {
-    opaque = rest;
-    rest = '';
-  }
-  if (!validEscapes(rest) || !validEscapes(opaque)) {
-    throw urlParseError();
-  }
-  const urlPath = opaque !== '' ? `/${opaque}` : rest;
-  let out = `${scheme[1]!.toLowerCase()}:`;
-  if (hasAuthority || host !== '' || opaque === '') {
-    out += `//${host}`;
-  }
-  return out + rebuildPath(urlPath);
+  const url = parseJavaUrl(text);
+  return url === null ? localFileUrl(text, cwd) : url.prefix + rebuildPath(url.path);
 }
 
-/** Go `validOptionalPort`：空，或 `:` 后全是 ASCII 数字。 */
-function validOptionalPort(port: string): boolean {
-  return port === '' || /^:[0-9]*$/.test(port);
+/** JDK 自带、构造 `java.net.URL` 时认识的协议（`jar:` 等嵌套地址不支持，按不认识处理），其余报 unknown protocol。 */
+const URL_SCHEMES = new Set(['http', 'https', 'ftp', 'file', 'mailto']);
+
+/** `new URL(text)` 与 `URLStreamHandler#parseURL`：返回 `协议:[//主机[:端口]]` 与路径，解析不了（MalformedURLException）时为 null。 */
+function parseJavaUrl(text: string): { prefix: string; path: string } | null {
+  const spec = javaTrim(text).replace(/^url:/i, '');
+  const colon = spec.indexOf(':');
+  const scheme = spec.slice(0, Math.max(colon, 0)).toLowerCase();
+  if (!URL_SCHEMES.has(scheme)) {
+    return null;
+  }
+  const rest = spec.slice(colon + 1).split('#', 1)[0]!;
+  if (scheme === 'mailto') {
+    const query = rest.lastIndexOf('?');
+    return hasText(rest) ? { prefix: 'mailto:', path: query < 0 ? rest : rest.slice(0, query) } : null;
+  }
+  const hierarchy = rest.split('?', 1)[0]!;
+  if (!hierarchy.startsWith('//') || hierarchy.startsWith('////')) {
+    return { prefix: `${scheme}:`, path: hierarchy };
+  }
+  const slash = hierarchy.indexOf('/', 2);
+  const end = slash < 0 ? hierarchy.length : slash;
+  const host = parseUrlHost(hierarchy.slice(2, end));
+  return host === null ? null : { prefix: `${scheme}:${host === '' ? '' : `//${host}`}`, path: hierarchy.slice(end) };
 }
 
-/** Go url 包 encodeHost 模式下不需要转义的 ASCII 字符（字母数字之外）。 */
-const HOST_CHARS = new Set("-._~!$&'()*+,;=:[]<>\"");
+/** 主机不能含的字符（IPAddressUtil 的检查）：控制字符（空格除外），以及兼容分解后含 `/ ? # @ :` 的字符。 */
+const ILLEGAL_HOST = /(?! )[\0-\x20\x7f\u2047-\u2049\u2100\u2101\u2105\u2106\u2a74\ufe55\ufe56\ufe5f\ufe6b\uff03\uff0f\uff1a\uff1f\uff20]/;
+
+/** 去掉用户信息后的 `主机[:端口]`；含多个 `@` 时主机与端口都为空，不合法时为 null。 */
+function parseUrlHost(authority: string): string | null {
+  const at = authority.indexOf('@');
+  const server = authority.slice(at + 1);
+  if (at >= 0 && server.includes('@')) {
+    return '';
+  }
+  let host: string;
+  let portText: string;
+  if (server.startsWith('[')) {
+    const end = server.indexOf(']');
+    const literal = server.slice(1, Math.max(end, 1));
+    const zone = literal.indexOf('%');
+    if (zone === literal.length - 1 || !isIPv6(zone < 0 ? literal : literal.slice(0, zone))) {
+      return null;
+    }
+    host = server.slice(0, end + 1);
+    portText = server.slice(end + 1);
+    if (portText !== '' && !portText.startsWith(':')) {
+      return null;
+    }
+    portText = portText.slice(1);
+  } else {
+    const colon = server.indexOf(':');
+    host = colon < 0 ? server : server.slice(0, colon);
+    portText = colon < 0 ? '' : server.slice(colon + 1);
+  }
+  if (ILLEGAL_HOST.test(host)) {
+    return null;
+  }
+  // -1 表示没有端口
+  const port = portText === '' ? -1n : javaParseInteger(portText, -(2n ** 31n), 2n ** 31n - 1n);
+  if (port === null || port < -1n) {
+    return null;
+  }
+  return port === -1n ? host : `${host}:${port}`;
+}
 
 /**
- * Go url 包 `unescape(host, encodeHost)`：`%` 转义须是两位十六进制，且只能转义非 ASCII 字节（`%25` 除外）；其余 ASCII 字符须是
- * 主机名里允许出现的字符。
+ * `new File(text).toURI()` 再交给 UrlBuilder：合并重复的 `/`，不处理 `.` 与 `..`。URI 只编码 `%`、`?`、`#`、控制字符与空格类
+ * 字符，U+FEFF 等零宽字符留到 {@link rebuildPath} 时可能被去掉。
  */
-function validHostChars(host: string): boolean {
-  for (let i = 0; i < host.length; i++) {
-    const c = host.charCodeAt(i);
-    if (c === 0x25) {
-      const high = hexValue(host.charCodeAt(i + 1));
-      if (high < 0 || hexValue(host.charCodeAt(i + 2)) < 0 || (high < 8 && host.slice(i, i + 3) !== '%25')) {
-        return false;
-      }
-      i += 2;
-    } else if (c < 0x80 && !/[A-Za-z0-9]/.test(host[i]!) && !HOST_CHARS.has(host[i]!)) {
-      return false;
-    }
-  }
-  return true;
+function localFileUrl(text: string, cwd: string): string {
+  const file = text.startsWith('/') ? text : `${cwd.split(path.sep).join('/')}/${text}`;
+  const absolute = `/${file.split('/').filter((segment) => segment !== '').join('/')}`;
+  return `file:${rebuildPath(absolute.replace(/[%?#\0-\x20\x7f-\xa0\p{Zs}\p{Zl}\p{Zp}]/gu, encodeURIComponent))}`;
 }
 
-/**
- * Go `url.parseHost`（Go 1.27，http/https 主机只允许一个 `:`）：`[` 只能在开头且要有 `]`，括号内须是 IPv6 地址（IPv4 不行），
- * 端口须是数字。IPv6 的 zone（`%25` 之后）只检查转义格式。
- */
-function validHost(scheme: string, host: string): boolean {
-  const open = host.lastIndexOf('[');
-  if (open > 0) {
-    return false;
-  }
-  if (open === 0) {
-    const close = host.lastIndexOf(']');
-    if (close < 0 || !validOptionalPort(host.slice(close + 1))) {
-      return false;
-    }
-    const hostname = host.slice(1, close);
-    const zone = hostname.indexOf('%25');
-    const address = zone >= 0 ? hostname.slice(0, zone) : hostname;
-    if (!validHostChars(address) || (zone >= 0 && !validEscapes(hostname.slice(zone)))) {
-      return false;
-    }
-    return isIPv6(address);
-  }
-  const first = host.indexOf(':');
-  if (first >= 0) {
-    if (host.lastIndexOf(':') !== first && (scheme === 'http' || scheme === 'https')) {
-      return false;
-    }
-    if (!validOptionalPort(host.slice(first))) {
-      return false;
-    }
-  }
-  return validHostChars(host);
-}
-
-function validEscapes(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    if (value[i] === '%') {
-      if (hexValue(value.charCodeAt(i + 1)) < 0 || hexValue(value.charCodeAt(i + 2)) < 0) {
-        return false;
-      }
-      i += 2;
-    }
-  }
-  return true;
-}
-
-/** hutool UrlPath：按 `/` 切段（保留空段与结尾的 `/`），每段解码后按路径段编码；解码失败的段原样保留。 */
+/** hutool UrlPath：去掉首尾各一个 `/` 与空白后按 `/` 切段，每段解码后按路径段编码；结尾的 `/` 保留。 */
 export function rebuildPath(value: string): string {
-  return value
-    .split('/')
-    .map((segment) => {
-      try {
-        return encodeUrlPathSegment(decodeUrlPath(segment));
-      } catch (error) {
-        if (error instanceof IllegalEscapeError) {
-          return segment;
-        }
-        throw error;
-      }
-    })
-    .join('/');
+  const trimmed = hutoolTrim(hutoolTrim(value).replace(/^\//, '').replace(/\/$/, ''));
+  const result = trimmed === '' ? '' : trimmed.split('/').map((segment) => `/${encodeUrlPathSegment(decodeLenient(segment))}`).join('');
+  return value.endsWith('/') && !result.endsWith('/') ? `${result}/` : result;
+}
+
+/** hutool URLDecoder（UTF-8，`+` 保持字面）：不完整的 `%` 原样保留。 */
+function decodeLenient(segment: string): string {
+  const data = Buffer.from(segment, 'utf8');
+  const out: number[] = [];
+  for (let i = 0; i < data.length; i++) {
+    const high = data[i] === 0x25 && i + 2 < data.length ? hexValue(data[i + 1]!) : -1;
+    const low = high < 0 ? -1 : hexValue(data[i + 2]!);
+    if (low < 0) {
+      out.push(data[i]!);
+    } else {
+      out.push((high << 4) | low);
+      i += 2;
+    }
+  }
+  return javaUtf8(Uint8Array.from(out));
 }

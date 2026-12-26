@@ -10,7 +10,7 @@
  */
 import type { Request } from 'express';
 
-import { exception0, GlobalErrorCodes, SystemError } from '../../common/exception/service-exception.js';
+import { exception0, GlobalErrorCodes, SystemError, typeMismatch } from '../../common/exception/service-exception.js';
 import { formDataPart, javaUtf8, springDispositionValid, springFilename } from './content-disposition.js';
 import { type RawBody, requestState } from '../request-state.js';
 
@@ -81,14 +81,38 @@ function declaredLength(value: string | undefined): number | null {
   return value !== undefined && /^\d+$/.test(value) ? Number(value) : null;
 }
 
-/** StandardMultipartHttpServletRequest#getFile：名为 field、Spring 取得到文件名的第一个文件部件；没有或解析失败时为 null。 */
-export function formFile(request: Request, field: string): UploadedFile | null {
+/** StandardMultipartHttpServletRequest#getFiles：名为 field、Spring 取得到文件名的文件部件；解析失败时为空。 */
+function fileParts(request: Request, field: string): MultipartFilePart[] {
   const form = multipartFormOf(request);
-  if (form === null || form.error !== null) {
+  return form === null || form.error !== null ? [] : form.files.filter((item) => item.field === field && item.filename !== null);
+}
+
+/** StandardMultipartHttpServletRequest#getFile：第一个同名文件部件；没有或解析失败时为 null。 */
+export function formFile(request: Request, field: string): UploadedFile | null {
+  const file = fileParts(request, field)[0];
+  return file === undefined ? null : { filename: file.filename!, size: file.content.length, content: file.content };
+}
+
+export const MULTIPART_FILE_TYPE = 'org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile';
+
+/** 参数传成文件时 Spring 绑定的来源类型：一个是文件，多个是列表；没有同名文件时为 null。同名的文本参数不影响结果。 */
+export function fileParamType(request: Request, field: string): string | null {
+  const count = fileParts(request, field).length;
+  return count === 0 ? null : count === 1 ? MULTIPART_FILE_TYPE : 'java.util.ArrayList';
+}
+
+/** `@RequestParam Boolean` 传成文件时的类型转换错误；没有同名文件时为 null。 */
+export function fileAsBooleanError(request: Request, name: string): Error | null {
+  const source = fileParamType(request, name);
+  if (source === null) {
     return null;
   }
-  const file = form.files.find((item) => item.field === field && item.filename !== null);
-  return file === undefined ? null : { filename: file.filename!, size: file.content.length, content: file.content };
+  const types = `value of type '${source}' to required type 'java.lang.Boolean'`;
+  const cause =
+    source === MULTIPART_FILE_TYPE
+      ? `Cannot convert ${types} for property '${name}': PropertyEditor [org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type '${source}'`
+      : `Failed to convert from type [${source}<?>] to type [@org.springframework.web.bind.annotation.RequestParam java.lang.Boolean] for value [[...]]`;
+  return typeMismatch(`Method parameter '${name}': Failed to convert ${types}; ${cause}`);
 }
 
 /**

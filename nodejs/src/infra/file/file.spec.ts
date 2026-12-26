@@ -122,14 +122,34 @@ describe('文件路径、URL 与配置（对照 Java 探针）', () => {
     }
   });
 
+  // 期望取自 hutool 5.8.48、JDK 17 的实跑
+  it.each([
+    ['http://a.com/x#f?y', 'http://a.com/x'],
+    [' \thttp://a.com/a.png?x=1\n', 'http://a.com/a.png'],
+    ['http://a.com:/x?y', 'http://a.com/x'],
+    ['http://a.com:+80/x?y', 'http://a.com:80/x'],
+    ['http://u@p@a.com/x?y', 'http:/x'],
+    ['http://a b.com/x?y', 'http://a b.com/x'],
+    ['http://a.com/中%E6%96%87.png?x=1', 'http://a.com/%E4%B8%AD%E6%96%87.png'],
+    // 控制字符与不完整的 `%` 编码后保留
+    ['http://a.com/a\x01.png?x=1', 'http://a.com/a%01.png'],
+    ['http://a.com/a%zz?z', 'http://a.com/a%25zz'],
+    // 解析不了的当作本地文件路径
+    ['a.png?x=1', 'file:/work%20dir/a.png%3Fx=1'],
+    ['../a//b?x', 'file:/work%20dir/../a/b%3Fx'],
+    ['s3://bucket/a.png?x=1', 'file:/work%20dir/s3:/bucket/a.png%3Fx=1'],
+    ['http://a.com:x/y?z', 'file:/work%20dir/http:/a.com:x/y%3Fz'],
+    ['https://[::1/a.png?x', 'file:/work%20dir/https:/%5B::1/a.png%3Fx'],
+    ['http://a\x01b.com/y?z', 'file:/work%20dir/http:/a%01b.com/y%3Fz'],
+    // 开头的 `/` 之后的零宽字符被 hutool 去掉，编码过的空格保留
+    ['/\ufeffa?x', 'file:/a%3Fx'],
+    ['/ a?x', 'file:/%20a%3Fx'],
+  ])('removeUrlQuery(%j)', (raw, want) => {
+    expect(removeUrlQuery(raw, '/work dir')).toBe(want);
+  });
+
   it('URL 与配置数字无法解析时只返回固定分类，不带原值', () => {
-    for (const raw of [
-      'https://user:pass@example.invalid/a.png?sig=secret-sig\x7f',
-      'https://example.invalid:bad-port/a.png?sig=secret-sig',
-      'https://[::1/a.png?sig=secret-sig',
-    ]) {
-      expect(() => removeUrlQuery(raw), raw).toThrow('文件 URL 无法解析');
-    }
+    expect(() => removeUrlQuery('classpath:a.png?sig=secret-sig')).toThrow(/^文件 URL 无法解析$/);
     const error = (() => {
       try {
         convertClientConfig(11, parseJavaJson('{"port":"secret.1x"}'));
