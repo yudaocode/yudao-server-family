@@ -305,7 +305,7 @@ func writeAttachment(c *gin.Context, filename string, content io.Reader) {
 		mimeType = contentType
 	}
 	header := c.Writer.Header()
-	header.Set("Content-Type", mimeType+";charset=UTF-8")
+	header.Set("Content-Type", responseContentType(mimeType))
 	header.Set("X-Content-Type-Options", "nosniff")
 	if filetype.IsImage(mimeType) && !filetype.IsScriptable(mimeType) {
 		header.Set("Content-Disposition", contentDisposition("inline", filename))
@@ -322,6 +322,14 @@ func writeAttachment(c *gin.Context, filename string, content io.Reader) {
 	if _, err := io.Copy(c.Writer, content); err != nil {
 		slog.Warn("输出文件中断", "error", err)
 	}
+}
+
+// responseContentType 对齐 CharacterEncodingFilter：已有 charset 参数时不重复追加。
+func responseContentType(mimeType string) string {
+	if strings.Contains(strings.ToLower(mimeType), "charset=") {
+		return mimeType
+	}
+	return mimeType + ";charset=UTF-8"
 }
 
 // contentDisposition FileTypeUtils#buildContentDisposition：`类型;filename="退化文件名";filename*=UTF-8”编码文件名`

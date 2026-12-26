@@ -54,6 +54,11 @@ export function contentDisposition(dispositionType: string, filename: string): s
   return `${dispositionType};filename="${fallbackFilename(filename)}";filename*=UTF-8''${encodeUrlPathSegment(filename)}`;
 }
 
+/** CharacterEncodingFilter 已有 charset 参数时不重复追加 UTF-8。 */
+export function responseContentType(mimeType: string): string {
+  return /;\s*charset\s*=/i.test(mimeType) ? mimeType : `${mimeType};charset=UTF-8`;
+}
+
 /**
  * FileTypeUtils#writeAttachment：类型按头部内容与文件名识别，内容本身是 SVG、HTML、XML 等可执行脚本的类型时以内容为准；
  * 普通图片 inline，其它 attachment，可执行脚本的类型另加 `Content-Security-Policy: sandbox`。不设 Accept-Ranges，不支持
@@ -207,7 +212,7 @@ export class FileController {
     response.status(200);
     for (const [name, value] of Object.entries(attachmentHeaders(filename, content))) {
       // Java 开启了 server.servlet.encoding.force，Tomcat 给所有类型补上字符集。用 setHeader 原样写出，不经 Express 的 res.set 改写
-      response.setHeader(name, name === 'Content-Type' ? `${value};charset=UTF-8` : value);
+      response.setHeader(name, name === 'Content-Type' ? responseContentType(value) : value);
     }
     response.end(content);
   }

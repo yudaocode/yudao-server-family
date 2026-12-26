@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { initRequestState, type RequestState } from '../../framework/web/request-state.js';
 import { WebContext } from '../../framework/web/web-context.js';
-import { FileController } from './file.controller.js';
+import { FileController, responseContentType } from './file.controller.js';
 import type { FileService } from './file.service.js';
 
 const TEXT = 'Content-Disposition: form-data; name="file"';
@@ -94,4 +94,6 @@ it('下载的 Content-Type 带字符集，图片也一样', async () => {
   };
   expect(await contentType('a.png')).toBe('image/png;charset=UTF-8');
   expect(await contentType('a.txt')).toBe('text/plain;charset=UTF-8');
+  expect(responseContentType('image/png')).toBe('image/png;charset=UTF-8');
+  expect(responseContentType('image/x-os2-graphics; charset=binary')).toBe('image/x-os2-graphics; charset=binary');
 });

@@ -307,7 +307,7 @@ async fn get_file_content(
     // Java 开启了 server.servlet.encoding.force，Tomcat 给所有类型补上字符集
     headers.insert(
         header::CONTENT_TYPE,
-        value(&format!("{mime};charset=UTF-8"))?,
+        value(&mime::response_content_type(mime))?,
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

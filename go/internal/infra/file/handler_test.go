@@ -66,3 +66,12 @@ func TestUploadFileParameter(t *testing.T) {
 		}
 	}
 }
+
+func TestResponseContentTypeDoesNotDuplicateCharset(t *testing.T) {
+	if got := responseContentType("image/png"); got != "image/png;charset=UTF-8" {
+		t.Fatalf("无 charset 时 = %q", got)
+	}
+	if got := responseContentType("image/x-os2-graphics; charset=binary"); got != "image/x-os2-graphics; charset=binary" {
+		t.Fatalf("已有 charset 时 = %q", got)
+	}
+}

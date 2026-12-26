@@ -128,6 +128,15 @@ pub(super) fn attachment_headers(
     (mime, disposition, scriptable)
 }
 
+/// CharacterEncodingFilter 已有 charset 参数时不会再次追加 UTF-8。
+pub(super) fn response_content_type(mime: &str) -> String {
+    if mime.to_ascii_lowercase().contains("charset=") {
+        mime.to_owned()
+    } else {
+        format!("{mime};charset=UTF-8")
+    }
+}
+
 /// `buildFallbackFilename`：按 UTF-16 字符逐个替换，增补平面的字符是两个 `_`。
 fn fallback_filename(filename: &str) -> String {
     if filename.is_empty() {
@@ -197,5 +206,13 @@ mod tests {
         assert_eq!(mime, "image/svg+xml");
         assert!(disposition.starts_with("attachment;"));
         assert!(sandbox);
+        assert_eq!(
+            response_content_type("image/png"),
+            "image/png;charset=UTF-8"
+        );
+        assert_eq!(
+            response_content_type("image/x-os2-graphics; charset=binary"),
+            "image/x-os2-graphics; charset=binary"
+        );
     }
 }
