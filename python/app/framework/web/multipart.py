@@ -36,6 +36,9 @@ MAX_POST_SIZE = 2 * 1024 * 1024
 
 _STATE_KEY = "yudao_multipart"
 _FILE_PREFIX = "yudao-multipart-"
+MULTIPART_FILE_TYPE = (
+    "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile"
+)
 
 
 class MultipartError(enum.Enum):
@@ -91,6 +94,11 @@ class MultipartForm:
         if self.error is not None:
             return None
         return next((item for item in self.files if item.field == name and item.filename is not None), None)
+
+    def file_type(self, name: str) -> str | None:
+        """同名文件部件在 Spring 参数转换文案中的来源类型；一个是 MultipartFile，多个是 ArrayList。"""
+        count = sum(item.field == name and item.filename is not None for item in self.files)
+        return None if count == 0 else MULTIPART_FILE_TYPE if count == 1 else "java.util.ArrayList"
 
     def remove_files(self) -> None:
         for item in self.files:

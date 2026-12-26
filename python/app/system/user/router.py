@@ -14,8 +14,15 @@ from app.framework.dict import Dicts
 from app.framework.excel import Sheet, date_time, dict_cell, dict_int, export_page, long, text, write
 from app.framework.excel import read as excel_read
 from app.framework.security import AUTHENTICATED, LoginUser, require_permission
-from app.framework.web.multipart import MissingPartError, UploadedFile, multipart_form
-from app.framework.web.params import QueryBinder, optional_bool, optional_long, required_long, required_long_list
+from app.framework.web.multipart import MULTIPART_FILE_TYPE, MissingPartError, UploadedFile, multipart_form
+from app.framework.web.params import (
+    QueryBinder,
+    optional_bool,
+    optional_long,
+    param_mismatch,
+    required_long,
+    required_long_list,
+)
 from app.framework.web.request import Params, bind_json
 from app.framework.web.result import success
 from app.framework.web.routing import RouteGroup
@@ -304,6 +311,19 @@ def _register_users(routes: RouteGroup, service: UserAdminService, dicts: DictSe
         uploaded = form.file("file") if form is not None else None
         if uploaded is None:
             raise MissingPartError("file")
+        update_support_type = form.file_type("updateSupport") if form is not None else None
+        if update_support_type is not None:
+            target = "java.lang.Boolean"
+            detail = (
+                f"Cannot convert value of type '{update_support_type}' to required type '{target}' "
+                "for property 'updateSupport': PropertyEditor "
+                "[org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value "
+                f"of type '{update_support_type}'"
+                if update_support_type == MULTIPART_FILE_TYPE
+                else f"Failed to convert from type [{update_support_type}<?>] to type "
+                f"[@org.springframework.web.bind.annotation.RequestParam {target}] for value [[...]]"
+            )
+            raise param_mismatch("updateSupport", update_support_type, target, detail)
         update_support = optional_bool(await Params.of(request), "updateSupport")
         scope, data = await tenant_scope(request), await data_scope(request)
         content = await asyncio.to_thread(_read_upload, uploaded)

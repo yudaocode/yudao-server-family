@@ -48,6 +48,14 @@ def part(name: str, filename: str | None = None) -> str:
     return f'--b\r\nContent-Disposition: form-data; name="{name}"{suffix}\r\n\r\nx\r\n--b--\r\n'
 
 
+def parts(*items: tuple[str, str | None]) -> str:
+    body = ""
+    for name, filename in items:
+        suffix = "" if filename is None else f'; filename="{filename}"'
+        body += f'--b\r\nContent-Disposition: form-data; name="{name}"{suffix}\r\n\r\nx\r\n'
+    return body + "--b--\r\n"
+
+
 @pytest.mark.parametrize(
     ("headers", "query", "body", "expected"),
     [
@@ -71,6 +79,24 @@ async def test_missing_file(
 async def test_not_multipart(client: httpx.AsyncClient) -> None:
     response = await client.post(IMPORT, headers=ROOT, json={})
     assert (response.status_code, response.json()) == (200, SYSTEM_ERROR)
+
+
+async def test_update_support_file_part_is_type_error(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        IMPORT,
+        headers={**MULTIPART, **ROOT},
+        content=parts(("file", "a.xlsx"), ("updateSupport", "flag.txt")),
+    )
+    source = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile"
+    target = "java.lang.Boolean"
+    message = (
+        f"请求参数类型错误:Method parameter 'updateSupport': Failed to convert value of type '{source}' "
+        f"to required type '{target}'; Cannot convert value of type '{source}' to required type '{target}' "
+        "for property 'updateSupport': PropertyEditor "
+        "[org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value "
+        f"of type '{source}'"
+    )
+    assert (response.status_code, response.json()) == (200, result(400, message))
 
 
 async def test_other_missing_param_unchanged(client: httpx.AsyncClient) -> None:

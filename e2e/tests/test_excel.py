@@ -279,6 +279,15 @@ class UserExcelTest(unittest.TestCase):
         body = import_users(self.token, self.tenant, again, fields=[("updateSupport", None, "true")])
         self.assertEqual(body["data"]["updateUsernames"], [new_name], body)
         self.assertEqual(self.user(new_name)[0][0], "改不了")
+        # updateSupport 传成文件部件时，Spring 先绑定并返回 Boolean 类型错误，不应按缺省 false 导入。
+        source = "org.springframework.web.multipart.support.StandardMultipartHttpServletRequest$StandardMultipartFile"
+        target = "java.lang.Boolean"
+        self.assertEqual(import_users(self.token, self.tenant, again, fields=[("updateSupport", "flag.txt", b"x")]), error(
+            400,
+            f"请求参数类型错误:Method parameter 'updateSupport': Failed to convert value of type '{source}' to required type '{target}'; "
+            f"Cannot convert value of type '{source}' to required type '{target}' for property 'updateSupport': PropertyEditor "
+            f"[org.springframework.beans.propertyeditors.CustomBooleanEditor] returned inappropriate value of type '{source}'",
+        ))
         # 只有表头、缺少文件、没有权限
         self.assertEqual(import_users(self.token, self.tenant, xlsx([])), error(1_002_003_004, "导入用户数据不能为空！"))
         self.assertEqual(import_users(self.token, self.tenant), SYSTEM_ERROR)
