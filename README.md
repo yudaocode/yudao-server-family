@@ -30,7 +30,8 @@
 
 |      | [Java（参考）](https://gitee.com/zhijiantianya/ruoyi-vue-pro) | [Rust](rust/)     | [Go](go/)       | [Node.js](nodejs/)  | [Python](python/)   | [.NET](dotnet/)     | [PHP](php/)       |
 |------|---------------------|-------------------|-----------------|---------------------|---------------------|---------------------|-------------------|
-| 支持情况 | ✅                   | ✅                 | ✅               | ✅                   | ✅                   | ✅                   | ✅                 |
+| 支持情况 | ✅ 参考项目 | ✅ 八库已验收 | ✅ 八库已验收 | ✅ 八库已验收 | ✅ 八库已验收 | ✅ 八库已验收 | ✅ 八库已验收 |
+| 数据库验收 | — | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase |
 | MVC  | Spring MVC          | Axum              | Gin             | NestJS + Express    | FastAPI             | ASP.NET Core        | ThinkPHP          |
 | ORM  | MyBatis Plus        | SeaORM            | GORM            | TypeORM             | SQLAlchemy          | SqlSugar            | ThinkORM          |
 | 国外数据库 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -54,7 +55,7 @@
 * 管理后台的电脑端：Vue3 提供 `element-plus`、`vben(ant-design-vue)` 两个版本，Vue2 提供 `element-ui` 版本
 * 管理后台的移动端：采用 `uni-app` 方案，一份代码多终端适配，同时支持 APP、小程序、H5！
 * 多语言后端：Rust、Go、Node.js、Python、.NET、PHP 六种实现，六个目录直接放在仓库根下，各自管理依赖、构建与发布，每套都可以独立运行
-* 六种语言均可使用 MySQL、PostgreSQL、MariaDB 等国外数据库，以及 TiDB、OceanBase（MySQL 模式）、人大金仓（PG 模式）、瀚高、openGauss 等国内数据库，详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
+* 六种语言均已完成 MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase 八个数据库的服务级 HTTP E2E 验收，详见 [信创兼容与数据库支持](#-信创兼容与数据库支持)
 * 六种语言均支持进程内 Event，WebSocket 和 SSE 跨实例推送可选 Redis、RabbitMQ、Kafka、RocketMQ
 * 权限认证使用 Token & Redis，支持多终端、多种用户的认证系统，支持 SSO 单点登录
 * 支持加载动态权限菜单，按钮级别权限控制，Redis 缓存提升性能
@@ -64,12 +65,13 @@
 
 ## 🐲 信创兼容与数据库支持
 
-芋道 Java 版支持以下信创环境，Family 各语言的数据库支持范围见上方「平台简介」。
+芋道 Java 版支持以下信创环境，Family 六种语言均已完成下表八个数据库的服务级 HTTP E2E 验收，支持范围见上方「平台简介」。
 
 | 类别       | 支持                                                  | 说明                                                                                                                                                         |
 |----------|-----------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 国产操作系统   | 银河麒麟、统信 UOS 等 Linux 系统                              | 参考 [《Linux 部署》](https://doc.iocoder.cn/deployment-linux/)，选择与 CPU 架构匹配的 JDK                                                                              |
-| 关系型数据库   | MySQL、MariaDB、Oracle、PostgreSQL、SQL Server          | 默认使用 MySQL                                                                                                                                                 |
+| 关系型数据库   | MySQL、MariaDB、Oracle、PostgreSQL、SQL Server          | Java 版支持范围见芋道 Java 文档 |
+| Family 已验收数据库 | MySQL、PostgreSQL、MariaDB、TiDB、人大金仓、瀚高、openGauss、OceanBase | 六种语言均已完成服务级 HTTP E2E 验收 |
 | 国产关系型数据库 | 达梦 DM、人大金仓 KingbaseES、openGauss、瀚高 HighGo、OceanBase、TiDB、华为 GaussDB、云和恩墨 MogDB、海量 Vastbase G100、PolarDB、神通 | 参考 [《国产信创数据库》](https://doc.iocoder.cn/xinchuang-db/) |
 | 国产缓存     | 东方通 TongRDS、宝兰德 BES CacheDB                         | 替换 Redis，参考 [《国产信创数据库》](https://doc.iocoder.cn/xinchuang-db/)                                                               |
 | 国产应用服务器  | 东方通 TongWeb、宝兰德 BES AppServer                       | 替换 Tomcat，参考 [《东方通服务器部署》](https://doc.iocoder.cn/deployment-tong/)、[《宝兰德服务器部署》](https://doc.iocoder.cn/deployment-bes/) |
