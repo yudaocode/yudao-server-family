@@ -237,8 +237,16 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
     deadline = time.monotonic() + timeout
     while int(query(sql)[-1][0]) == 0:
         if time.monotonic() > deadline:
+            detail = ""
+            if env("E2E_DB_KIND") == "opengauss":
+                activity_sql = ("SELECT pid, state, query FROM pg_stat_activity "
+                                "WHERE pid <> pg_backend_pid() AND query IS NOT NULL "
+                                "ORDER BY pid DESC LIMIT 8")
+                wait_sql = ("SELECT tid, sessionid, wait_status, wait_event, block_sessionid "
+                            "FROM pg_thread_wait_status WHERE wait_status = 'acquire lock'")
+                detail = f"；GaussDB activity={query(activity_sql)!r} wait={query(wait_sql)!r}"
             raise AssertionError(f"没有观察到阻塞在 {table} 的 {statement}"
-                                 + (f"（被连接 {holder} 挡住）" if holder is not None else ""))
+                                 + (f"（被连接 {holder} 挡住）" if holder is not None else "") + detail)
         time.sleep(0.05)
 
 
