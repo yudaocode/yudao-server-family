@@ -12,7 +12,7 @@ import subprocess
 import unittest
 
 import os
-from e2e_support import create_tenant, env, is_postgres, request, run_sql
+from e2e_support import create_tenant, env, is_postgres, is_sqlserver, request, run_sql
 from test_auth_login import UNAUTHORIZED
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, tag
 
@@ -22,15 +22,18 @@ NOT_OK = error(1_001_007_001, "数据源配置不正确，无法进行连接")
 
 
 def master_url():
-    scheme = "postgresql" if is_postgres() else "mysql"
     host = os.environ.get("E2E_DB_SERVER_HOST", "127.0.0.1")
+    if is_sqlserver():
+        return f"jdbc:sqlserver://{host}:{env('E2E_DB_PORT')};databaseName={env('E2E_DB_NAME')};encrypt=false"
+    scheme = "postgresql" if is_postgres() else "mysql"
     return f"jdbc:{scheme}://{host}:{env('E2E_DB_PORT')}/{env('E2E_DB_NAME')}"
 
 
 def jdbc_url(params=None):
     if params is None:
-        params = "?sslmode=disable" if is_postgres() else \
+        params = "?encrypt=false" if is_sqlserver() else ("?sslmode=disable" if is_postgres() else \
             "?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"
+        )
     return master_url() + params
 
 
@@ -53,7 +56,7 @@ def save_body(name, url=None, password=None, **extra):
 def stored_row(config_id):
     """库里的行：名称、地址、用户名、按 MySQL AES_DECRYPT（默认 aes-128-ecb）解出的密码、deleted、creator、updater；
     PostgreSQL 取出密文后用 openssl 解密。"""
-    if is_postgres():
+    if is_postgres() or is_sqlserver():
         rows = run_sql("SELECT name, url, username, password, deleted, creator, updater FROM infra_data_source_config "
                        f"WHERE id = {int(config_id)};")
         return [*rows[0][:3], aes_decrypt(rows[0][3]), *rows[0][4:]] if rows else None
