@@ -1,5 +1,6 @@
 """代码生成表结构探针和 Java 元数据。"""
 
+from functools import lru_cache
 import json
 import os
 
@@ -189,11 +190,23 @@ FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
 _PROBES = False
 
 
+@lru_cache(maxsize=1)
+def _is_gaussdb():
+    # MogDB 和 openGauss 也使用 opengauss 方言，只有 GaussDB 不支持 DOMAIN。
+    return os.environ.get("E2E_DB_KIND") == "opengauss" and "GaussDB Kernel" in run_sql("SELECT version()")[0][0]
+
+
+
 def setup_probes():
     """本轮库建一次探测表（各用例共用，导入后的修改都在本轮新建的表上做）。"""
     global _PROBES
     if not _PROBES:
         if is_postgres():
+            if _is_gaussdb():
+                PROBE_DDL_POSTGRES[:] = [stmt.replace("      c_domain e2e_cg_domain,\n", "")
+                                         for stmt in PROBE_DDL_POSTGRES if "CREATE DOMAIN" not in stmt
+                                         and "probe_types.c_domain" not in stmt
+                                         and "CREATE MATERIALIZED VIEW" not in stmt]
             run_sql(";\n".join(PROBE_DDL_POSTGRES) + ";", rewrite=False)
         else:
             run_sql(";\n".join(PROBE_DDL) + ";")
@@ -202,7 +215,13 @@ def setup_probes():
 
 def fixture():
     with open(FIXTURE, encoding="utf-8") as handle:
-        return {item["name"]: item for item in json.load(handle)}
+        tables = {item["name"]: item for item in json.load(handle)}
+    if _is_gaussdb():
+        columns = tables["probe_types"]["columns"]
+        columns.remove(next(c for c in columns if c["columnName"] == "c_domain"))
+        for i, column in enumerate(columns, 1):
+            column["ordinalPosition"] = i
+    return tables
 
 
 class PreviewAssertions:

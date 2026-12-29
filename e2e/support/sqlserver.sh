@@ -42,13 +42,15 @@ SQL
   # 否则首个 HTTP 创建请求可能复用种子编号并触发主键冲突。
   sqlserver_cmd "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" -I >>"$RUN_DIR/import.log" 2>&1 <<'SQL'
 DECLARE @table sysname;
+DECLARE @sql nvarchar(max);
 DECLARE tables CURSOR LOCAL FAST_FORWARD FOR
   SELECT DISTINCT OBJECT_NAME(object_id) FROM sys.identity_columns WHERE schema_id = SCHEMA_ID('dbo');
 OPEN tables;
 FETCH NEXT FROM tables INTO @table;
 WHILE @@FETCH_STATUS = 0
 BEGIN
-  EXEC(N'DBCC CHECKIDENT (' + QUOTENAME(@table) + N', RESEED) WITH NO_INFOMSGS');
+  SET @sql = N'DBCC CHECKIDENT (' + QUOTENAME(@table) + N', RESEED) WITH NO_INFOMSGS';
+  EXEC sp_executesql @sql;
   FETCH NEXT FROM tables INTO @table;
 END;
 CLOSE tables;
