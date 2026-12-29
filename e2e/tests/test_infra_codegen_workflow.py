@@ -14,8 +14,8 @@ import unittest
 from codegen_fixtures import PreviewAssertions
 import zipfile
 
-from codegen_fixtures import PROBE_DDL, PROBE_DDL_POSTGRES, fixture, setup_probes
-from e2e_support import is_postgres, request, root_admin, run_sql
+from codegen_fixtures import PROBE_DDL, PROBE_DDL_POSTGRES, PROBE_DDL_SQLSERVER, fixture, setup_probes
+from e2e_support import is_postgres, is_sqlserver, request, root_admin, run_sql
 from support.workflow_fixtures import ok
 from test_auth_login import login
 
@@ -43,8 +43,10 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
         cls.expected = {name.replace("probe_", "flow_"): item for name, item in fixture().items()}
         drop_tables()
         ddl = PROBE_DDL_POSTGRES if is_postgres() else PROBE_DDL
+        if is_sqlserver():
+            ddl = PROBE_DDL_SQLSERVER
         statements = [sql.replace("probe_", "flow_") for sql in ddl
-                      if any(name in sql for name in ("probe_types", "probe_nopk", "probe_multipk", "probe_nocomment"))
+                      if any(name in sql for name in ("probe_types", "probe_nopk", "probe_multipk", "probe_nocomment", "probe_view"))
                       and "probe_mview" not in sql]
         run_sql(";\n".join(statements) + ";", rewrite=False)
 
@@ -128,6 +130,8 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
         # 菜单 SQL 按主库类型分支
         if is_postgres():
             self.assertIn("v_parent_id := lastval();", sql)
+        elif is_sqlserver():
+            self.assertIn("SET @parentId = SCOPE_IDENTITY();", sql)
         else:
             self.assertIn("SELECT @parentId := LAST_INSERT_ID();", sql)
         self.assertIn("'flow:types:query'", sql)

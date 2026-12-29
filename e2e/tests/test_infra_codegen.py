@@ -18,8 +18,8 @@ from codegen_fixtures import PreviewAssertions
 import urllib.parse
 import zipfile
 
-from codegen_fixtures import fixture, setup_probes
-from e2e_support import create_tenant, env, is_postgres, request, root_admin, run_sql
+from codegen_fixtures import fixture, setup_probes, sqlserver_description
+from e2e_support import create_tenant, env, is_postgres, is_sqlserver, request, root_admin, run_sql
 from test_auth_login import UNAUTHORIZED, bearer
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, root_token, tag
 
@@ -58,6 +58,12 @@ def table_list():
 def new_table(comment="新表"):
     """建一张本用例专用的表（名字带随机后缀），返回表名。"""
     name = "probe_e2e_" + tag()
+    if is_sqlserver():
+        ddl = [f"CREATE TABLE {name} (id bigint IDENTITY PRIMARY KEY, user_name nvarchar(30) NOT NULL, status tinyint NULL)",
+               sqlserver_description(name, comment), sqlserver_description(name, "编号", "id"),
+               sqlserver_description(name, "名字", "user_name"), sqlserver_description(name, "状态", "status")]
+        run_sql(";\n".join(ddl), rewrite=False)
+        return name
     if is_postgres():
         run_sql(f"CREATE TABLE {name} (id bigint NOT NULL PRIMARY KEY, user_name varchar(30) NOT NULL, "
                 f"status smallint NULL); COMMENT ON TABLE {name} IS '{comment}'; "
@@ -71,6 +77,12 @@ def new_table(comment="新表"):
 
 def add_column(name, column, definition, comment=None):
     """给表加一列（comment 为 None 时不写注释）。"""
+    if is_sqlserver():
+        sql = f"ALTER TABLE {name} ADD {column} {definition};"
+        if comment is not None:
+            sql += sqlserver_description(name, comment, column)
+        run_sql(sql, rewrite=False)
+        return
     if is_postgres():
         sql = f"ALTER TABLE {name} ADD COLUMN {column} {definition};"
         if comment is not None:
@@ -295,7 +307,7 @@ class CodegenTest(PreviewAssertions, unittest.TestCase):
                           f"WHERE id = {table_id};")[0][0]
         # MySQL datetime 只到秒；PostgreSQL timestamp 存到微秒（Java 同样写入带小数的当前时间），上界放宽一秒
         upper = created
-        if is_postgres():
+        if is_postgres() or is_sqlserver():
             upper = (datetime.datetime.strptime(created, "%Y-%m-%d %H:%M:%S") +
                      datetime.timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
         ranged = api("GET", "/infra/codegen/table/page",

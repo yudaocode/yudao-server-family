@@ -250,8 +250,8 @@ def is_sqlserver():
 def _sqlserver(sql):
     output = _docker(
         "exec", "-i", "-e", "SQLCMDPASSWORD", env("E2E_DB_CONTAINER"), "bash", "-c",
-        "SQLCMD=/opt/mssql-tools18/bin/sqlcmd; args=-C; [[ -x $SQLCMD ]] || { SQLCMD=/opt/mssql-tools/bin/sqlcmd; args=; }; "
-        'exec $SQLCMD $args -S 127.0.0.1 -b -r1 -I -h -1 -W -w 65535 -s "$(printf \'\\t\')" -U "$1" -d "$2"',
+        "SQLCMD=/opt/mssql-tools18/bin/sqlcmd; args='-C -f 65001'; [[ -x $SQLCMD ]] || { SQLCMD=/opt/mssql-tools/bin/sqlcmd; args='-f 65001'; }; "
+        'exec $SQLCMD $args -S 127.0.0.1 -b -r1 -I -y 0 -w 65535 -s "$(printf \'\\t\')" -U "$1" -d "$2"',
         "sqlcmd", env("E2E_DB_USER"), env("E2E_DB_NAME"),
         input_bytes=("SET NOCOUNT ON;\n" + sql).encode("utf-8"), extra_env={"SQLCMDPASSWORD": env("E2E_DB_PASSWORD")},
     )

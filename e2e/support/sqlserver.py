@@ -8,6 +8,9 @@ _UTF8 = "Latin1_General_100_CI_AS_SC_UTF8"
 
 _TOKENS = (
     (r"\bAS SIGNED\)", "AS BIGINT)"), (r"\bAS UNSIGNED\)", "AS BIGINT)"), (r"\bAS CHAR\)", "AS NVARCHAR(4000))"),
+    (r"\bLENGTH\(", "DATALENGTH("),
+    (r"\bTRUE\b", "1"), (r"\bFALSE\b", "0"),
+    (r"\bUTC_TIMESTAMP\(\)", "SYSUTCDATETIME()"), (r"\bTIMESTAMPDIFF\(", "DATEDIFF("),
     (r"\bLAST_INSERT_ID\(\)", "CAST(SCOPE_IDENTITY() AS BIGINT)"), (r"\bNOW\(\d?\)", "SYSDATETIME()"),
     (r"\bCONNECTION_ID\(\)", "@@SPID"),
     # 用例写成 b'0'、b'1' 的位值，字符串在分段时已经拆开，这里只剩前缀
@@ -55,6 +58,8 @@ _CALLS = {
     "HEX": lambda args: f"CONVERT(VARCHAR(MAX), CAST(CAST(CAST({args[0]} AS NVARCHAR(MAX)) COLLATE {_UTF8} AS VARCHAR(MAX)) "
                         "AS VARBINARY(MAX)), 2)",
     "IFNULL": _ifnull,
+    "CONVERT_TZ": lambda args: f"CAST(SWITCHOFFSET(TODATETIMEOFFSET({args[0]}, {args[1]}), {args[2]}) AS DATETIME2)",
+    "UNIX_TIMESTAMP": lambda args: f"DATEDIFF_BIG(MILLISECOND, '19700101', {args[0]}) / 1000.0",
     "IF": _if,
     "IS_USED_LOCK": _is_used_lock,
     "DATE_FORMAT": _date_format,
@@ -107,6 +112,10 @@ def _statement(statement):
     if lock:
         return (f"EXEC sp_getapplock @Resource = '{lock.group(1)}', @LockMode = 'Exclusive', @LockOwner = 'Session', "
                 f"@LockTimeout = {int(lock.group(2)) * 1000}")
+    insert = re.match(r"INSERT INTO ((?:system|infra)_\w+)\s*\(id,", statement, re.IGNORECASE)
+    if insert:
+        table = insert.group(1)
+        return f"SET IDENTITY_INSERT {table} ON; {statement}; SET IDENTITY_INSERT {table} OFF"
     return _limit_and_lock(statement)
 
 
@@ -146,23 +155,10 @@ def _select_predicates(text):
     if not match:
         return text
     projection = match.group(2)
+    # 只改写独立的查询列，不改 CASE WHEN 里的谓词。
     projection = re.sub(
-        r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s+IS\s+(NOT\s+)?NULL\b",
-        lambda m: f"CASE WHEN {m.group(1)} IS {'NOT ' if m.group(2) else ''}NULL THEN 1 ELSE 0 END",
-        projection,
-        flags=re.IGNORECASE,
-    )
-    projection = re.sub(
-        r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s+LIKE\s+('[^']*(?:''[^']*)*')",
-        lambda m: f"CASE WHEN {m.group(1)} LIKE {m.group(2)} THEN 1 ELSE 0 END",
-        projection,
-        flags=re.IGNORECASE,
-    )
-    projection = re.sub(
-        r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*<>\s*('')",
-        lambda m: f"CASE WHEN {m.group(1)} <> {m.group(2)} THEN 1 ELSE 0 END",
-        projection,
-        flags=re.IGNORECASE,
+        r"(^|,\s*)([a-z_]\w*(?:\.\w+)?\s+(?:IS (?:NOT )?NULL|(?:LIKE|<>|>|>=)\s+(?:'(?:[^']|'')*'|\d+)))(?=,|$)",
+        r"\1CASE WHEN \2 THEN 1 ELSE 0 END", projection, flags=re.IGNORECASE,
     )
     return match.group(1) + projection + match.group(3) + text[match.end():]
 
