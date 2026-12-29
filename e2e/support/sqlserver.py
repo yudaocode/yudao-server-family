@@ -129,7 +129,7 @@ def _tokens(text):
     text = re.sub(r"`([^`]+)`", r"[\1]", text)
     # MySQL 的 IF((比较表达式) IS NULL, ...) 可能在函数展开后留下布尔值判断。
     text = re.sub(r"CASE WHEN (CASE WHEN .*? END) THEN", r"CASE WHEN (\1) = 1 THEN", text, flags=re.IGNORECASE)
-    text = re.sub(r"\b([A-Za-z_]\w*\s*[<>=]\s*[^, )]+)\s+IS\s+NULL\b", "1 = 0", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b([A-Za-z_]\w*\s*(?:>=|<=|<>|=|>)\s*[-\w.]+)\s+IS\s+NULL\b", "1 = 0", text, flags=re.IGNORECASE)
     return text
 
 
