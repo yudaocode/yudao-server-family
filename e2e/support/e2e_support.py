@@ -179,8 +179,12 @@ def wait_blocked_update(table, timeout=30, statement="UPDATE", holder=None, meta
         return run_sql(sql, rewrite=False)
 
     if is_postgres():
-        sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' "
-               f"AND {postgres_lock_wait(holder)} AND ({like});")
+        # GaussDB 的 pg_stat_activity 在等待关系锁时可能报告 state=idle，实际等待状态由
+        # pg_thread_wait_status 的 acquire lock 提供。不能沿用 PostgreSQL 的 active 过滤，
+        # 否则会漏掉已经进入锁等待的 INSERT/UPDATE。
+        state = "" if env("E2E_DB_KIND") == "opengauss" else "AND state = 'active' "
+        sql = ("SELECT COUNT(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() "
+               f"{state}AND {postgres_lock_wait(holder)} AND ({like});")
     elif is_sqlserver():
         from support.sqlserver import lock_wait_sql
         sql = lock_wait_sql(table, statement, holder)
