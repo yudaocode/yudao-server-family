@@ -385,7 +385,8 @@ if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   fi
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 elif [[ "$DB_KIND" == sqlserver ]]; then
-  DATABASE_URL="sqlserver://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+  # SQL Server E2E 容器只提供自签名证书。连接仅绑定本机随机端口，显式关闭 TLS 避免旧镜像的负序列号证书被 Go TLS 解析拒绝。
+  DATABASE_URL="sqlserver://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME?encrypt=disable"
 else
   DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 fi
