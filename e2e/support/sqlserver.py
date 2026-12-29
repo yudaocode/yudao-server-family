@@ -40,9 +40,13 @@ def _is_used_lock(args):
 
 def _if(args):
     condition = args[0].strip()
+    if "CASE WHEN" in condition.upper():
+        condition = f"({condition}) = 1"
     wrapped = re.fullmatch(r"\((.+)\)\s+IS\s+(NOT\s+)?NULL", condition, flags=re.IGNORECASE)
     if wrapped:
         condition = f"{wrapped.group(1)} IS {'NOT ' if wrapped.group(2) else ''}NULL"
+    elif re.search(r"\b(?:IS\s+NOT|IS)\s+NULL$", condition, flags=re.IGNORECASE) and re.search(r"[<>=]", condition):
+        condition = "1 = 1" if re.search(r"IS\s+NOT\s+NULL$", condition, flags=re.IGNORECASE) else "1 = 0"
     return f"CASE WHEN {condition} THEN {args[1]} ELSE {args[2]} END"
 
 
