@@ -38,6 +38,22 @@ GO
 SQL
   sqlserver_cmd "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" -I <"$INIT_SQL" >>"$RUN_DIR/import.log" 2>&1 \
     || fail "SQL Server 导入失败，见 $RUN_DIR/import.log"
+  # 原始脚本通过 IDENTITY_INSERT 写入种子编号。将每张自增表的当前值校准到已导入的最大编号，
+  # 否则首个 HTTP 创建请求可能复用种子编号并触发主键冲突。
+  sqlserver_cmd "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" -I >>"$RUN_DIR/import.log" 2>&1 <<'SQL'
+DECLARE @table sysname;
+DECLARE tables CURSOR LOCAL FAST_FORWARD FOR
+  SELECT DISTINCT OBJECT_NAME(object_id) FROM sys.identity_columns WHERE schema_id = SCHEMA_ID('dbo');
+OPEN tables;
+FETCH NEXT FROM tables INTO @table;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+  EXEC(N'DBCC CHECKIDENT (' + QUOTENAME(@table) + N', RESEED) WITH NO_INFOMSGS');
+  FETCH NEXT FROM tables INTO @table;
+END;
+CLOSE tables;
+DEALLOCATE tables;
+SQL
 }
 
 # 输出与 mysql -N 相同：制表符分隔、不带表头。
