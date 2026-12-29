@@ -88,13 +88,13 @@ def log_row(log_id, columns):
     return run_sql(f"SELECT {', '.join(columns)} FROM system_sms_log WHERE id = {log_id};")[0]
 
 
-def anonymous(method, path, body=None, ip=None, tenant=True, tenant_id=None, agent=None):
+def anonymous(method, path, body=None, ip=None, tenant=True, tenant_id=None, agent=None, timeout=15):
     headers = tenant_headers(tenant_id) if tenant else {}
     if ip:
         headers["X-Forwarded-For"] = ip
     if agent:
         headers["User-Agent"] = agent
-    return request(method, "/admin-api" + path, headers=headers, body=body)
+    return request(method, "/admin-api" + path, headers=headers, body=body, timeout=timeout)
 
 
 def callback(vendor, data, content_type):

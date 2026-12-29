@@ -40,24 +40,24 @@ class SmsCallbackTest(SmsCallbackCases, unittest.TestCase):
 
 class SmsCodeTest(SmsCodeCases, unittest.TestCase):
     def test_send_serialized_while_insert_is_slow(self):
-        """签发写库很慢（另一个会话挡住 system_sms_code 的插入 13 秒）时，同一手机号的第二个签发仍报发送过快：
+        """签发写库很慢（另一个会话挡住 system_sms_code 的插入 20 秒）时，同一手机号的第二个签发仍报发送过快：
         修订前的 10 秒 Redis 租约在写库期间过期，第二个签发查不到第一条、等挡锁结束后两条都写入。"""
         _, _, mobile = self.user_with_mobile()
         if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
-            blocker = block_sms_insert(self, "system_sms_code", mobile, 13)
+            blocker = block_sms_insert(self, "system_sms_code", mobile, 20)
         elif is_postgres():
-            blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(13); COMMIT;")
+            blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(20); COMMIT;")
         else:
-            blocker = HeldSession("LOCK TABLES system_sms_code READ; DO SLEEP(13); UNLOCK TABLES;")
+            blocker = HeldSession("LOCK TABLES system_sms_code READ; DO SLEEP(20); UNLOCK TABLES;")
         self.assertTrue(blocker.wait_locked())
         first = []
         sender = threading.Thread(target=lambda: first.append(
-            anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, new_ip())))
+            anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, new_ip(), timeout=30)))
         sender.start()
         wait_blocked_update("system_sms_code", statement="INSERT INTO")
-        # 第一个签发已等了 10.5 秒以上（用例请求的超时为 15 秒，挡锁 13 秒）
+        # 第一个签发已等了 10.5 秒以上，挡锁窗口超过 Redis 租约且仍在请求超时预算内。
         time.sleep(10.5)
-        second = anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, new_ip())
+        second = anonymous("POST", "/system/auth/send-sms-code", {"mobile": mobile, "scene": 21}, new_ip(), timeout=30)
         blocker.join()
         sender.join(30)
         self.assertFalse(sender.is_alive())
