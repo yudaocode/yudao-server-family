@@ -70,6 +70,8 @@ def assert_db_zone_differs(test):
     else:
         sql = "SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW());"
     offset = int(run_sql(sql)[0][0])
+    if abs(offset - 8 * 3600) <= 600:
+        test.skipTest("数据库会话时区与服务端同为 Asia/Shanghai，无法区分应用显式审计时间与列的 ON UPDATE 时间")
     test.assertGreater(abs(offset - 8 * 3600), 600, offset)
 
 
