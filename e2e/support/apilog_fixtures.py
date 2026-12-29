@@ -2,7 +2,7 @@
 
 import time
 
-from e2e_support import is_postgres, run_sql, sql_string
+from e2e_support import is_postgres, is_sqlserver, run_sql, sql_string
 from test_system_admin import error, tag
 
 NOT_FOUND = error(1_001_002_000, "API 错误日志不存在")
@@ -26,6 +26,11 @@ def _scalar(column):
 
 def select_hex(table, columns, where):
     """按列读出一行行字典：文本列用 HEX 取回，避免 mysql -B 转义反斜杠与换行。"""
+    if is_sqlserver():
+        # SQL Server 不支持 SELECT 列表里的布尔谓词，也不需要 MySQL 的 HEX 转义。
+        exprs = [f"CASE WHEN {c} IS NULL THEN 'NULL' ELSE CONVERT(VARCHAR(MAX), {c}) END" for c in columns]
+        rows = run_sql(f"SELECT {', '.join(exprs)} FROM {table} WHERE {where} ORDER BY id;")
+        return [{c: None if v == "NULL" else v for c, v in zip(columns, row)} for row in rows]
     exprs = [f"IF(({c}) IS NULL, 'NULL', HEX(CAST({_scalar(c)} AS CHAR)))" for c in columns]
     rows = run_sql(f"SELECT {', '.join(exprs)} FROM {table} WHERE {where} ORDER BY id;")
     result = []
