@@ -11,7 +11,7 @@ import os
 import unittest
 import urllib.parse
 
-from e2e_support import aes_encrypt, env, is_postgres, request, root_admin, run_sql
+from e2e_support import aes_encrypt, env, is_postgres, is_sqlserver, request, root_admin, run_sql
 from support.workflow_fixtures import as_id, ok
 from test_auth_login import login
 
@@ -57,11 +57,14 @@ class AreaAndDataSourceTest(unittest.TestCase):
         master = ok(self.get("/admin-api/infra/data-source-config/get?id=0"))
         self.assertEqual((as_id(master["id"]), master["name"]), (0, "master"))
         self.assertEqual(master["username"], env("E2E_DB_USER"))
-        scheme = "postgresql" if is_postgres() else "mysql"
+        scheme = "postgresql" if is_postgres() else ("sqlserver" if is_sqlserver() else "mysql")
         host = os.environ.get("E2E_DB_SERVER_HOST", "127.0.0.1")
         self.assertTrue(master["url"].startswith(f"jdbc:{scheme}://{host}:"), master)
         self.assertNotIn("password", master)
-        if is_postgres():
+        if is_sqlserver():
+            # SQL Server JDBC 属性使用分号分隔，主库地址已包含 encrypt=disable，不能再追加 URL 查询串。
+            jdbc = master["url"]
+        elif is_postgres():
             jdbc = master["url"] + "?sslmode=disable&currentSchema=public"
         else:
             jdbc = master["url"] + "?useSSL=false&serverTimezone=Asia/Shanghai"

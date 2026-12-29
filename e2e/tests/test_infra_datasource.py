@@ -24,7 +24,8 @@ NOT_OK = error(1_001_007_001, "数据源配置不正确，无法进行连接")
 def master_url():
     host = os.environ.get("E2E_DB_SERVER_HOST", "127.0.0.1")
     if is_sqlserver():
-        return f"jdbc:sqlserver://{host}:{env('E2E_DB_PORT')};databaseName={env('E2E_DB_NAME')};encrypt=false"
+        # go-mssqldb 的关闭 TLS 参数使用 disable，与 e2e/run.sh 的主连接一致。
+        return f"jdbc:sqlserver://{host}:{env('E2E_DB_PORT')};databaseName={env('E2E_DB_NAME')};encrypt=disable"
     scheme = "postgresql" if is_postgres() else "mysql"
     return f"jdbc:{scheme}://{host}:{env('E2E_DB_PORT')}/{env('E2E_DB_NAME')}"
 
