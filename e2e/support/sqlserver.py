@@ -117,7 +117,28 @@ def _tokens(text):
     return re.sub(r"`([^`]+)`", r"[\1]", text)
 
 
+def _select_predicates(text):
+    """SQL Server 不允许在 SELECT 列表直接返回 IS NULL / LIKE 谓词，转成 0/1。"""
+    match = re.match(r"(?is)(\s*SELECT\s+)(.*?)(\s+FROM\s+)", text)
+    if not match:
+        return text
+    projection = match.group(2)
+    projection = re.sub(
+        r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s+IS\s+(NOT\s+)?NULL\b",
+        lambda m: f"CASE WHEN {m.group(1)} IS {'NOT ' if m.group(2) else ''}NULL THEN 1 ELSE 0 END",
+        projection,
+        flags=re.IGNORECASE,
+    )
+    projection = re.sub(
+        r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s+LIKE\s+('[^']*(?:''[^']*)*')",
+        lambda m: f"CASE WHEN {m.group(1)} LIKE {m.group(2)} THEN 1 ELSE 0 END",
+        projection,
+        flags=re.IGNORECASE,
+    )
+    return match.group(1) + projection + match.group(3) + text[match.end():]
+
+
 def sqlserver_sql(sql):
-    statements = [rewrite_calls(_statement(item), _CALLS) for item in split_statements(sql)]
+    statements = [_select_predicates(rewrite_calls(_statement(item), _CALLS)) for item in split_statements(sql)]
     # 字符串按 nvarchar 传，中文不受数据库代码页影响
     return ";\n".join(map_outside_strings(item, _tokens, lambda text: "N" + text) for item in statements) + ";"
