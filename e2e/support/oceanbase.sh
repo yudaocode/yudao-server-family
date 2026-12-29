@@ -21,9 +21,11 @@ SCRIPT
   # 对齐 MySQL 在 Linux 上的表名大小写规则。该变量仅能在创建租户时设置。
   local TENANT_VARIABLES="lower_case_table_names=0,ob_tcp_invited_nodes='%'"
   export TENANT_VARIABLES
+  # OceanBase CE 的测试夹具使用 mini 资源规格，降低本轮 E2E 的内存门槛。
+  # 生产部署不读取本夹具；当宿主机可用内存不足时仍应记录环境阻塞，不把启动失败算作通过。
   CONTAINER_ID="$(docker_cmd run -d --ulimit nofile=65536:65536 --name "$CONTAINER_NAME" --label "$RUN_LABEL" \
-    -e TENANT_VARIABLES -e MODE=mini -e OB_MEMORY_LIMIT=6G -e OB_SYSTEM_MEMORY=1G -e OB_TENANT_NAME=test \
-    -e OB_TENANT_MEMORY_SIZE=3G -e OB_TENANT_MIN_CPU=2 -e OB_TENANT_LOG_DISK_SIZE=2G \
+    -e TENANT_VARIABLES -e MODE=mini -e OB_MEMORY_LIMIT=2G -e OB_SYSTEM_MEMORY=256M -e OB_TENANT_NAME=test \
+    -e OB_TENANT_MEMORY_SIZE=1G -e OB_TENANT_MIN_CPU=2 -e OB_TENANT_LOG_DISK_SIZE=2G \
     -e OB_SYS_PASSWORD -e OB_TENANT_PASSWORD -e MYSQL_ROOT_PASSWORD \
     -p 127.0.0.1::2881 -v "$RUN_DIR/mysql:/usr/local/bin/mysql:ro" "$@" --entrypoint bash "$DB_IMAGE" -ec '
       sed -i "s|eval .*create_tenant_cmd.*|\$create_tenant_cmd --variables=\$TENANT_VARIABLES|" /root/boot/start.sh
