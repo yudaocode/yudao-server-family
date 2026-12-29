@@ -157,6 +157,7 @@ def postgres_lock_wait(holder=None, advisory=False):
         # GaussDB Kernel 有些关系锁等待不写入 pg_thread_wait_status，且把 pg_stat_activity.state
         # 报成 idle。pg_locks 仍会保留未授予的关系锁，按同一 relation 的 granted/ungranted
         # 锁配对，补足该数据库的等待观测，不放宽对真实未授予锁的断言。
+        holder_lock = f" AND granted_lock.pid = {int(holder)}" if holder is not None else ""
         relation_wait = "" if advisory else (
             "EXISTS (SELECT 1 FROM pg_locks waiting_lock JOIN pg_locks granted_lock ON granted_lock.locktype = waiting_lock.locktype "
             "AND granted_lock.database IS NOT DISTINCT FROM waiting_lock.database AND granted_lock.relation IS NOT DISTINCT FROM waiting_lock.relation "
@@ -164,7 +165,7 @@ def postgres_lock_wait(holder=None, advisory=False):
             "AND granted_lock.classid IS NOT DISTINCT FROM waiting_lock.classid AND granted_lock.objid IS NOT DISTINCT FROM waiting_lock.objid "
             "AND granted_lock.objsubid IS NOT DISTINCT FROM waiting_lock.objsubid AND granted_lock.virtualxid IS NOT DISTINCT FROM waiting_lock.virtualxid "
             "AND granted_lock.transactionid IS NOT DISTINCT FROM waiting_lock.transactionid WHERE waiting_lock.pid = pg_stat_activity.pid "
-            "AND waiting_lock.granted = false AND granted_lock.granted = true)")
+            "AND waiting_lock.granted = false AND granted_lock.granted = true" + holder_lock + ")")
         return f"(({thread_wait}) OR ({relation_wait}))" if relation_wait else thread_wait
     blocker = f" AND {int(holder)} = ANY(pg_blocking_pids(pid))" if holder is not None else ""
     kind = " AND wait_event = 'advisory'" if advisory else ""
