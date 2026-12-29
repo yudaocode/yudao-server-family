@@ -38,12 +38,20 @@ def _is_used_lock(args):
             f"AND request_status = 'GRANT' AND CHARINDEX('[{name}', resource_description) > 0)")
 
 
+def _if(args):
+    condition = args[0].strip()
+    wrapped = re.fullmatch(r"\((.+)\)\s+IS\s+(NOT\s+)?NULL", condition, flags=re.IGNORECASE)
+    if wrapped:
+        condition = f"{wrapped.group(1)} IS {'NOT ' if wrapped.group(2) else ''}NULL"
+    return f"CASE WHEN {condition} THEN {args[1]} ELSE {args[2]} END"
+
+
 _CALLS = {
     # MySQL 的 HEX 取 UTF-8 字节，nvarchar 直接转二进制得到的是 UTF-16
     "HEX": lambda args: f"CONVERT(VARCHAR(MAX), CAST(CAST(CAST({args[0]} AS NVARCHAR(MAX)) COLLATE {_UTF8} AS VARCHAR(MAX)) "
                         "AS VARBINARY(MAX)), 2)",
     "IFNULL": _ifnull,
-    "IF": lambda args: f"CASE WHEN {args[0]} THEN {args[1]} ELSE {args[2]} END",
+    "IF": _if,
     "IS_USED_LOCK": _is_used_lock,
     "DATE_FORMAT": _date_format,
 }
