@@ -87,8 +87,13 @@ def lock_wait_sql(table, statement, holder=None):
         patterns = [f"%{statement.lower()} {table} %", f"%{statement.lower()} {table}(%"]
     like = " OR ".join(f"{normalized} LIKE '{pattern}'" for pattern in patterns)
     blocker = f"AND r.blocking_session_id = {int(holder)} " if holder is not None else ""
+    # SQL Server may expose the blocked request text as the inner prepared statement
+    # (or an empty text) while it is waiting. The blocking session is the reliable
+    # association for this isolated probe, so keep the SQL text filter only when no
+    # holder was supplied.
+    text_filter = f"AND ({like}) " if holder is None else ""
     return ("SELECT COUNT(*) FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t "
-            f"WHERE r.session_id <> @@SPID AND r.wait_type LIKE 'LCK%' {blocker}AND ({like});")
+            f"WHERE r.session_id <> @@SPID AND r.wait_type LIKE 'LCK%' {blocker}{text_filter};")
 
 
 def _statement(statement):

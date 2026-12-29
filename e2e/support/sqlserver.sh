@@ -27,6 +27,10 @@ start_sqlserver() {
   sqlserver_cmd sa "$MSSQL_SA_PASSWORD" >"$RUN_DIR/import.log" 2>&1 <<SQL || fail "SQL Server 建库失败，见 $RUN_DIR/import.log"
 CREATE DATABASE [$DB_NAME];
 GO
+-- MySQL/InnoDB reads use a snapshot while another transaction holds a row lock.
+-- Enable the equivalent SQL Server isolation for service-level concurrency probes.
+ALTER DATABASE [$DB_NAME] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+GO
 CREATE LOGIN [$DB_USER] WITH PASSWORD = '$DB_PASSWORD', DEFAULT_DATABASE = [$DB_NAME];
 GRANT VIEW SERVER STATE TO [$DB_USER];
 GRANT ALTER ANY CONNECTION TO [$DB_USER];
