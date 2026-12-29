@@ -45,6 +45,21 @@ def wait_until(predicate, timeout, label):
         time.sleep(0.05)
 
 
+def sqlserver_app_lock_held(marker):
+    """SQL Server 的 sp_getapplock 不支持 IS_USED_LOCK，用 DMV 观察已授予的应用锁。"""
+    if not is_sqlserver():
+        return False
+    # SQL Server 的 resource_description 只保留应用锁名的前 32 个字符。
+    marker = marker[:32]
+    return run_sql(
+        "SELECT CASE WHEN EXISTS ("
+        "SELECT 1 FROM sys.dm_tran_locks "
+        "WHERE resource_type = 'APPLICATION' AND request_status = 'GRANT' "
+        f"AND resource_description LIKE '%{marker}%') THEN 1 ELSE 0 END;",
+        rewrite=False,
+    )[0][0] == "1"
+
+
 class SmsCodeSlowDatabaseTest(unittest.TestCase):
     maxDiff = None
 
@@ -86,7 +101,7 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
                 f"DO GET_LOCK({sql_string(marker)}, 0); DO SLEEP({hold_seconds}); "
                 "UNLOCK TABLES; DO RELEASE_LOCK(" + sql_string(marker) + ");",))
             holder.start()
-            wait_until(lambda: run_sql(f"SELECT IS_USED_LOCK({sql_string(marker)}) IS NOT NULL;", rewrite=False)[0][0] == "1"
+            wait_until(lambda: sqlserver_app_lock_held(marker)
                        or not holder.is_alive(), 30, "后台会话没有就绪")
         else:
             if current_row_lock_waits() != 0:

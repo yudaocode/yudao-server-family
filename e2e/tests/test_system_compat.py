@@ -22,7 +22,7 @@ import secrets
 import unittest
 
 from e2e_support import create_admin, create_menu, create_role, create_user, \
-    is_postgres, request, root_admin, run_sql, sql_string
+    is_postgres, is_sqlserver, request, root_admin, run_sql, sql_string
 from test_auth_login import PERMISSION_INFO, bearer, login
 from test_system_admin import PackageLockMixin, SYSTEM_ERROR, api, count, create_dept, error, granted_user, invalid, login_token, \
     new_package, ok, role_menus, set_dept, tag, tenant_on_package
@@ -386,7 +386,7 @@ class OAuth2DeleteAuditTest(unittest.TestCase):
         # update_time 没有 ON UPDATE，delete(Wrapper) 不改它，保持回拨的 2000 年（Java 在 PostgreSQL 上同样不填充）
         updater, deleted, _, lag = self.audit("system_oauth2_refresh_token", "refresh_token", refresh)
         self.assertEqual((updater, deleted), ("e2e-before", "1"))
-        if is_postgres():
+        if is_postgres() or is_sqlserver():
             self.assertEqual(run_sql("SELECT update_time FROM system_oauth2_refresh_token "
                                      f"WHERE refresh_token = {sql_string(refresh)};")[0][0], "2000-01-01 00:00:00")
         else:

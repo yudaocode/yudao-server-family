@@ -19,7 +19,7 @@ import unittest
 import urllib.parse
 
 from e2e_support import (
-    RowLock, create_admin, create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, is_postgres, request, lock_key,
+    RowLock, create_admin, create_menu, create_role, create_tenant, create_user, grant_menu, grant_role, is_postgres, is_sqlserver, request, lock_key,
     env, oceanbase_sessions, postgres_lock_wait, root_admin, run_sql, sql_string, wait_blocked_update,
 )
 
@@ -870,7 +870,12 @@ class GatedSessionTest(DeptLockCase):
         """闸门会话已自己结束（同 50 秒到期）后再 close：KILL 不存在的连接不影响等事务结束。"""
         gated = GatedSession(self.lock, f"UPDATE system_dept SET sort = 5 WHERE id = {self.dept}")
         gated.wait_at_gate()
-        run_sql(f"KILL {gated.gate.connection};")
+        try:
+            run_sql(f"KILL {gated.gate.connection};")
+        except RuntimeError as error:
+            # SQL Server 已自动结束的会话再次 KILL 会报 Process ID inactive，按幂等 close 处理。
+            if not (is_sqlserver() and "not an active process ID" in str(error)):
+                raise
         gated.gate.thread.join(60)
         self.assertFalse(gated.gate.thread.is_alive())
         gated.close()

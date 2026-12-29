@@ -28,6 +28,7 @@ from e2e_support import (
     create_tenant,
     env,
     is_postgres,
+    is_sqlserver,
     request,
     root_admin,
     run_sql,
@@ -510,7 +511,10 @@ class JobConcurrencyTest(unittest.TestCase):
                     created = call("POST", "/infra/job/create", job_body())
                     self.assertEqual(created["code"], 0, created)
                     job_id = created["data"]
-                if action == "create" and is_postgres():
+                if action == "create" and is_sqlserver():
+                    # SQL Server 没有间隙锁。表级排它锁保证真实 INSERT 进入等待，释放后再按 Java 事务时序继续。
+                    lock = RowLock("infra_job", None, "SELECT TOP (1) id FROM infra_job WITH (TABLOCKX)")
+                elif action == "create" and is_postgres():
                     # PostgreSQL 没有间隙锁，主键也取序列值：另一会话以 SHARE 模式锁表，挡住插入
                     lock = RowLock("infra_job", None, "LOCK TABLE infra_job IN SHARE MODE")
                 elif action == "create" and env("E2E_DB_KIND") == "oceanbase":
@@ -535,7 +539,8 @@ class JobConcurrencyTest(unittest.TestCase):
                             call("PUT", "/infra/job/update", job_body(id=job_id, cronExpression=cron))))
                         statement = "UPDATE"
                     thread.start()
-                    wait_blocked_update("infra_job", statement=statement)
+                    wait_blocked_update("infra_job", statement=statement,
+                                        holder=lock.connection if is_sqlserver() else None)
                     sleep_until(at + datetime.timedelta(seconds=1.5))
                     self.assertEqual(count(log_sql), before, "写库提交前不应触发")
                     lock.release()

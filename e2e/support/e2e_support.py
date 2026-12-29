@@ -58,7 +58,12 @@ class RowLock:
         lock_sql = lock_sql or f"SELECT id FROM {table} WHERE id = {row_id} FOR UPDATE"
         sleep = "DO SLEEP(50)"
         probe = f"SELECT IFNULL(IS_USED_LOCK('{self.name}'), 0);"
-        if env("E2E_DB_KIND") == "tidb":
+        if is_sqlserver():
+            # SQL Server 的应用锁资源描述会截断锁名，且 IS_USED_LOCK 改写无法可靠区分
+            # 已结束的会话。WAITFOR 是本夹具唯一的持锁等待点，直接取后台会话编号。
+            probe = ("SELECT TOP (1) session_id FROM sys.dm_exec_requests "
+                     "WHERE session_id <> @@SPID AND wait_type = 'WAITFOR' ORDER BY session_id DESC;")
+        elif env("E2E_DB_KIND") == "tidb":
             # TiDB 的 IS_USED_LOCK 只返回占用标志。用唯一的等待语句定位 KILL 所需的连接编号。
             sleep += f" /* {self.name} */"
             probe = f"SELECT IFNULL(MAX(ID), 0) FROM information_schema.processlist WHERE INFO = '{sleep}';"
@@ -68,7 +73,8 @@ class RowLock:
         self.released = False
         deadline = time.monotonic() + 30
         while True:
-            holder = run_sql(probe)[-1][0]
+            rows = run_sql(probe)
+            holder = rows[-1][0] if rows else "0"
             if holder != "0":
                 self.connection = int(holder)
                 return
@@ -89,10 +95,27 @@ class RowLock:
         保持 False（再调用会重试 KILL），不因后台线程恰好结束而被吞掉。调用方自己批量 KILL 后把 released 置 True，再调用
         release 只等线程并核对。"""
         if not self.released:
+            if is_sqlserver():
+                # KILL 后 SQL Server 可能很快复用同一个 SPID 给本探针连接。
+                # 先确认目标仍是其它活动会话，避免把自己的探针误当成持锁会话。
+                active = run_sql(
+                    f"SELECT COUNT(*) FROM sys.dm_exec_sessions "
+                    f"WHERE session_id = {self.connection} AND session_id <> @@SPID;",
+                    rewrite=False,
+                )[-1][0]
+                if active == "0":
+                    self.released = True
+                    self.thread.join(timeout=60)
+                    if self.thread.is_alive():
+                        raise AssertionError(f"持锁会话 {self.connection} 在 60 秒内没有结束")
+                    return
             try:
                 run_sql(f"KILL {self.connection};")
             except RuntimeError as error:
-                if "Unknown thread id" not in str(error):
+                message = str(error)
+                if "Unknown thread id" not in message and not (
+                    is_sqlserver() and "not an active process ID" in message
+                ):
                     raise
             self.released = True
         self.thread.join(timeout=60)

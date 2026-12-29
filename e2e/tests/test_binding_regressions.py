@@ -6,7 +6,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from e2e_support import (create_tenant, create_user, is_mariadb, is_postgres, request, root_admin, run_sql, server_bool, server_env,
+from e2e_support import (create_tenant, create_user, is_mariadb, is_postgres, is_sqlserver, request, root_admin, run_sql, server_bool, server_env,
                           sql_string)
 from test_auth_login import bearer
 from test_infra_sse import Stream, compact, connected_id, event_frame, new_admin
@@ -364,11 +364,11 @@ class BindingTest(Base):
             ("2099-01-01T10:20", "2099-01-01 10:20:00"),
             ("2099-01-01T10:20+08:00", server_wall(2099, 1, 1, 2, 20)),
             ("2099-01-01T02:20Z", server_wall(2099, 1, 1, 2, 20)),
-            # MySQL datetime 舍入到秒；PostgreSQL timestamp 存到微秒，超过微秒按微秒四舍五入
+            # MySQL datetime 舍入到秒；PostgreSQL timestamp 存到微秒，SQL Server datetime2 存到 7 位小数，超过精度按数据库规则舍入
             # （同 pgjdbc，固定 Java 实测 .123456789 存 .123457，见 test_php_datetime_precision）
             ("2099-01-01T10:20:30.123456789+08:00",
-             server_wall(2099, 1, 1, 2, 20, 30) + (".123457" if is_postgres() else "")),
-            ("2099-01-01T02:20:30.5Z", server_wall(2099, 1, 1, 2, 20, 30) + ".5" if is_postgres()
+             server_wall(2099, 1, 1, 2, 20, 30) + (".123457" if is_postgres() else ".1234570" if is_sqlserver() else "")),
+            ("2099-01-01T02:20:30.5Z", server_wall(2099, 1, 1, 2, 20, 30) + (".5" if is_postgres() else ".5000000" if is_sqlserver() else "") if is_postgres() or is_sqlserver()
              else server_wall(2099, 1, 1, 2, 20, 30 if is_mariadb() else 31)),
             ("2099-01-01T07:50:30+05:30[Asia/Kolkata]", server_wall(2099, 1, 1, 2, 20, 30)),
             # JDK 25 实测：进入 ISO 分支后偏移 Z 不区分大小写
