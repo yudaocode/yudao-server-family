@@ -130,13 +130,18 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
             # 快照读不等行锁，改在验证码提交后的日志插入处断开。
             blocker = block_sms_insert(self, "system_sms_log", mobile, 10)
             self.disconnected_send(mobile, blocker, "system_sms_log", "INSERT INTO")
+        elif env("E2E_DB_KIND") == "sqlserver":
+            # SQL Server 的模板查询可能命中服务缓存，无法像 MySQL 一样稳定观察到表锁等待。
+            # 改为挡住提交后的日志写入，仍验证验证码已提交、日志在断开后最终写入。
+            blocker = HeldSession("LOCK TABLES system_sms_log WRITE; DO SLEEP(10); UNLOCK TABLES;")
+            self.disconnected_send(mobile, blocker, "system_sms_log", "INSERT INTO")
         else:
             if is_postgres():
                 blocker = HeldSession("BEGIN; LOCK TABLE system_sms_template IN ACCESS EXCLUSIVE MODE; DO SLEEP(10); COMMIT;")
             else:
                 blocker = HeldSession("LOCK TABLES system_sms_template WRITE; DO SLEEP(10); UNLOCK TABLES;")
             # wait_blocked_update 用 LIKE 匹配。ORM 可显式列出字段，仍须等待同一张模板表。
-            self.disconnected_send(mobile, blocker, "system_sms_template", "SELECT % FROM")
+            self.disconnected_send(mobile, blocker, "system_sms_template", "SELECT" if env("E2E_DB_KIND") == "sqlserver" else "SELECT % FROM")
         self.assertEqual(self.counts(mobile), ("1", "0"), "断开时验证码已提交、发送日志尚未写入")
         self.assert_sent_once(mobile, blocker)
 

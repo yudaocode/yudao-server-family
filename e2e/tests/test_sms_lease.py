@@ -6,7 +6,7 @@ import time
 import unittest
 import urllib.request
 
-from e2e_support import block_sms_insert, env, is_postgres, root_admin, run_sql, sql_string, wait_blocked_update
+from e2e_support import block_sms_insert, env, is_postgres, is_sqlserver, root_admin, run_sql, sql_string, wait_blocked_update
 from test_auth_login import tenant_headers
 from test_system_admin import GatedSession, granted_user, ok
 from test_system_sms import CODE_TOO_FAST, new_ip, new_mobile
@@ -28,6 +28,12 @@ def send_code(mobile, ip, timeout=60):
 
 def current_row_lock_waits():
     """当前正在等待的 InnoDB 行锁数（Innodb_row_lock_current_waits）。"""
+    if is_sqlserver():
+        return int(run_sql(
+            "SELECT COUNT(*) FROM sys.dm_exec_requests r "
+            "CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t "
+            "WHERE r.session_id <> @@SPID AND r.wait_type LIKE 'LCK%' "
+            "AND LOWER(t.text) LIKE '%system_sms_code%';", rewrite=False)[0][0])
     return int(run_sql("SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_current_waits';")[0][1])
 
 
@@ -72,6 +78,16 @@ class SmsCodeSlowDatabaseTest(unittest.TestCase):
             self.addCleanup(held.close)
             held.wait_at_gate()
             holder = held.thread
+        elif is_sqlserver():
+            # SQL Server 没有 InnoDB 间隙锁，用表级排它锁挡住验证码插入，
+            # 仍通过应用锁标记持锁会话已就绪。
+            holder = threading.Thread(target=run_sql, args=(
+                "BEGIN; LOCK TABLES system_sms_code WRITE; "
+                f"DO GET_LOCK({sql_string(marker)}, 0); DO SLEEP({hold_seconds}); "
+                "UNLOCK TABLES; DO RELEASE_LOCK(" + sql_string(marker) + ");",))
+            holder.start()
+            wait_until(lambda: run_sql(f"SELECT IS_USED_LOCK({sql_string(marker)}) IS NOT NULL;", rewrite=False)[0][0] == "1"
+                       or not holder.is_alive(), 30, "后台会话没有就绪")
         else:
             if current_row_lock_waits() != 0:
                 self.skipTest("库里已有别的行锁等待，无法据此判断签发在等待")

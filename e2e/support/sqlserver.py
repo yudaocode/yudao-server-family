@@ -86,8 +86,9 @@ def lock_wait_sql(table, statement, holder=None):
     """查询正被行锁挡在该表上的语句数，参数同 e2e_support.wait_blocked_update。"""
     normalized = "LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(t.text, '\"', ''), '[', ''), ']', ''), CHAR(13), ''), CHAR(10), ' '))"
     if statement == "SELECT":
-        # 各端的表提示不同（XLOCK、UPDLOCK、REPEATABLEREAD），表后可能有别名
-        patterns = [f"%select %from {table} %with (%"]
+        # 普通快照读没有表提示，Java/Go 的事务查询会被 TABLOCKX 挡住；
+        # 按 FROM 表名定位，不能要求必须出现 WITH（只有加锁读才有表提示）。
+        patterns = [f"%select %from {table}%"]
     else:
         patterns = [f"%{statement.lower()} {table} %", f"%{statement.lower()} {table}(%"]
     like = " OR ".join(f"{normalized} LIKE '{pattern}'" for pattern in patterns)
@@ -105,6 +106,14 @@ def _statement(statement):
     """整条语句的改写：事务边界、等待、命名锁。"""
     if statement.upper() in ("BEGIN", "START TRANSACTION"):
         return "BEGIN TRANSACTION"
+    lock_tables = re.fullmatch(r"LOCK TABLES\s+([`\w]+)\s+(?:READ|WRITE)", statement, re.IGNORECASE)
+    if lock_tables:
+        # SQL Server 没有 LOCK TABLES。用一个显式事务中的表级排它锁保持同样的
+        # E2E 语义，让后续 INSERT/UPDATE 真正等待到该会话提交或回滚。
+        table = lock_tables.group(1).strip("`")
+        return f"BEGIN TRANSACTION; SELECT TOP (1) 1 AS e2e_lock FROM [{table}] WITH (TABLOCKX)"
+    if statement.upper() == "UNLOCK TABLES":
+        return "COMMIT TRANSACTION"
     sleep = re.fullmatch(r"DO SLEEP\((\d+(?:\.\d+)?)\)", statement)
     if sleep:
         return _delay(sleep.group(1))
@@ -112,6 +121,9 @@ def _statement(statement):
     if lock:
         return (f"EXEC sp_getapplock @Resource = '{lock.group(1)}', @LockMode = 'Exclusive', @LockOwner = 'Session', "
                 f"@LockTimeout = {int(lock.group(2)) * 1000}")
+    release = re.fullmatch(r"DO RELEASE_LOCK\('([^']+)'\)", statement)
+    if release:
+        return f"EXEC sp_releaseapplock @Resource = '{release.group(1)}', @LockOwner = 'Session'"
     insert = re.match(r"INSERT INTO ((?:system|infra)_\w+)\s*\(id,", statement, re.IGNORECASE)
     if insert:
         table = insert.group(1)
