@@ -30,6 +30,8 @@ def master_url():
 
 
 def jdbc_url(params=None):
+    if is_sqlserver():
+        return master_url()
     if params is None:
         params = "?encrypt=false" if is_sqlserver() else ("?sslmode=disable" if is_postgres() else \
             "?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"

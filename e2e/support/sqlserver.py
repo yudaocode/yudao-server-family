@@ -135,6 +135,12 @@ def _select_predicates(text):
         projection,
         flags=re.IGNORECASE,
     )
+    projection = re.sub(
+        r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*<>\s*('')",
+        lambda m: f"CASE WHEN {m.group(1)} <> {m.group(2)} THEN 1 ELSE 0 END",
+        projection,
+        flags=re.IGNORECASE,
+    )
     return match.group(1) + projection + match.group(3) + text[match.end():]
 
 
