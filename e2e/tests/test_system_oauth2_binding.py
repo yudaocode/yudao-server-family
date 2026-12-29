@@ -15,7 +15,7 @@ import unittest
 import urllib.parse
 import urllib.request
 
-from e2e_support import create_admin, create_tenant, env, is_postgres, redis_get, request, run_sql, sql_string
+from e2e_support import create_admin, create_tenant, env, is_postgres, is_sqlserver, redis_get, request, run_sql, sql_string
 from test_auth_login import bearer, login, tenant_headers
 from support.workflow_fixtures import ok
 
@@ -108,7 +108,7 @@ class OAuth2AdminTest(unittest.TestCase):
         ok(request("DELETE", f"/admin-api/system/oauth2-client/delete-list?ids={created}", headers=self.headers))
 
     def test_client_status_range_and_json_binding(self):
-        """状态按当前库的列范围（MySQL tinyint、PostgreSQL int2），数值与列表按 Jackson 2.21.4 绑定（JDK 17 实测）。"""
+        """状态按当前库的列范围（MySQL tinyint、PostgreSQL/SQL Server smallint），数值与列表按 Jackson 2.21.4 绑定（JDK 17 实测）。"""
         client_id = "e2e-o2b-" + self.suffix
         body = {"clientId": client_id, "secret": "e2e-secret", "name": client_id, "logo": "https://example.com/a.png",
                 "status": 0, "accessTokenValiditySeconds": 1800, "refreshTokenValiditySeconds": 43200,
@@ -135,7 +135,7 @@ class OAuth2AdminTest(unittest.TestCase):
                                  f"WHERE id = {created};"), [["1800", "1"]])
         result = request("PUT", "/admin-api/system/oauth2-client/update", headers=self.headers,
                          body=dict(body, id=created, status=200))
-        if is_postgres():
+        if is_postgres() or is_sqlserver():
             ok(result)
             status = "200"
         else:

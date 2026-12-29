@@ -11,8 +11,8 @@ usage() {
      传 --server-bin 时直接使用该文件、不构建；
   2. 在指定的 Docker context 新建专用的数据库（见 --db）与 Redis 容器，只绑定
      127.0.0.1 的随机端口，库名、账号、密码随机生成，用仓库根 sql/ 下对应的 ruoyi-vue-pro.sql
-     原样初始化（MariaDB 使用 MySQL 脚本）；PostgreSQL 和金仓 导入后按部署步骤执行
-     go/deploy/postgresql-after-import.sql，把 system_tenant_seq 推过已用的最大租户编号（原样脚本从 167
+     原样初始化（MariaDB 使用 MySQL 脚本）；PostgreSQL、金仓与 SQL Server 导入后按部署步骤执行
+     go/deploy/postgresql-after-import.sql 或 go/deploy/sqlserver-after-import.sql，把新建租户的编号推过已用的最大租户编号（原样脚本从 167
      开始，与种子角色的租户编号重叠；只前移、可重复执行）；
   3. 用白名单环境（env -i，只传 PATH、HOME、LANG、本脚本构造的连接串和 --server-env）在同一份库与 Redis
      上启动三个服务实例，验证码类型分别为 blockPuzzle（主实例）、clickWord、pictureWord；均监听
@@ -385,6 +385,11 @@ if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
   fi
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 elif [[ "$DB_KIND" == sqlserver ]]; then
+  if [[ $RAW_IMPORT -eq 0 ]]; then
+    AFTER_IMPORT_OUTPUT="$(sqlserver_cmd "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" -h -1 -W <"$REPO_ROOT/go/deploy/sqlserver-after-import.sql")" \
+      || fail "执行 go/deploy/sqlserver-after-import.sql 失败"
+    log "已执行 sqlserver-after-import.sql：${AFTER_IMPORT_OUTPUT//$'\n'/ }"
+  fi
   # SQL Server E2E 容器只提供自签名证书。连接仅绑定本机随机端口，显式关闭 TLS 避免旧镜像的负序列号证书被 Go TLS 解析拒绝。
   DATABASE_URL="sqlserver://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME?encrypt=disable"
 else
