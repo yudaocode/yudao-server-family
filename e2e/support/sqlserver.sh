@@ -44,7 +44,7 @@ SQL
 DECLARE @table sysname;
 DECLARE @sql nvarchar(max);
 DECLARE tables CURSOR LOCAL FAST_FORWARD FOR
-  SELECT DISTINCT OBJECT_NAME(object_id) FROM sys.identity_columns WHERE schema_id = SCHEMA_ID('dbo');
+  SELECT DISTINCT OBJECT_NAME(object_id) FROM sys.identity_columns WHERE OBJECT_SCHEMA_NAME(object_id) = 'dbo';
 OPEN tables;
 FETCH NEXT FROM tables INTO @table;
 WHILE @@FETCH_STATUS = 0
