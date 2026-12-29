@@ -43,8 +43,12 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
         """签发写库很慢（另一个会话挡住 system_sms_code 的插入 20 秒）时，同一手机号的第二个签发仍报发送过快：
         修订前的 10 秒 Redis 租约在写库期间过期，第二个签发查不到第一条、等挡锁结束后两条都写入。"""
         _, _, mobile = self.user_with_mobile()
-        if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
+        if env("E2E_DB_KIND") in ("tidb", "oceanbase", "opengauss"):
             blocker = block_sms_insert(self, "system_sms_code", mobile, 20)
+        elif env("E2E_DB_KIND") == "opengauss":
+            # GaussDB Kernel 对 SHARE 关系锁的等待视图不稳定，使用同一 Java 事务边界下
+            # 明确冲突所有访问的 ACCESS EXCLUSIVE，仍只断言真实未授予锁。
+            blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN ACCESS EXCLUSIVE MODE; DO SLEEP(20); COMMIT;")
         elif is_postgres():
             blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(20); COMMIT;")
         else:
@@ -114,8 +118,10 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
 
     def test_disconnect_before_commit_still_commits_and_sends(self):
         _, _, mobile = self.user_with_mobile()
-        if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
+        if env("E2E_DB_KIND") in ("tidb", "oceanbase", "opengauss"):
             blocker = block_sms_insert(self, "system_sms_code", mobile, 10)
+        elif env("E2E_DB_KIND") == "opengauss":
+            blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN ACCESS EXCLUSIVE MODE; DO SLEEP(10); COMMIT;")
         elif is_postgres():
             blocker = HeldSession("BEGIN; LOCK TABLE system_sms_code IN SHARE MODE; DO SLEEP(10); COMMIT;")
         else:
@@ -126,7 +132,7 @@ class SmsCodeTest(SmsCodeCases, unittest.TestCase):
 
     def test_disconnect_after_commit_still_sends_once(self):
         _, _, mobile = self.user_with_mobile()
-        if env("E2E_DB_KIND") in ("tidb", "oceanbase"):
+        if env("E2E_DB_KIND") in ("tidb", "oceanbase", "opengauss"):
             # 快照读不等行锁，改在验证码提交后的日志插入处断开。
             blocker = block_sms_insert(self, "system_sms_log", mobile, 10)
             self.disconnected_send(mobile, blocker, "system_sms_log", "INSERT INTO")

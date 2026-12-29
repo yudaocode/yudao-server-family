@@ -152,8 +152,20 @@ def postgres_lock_wait(holder=None, advisory=False):
         blocker = (f" AND w.block_sessionid = (SELECT sessionid FROM pg_stat_activity WHERE pid = {int(holder)})"
                    if holder is not None else "")
         kind = " AND w.wait_event = 'advisory'" if advisory else ""
-        return ("waiting AND EXISTS (SELECT 1 FROM pg_thread_wait_status w WHERE w.tid = pg_stat_activity.pid "
-                f"AND w.wait_status = 'acquire lock'{kind}{blocker})")
+        thread_wait = ("waiting AND EXISTS (SELECT 1 FROM pg_thread_wait_status w WHERE w.tid = pg_stat_activity.pid "
+                       f"AND w.wait_status = 'acquire lock'{kind}{blocker})")
+        # GaussDB Kernel 有些关系锁等待不写入 pg_thread_wait_status，且把 pg_stat_activity.state
+        # 报成 idle。pg_locks 仍会保留未授予的关系锁，按同一 relation 的 granted/ungranted
+        # 锁配对，补足该数据库的等待观测，不放宽对真实未授予锁的断言。
+        relation_wait = "" if advisory else (
+            "EXISTS (SELECT 1 FROM pg_locks waiting_lock JOIN pg_locks granted_lock ON granted_lock.locktype = waiting_lock.locktype "
+            "AND granted_lock.database IS NOT DISTINCT FROM waiting_lock.database AND granted_lock.relation IS NOT DISTINCT FROM waiting_lock.relation "
+            "AND granted_lock.page IS NOT DISTINCT FROM waiting_lock.page AND granted_lock.tuple IS NOT DISTINCT FROM waiting_lock.tuple "
+            "AND granted_lock.classid IS NOT DISTINCT FROM waiting_lock.classid AND granted_lock.objid IS NOT DISTINCT FROM waiting_lock.objid "
+            "AND granted_lock.objsubid IS NOT DISTINCT FROM waiting_lock.objsubid AND granted_lock.virtualxid IS NOT DISTINCT FROM waiting_lock.virtualxid "
+            "AND granted_lock.transactionid IS NOT DISTINCT FROM waiting_lock.transactionid WHERE waiting_lock.pid = pg_stat_activity.pid "
+            "AND waiting_lock.granted = false AND granted_lock.granted = true)")
+        return f"(({thread_wait}) OR ({relation_wait}))" if relation_wait else thread_wait
     blocker = f" AND {int(holder)} = ANY(pg_blocking_pids(pid))" if holder is not None else ""
     kind = " AND wait_event = 'advisory'" if advisory else ""
     return f"wait_event_type = 'Lock'{kind}{blocker}"
@@ -285,10 +297,16 @@ def block_sms_insert(case, table, mobile, seconds):
         insert = ("INSERT INTO system_sms_log (mobile, channel_id, channel_code, template_id, template_code, "
                   "template_type, template_content, template_params, api_template_id) "
                   f"VALUES ({target}, 0, '', 0, '', 1, '', '{{}}', '')")
-    run_sql(f"ALTER TABLE {table} ADD COLUMN e2e_mobile VARCHAR(11) AS (IF(mobile = {target}, mobile, NULL)) VIRTUAL;")
-    case.addCleanup(run_sql, f"ALTER TABLE {table} DROP COLUMN e2e_mobile;")
-    run_sql(f"CREATE UNIQUE INDEX e2e_block ON {table} (e2e_mobile);")
-    case.addCleanup(run_sql, f"DROP INDEX e2e_block ON {table};")
+    if env("E2E_DB_KIND") == "opengauss":
+        # GaussDB Kernel 的关系锁等待状态不稳定，使用同一事务中的唯一表达式索引
+        # 让目标 INSERT 等待未提交占位行，等待对象仍属于目标表且不放宽断言。
+        run_sql(f"CREATE UNIQUE INDEX e2e_block ON {table} ((CASE WHEN mobile = {target} THEN mobile END));")
+        case.addCleanup(run_sql, f"DROP INDEX e2e_block;")
+    else:
+        run_sql(f"ALTER TABLE {table} ADD COLUMN e2e_mobile VARCHAR(11) AS (IF(mobile = {target}, mobile, NULL)) VIRTUAL;")
+        case.addCleanup(run_sql, f"ALTER TABLE {table} DROP COLUMN e2e_mobile;")
+        run_sql(f"CREATE UNIQUE INDEX e2e_block ON {table} (e2e_mobile);")
+        case.addCleanup(run_sql, f"DROP INDEX e2e_block ON {table};")
     begin = "BEGIN PESSIMISTIC" if env("E2E_DB_KIND") == "tidb" else "BEGIN"
     session = HeldSession(f"{begin}; {insert}; DO SLEEP({seconds}); ROLLBACK;")
     case.addCleanup(session.join)
