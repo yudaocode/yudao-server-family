@@ -14,7 +14,7 @@ seed_startup_job() {
     return 0
   fi
 
-  if [[ "$kind" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
+  if [[ "$kind" =~ ^(postgresql|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|polardb)$ ]]; then
     id="nextval('infra_job_seq')"
   fi
   # SQL Server 的自增列不能写 NULL
