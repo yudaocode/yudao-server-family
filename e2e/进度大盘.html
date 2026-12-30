@@ -8,7 +8,7 @@
 </style>
 </head>
 <body><main>
-<header class="hero"><h1>Yudao Server Family · Framework / System / Infra 功能看板</h1><p>Java 契约：<code>yudao-boot-mini-jdk17</code> · <code>9be291b8976509ce2e5efd57f71c51f6abb2a510</code></p><p>快照：2026-12-30 · E2E 只是一个指标，模块完成还需要代码对齐、单测、Review 和数据库覆盖。</p><span class="pill">Rust</span><span class="pill">Go</span><span class="pill">Node.js</span><span class="pill">Python</span><span class="pill">.NET</span><span class="pill">PHP</span></header>
+<header class="hero"><h1>Yudao Server Family · Framework / System / Infra 功能看板</h1><p>Java 契约（外部引用，待本地复核）：<code>yudao-boot-mini-jdk17</code> · <code>9be291b8976509ce2e5efd57f71c51f6abb2a510</code></p><p>快照：2026-12-30 · E2E 只是一个指标，模块完成还需要代码对齐、单测、Review 和数据库覆盖。</p><span class="pill">Rust</span><span class="pill">Go</span><span class="pill">Node.js</span><span class="pill">Python</span><span class="pill">.NET</span><span class="pill">PHP</span></header>
 <div class="notice"><b>看板口径</b>：已完成必须同时满足实现、Java 契约对齐、单测、有效 E2E、Review、目标数据库覆盖六项门禁。条件跳过单独记录，环境阻塞不能转成失败或通过。代码存在不等于功能完成，单个数据库通过不等于六语言总体完成。</div>
 <div class="legend"><span class="state todo">未开始</span><span class="state dev">开发中</span><span class="state test">测试中</span><span class="state done">已完成</span><span class="state risk">差异 / 阻塞</span></div>
 
@@ -32,7 +32,7 @@
 <details class="card"><summary>.NET · System + Infra</summary><dl class="fields"><dt>Java 契约 / 实现</dt><dd>ASP.NET Framework、System、Infra 已有主库、SQL Server 和 MogDB 适配。</dd><dt>单测 / E2E / 数据库</dt><dd>MogDB 完整 477/477（20261230100405-a9c16e66），SSE 开启、OpenAPI、FTP/SFTP/S3 仍是条件缺口。</dd><dt>Review / 差异 / 下一步</dt><dd>Kestrel 请求防火墙、OAuth2 开放接口、社交登录多行 openid、RocketMQ 非法租户和故障场景待复核。</dd></dl></details>
 <details class="card"><summary>PHP · System + Infra</summary><dl class="fields"><dt>Java 契约 / 实现</dt><dd>ThinkPHP、ThinkORM、Workerman 主体已实现，含 Job、文件和实时通信。</dd><dt>单测 / E2E / 数据库</dt><dd>有主库集成、推送和 Workerman 专项，当前 main 缺同一批扩展库完整 HTTP E2E。</dd><dt>Review / 差异 / 下一步</dt><dd>补 MogDB/GaussDB/PolarDB、SSE 开启、网关停机、Channel 失败、多 Worker、Oracle、FTP/SFTP/S3 与最近 Review。</dd></dl></details>
 </section>
-<section class="column"><h3>已完成 <span class="state done">有效证据</span>
+<section class="column"><h3>已完成（E2E 执行维度） <span class="state done">局部证据</span>
 <details class="card"><summary>Rust × GaussDB / MogDB / PolarDB 公共主链路</summary><dl class="fields"><dt>Java 契约 / 实现</dt><dd>System、Infra 登录、权限、租户、短信慢锁、Job、文件、代码生成、WebSocket 等主链路。</dd><dt>E2E / 数据库</dt><dd>Rust × GaussDB 477/477；MogDB 477/477；PolarDB 470/470，均无失败或阻塞。</dd><dt>Review / 差异</dt><dd>这是数据库组合验收完成，不代表 Framework 全部能力或六语言总体完成。</dd><dt>证据</dt><dd class="e">9414aefe、169127e5、3c3ad3ef、26e0df0c。</dd></dl></details>
 <details class="card"><summary>Python × GaussDB / PolarDB 公共主链路</summary><dl class="fields"><dt>Java 契约 / 实现</dt><dd>System、Infra 主链路及短信、Job、文件、代码生成、WebSocket。</dd><dt>E2E / 数据库</dt><dd>GaussDB 477/477；PolarDB 470/470，均无失败或阻塞。</dd><dt>差异 / 证据</dt><dd>同时区审计专项明确跳过，未放宽断言。提交：6c0541ec、2df5c8e8。</dd></dl></details>
 <details class="card"><summary>Node.js × GaussDB / PolarDB 公共主链路</summary><dl class="fields"><dt>Java 契约 / 实现</dt><dd>System、Infra 主链路及短信、Job、文件、代码生成、WebSocket。</dd><dt>E2E / 数据库</dt><dd>GaussDB 477/477；PolarDB 470/470，均无失败或阻塞。</dd><dt>差异 / 证据</dt><dd>同时区审计专项明确跳过。提交：e6c8ccf9、4991974c。</dd></dl></details>
