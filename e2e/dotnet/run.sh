@@ -22,7 +22,7 @@ usage() {
 选项：
   --server-dll PATH       已发布的 Yudao.Server.dll；不传时现场发布
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss；用例里按 MySQL 写的 SQL 由 e2e_support.run_sql 改写
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss 或 mogdb；用例里按 MySQL 写的 SQL 由 e2e_support.run_sql 改写
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4 或 mariadb:11.4
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
@@ -64,7 +64,7 @@ while [[ $# -gt 0 ]]; do
     --docker-context) TESTDB_DOCKER_CONTEXT="${2:?--docker-context 需要参数}"; shift 2 ;;
     --db)
       TESTDB_DB_KIND="${2:?--db 需要参数}"
-      [[ "$TESTDB_DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo 或 opengauss" >&2; exit 2; }
+      [[ "$TESTDB_DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|kingbase|highgo|opengauss|mogdb)$ ]] || { echo "--db 只能是 mysql、mariadb、tidb、oceanbase、postgresql、kingbase、highgo、opengauss 或 mogdb" >&2; exit 2; }
       shift 2 ;;
     --mysql-image) TESTDB_MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --postgres-image) TESTDB_POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
@@ -269,7 +269,7 @@ set +e
     E2E_BASE_URL_CLICK_WORD="$BASE_URL_CLICK_WORD" \
     E2E_BASE_URL_PICTURE_WORD="$BASE_URL_PICTURE_WORD" \
     E2E_DOCKER_CONTEXT="$TESTDB_DOCKER_CONTEXT" \
-    E2E_DB_KIND="$TESTDB_DB_KIND" \
+    E2E_DB_KIND="$TESTDB_DIALECT" \
     E2E_DB_CONTAINER="${TIDB_CLIENT_ID:-$TESTDB_DB_CONTAINER_ID}" \
     E2E_DB_NAME="$TESTDB_DB_NAME" \
     E2E_DB_PORT="$TESTDB_DB_PORT" \

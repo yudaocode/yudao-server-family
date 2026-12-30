@@ -169,7 +169,7 @@ testdb_start() {
   local init_sql
   case "$TESTDB_DIALECT" in
     mysql|mariadb|tidb) init_sql="$TESTDB_REPO_ROOT/sql/mysql/ruoyi-vue-pro.sql" ;;
-    postgresql|kingbase|opengauss|highgo|oceanbase|sqlserver) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DIALECT/ruoyi-vue-pro.sql" ;;
+    postgresql|kingbase|opengauss|highgo|oceanbase|mogdb|gaussdb|vastbase|sqlserver) init_sql="$TESTDB_REPO_ROOT/sql/$TESTDB_DIALECT/ruoyi-vue-pro.sql" ;;
     *) testdb_log "未知数据库 $TESTDB_DB_KIND"; return 1 ;;
   esac
   [[ -f "$init_sql" ]] || { testdb_log "找不到初始化脚本 $init_sql"; return 1; }

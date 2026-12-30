@@ -1,6 +1,6 @@
 # .NET 实现约定
 
-继承[根规范](../AGENTS.md)，这里只写 .NET（C#）的做法。令牌、提交后副作用等家族约定以 [Rust 规范](../rust/AGENTS.md)和 [Go 规范](../go/AGENTS.md)的对应章节为准，本文件写 .NET 的落点和要额外防的坑。验收进度和未验项见 [e2e/进度.md](../e2e/进度.md)。
+继承[根规范](../AGENTS.md)，这里只写 .NET（C#）的做法。令牌、提交后副作用等家族约定以 [Rust 规范](../rust/AGENTS.md)和 [Go 规范](../go/AGENTS.md)的对应章节为准，本文件写 .NET 的落点和要额外防的坑。验收进度和未验项见 [e2e/进度.md](../e2e/进度.md)。.NET HTTP E2E 运行器支持 MySQL、PostgreSQL、MariaDB、TiDB、OceanBase、金仓、瀚高、openGauss 和 MogDB，运行器传给公共夹具的是归一化后的 SQL 方言（MogDB 归为 `opengauss`）；数据库组合没有实跑证据时不得写成已支持。
 
 ## 1. 范围与技术栈
 
