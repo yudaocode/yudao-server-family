@@ -34,9 +34,6 @@ import { byIds, type Job, type JobFilter, type JobPageQuery, JobRepository } fro
 
 const logger = getLogger('job');
 
-/** get_next_times 的 count 上限。Java 按 count 预分配列表并逐个计算，没有上限；这里超过时按系统异常。 */
-const MAX_NEXT_TIMES = 10_000;
-
 /** 写库前算出的第一次触发，写库成功后按它调度（applyPlanned）。 */
 interface FirePlan {
   expression: string;
@@ -402,7 +399,7 @@ export class JobService {
 
   /**
    * JobController#getJobNextTimes：任务不存在返回空列表；表达式不能解析时按系统异常（CronUtils 抛
-   * IllegalArgumentException），count 为负数同样（ArrayList 的容量不合法）。
+   * IllegalArgumentException），count 为负数同样（ArrayList 的容量不合法）。Java 没有额外的 count 上限。
    */
   async getJobNextTimes(id: bigint, count: number): Promise<Date[]> {
     const job = await this.getJob(id);
@@ -417,9 +414,6 @@ export class JobService {
     }
     if (count < 0) {
       throw new SystemError(`Illegal Capacity: ${count}`);
-    }
-    if (count > MAX_NEXT_TIMES) {
-      throw new SystemError(`count ${count} 超过上限 ${MAX_NEXT_TIMES}`);
     }
     return nextTimes(cron, Date.now(), count, this.scheduler.zoneOffsets()).map((millis) => new Date(millis));
   }

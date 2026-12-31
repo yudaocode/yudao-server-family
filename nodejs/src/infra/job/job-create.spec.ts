@@ -34,4 +34,26 @@ describe('创建任务查重（JobMapper#selectByHandlerName 是 selectOne）', 
     expect(one).toMatchObject({ code: 1_001_001_001 });
     expect(await create(2)).toBeInstanceOf(SystemError);
   });
+
+  it('查询后续执行时间不额外限制 count（对齐 Java CronUtils）', async () => {
+    const job = {
+      id: 1n,
+      name: '每秒任务',
+      status: 1,
+      handlerName: 'h',
+      handlerParam: null,
+      cronExpression: '0/1 * * * * ?',
+      retryCount: 0,
+      retryInterval: 0,
+      monitorTimeout: 0,
+      createTime: new Date(),
+    } as Job;
+    const repository = {
+      selectById: () => Promise.resolve(job),
+    } as unknown as JobRepository;
+    const scheduler = new JobScheduler({} as never, 'Asia/Shanghai', [{ name: 'h', execute: () => Promise.resolve(null) }]);
+    const service = new JobService({ manager: {} } as unknown as DataSource, repository, new ZoneClock('Asia/Shanghai'), scheduler);
+
+    await expect(service.getJobNextTimes(1n, 10_001)).resolves.toHaveLength(10_001);
+  });
 });
