@@ -13,7 +13,7 @@ export class TenantSaveReqVO implements SelfChecking {
   @Field('string', notNull('联系人不能为空'))
   contactName!: string | null;
 
-  @Field('string')
+  @Field('string', pattern(/^(\d{11})?$/, '联系手机必须是 11 位数字'))
   contactMobile!: string | null;
 
   @Field('integer', notNull('租户状态'))
