@@ -6,11 +6,12 @@ usage() {
   cat <<'EOF'
 用法：e2e/python/run.sh [选项]
 
-在本轮专用的数据库（MySQL、MariaDB、TiDB、PostgreSQL 或金仓）与 Redis 上运行 Python 服务的测试（当前没有浏览器用例）。每次运行：
-  1. 在 python/ 下 uv sync --frozen（依赖以 uv.lock 为准，虚拟环境 python/.venv）；
+在本轮专用的数据库（MySQL、MariaDB、TiDB、PostgreSQL、金仓或 SQL Server）与 Redis 上运行 Python 服务的测试（当前没有浏览器用例）。每次运行：
+  1. 在 python/ 下 uv sync --frozen（SQL Server 额外启用 sqlserver，可选依赖以 uv.lock 为准，虚拟环境 python/.venv）；
   2. 在指定的 Docker context 新建专用的数据库与 Redis 容器，只绑定 127.0.0.1 的随机端口，
      库名、账号、密码随机生成，用仓库根 sql/ 中对应的 ruoyi-vue-pro.sql
-     原样初始化；PostgreSQL 和金仓 导入后按部署步骤执行 python/deploy/postgresql-after-import.sql，
+     原样初始化；PostgreSQL 和金仓导入后按部署步骤执行 python/deploy/postgresql-after-import.sql，SQL Server 导入后执行
+     python/deploy/sqlserver-after-import.sql，
      把 system_tenant_seq 推过已用的最大租户编号（原样脚本从 167 开始，与种子角色的租户编号重叠；只前移、可重复执行，
      见 python/AGENTS.md 第 13 节）；
   3. 按 --suite 运行：
@@ -26,7 +27,7 @@ usage() {
 选项：
   --suite NAME            integration、e2e 或 all，默认 e2e
   --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
-                          opengauss、mogdb、gaussdb 或 vastbase（PostgreSQL 系的 integration 只跑标了 postgresql 的用例）
+                          opengauss、mogdb、gaussdb、vastbase 或 sqlserver（PostgreSQL 系的 integration 只跑标了 postgresql 的用例）
   --pattern GLOB          只运行匹配的 HTTP 用例文件，默认 test_*.py
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4、mariadb:11.4 或 pingcap/tidb:v8.5.8
@@ -86,7 +87,7 @@ while [[ $# -gt 0 ]]; do
       shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase)$ ]] || { echo "--db 不支持 ${DB_KIND}（见 --help）" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|sqlserver)$ ]] || { echo "--db 不支持 ${DB_KIND}（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --pattern)
       TEST_PATTERN="${2:?--pattern 需要参数}"
@@ -173,7 +174,7 @@ PY
 
 source "$REPO_ROOT/e2e/support/kingbase.sh"
 source "$REPO_ROOT/e2e/support/compatible-db.sh"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb)$ ]]; then
+if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb|sqlserver)$ ]]; then
   configure_compatible_db
 elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
@@ -216,6 +217,20 @@ CONTAINER_ID=""
 REDIS_CONTAINER_ID=""
 SERVER_PIDS=()
 SUCCEEDED=0
+# mssql-python 在 macOS 的 ODBC 动态库不会自动搜索 Homebrew 的 OpenSSL，白名单环境要显式传入。
+MSSQL_ENV=()
+if [[ "$DB_KIND" == sqlserver ]]; then
+  # 白名单环境不带系统动态库；Rust provider 自带 ODBC 依赖，避免 macOS 上 msodbcsql18 找不到 OpenSSL。
+  MSSQL_ENV+=("MSSQL_PYTHON_NATIVE_PROVIDER=mssql-odbc")
+fi
+if [[ "$DB_KIND" == sqlserver && "$(uname -s)" == Darwin ]]; then
+  for openssl_lib in /opt/homebrew/opt/openssl@3/lib /usr/local/opt/openssl@3/lib; do
+    if [[ -d "$openssl_lib" ]]; then
+      MSSQL_ENV+=("DYLD_LIBRARY_PATH=$openssl_lib")
+      break
+    fi
+  done
+fi
 
 mkdir -p "$RUN_DIR"
 chmod 700 "$RUN_DIR"
@@ -314,6 +329,7 @@ for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
     break
   fi
 done
+[[ "$DB_KIND" == sqlserver ]] && sync_args+=(--extra sqlserver)
 (cd -- "$PY_DIR" && "$UV_CMD" sync "${sync_args[@]}") >"$RUN_DIR/uv-sync.log" 2>&1 \
   || { cat "$RUN_DIR/uv-sync.log" >&2; fail "uv sync --frozen 失败"; }
 SERVER_PYTHON="$PY_DIR/.venv/bin/python"
@@ -350,6 +366,8 @@ db_query() {
   if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     (export PGPASSWORD="$DB_PASSWORD"; docker_cmd exec -e PGPASSWORD "$CONTAINER_ID" \
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
+  elif [[ "$DB_KIND" == sqlserver ]]; then
+    sqlserver_query "$1"
   else
     (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
       "$MYSQL_CLIENT" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
@@ -373,6 +391,8 @@ if [[ "$DB_KIND" =~ ^(kingbase|highgo|opengauss)$ ]]; then
   DB_VERSION="$(db_query 'SELECT version()')"
 elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
+elif [[ "$DB_KIND" == sqlserver ]]; then
+  DB_VERSION="SQL Server $(db_query "SELECT SERVERPROPERTY('ProductVersion')")"
 else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
@@ -395,6 +415,11 @@ if [[ "$DB_KIND" =~ ^(postgresql|kingbase|highgo|opengauss)$ ]]; then
     log "已执行 postgresql-after-import.sql，system_tenant_seq 由 $SEQ_BEFORE 变为 $(db_query 'SELECT last_value, is_called FROM system_tenant_seq' | tr '|' ' ')（$(grep -o 'system_tenant_seq next=[0-9]* used=[0-9]*' "$RUN_DIR/after-import.log" || true)）"
   fi
   DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
+elif [[ "$DB_KIND" == sqlserver ]]; then
+  AFTER_IMPORT_OUTPUT="$(sqlserver_cmd "$DB_USER" "$DB_PASSWORD" -d "$DB_NAME" -h -1 -W <"$PY_DIR/deploy/sqlserver-after-import.sql")" \
+    || fail "执行 python/deploy/sqlserver-after-import.sql 失败"
+  log "已执行 sqlserver-after-import.sql：${AFTER_IMPORT_OUTPUT//$'\n'/ }"
+  DATABASE_URL="sqlserver://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME?encrypt=false&trustServerCertificate=true"
 else
   DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 fi
@@ -446,6 +471,7 @@ run_integration() {
   (
     cd -- "$PY_DIR"
     env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
+      "${MSSQL_ENV[@]}" \
       YUDAO_TEST_DATABASE_URL="$DATABASE_URL" \
       YUDAO_TEST_REDIS_URL="$REDIS_URL" \
       YUDAO_TEST_CAPTCHA_ENABLE="$CAPTCHA_ENABLE" \
@@ -466,6 +492,7 @@ start_server() {
     cd -- "$PY_DIR"
     exec env -i \
       PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
+      "${MSSQL_ENV[@]}" \
       YUDAO_DATABASE_URL="$DATABASE_URL" \
       YUDAO_REDIS_URL="$REDIS_URL" \
       YUDAO_SERVER_ADDR="127.0.0.1:0" \
