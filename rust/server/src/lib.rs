@@ -5,7 +5,7 @@ mod openapi;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::middleware::from_fn_with_state;
+use axum::middleware::{from_fn, from_fn_with_state};
 use sea_orm::DatabaseConnection;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
@@ -13,7 +13,7 @@ use yudao_framework::apilog::{ApiLog, api_log};
 use yudao_framework::db::{SchemaCheckError, check_columns, check_sequences};
 use yudao_framework::security;
 use yudao_framework::sse::{SseConfig, SseMessageSender};
-use yudao_framework::web::MAX_REQUEST_BODY_BYTES;
+use yudao_framework::web::{MAX_REQUEST_BODY_BYTES, request_firewall};
 use yudao_framework::websocket::{WebSocketConfig, WebSocketMessageSender};
 use yudao_module_infra::api::{DbApiLogWriter, SseSenderApi, WebSocketSenderApi};
 use yudao_module_infra::{CodegenBackend, CodegenSettings, InfraCtx, JobScheduler};
@@ -135,7 +135,8 @@ pub fn assemble(ctx: Ctx, options: AppOptions) -> App {
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(from_fn_with_state(api_logger.clone(), api_log))
         .layer(cors())
-        .layer(TraceLayer::new_for_http().make_span_with(request_span));
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(from_fn(request_firewall));
     App {
         router,
         scheduler,

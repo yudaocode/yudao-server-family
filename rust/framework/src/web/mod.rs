@@ -6,6 +6,7 @@ mod binding;
 mod client;
 mod datetime;
 mod exception;
+mod firewall;
 mod json;
 mod page;
 mod response;
@@ -19,6 +20,7 @@ pub use binding::{
 pub use client::{ClientInfo, RequestMeta};
 pub use datetime::parse_date_time;
 pub(crate) use exception::{body_read_error, multipart_error};
+pub use firewall::request_firewall;
 pub use json::jackson;
 pub use page::paginate;
 pub use text::TextBody;

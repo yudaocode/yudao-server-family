@@ -32,8 +32,7 @@
   - 租户：原样导入根 SQL 后 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为 167～172 的角色，首次创建租户报「已经存在名为【租户管理员】的角色」，与 Java 相同；Rust 启动时只记警告、照常启动，部署方导入后执行上述脚本即可第一次创建成功（种子角色不变）。
 - 操作日志的差异字段按 Java 属性名排序输出，Java 的实际顺序未逐一对照。
 - 登录日志写库前按列宽截断：`username` 50 个字符，`user_agent` 512（`system/src/logger/login_log.rs`）；`user_ip` 不截断。Java 不截断，超长时写库失败（按源码核对）。
-- 请求防火墙：只有文件下载接口检查路径，拒绝 `%2f`、`.` 与 `..` 段和不能解码的转义（`infra/src/file/handler.rs`）。Java 由 Spring Security 与 Tomcat 对全部请求检查，下面几种返回 400，Rust 没有实现：
-  - 路径含 `//`、分号、反斜杠、`%2e`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029。
+- 请求防火墙：在全局路由层按 Java 的 Tomcat 与 Spring Security `StrictHttpFirewall` 检查方法、原始路径和查询串；拒绝项返回空 400，CONNECT 返回 501。连接器层由 Hyper 负责解析不合法的 HTTP 请求目标，Rust 自有检查覆盖编码分隔符、控制字符、未编码保留字符、坏百分号编码及 `//`、`.`、`..` 路径段。
   - DELETE、GET、HEAD、OPTIONS、PATCH、POST、PUT 以外的请求方法。
   - 路径与查询串里未编码的双引号、尖括号、方括号、花括号等字符。
 - API 日志：`operate_module`、`operate_name` 与 `@ApiAccessLog` 配置取自固定 Java 控制器生成的路由表（`framework/src/apilog/routes_gen.rs`，与 Go 参照逐条一致），过滤器阶段结束与没有匹配到路由时同 Java 不写；参数配置的 `value`、文件登记的 `url`、客户端密钥、社交授权码与 state、短信验证码按家族约定在请求参数里多删（同 Go 第 13 节，认证失败、404、405 时按路径同样删除），Java 原样记录；`trace_id` 为空。错误日志的异常类、文件、方法、行号取系统异常的产生位置（`Error::internal` 的调用处，`?` 转换时为 `?` 所在行）：类名是函数所在的 Rust 模块路径（如 `yudao_module_infra::config::service`），方法名按调用栈的调试符号解析（没有调试符号时为 `<unknown>`、类名按源文件路径推断），文件名是 `.rs` 文件；异常栈只有这一帧加错误链（`Caused by:`），没有 Java 的完整调用栈。
