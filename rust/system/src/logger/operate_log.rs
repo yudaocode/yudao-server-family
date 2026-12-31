@@ -25,10 +25,6 @@ pub(crate) mod log_type {
     pub(crate) const SYSTEM_ROLE: &str = "SYSTEM 角色";
 }
 
-fn truncate(value: &str, max: usize) -> String {
-    value.chars().take(max).collect()
-}
-
 async fn create<C: ConnectionTrait>(
     db: &C,
     tenant: &TenantCtx,
@@ -43,13 +39,13 @@ async fn create<C: ConnectionTrait>(
         r#type: Set(log.log_type.to_owned()),
         sub_type: Set(log.sub_type.to_owned()),
         biz_id: Set(log.biz_id),
-        action: Set(truncate(&log.action, 2000)),
+        action: Set(log.action),
         success: Set(true),
         extra: Set(String::new()),
         request_method: Set(Some(caller.meta.method.clone())),
-        request_url: Set(Some(truncate(&caller.meta.url, 255))),
+        request_url: Set(Some(caller.meta.url.clone())),
         user_ip: Set(Some(caller.meta.client.ip.clone())),
-        user_agent: Set(Some(truncate(&caller.meta.client.user_agent, 512))),
+        user_agent: Set(Some(caller.meta.client.user_agent.clone())),
         creator: Set(caller.operator()),
         updater: Set(caller.operator()),
         create_time: Set(now),

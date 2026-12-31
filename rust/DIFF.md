@@ -31,7 +31,6 @@
   - 令牌：刷新令牌与访问令牌同 Java 一样从 `system_oauth2_access_token_seq` 取主键（`OAuth2RefreshTokenDO`、`OAuth2AccessTokenDO` 的 `@KeySequence`）。早先 Rust 按表名从 `system_oauth2_refresh_token_seq` 给刷新令牌取主键，这样写过的库里刷新令牌的主键可能越过共用序列；落后时报错退出（Java 同样的库在签发时主键冲突、登录报 500）。回退到这类旧版本前，停掉现版写入方后执行 `rust/deploy/postgresql-before-rollback.sql`，把不再使用的 `system_oauth2_refresh_token_seq` 推过刷新令牌表的最大编号。
   - 租户：原样导入根 SQL 后 `system_tenant_seq` 从 167 开始，而种子 `system_role` 已有 `tenant_id` 为 167～172 的角色，首次创建租户报「已经存在名为【租户管理员】的角色」，与 Java 相同；Rust 启动时只记警告、照常启动，部署方导入后执行上述脚本即可第一次创建成功（种子角色不变）。
 - 操作日志的差异字段按 Java 属性名排序输出，Java 的实际顺序未逐一对照。
-- 操作日志写库前按列宽截断：`action` 2000 个字符，`request_url` 255，`user_agent` 512（`system/src/logger/operate_log.rs`）；`user_ip` 不截断。Java 不截断，超长时写库失败，只丢这条日志，业务结果不受影响（`user_agent` 超长已实跑）。
 - 登录日志写库前按列宽截断：`username` 50 个字符，`user_agent` 512（`system/src/logger/login_log.rs`）；`user_ip` 不截断。Java 不截断，超长时写库失败（按源码核对）。
 - 请求防火墙：只有文件下载接口检查路径，拒绝 `%2f`、`.` 与 `..` 段和不能解码的转义（`infra/src/file/handler.rs`）。Java 由 Spring Security 与 Tomcat 对全部请求检查，下面几种返回 400，Rust 没有实现：
   - 路径含 `//`、分号、反斜杠、`%2e`、`%25`、`%5c`、`%00`、`%0a`、`%0d`、编码的 U+2028、U+2029。
