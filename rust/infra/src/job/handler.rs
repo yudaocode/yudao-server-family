@@ -38,7 +38,7 @@ pub(crate) fn admin_router() -> Router<InfraCtx> {
             )
             .route("/infra/job/get", get(get_job))
             .route("/infra/job/page", get(get_job_page))
-            .route("/infra/job/get_next_times", get(get_job_next_times))
+            .route("/infra/job/get-next-times", get(get_job_next_times))
             .route("/infra/job-log/get", get(get_job_log))
             .route("/infra/job-log/page", get(get_job_log_page))
             .route(
@@ -242,7 +242,7 @@ async fn export_job(
     ExcelFile::write("定时任务.xls", sheet).await
 }
 
-#[utoipa::path(get, path = "/admin-api/infra/job/get_next_times", tag = "管理后台 - 定时任务", summary = "获得定时任务的下 n 次执行时间", params(("id" = i64, Query), ("count" = Option<i32>, Query)), responses((status = 200, body = CommonResult<Vec<i64>>)))]
+#[utoipa::path(get, path = "/admin-api/infra/job/get-next-times", tag = "管理后台 - 定时任务", summary = "获得定时任务的下 n 次执行时间", params(("id" = i64, Query), ("count" = Option<i32>, Query)), responses((status = 200, body = CommonResult<Vec<i64>>)))]
 async fn get_job_next_times(
     auth: Authorize,
     State(ctx): State<InfraCtx>,

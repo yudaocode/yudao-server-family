@@ -662,7 +662,7 @@ async fn integer_params_out_of_range() {
             "infra/job/update-status?id=1&status=",
             "status",
         ),
-        (Method::GET, "infra/job/get_next_times?id=1&count=", "count"),
+        (Method::GET, "infra/job/get-next-times?id=1&count=", "count"),
         (
             Method::PUT,
             "infra/api-error-log/update-status?id=1&processStatus=",
@@ -886,7 +886,7 @@ async fn job_crud_trigger_retry_and_clean() {
     let next = admin
         .get(
             &app,
-            &format!("/admin-api/infra/job/get_next_times?id={id}&count=3"),
+            &format!("/admin-api/infra/job/get-next-times?id={id}&count=3"),
         )
         .await;
     assert_eq!(ok(&next).as_array().unwrap().len(), 1, "2099 年只触发一次");
@@ -909,7 +909,7 @@ async fn job_crud_trigger_retry_and_clean() {
     let next = admin
         .get(
             &app,
-            &format!("/admin-api/infra/job/get_next_times?id={id}"),
+            &format!("/admin-api/infra/job/get-next-times?id={id}"),
         )
         .await;
     assert_eq!(ok(&next).as_array().unwrap().len(), 5);
@@ -1112,7 +1112,7 @@ async fn job_crud_trigger_retry_and_clean() {
     let next = admin
         .get(
             &app,
-            &format!("/admin-api/infra/job/get_next_times?id={id}"),
+            &format!("/admin-api/infra/job/get-next-times?id={id}"),
         )
         .await;
     assert_eq!(ok(&next), &json!([]));

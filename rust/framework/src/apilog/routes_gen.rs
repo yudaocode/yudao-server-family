@@ -120,7 +120,7 @@ pub(super) static JAVA_ROUTES: &[(&str, JavaRoute)] = &[
     ("GET /admin-api/infra/job-log/page", JavaRoute { module: "管理后台 - 定时任务日志", name: "获得定时任务日志分页", operate_type: -1, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
     ("GET /admin-api/infra/job/export-excel", JavaRoute { module: "管理后台 - 定时任务", name: "导出定时任务 Excel", operate_type: 5, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
     ("GET /admin-api/infra/job/get", JavaRoute { module: "管理后台 - 定时任务", name: "获得定时任务", operate_type: -1, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
-    ("GET /admin-api/infra/job/get_next_times", JavaRoute { module: "管理后台 - 定时任务", name: "获得定时任务的下 n 次执行时间", operate_type: -1, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
+    ("GET /admin-api/infra/job/get-next-times", JavaRoute { module: "管理后台 - 定时任务", name: "获得定时任务的下 n 次执行时间", operate_type: -1, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
     ("GET /admin-api/infra/job/page", JavaRoute { module: "管理后台 - 定时任务", name: "获得定时任务分页", operate_type: -1, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
     ("GET /admin-api/infra/redis/get-monitor-info", JavaRoute { module: "管理后台 - Redis 监控", name: "获得 Redis 监控信息", operate_type: -1, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
     ("GET /admin-api/infra/sse/get-config", JavaRoute { module: "管理后台 - SSE", name: "获得 SSE 配置", operate_type: -1, disabled: false, request_disabled: false, sanitize_keys: &[], tenant_ignore: false }),
