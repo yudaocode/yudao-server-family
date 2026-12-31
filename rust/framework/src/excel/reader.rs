@@ -365,6 +365,11 @@ mod tests {
             ("a,b,n\n\r\n,,\n", vec![row(None, None, None)]),
             // 重名的表头取第一列
             ("a,a\n1,2", vec![row(Some("1"), None, None)]),
+            // 未加引号字段的内部空格和制表符保留，只去掉两端 Java trim 字符。
+            (
+                "a,b,n\n left  middle\tinner ,right,1",
+                vec![row(Some("left  middle\tinner"), Some("right"), Some(1))],
+            ),
             (
                 "a,b,n\n\"x \"\"y\"\", z\nw\" ,b\"c,\" 7 \"",
                 vec![row(Some("x \"y\", z\nw"), Some("b\"c"), Some(7))],

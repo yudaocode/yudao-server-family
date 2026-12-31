@@ -34,8 +34,9 @@ pub(super) fn read_records(content: &[u8]) -> Result<Vec<Vec<String>>, String> {
         let end = loop {
             match chars.next() {
                 end @ (None | Some(',' | '\r' | '\n')) => break end,
+                // 未加引号字段保留内部空白；只有引号闭合后的尾随空白才忽略。
                 Some(c) if !quoted => value.push(c),
-                Some(c) if is_java_whitespace(c) => {}
+                Some(c) if quoted && is_java_whitespace(c) => {}
                 Some(_) => {
                     return Err(format!(
                         "CSV 第 {} 条记录的双引号之后有多余字符",
