@@ -135,7 +135,7 @@ export class JobController {
 
   @ApiQuery({ name: 'id', type: 'integer' })
   @ApiQuery({ name: 'count', type: 'integer', required: false })
-  @Route('GET', '/infra/job/get_next_times', requirePermission('infra:job:query'))
+  @Route('GET', '/infra/job/get-next-times', requirePermission('infra:job:query'))
   async getJobNextTimes(@Ctx() ctx: WebContext): Promise<CommonResult<Date[]>> {
     const id = ctx.requiredLong('id');
     const count = ctx.defaultInt('count', DEFAULT_NEXT_TIMES);

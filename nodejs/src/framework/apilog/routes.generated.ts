@@ -120,7 +120,7 @@ export const JAVA_ROUTES: Readonly<Record<string, RouteMeta>> = {
   'GET /admin-api/infra/job-log/page': { module: '管理后台 - 定时任务日志', name: '获得定时任务日志分页', operateType: -1 },
   'GET /admin-api/infra/job/export-excel': { module: '管理后台 - 定时任务', name: '导出定时任务 Excel', operateType: 5 },
   'GET /admin-api/infra/job/get': { module: '管理后台 - 定时任务', name: '获得定时任务', operateType: -1 },
-  'GET /admin-api/infra/job/get_next_times': { module: '管理后台 - 定时任务', name: '获得定时任务的下 n 次执行时间', operateType: -1 },
+  'GET /admin-api/infra/job/get-next-times': { module: '管理后台 - 定时任务', name: '获得定时任务的下 n 次执行时间', operateType: -1 },
   'GET /admin-api/infra/job/page': { module: '管理后台 - 定时任务', name: '获得定时任务分页', operateType: -1 },
   'GET /admin-api/infra/redis/get-monitor-info': { module: '管理后台 - Redis 监控', name: '获得 Redis 监控信息', operateType: -1 },
   'GET /admin-api/infra/sse/get-config': { module: '管理后台 - SSE', name: '获得 SSE 配置', operateType: -1 },

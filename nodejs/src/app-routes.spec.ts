@@ -15,5 +15,7 @@ describe('API 访问日志的路由元数据', () => {
     const missing = api.filter((route) => !hasRouteMeta(route.method, route.path)).map((route) => `${route.method} ${route.path}`);
     // 漏登记时访问日志没有模块、操作名，@ApiAccessLog 的配置与有意多删的键也会失效
     expect(missing).toEqual([]);
+    expect(hasRouteMeta('GET', '/admin-api/infra/job/get-next-times')).toBe(true);
+    expect(hasRouteMeta('GET', '/admin-api/infra/job/get_next_times')).toBe(false);
   });
 });

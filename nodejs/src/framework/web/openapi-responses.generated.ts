@@ -187,7 +187,7 @@ export const RESPONSE_DATA: Readonly<Record<string, SchemaObject | { $ref: strin
   'GET /admin-api/infra/job-log/get': { $ref: '#/components/schemas/JobLogRespVO' },
   'GET /admin-api/infra/job-log/page': { type: 'object', properties: { list: { type: 'array', items: { $ref: '#/components/schemas/JobLogRespVO' } }, total: LONG_SCHEMA } },
   'GET /admin-api/infra/job/get': { $ref: '#/components/schemas/JobRespVO' },
-  'GET /admin-api/infra/job/get_next_times': { type: 'array', items: TIME_SCHEMA },
+  'GET /admin-api/infra/job/get-next-times': { type: 'array', items: TIME_SCHEMA },
   'GET /admin-api/infra/job/page': { type: 'object', properties: { list: { type: 'array', items: { $ref: '#/components/schemas/JobRespVO' } }, total: LONG_SCHEMA } },
   'GET /admin-api/infra/redis/get-monitor-info': { $ref: '#/components/schemas/RedisMonitorRespVO' },
   'GET /admin-api/infra/sse/get-config': { $ref: '#/components/schemas/SseConfigRespVO' },
