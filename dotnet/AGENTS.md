@@ -388,8 +388,8 @@ e2e/run.sh dotnet --server-env YUDAO_SSE_ENABLE=true --server-env YUDAO_SSE_HEAR
   - 请求目标不以 `/` 开头、也不是绝对形式时，Java 返回 400（`GET *`、`GET p`、`GET p/ab` 实跑）。这里由 Kestrel 先拒绝，到不了这个中间件，响应体为空、不带 CORS 头。状态码分两种（按 ASP.NET Core 10.0.15 源码判断，没有实跑）：
     - 405：`OPTIONS` 以外的方法请求 `*`，`CONNECT` 以外的方法请求只含字母、数字和 `:.-[]@` 的目标（如 `GET p`、`GET localhost:80`）。
     - 400：其余写法，如 `GET p/ab`，状态码同 Java。
-  - `CONNECT`：Java 返回 501（实跑）；这里按方法不允许返回 400（按源码判断，没有实跑）。
-  - `OPTIONS *`：Java 返回 200、空响应体和 `Allow` 头，不进应用（实跑）；这里中间件放行，继续进入后面的中间件与路由（按源码判断，Kestrel 上的响应没有实跑）。
+  - `CONNECT`：Java 返回 501（实跑）；请求到达 `RequestFirewallMiddleware` 时现在返回 501，Kestrel 若在解析层先拒绝则仍以宿主响应为准，完整服务尚未实跑。
+  - `OPTIONS *`：Java 返回 200、空响应体和 `Allow: GET,CONNECT`，不进应用（实跑）；中间件现在在应用层直接返回同样响应，完整 Kestrel 链路尚未实跑。
 - LOCAL 读取时不存在或是目录返回 404；命名管道等特殊文件没有单独处理，打开时会阻塞（Go 按打开后的句柄判断，只读普通文件）。
 - 上传路径的日期按服务时区（`YUDAO_TIME_ZONE`），Java 按 JVM 默认时区。下载的 `Content-Type` 在识别类型后补 `;charset=UTF-8`，已有 MIME `charset` 参数时保留原值；代码生成 ZIP 同样返回 `application/zip;charset=UTF-8`，与 Java 实际响应一致（`server.servlet.encoding.force: true`，实跑）。
 - `removeUrlQuery` 照 Go：控制字符、主机不合法（`[` 开头没有 `]`、括号内不是 IPv6、括号后不是 `:端口`）与端口不是数字按系统异常「文件 URL 无法解析」（文案不带原地址；hutool `URLUtil#url` 会改按文件路径解析，E2E `test_unparsable_file_url_error_hides_url` 按家族规则要求系统异常），其余写法按 `java.net.URL` 的宽松规则去掉查询串、片段与用户信息；没有 scheme 的值照 Java 退回 `file:` 加工作目录。只对照了 Java 探针里的样本。

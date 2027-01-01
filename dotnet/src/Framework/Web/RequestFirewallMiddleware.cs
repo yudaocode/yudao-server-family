@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Http.Features;
 namespace Yudao.Framework.Web;
 
 /// <summary>
-/// Tomcat 与 Spring Security StrictHttpFirewall 对请求方法和请求目标的检查：命中时直接返回 HTTP 400、空响应体，不进入路由。
+/// Tomcat 与 Spring Security StrictHttpFirewall 对请求方法和请求目标的检查：命中时直接返回错误响应、空响应体，不进入路由。
 /// Java 的状态码相同；响应体在方法被拒时为空，在路径被拒时是 Tomcat 的错误页或 401 的 JSON，这里不区分。
 /// 除未编码的字符外，只查原始请求目标里查询串之前的路径：
 /// <list type="bullet">
@@ -32,6 +32,18 @@ internal sealed class RequestFirewallMiddleware(RequestDelegate next)
 
     public Task InvokeAsync(HttpContext context)
     {
+        var target = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
+        if (context.Request.Method == "OPTIONS" && target == "*")
+        {
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            context.Response.Headers.Allow = "GET,CONNECT";
+            return Task.CompletedTask;
+        }
+        if (context.Request.Method == "CONNECT")
+        {
+            context.Response.StatusCode = StatusCodes.Status501NotImplemented;
+            return Task.CompletedTask;
+        }
         if (context.Request.Method is not ("DELETE" or "GET" or "HEAD" or "OPTIONS" or "PATCH" or "POST" or "PUT")
             || HasIllegalChar(context.Request.QueryString.Value) || Rejects(RawPath(context)))
         {

@@ -64,7 +64,6 @@ public class RequestFirewallTests
     [InlineData("/admin-api/infra/file/1/get/C:/x.png")]
     [InlineData("/admin-api/system/tenant/simple-list/")]
     [InlineData("http://127.0.0.1:48080/admin-api/a/b?x=//")]
-    [InlineData("*")]
     public async Task PassesNormalPaths(string target)
     {
         var (_, routed) = await InvokeAsync(target);
@@ -98,6 +97,7 @@ public class RequestFirewallTests
     [InlineData("PATCH", true)]
     [InlineData("POST", true)]
     [InlineData("PUT", true)]
+    [InlineData("CONNECT", false)]
     [InlineData("TRACE", false)]
     [InlineData("PROPFIND", false)]
     [InlineData("FOO", false)]
@@ -106,7 +106,20 @@ public class RequestFirewallTests
     {
         var (context, routed) = await InvokeAsync("/admin-api/system/user/page", method);
         Assert.Equal(passed, routed);
-        Assert.Equal(passed ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        var expectedStatus = method == "CONNECT"
+            ? StatusCodes.Status501NotImplemented
+            : passed ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest;
+        Assert.Equal(expectedStatus, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task OptionsAsteriskReturnsAllowWithoutRouting()
+    {
+        var (context, routed) = await InvokeAsync("*", "OPTIONS");
+        Assert.False(routed);
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        Assert.Equal("GET,CONNECT", context.Response.Headers.Allow.ToString());
+        Assert.Equal(0, context.Response.Body.Length);
     }
 
     [Fact]
