@@ -49,7 +49,8 @@
 <h2>三、最近证据收口</h2>
 <div class="matrix"><table><thead><tr><th>范围</th><th>实现证据</th><th>测试证据</th><th>当前判定</th><th>剩余限制</th></tr></thead><tbody>
 <tr><td>Framework 映射</td><td class="e">c767d3a1</td><td>六语言源码目录与入口职责扫描</td><td><span class="state test">测试中</span></td><td>映射已记录，单测、Review、开启项与故障场景仍需分别验收。</td></tr>
-<tr><td>CSV / Excel / multipart</td><td class="e">4217b133、83283b2a</td><td>Rust Framework 189 passed；Go multipart 5 项与 Web 包回归通过；Go HTTP 小集 7/7</td><td><span class="state done">定向已通过</span></td><td>不代表六语言所有数据库与外置存储协议全量通过。</td></tr>
+<tr><td>CSV / Excel / multipart</td><td class="e">4217b133、689a52cc、a3f8cbd0、83283b2a</td><td>六语言用户导入均有 CSV reader 与单测或固定 Java 样本；Rust Framework 189 passed；Go multipart 5 项与 Web 包回归通过；Go HTTP 小集 7/7；PHP/.NET 及多库定向 HTTP 也有记录</td><td><span class="state test">定向已核对</span></td><td>实现和单测不等于六语言、全数据库用户导入 HTTP 全量验收；外置存储协议仍按条件记录。</td></tr>
+<tr><td>近期数据库兼容收口</td><td class="e">f4f4180c、84e02394</td><td>Python MogDB 分区脚本改用 <code>pg_inherits</code>；SQL Server 文件与通知列宽按固定 Java jdk17 对齐；静态 smoke、checker 与单测通过</td><td><span class="state test">静态已收口</span></td><td>当前 Docker daemon/context 不可用，MogDB 与 SQL Server 真库定向回归尚未执行，不能标为真库通过。</td></tr>
 <tr><td>操作日志 / 请求防火墙</td><td class="e">fdf0d001、e67852f5</td><td>Rust 防火墙 2/2；HTTP 文件小集 run 20261231184530-404dff06 为 31/31</td><td><span class="state done">定向已通过</span></td><td>尚未替代八库全量 HTTP E2E。</td></tr>
 <tr><td>Job / MQ</td><td>Job `monitor_timeout` 与 Java 同为仅存取；MQ 保留既有 Event 与可选适配</td><td>JobScheduler 4/4；MQ 历史框架专项已有记录</td><td><span class="state test">证据未收口</span></td><td>真实外部 MQ、非法租户和跨语言联调仍未全覆盖。</td></tr>
 <tr><td>文件协议</td><td>LOCAL、DB、FTP、SFTP、S3/MinIO 源码与异常语义已审计</td><td>LOCAL/DB 有主链路证据；外置协议未提供服务时保持条件跳过</td><td><span class="state test">测试中</span></td><td>需专用 FTP/SFTP/S3 服务后再做真实协议定向回归。</td></tr>
