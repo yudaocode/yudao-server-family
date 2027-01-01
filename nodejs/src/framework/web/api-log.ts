@@ -73,7 +73,7 @@ export function apiLogMiddleware(options: ApiLogOptions): RequestHandler {
 
 /**
  * 请求处理结束时调用一次 done（Java 在过滤器链返回后写访问日志，记的是处理器的真实结果，与客户端是否已断开无关）：
- *   - 正常结束：响应写完后的 'close'；
+ *   - 正常结束：响应写完后的 'finish'；
  *   - 客户端提前断开：'close' 先到，这时处理器可能还在执行，等它调用 `response.end`（写出结果或错误）之后再记。
  * 处理器始终不调用 `end` 时不记：挂起的请求 Java 的过滤器链同样不返回；流式响应断开后走 `destroy` 不调用 `end` 时 Java 会记，
  * 当前没有流式路由（见 AGENTS.md）。
@@ -107,6 +107,9 @@ function watchCompletion(request: Request, response: Response, done: () => void)
       logger.debug({ path: request.path }, '客户端在响应前断开，访问日志等处理结束后再记');
     }
   });
+  // keep-alive 响应不会在每个请求完成时触发 close。文件下载直接调用 response.end，必须以 finish
+  // 作为正常请求结束信号，否则访问日志会丢失。
+  response.once('finish', fire);
 }
 
 /** 匹配到处理器：pattern 为路由模式（含 /admin-api 前缀）。 */
