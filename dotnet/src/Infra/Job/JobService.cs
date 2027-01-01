@@ -46,7 +46,7 @@ public interface IJobService
 
     /// <summary>
     /// JobController#getJobNextTimes：任务不存在返回空列表；表达式不能解析时按系统异常（CronUtils 抛 IllegalArgumentException），
-    /// count 为负数同样（ArrayList 的容量不合法）；超过 <see cref="JobService.MaxNextTimes"/> 时按系统异常。
+    /// count 为负数同样（ArrayList 的容量不合法）。Java 没有额外的正数上限。
     /// </summary>
     Task<List<DateTime>> GetJobNextTimesAsync(long id, int count);
 }
@@ -68,9 +68,6 @@ public interface IJobService
 internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, JobScheduler scheduler, IConnectionMultiplexer redis,
     ILogger<JobService> logger) : IJobService, IDisposable
 {
-    /// <summary>get_next_times 的 count 上限。Java 按 count 预分配列表并逐个计算，没有上限；超过时按系统异常。</summary>
-    internal const int MaxNextTimes = 10_000;
-
     /// <summary>写库出错后重读任务的时限。</summary>
     internal static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(10);
 
@@ -529,7 +526,7 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
         return NextTimes(job.CronExpression, count);
     }
 
-    /// <summary>CronUtils#getNextTimes：先解析表达式，再校验 count（负数、超过上限）；返回服务时区的墙上时间。</summary>
+    /// <summary>CronUtils#getNextTimes：先解析表达式，再校验负数 count；返回服务时区的墙上时间。</summary>
     internal List<DateTime> NextTimes(string expression, int count)
     {
         CronExpression cron;
@@ -544,10 +541,6 @@ internal sealed partial class JobService(DbFactory dbFactory, AppClock clock, Jo
         if (count < 0)
         {
             throw new InvalidOperationException("Illegal Capacity: " + count);
-        }
-        if (count > MaxNextTimes)
-        {
-            throw new InvalidOperationException("count " + count + " 超过上限 " + MaxNextTimes);
         }
         var times = cron.GetNextTimes(DateTimeOffset.FromUnixTimeMilliseconds(clock.NowMillis()), count);
         return [.. times.Select(time => clock.FromEpochMilli(time.ToUnixTimeMilliseconds()))];

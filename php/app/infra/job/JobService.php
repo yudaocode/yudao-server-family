@@ -26,9 +26,6 @@ use think\db\PDOConnection;
  */
 final class JobService
 {
-    /** get_next_times 的 count 上限（Java 没有上限，很大的值会长时间计算并占满内存，同 Go）。 */
-    public const int MAX_NEXT_TIMES = 10_000;
-
     public function __construct(
         private readonly ConnectionInterface $conn,
         private readonly JobRepository $repository,
@@ -185,8 +182,7 @@ final class JobService
     }
 
     /**
-     * JobController#getJobNextTimes：任务不存在返回空列表；表达式不能解析、count 为负数（ArrayList 的容量不合法）与超过
-     * 上限时按系统异常。
+     * JobController#getJobNextTimes：任务不存在返回空列表；表达式不能解析、count 为负数（ArrayList 的容量不合法）时按系统异常。
      *
      * @return list<\DateTimeImmutable>
      */
@@ -204,10 +200,6 @@ final class JobService
         if ($count < 0) {
             throw new \RuntimeException('Illegal Capacity: ' . $count);
         }
-        if ($count > self::MAX_NEXT_TIMES) {
-            throw new \RuntimeException('count ' . $count . ' 超过上限 ' . self::MAX_NEXT_TIMES);
-        }
-
         return $cron->nextTimes($this->config->now(), $count, $this->config->zone());
     }
 

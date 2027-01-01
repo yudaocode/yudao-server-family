@@ -54,8 +54,6 @@ from app.infra.models.tables import job
 
 logger = logging.getLogger(__name__)
 
-# get_next_times 的 count 上限。Java 按 count 预分配列表并逐个计算，没有上限；这里超过时按系统异常
-MAX_NEXT_TIMES = 10_000
 # 写库出错、提交与否不确定时，重读任务的时限（秒）
 REFRESH_TIMEOUT = 10.0
 # 等待其它实例释放同名处理器命名锁的时限（秒）
@@ -491,7 +489,7 @@ class JobService:
 
     async def get_job_next_times(self, job_id: int, count: int) -> list[int]:
         """JobController#getJobNextTimes：任务不存在返回空列表；表达式不能解析时按系统异常（CronUtils 抛
-        IllegalArgumentException），count 为负数同样（ArrayList 的容量不合法），超过上限同样。返回毫秒时间戳。"""
+        IllegalArgumentException），count 为负数同样（ArrayList 的容量不合法）。返回毫秒时间戳。"""
         found = await self.get_job(job_id)
         if found is None:
             return []
@@ -502,8 +500,6 @@ class JobService:
             raise JobNextTimesError(f"CRON 表达式 {expression!r} 不正确") from error
         if count < 0:
             raise JobNextTimesError(f"Illegal Capacity: {count}")
-        if count > MAX_NEXT_TIMES:
-            raise JobNextTimesError(f"count {count} 超过上限 {MAX_NEXT_TIMES}")
         now = self._db.now()
         zone = self._scheduler.zone
         # 计算在线程里进行：count 大或表达式稀疏时不卡事件循环；表达式在线程里重新解析，不与调度共享状态

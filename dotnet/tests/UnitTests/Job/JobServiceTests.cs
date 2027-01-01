@@ -125,12 +125,20 @@ public class JobServiceTests
 
     [Theory]
     [InlineData("0 0 12 * * ?", -1)]
-    [InlineData("0 0 12 * * ?", 10_001)]
     [InlineData("bad", 5)]
     public void NextTimesRejectsBadArguments(string expression, int count)
     {
         using var service = NewService();
         Assert.Throws<InvalidOperationException>(() => service.NextTimes(expression, count));
+    }
+
+    [Theory]
+    [InlineData(10_000)]
+    [InlineData(10_001)]
+    public void NextTimesAllowsCountAboveTenThousand(int count)
+    {
+        using var service = NewService();
+        Assert.Equal(count, service.NextTimes("0/1 * * * * ?", count).Count);
     }
 
     [Fact]

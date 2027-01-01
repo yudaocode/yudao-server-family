@@ -467,12 +467,12 @@ final class JobServiceTest extends IntegrationTestCase
         self::assertSame('04:30:00', $times[0]->format('H:i:s'));
         self::assertSame([], $service->getJobNextTimes($id, 0));
         self::assertSame([], $service->getJobNextTimes(999_999_999, 5));
-        foreach ([-1, JobService::MAX_NEXT_TIMES + 1] as $count) {
-            try {
-                $service->getJobNextTimes($id, $count);
-                self::fail('count ' . $count . ' 应按系统异常失败');
-            } catch (\RuntimeException) {
-            }
+        self::assertCount(10_000, $service->getJobNextTimes($id, 10_000));
+        self::assertCount(10_001, $service->getJobNextTimes($id, 10_001));
+        try {
+            $service->getJobNextTimes($id, -1);
+            self::fail('负数 count 应按系统异常失败');
+        } catch (\RuntimeException) {
         }
     }
 

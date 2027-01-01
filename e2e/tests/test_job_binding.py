@@ -129,7 +129,8 @@ class JobWriteTest(unittest.TestCase):
             self.assertEqual(len(call("GET", "/infra/job/get-next-times", id=job_id, count=2)["data"]), 2)
             self.assertEqual(call("GET", "/infra/job/get-next-times", id=job_id, count=0), ok([]))
             self.assertEqual(call("GET", "/infra/job/get-next-times", id=job_id, count=-1), SYSTEM_ERROR)
-            self.assertEqual(call("GET", "/infra/job/get-next-times", id=job_id, count=10_001), SYSTEM_ERROR)
+            self.assertEqual(len(call("GET", "/infra/job/get-next-times", id=job_id, count=10_000)["data"]), 10_000)
+            self.assertEqual(len(call("GET", "/infra/job/get-next-times", id=job_id, count=10_001)["data"]), 10_001)
             self.assertEqual(call("GET", "/infra/job/get-next-times", id=999_999_999), ok([]))
             self.assertEqual(call("GET", "/infra/job/get-next-times"), error(400, "请求参数缺失:id"))
 
