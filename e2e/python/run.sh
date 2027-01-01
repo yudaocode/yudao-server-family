@@ -412,7 +412,7 @@ elif [[ "$DB_KIND" == postgresql ]]; then
 elif [[ "$DB_KIND" == sqlserver ]]; then
   DB_VERSION="SQL Server $(db_query "SELECT SERVERPROPERTY('ProductVersion')")"
 elif [[ "$DB_KIND" == oracle ]]; then
-  ORACLE_VERSION_QUERY="SELECT version FROM product_component_version WHERE product LIKE 'Oracle Database' FETCH FIRST 1 ROWS ONLY"
+  ORACLE_VERSION_QUERY="SELECT banner FROM v\$version WHERE banner LIKE 'Oracle%' FETCH FIRST 1 ROWS ONLY"
   DB_VERSION="Oracle $(db_query "$ORACLE_VERSION_QUERY")"
 else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
