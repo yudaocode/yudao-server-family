@@ -96,7 +96,7 @@ public sealed class JobController(IJobService jobService, ExcelExporter excel) :
     }
 
     [EndpointSummary("获得定时任务的下 n 次执行时间")]
-    [HttpGet("get_next_times")]
+    [HttpGet("get-next-times")]
     [PreAuthorize("infra:job:query")]
     public async Task<CommonResult<List<DateTime>>> GetJobNextTimesAsync([RequestParam("id")] long id,
         [RequestParam("count", Required = false, DefaultValue = "5")] int count) =>

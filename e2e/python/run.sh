@@ -471,7 +471,7 @@ run_integration() {
   (
     cd -- "$PY_DIR"
     env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
-      "${MSSQL_ENV[@]}" \
+      "${MSSQL_ENV[@]+"${MSSQL_ENV[@]}"}" \
       YUDAO_TEST_DATABASE_URL="$DATABASE_URL" \
       YUDAO_TEST_REDIS_URL="$REDIS_URL" \
       YUDAO_TEST_CAPTCHA_ENABLE="$CAPTCHA_ENABLE" \
@@ -492,7 +492,7 @@ start_server() {
     cd -- "$PY_DIR"
     exec env -i \
       PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$RUN_DIR" LANG="${LANG:-C.UTF-8}" \
-      "${MSSQL_ENV[@]}" \
+      "${MSSQL_ENV[@]+"${MSSQL_ENV[@]}"}" \
       YUDAO_DATABASE_URL="$DATABASE_URL" \
       YUDAO_REDIS_URL="$REDIS_URL" \
       YUDAO_SERVER_ADDR="127.0.0.1:0" \

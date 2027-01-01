@@ -30,7 +30,7 @@ class JobPreviewTest(unittest.TestCase):
     def preview(self, cron):
         job_id = self.create(cron)
         self.assertEqual(call("PUT", "/infra/job/update-status", id=job_id, status=2), ok(True))
-        times = call("GET", "/infra/job/get_next_times", id=job_id, count=14)
+        times = call("GET", "/infra/job/get-next-times", id=job_id, count=14)
         self.assertEqual(times["code"], 0, times)
         dates = [datetime.datetime.fromtimestamp(t / 1000, SERVER_ZONE) for t in times["data"]]
         self.assertEqual(len(dates), 14)

@@ -140,7 +140,7 @@ func (h *Handler) Register(routes web.RouteGroup) {
 		web.QueryParam("status", "integer", false),
 		web.QueryParam("handlerName", "string", false),
 		web.Result[web.PageResult[JobRespVO]]())
-	routes.Handle(http.MethodGet, "/infra/job/get_next_times", web.RequirePermission("infra:job:query"), h.nextTimes,
+	routes.Handle(http.MethodGet, "/infra/job/get-next-times", web.RequirePermission("infra:job:query"), h.nextTimes,
 		web.QueryParam("id", "integer", true),
 		web.QueryParam("count", "integer", false),
 		web.Result[[]web.Time]())

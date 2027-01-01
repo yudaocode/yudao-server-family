@@ -200,7 +200,7 @@ def register(routes: RouteGroup, service: JobService, dicts: DictApi) -> None:
 
     @routes.route(
         "GET",
-        "/infra/job/get_next_times",
+        "/infra/job/get-next-times",
         require_permission("infra:job:query"),
         summary="获得定时任务的下 n 次执行时间",
         query={"id": int, "count": int | None},

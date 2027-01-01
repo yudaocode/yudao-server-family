@@ -126,7 +126,7 @@ internal static class ApiRoutes
         ["GET /admin-api/infra/job-log/page"] = new("管理后台 - 定时任务日志", "获得定时任务日志分页"),
         ["GET /admin-api/infra/job/export-excel"] = new("管理后台 - 定时任务", "导出定时任务 Excel", OperateType: 5),
         ["GET /admin-api/infra/job/get"] = new("管理后台 - 定时任务", "获得定时任务"),
-        ["GET /admin-api/infra/job/get_next_times"] = new("管理后台 - 定时任务", "获得定时任务的下 n 次执行时间"),
+        ["GET /admin-api/infra/job/get-next-times"] = new("管理后台 - 定时任务", "获得定时任务的下 n 次执行时间"),
         ["GET /admin-api/infra/job/page"] = new("管理后台 - 定时任务", "获得定时任务分页"),
         ["GET /admin-api/infra/redis/get-monitor-info"] = new("管理后台 - Redis 监控", "获得 Redis 监控信息"),
         ["GET /admin-api/infra/sse/get-config"] = new("管理后台 - SSE", "获得 SSE 配置"),

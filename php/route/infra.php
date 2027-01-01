@@ -83,7 +83,7 @@ return static function (RouteTable $admin, RouteTable $app): void {
     $admin->post('/infra/job/sync', [JobController::class, 'syncJob'], Access::permission('infra:job:create'));
     $admin->get('/infra/job/get', [JobController::class, 'getJob'], Access::permission('infra:job:query'));
     $admin->get('/infra/job/page', [JobController::class, 'getJobPage'], Access::permission('infra:job:query'));
-    $admin->get('/infra/job/get_next_times', [JobController::class, 'getJobNextTimes'], Access::permission('infra:job:query'));
+    $admin->get('/infra/job/get-next-times', [JobController::class, 'getJobNextTimes'], Access::permission('infra:job:query'));
     $admin->get('/infra/job/export-excel', [JobController::class, 'exportJobExcel'], Access::permission('infra:job:export'));
     $admin->get('/infra/job-log/get', [JobLogController::class, 'getJobLog'], Access::permission('infra:job:query'));
     $admin->get('/infra/job-log/page', [JobLogController::class, 'getJobLogPage'], Access::permission('infra:job:query'));

@@ -113,7 +113,7 @@ final class OpenApiDocumentTest extends TestCase
         self::assertSame(['array', 'null'], $data('/admin-api/system/post/simple-list')['type']);
         self::assertSame(['object', 'null'], $schemas['AuthLoginResult']['properties']['data']['type']);
         self::assertStringNotContainsString('"nullable":true', json_encode($doc, JSON_THROW_ON_ERROR));
-        self::assertSame('integer', $data('/admin-api/infra/job/get_next_times')['items']['type']);
+        self::assertSame('integer', $data('/admin-api/infra/job/get-next-times')['items']['type']);
         self::assertSame('object', $data('/admin-api/infra/codegen/detail')['properties']['columns']['items']['type']);
         self::assertSame(['object', 'null'], $schemas['FileConfigRespVO']['properties']['config']['type']);
         self::assertSame('binary', $paths['/admin-api/system/post/export-excel']['get']['responses']['200']['content']['application/vnd.ms-excel']['schema']['format']);

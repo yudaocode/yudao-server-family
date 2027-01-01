@@ -151,7 +151,7 @@ ROUTES: dict[str, Route] = {
     "GET /admin-api/infra/job-log/page": Route("管理后台 - 定时任务日志", "获得定时任务日志分页"),
     "GET /admin-api/infra/job/export-excel": Route("管理后台 - 定时任务", "导出定时任务 Excel", operate_type=5),
     "GET /admin-api/infra/job/get": Route("管理后台 - 定时任务", "获得定时任务"),
-    "GET /admin-api/infra/job/get_next_times": Route("管理后台 - 定时任务", "获得定时任务的下 n 次执行时间"),
+    "GET /admin-api/infra/job/get-next-times": Route("管理后台 - 定时任务", "获得定时任务的下 n 次执行时间"),
     "GET /admin-api/infra/job/page": Route("管理后台 - 定时任务", "获得定时任务分页"),
     "GET /admin-api/infra/redis/get-monitor-info": Route("管理后台 - Redis 监控", "获得 Redis 监控信息"),
     "GET /admin-api/infra/sse/get-config": Route("管理后台 - SSE", "获得 SSE 配置"),

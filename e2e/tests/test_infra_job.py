@@ -148,14 +148,14 @@ class JobCrudTest(unittest.TestCase):
             self.assertEqual(ids, sorted(ids, reverse=True))
 
             # 下次触发时间：每天 04:30，缺省 5 个
-            times = call("GET", "/infra/job/get_next_times", id=job_id)["data"]
+            times = call("GET", "/infra/job/get-next-times", id=job_id)["data"]
             self.assertEqual(len(times), 5)
             self.assertEqual({b - a for a, b in zip(times, times[1:])}, {86_400_000})
-            self.assertEqual(len(call("GET", "/infra/job/get_next_times", id=job_id, count=2)["data"]), 2)
-            self.assertEqual(call("GET", "/infra/job/get_next_times", id=job_id, count=0), ok([]))
-            self.assertEqual(call("GET", "/infra/job/get_next_times", id=job_id, count=-1), SYSTEM_ERROR)
-            self.assertEqual(call("GET", "/infra/job/get_next_times", id=999_999_999), ok([]))
-            self.assertEqual(call("GET", "/infra/job/get_next_times"), error(400, "请求参数缺失:id"))
+            self.assertEqual(len(call("GET", "/infra/job/get-next-times", id=job_id, count=2)["data"]), 2)
+            self.assertEqual(call("GET", "/infra/job/get-next-times", id=job_id, count=0), ok([]))
+            self.assertEqual(call("GET", "/infra/job/get-next-times", id=job_id, count=-1), SYSTEM_ERROR)
+            self.assertEqual(call("GET", "/infra/job/get-next-times", id=999_999_999), ok([]))
+            self.assertEqual(call("GET", "/infra/job/get-next-times"), error(400, "请求参数缺失:id"))
 
             # 删除：逻辑删除并写 updater；删除后处理器名可再用
             self.assertEqual(call("DELETE", "/infra/job/delete", id=job_id), ok(True))

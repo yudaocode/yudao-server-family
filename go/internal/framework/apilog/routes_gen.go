@@ -120,7 +120,7 @@ var javaRoutes = map[string]Route{
 	"GET /admin-api/infra/job-log/page":                                           {Module: "管理后台 - 定时任务日志", Name: "获得定时任务日志分页", OperateType: -1},
 	"GET /admin-api/infra/job/export-excel":                                       {Module: "管理后台 - 定时任务", Name: "导出定时任务 Excel", OperateType: 5},
 	"GET /admin-api/infra/job/get":                                                {Module: "管理后台 - 定时任务", Name: "获得定时任务", OperateType: -1},
-	"GET /admin-api/infra/job/get_next_times":                                     {Module: "管理后台 - 定时任务", Name: "获得定时任务的下 n 次执行时间", OperateType: -1},
+	"GET /admin-api/infra/job/get-next-times":                                     {Module: "管理后台 - 定时任务", Name: "获得定时任务的下 n 次执行时间", OperateType: -1},
 	"GET /admin-api/infra/job/page":                                               {Module: "管理后台 - 定时任务", Name: "获得定时任务分页", OperateType: -1},
 	"GET /admin-api/infra/redis/get-monitor-info":                                 {Module: "管理后台 - Redis 监控", Name: "获得 Redis 监控信息", OperateType: -1},
 	"GET /admin-api/infra/sse/get-config":                                         {Module: "管理后台 - SSE", Name: "获得 SSE 配置", OperateType: -1},

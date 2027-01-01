@@ -129,7 +129,7 @@ final class ApiRoutes
         'GET /admin-api/infra/job-log/page' => ['管理后台 - 定时任务日志', '获得定时任务日志分页', -1, false, false, []],
         'GET /admin-api/infra/job/export-excel' => ['管理后台 - 定时任务', '导出定时任务 Excel', 5, false, false, []],
         'GET /admin-api/infra/job/get' => ['管理后台 - 定时任务', '获得定时任务', -1, false, false, []],
-        'GET /admin-api/infra/job/get_next_times' => ['管理后台 - 定时任务', '获得定时任务的下 n 次执行时间', -1, false, false, []],
+        'GET /admin-api/infra/job/get-next-times' => ['管理后台 - 定时任务', '获得定时任务的下 n 次执行时间', -1, false, false, []],
         'GET /admin-api/infra/job/page' => ['管理后台 - 定时任务', '获得定时任务分页', -1, false, false, []],
         'GET /admin-api/infra/redis/get-monitor-info' => ['管理后台 - Redis 监控', '获得 Redis 监控信息', -1, false, false, []],
         'GET /admin-api/infra/sse/get-config' => ['管理后台 - SSE', '获得 SSE 配置', -1, false, false, []],
