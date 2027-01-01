@@ -6,7 +6,7 @@ usage() {
   cat <<'EOF'
 用法：e2e/python/run.sh [选项]
 
-在本轮专用的数据库（MySQL、MariaDB、TiDB、PostgreSQL、金仓或 SQL Server）与 Redis 上运行 Python 服务的测试（当前没有浏览器用例）。每次运行：
+在本轮专用的数据库（MySQL、MariaDB、TiDB、PostgreSQL、Oracle、金仓或 SQL Server）与 Redis 上运行 Python 服务的测试（当前没有浏览器用例）。每次运行：
   1. 在 python/ 下 uv sync --frozen（SQL Server 额外启用 sqlserver，可选依赖以 uv.lock 为准，虚拟环境 python/.venv）；
   2. 在指定的 Docker context 新建专用的数据库与 Redis 容器，只绑定 127.0.0.1 的随机端口，
      库名、账号、密码随机生成，用仓库根 sql/ 中对应的 ruoyi-vue-pro.sql
@@ -26,13 +26,14 @@ usage() {
 
 选项：
   --suite NAME            integration、e2e 或 all，默认 e2e
-  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、polardb、kingbase、highgo、
+  --db KIND               数据库：mysql（默认）、mariadb、tidb、oceanbase、postgresql、oracle、polardb、kingbase、highgo、
                           opengauss、mogdb、gaussdb、vastbase 或 sqlserver（PostgreSQL 系的 integration 只跑标了 postgresql 的用例）
   --pattern GLOB          只运行匹配的 HTTP 用例文件，默认 test_*.py
   --docker-context NAME   Docker context，默认 desktop-linux；忽略 DOCKER_HOST、DOCKER_CONTEXT
   --mysql-image IMAGE     MySQL 镜像，默认 mysql:8.4、mariadb:11.4 或 pingcap/tidb:v8.5.8
   --kingbase-image IMAGE  金仓 PG 模式镜像，默认按 Docker 架构选本地 V009R001C001B0025
   --postgres-image IMAGE  PostgreSQL 镜像，默认 postgres:17-alpine
+  --oracle-image IMAGE    Oracle 镜像，默认 gvenzl/oracle-free:23.7-slim-faststart（服务 FREEPDB1）
   --redis-image IMAGE     Redis 镜像，默认 redis:7-alpine
   --file-storage          启动本轮独立的 MinIO、FTP、SFTP 服务
   --server-env KEY=VALUE  追加给三个服务实例的环境变量（只允许 YUDAO_ 开头的非连接串配置，
@@ -67,6 +68,7 @@ DOCKER_CONTEXT_NAME="desktop-linux"
 MYSQL_IMAGE=""
 KINGBASE_IMAGE=""
 POSTGRES_IMAGE="postgres:17-alpine"
+ORACLE_IMAGE="gvenzl/oracle-free:23.7-slim-faststart"
 REDIS_IMAGE="redis:7-alpine"
 FILE_STORAGE=0
 SERVER_ENV=()
@@ -87,7 +89,7 @@ while [[ $# -gt 0 ]]; do
       shift 2 ;;
     --db)
       DB_KIND="${2:?--db 需要参数}"
-      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|sqlserver)$ ]] || { echo "--db 不支持 ${DB_KIND}（见 --help）" >&2; exit 2; }
+      [[ "$DB_KIND" =~ ^(mysql|mariadb|tidb|oceanbase|postgresql|oracle|polardb|kingbase|highgo|opengauss|mogdb|gaussdb|vastbase|sqlserver)$ ]] || { echo "--db 不支持 ${DB_KIND}（见 --help）" >&2; exit 2; }
       shift 2 ;;
     --pattern)
       TEST_PATTERN="${2:?--pattern 需要参数}"
@@ -98,6 +100,7 @@ while [[ $# -gt 0 ]]; do
     --mysql-image) MYSQL_IMAGE="${2:?--mysql-image 需要参数}"; shift 2 ;;
     --kingbase-image) KINGBASE_IMAGE="${2:?--kingbase-image 需要参数}"; shift 2 ;;
     --postgres-image) POSTGRES_IMAGE="${2:?--postgres-image 需要参数}"; shift 2 ;;
+    --oracle-image) ORACLE_IMAGE="${2:?--oracle-image 需要参数}"; shift 2 ;;
     --redis-image) REDIS_IMAGE="${2:?--redis-image 需要参数}"; shift 2 ;;
     --file-storage) FILE_STORAGE=1; shift ;;
     --server-env)
@@ -174,7 +177,13 @@ PY
 
 source "$REPO_ROOT/e2e/support/kingbase.sh"
 source "$REPO_ROOT/e2e/support/compatible-db.sh"
-if [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb|sqlserver)$ ]]; then
+if [[ "$DB_KIND" == oracle ]]; then
+  DB_PRODUCT="oracle"
+  DB_STARTER="start_oracle"
+  DB_IMAGE="$ORACLE_IMAGE"
+  INIT_SQL="$REPO_ROOT/sql/oracle/ruoyi-vue-pro.sql"
+  source "$REPO_ROOT/e2e/support/oracle.sh"
+elif [[ "$DB_KIND" =~ ^(highgo|opengauss|oceanbase|mogdb|gaussdb|vastbase|polardb|sqlserver)$ ]]; then
   configure_compatible_db
 elif [[ "$DB_KIND" == kingbase ]]; then
   INIT_SQL="$REPO_ROOT/sql/kingbase/ruoyi-vue-pro.sql"
@@ -330,6 +339,7 @@ for entry in "${SERVER_ENV[@]+"${SERVER_ENV[@]}"}"; do
   fi
 done
 [[ "$DB_KIND" == sqlserver ]] && sync_args+=(--extra sqlserver)
+[[ "$DB_KIND" == oracle ]] && sync_args+=(--extra oracle)
 (cd -- "$PY_DIR" && "$UV_CMD" sync "${sync_args[@]}") >"$RUN_DIR/uv-sync.log" 2>&1 \
   || { cat "$RUN_DIR/uv-sync.log" >&2; fail "uv sync --frozen 失败"; }
 SERVER_PYTHON="$PY_DIR/.venv/bin/python"
@@ -368,6 +378,13 @@ db_query() {
       psql -X -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1")
   elif [[ "$DB_KIND" == sqlserver ]]; then
     sqlserver_query "$1"
+  elif [[ "$DB_KIND" == oracle ]]; then
+    docker_cmd exec -i "$CONTAINER_ID" sqlplus -L -s /nolog <<SQL
+CONNECT ${DB_USER}/${DB_PASSWORD}@//localhost:1521/${ORACLE_SERVICE}
+SET HEADING OFF FEEDBACK OFF PAGESIZE 0
+$1
+EXIT;
+SQL
   else
     (export MYSQL_PWD="$DB_PASSWORD"; docker_cmd exec -e MYSQL_PWD "${TIDB_CLIENT_ID:-$CONTAINER_ID}" \
       "$MYSQL_CLIENT" --protocol=TCP -h127.0.0.1 -u"$DB_USER" -N -e "$1" "$DB_NAME")
@@ -393,6 +410,9 @@ elif [[ "$DB_KIND" == postgresql ]]; then
   DB_VERSION="PostgreSQL $(db_query 'SHOW server_version')"
 elif [[ "$DB_KIND" == sqlserver ]]; then
   DB_VERSION="SQL Server $(db_query "SELECT SERVERPROPERTY('ProductVersion')")"
+elif [[ "$DB_KIND" == oracle ]]; then
+  ORACLE_VERSION_QUERY="SELECT version FROM product_component_version WHERE product LIKE 'Oracle Database' FETCH FIRST 1 ROWS ONLY"
+  DB_VERSION="Oracle $(db_query "$ORACLE_VERSION_QUERY")"
 else
   DB_VERSION="$DB_KIND $(db_query 'SELECT VERSION()')"
 fi
@@ -420,6 +440,8 @@ elif [[ "$DB_KIND" == sqlserver ]]; then
     || fail "执行 python/deploy/sqlserver-after-import.sql 失败"
   log "已执行 sqlserver-after-import.sql：${AFTER_IMPORT_OUTPUT//$'\n'/ }"
   DATABASE_URL="sqlserver://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME?encrypt=false&trustServerCertificate=true"
+elif [[ "$DB_KIND" == oracle ]]; then
+  DATABASE_URL="oracle://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$ORACLE_SERVICE"
 else
   DATABASE_URL="mysql://$DB_URL_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME"
 fi
