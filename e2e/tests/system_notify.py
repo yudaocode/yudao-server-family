@@ -11,7 +11,7 @@
 - 模板参数的读取、toString 与写回 JSON 来自 Jackson 2.21.4、hutool 5.8.48 实跑（output/go/notify-probe）
 """
 
-from e2e_support import create_tenant, is_postgres, request, root_admin, run_sql, sql_string
+from e2e_support import create_tenant, is_postgres, is_sqlserver, request, root_admin, run_sql, sql_string
 from apilog_fixtures import select_hex
 from test_auth_login import bearer
 from test_system_admin import (FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, root_token,
@@ -120,6 +120,8 @@ class NoticeCases:
             "POST", "/create", {"title": "e2e 删除人 " + tag(), "type": 1, "content": "c"})["data"], self.call)
 
     def test_validation_and_explicit_id(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         cases = (
             ({"type": 1, "content": "c"}, invalid("公告标题不能为空")),
             ({"title": "  ", "type": 1, "content": "c"}, invalid("公告标题不能为空")),
@@ -229,6 +231,8 @@ class NotifyTemplateCases:
         self.assertEqual(self.call("POST", "/create", template_body(code, "x"))["code"], 0)
 
     def test_validation_and_limits(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         code = "e2e_tpl_" + tag()
         cases = (
             (template_body(code, "c", name=""), invalid("模版名称不能为空")),

@@ -528,6 +528,7 @@ set +e
     E2E_SOCIAL_FAKE_URL="$SOCIAL_FAKE_URL" \
     E2E_SERVER_ENV="$SERVER_ENV_LINES" \
     E2E_SERVER_ENV_COUNT="${#SERVER_ENV[@]}" \
+    E2E_IMPL=nodejs \
     "${FILE_STORAGE_ENV[@]+"${FILE_STORAGE_ENV[@]}"}" \
     E2E_NATIVE="${E2E_NATIVE:-}" E2E_ONLY="${E2E_ONLY:-}" python3 -I -B "$REPO_ROOT/e2e/run_tests.py" nodejs --pattern "$TEST_PATTERN"
 ) 2>&1 | tee "$RUN_DIR/unittest.log" >&2

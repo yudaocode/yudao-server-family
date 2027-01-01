@@ -14,7 +14,7 @@ test_infra_sse）。
 import json
 import unittest
 
-from e2e_support import create_tenant, is_postgres, run_sql
+from e2e_support import create_tenant, is_postgres, is_sqlserver, run_sql
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, count, error, granted_user, invalid, login_token, ok, tag
 from ws_support import connect, new_admin, websocket_enabled
 
@@ -86,6 +86,8 @@ class NoticeTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/get", query={"id": 999_999_999}), ok(None))
 
     def test_create_with_id_and_null_content(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         wanted = int(run_sql("SELECT COALESCE(MAX(id), 0) + 1000 FROM system_notice;")[0][0])
         if is_postgres():  # PostgreSQL 上 @KeySequence 取序列值覆盖请求里的编号，同一编号再建照常成功
             for _ in range(2):

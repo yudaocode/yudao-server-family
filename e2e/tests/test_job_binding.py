@@ -4,7 +4,7 @@ import contextlib
 import threading
 import unittest
 
-from e2e_support import create_tenant, is_postgres, root_admin, run_sql, sql_string
+from e2e_support import create_tenant, is_postgres, is_sqlserver, root_admin, run_sql, sql_string
 from test_system_admin import FORBIDDEN, SYSTEM_ERROR, api, error, granted_user, invalid, login_token, ok, tag
 
 NOT_EXISTS = error(1_001_001_000, "定时任务不存在")
@@ -157,6 +157,8 @@ class JobWriteTest(unittest.TestCase):
             self.assertEqual(created["code"], 0, created)
 
     def test_explicit_id_written(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         if is_postgres():
             self.skipTest("PostgreSQL 上请求体的 id 不生效（序列覆盖，同 Java），见 test_binding_regressions.ExplicitIdTest")
         with freed_handlers("accessLogCleanJob", "jobLogCleanJob"):

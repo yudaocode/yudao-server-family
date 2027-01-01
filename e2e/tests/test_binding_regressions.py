@@ -120,6 +120,8 @@ class ExplicitIdTest(Base):
         return requested
 
     def test_dept_post_dict_menu(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         dict_type = "explicit_" + self.suffix
         self.assertEqual(self.call("POST", "/system/dict-type/create",
                                    {"name": "编号字典类型" + self.suffix, "type": dict_type, "status": 0})["code"], 0)
@@ -145,6 +147,8 @@ class ExplicitIdTest(Base):
                 self.check_route(table, path, body, column, key_of)
 
     def test_role_and_operate_log(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         requested = self.check_route(
             "system_role", "/system/role/create",
             lambda s: {"name": "编号角色" + s, "code": "explicit_" + s, "sort": 1, "status": 0}, "code", lambda b: b["code"])
@@ -155,6 +159,8 @@ class ExplicitIdTest(Base):
         self.assertEqual(logs, [[str(requested), "创建角色"]])
 
     def test_user_posts_log_and_conflict_rollback(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         posts = [self.call("POST", "/system/post/create", {"name": f"编号用户岗{i}{self.suffix}", "code": f"eu{i}{self.suffix}",
                                                             "sort": i, "status": 0})["data"] for i in range(2)]
         requested = free_id("system_users")
@@ -178,6 +184,8 @@ class ExplicitIdTest(Base):
                                f"AND action LIKE {sql_string('%冲突用户' + self.suffix + '%')};"), 0)
 
     def test_tenant_and_package(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         menus = [self.menu("编号租户菜单" + tag()) for _ in range(2)]
         package_requested = free_id("system_tenant_package")
         self.assertEqual(self.package_create(menus, package_requested), ok(package_requested))

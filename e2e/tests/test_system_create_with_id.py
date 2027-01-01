@@ -8,7 +8,7 @@
 import secrets
 import unittest
 
-from e2e_support import create_admin, create_tenant, is_postgres, request, run_sql, sql_string
+from e2e_support import create_admin, create_tenant, is_postgres, is_sqlserver, request, run_sql, sql_string
 from test_auth_login import bearer, login, tenant_headers
 from support.workflow_fixtures import ok
 
@@ -17,6 +17,8 @@ class ExplicitIdTest(unittest.TestCase):
     """创建请求带 id：MySQL 照写、冲突为系统异常；PostgreSQL 取序列值。"""
 
     def test_create_with_explicit_id(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         suffix = secrets.token_hex(3)
         tenant = create_tenant("e2e-eid-" + suffix)
         password = "Pw-" + secrets.token_hex(6)

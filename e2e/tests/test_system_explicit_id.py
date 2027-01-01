@@ -16,7 +16,7 @@
 import random
 import unittest
 
-from e2e_support import is_postgres, run_sql, sql_string
+from e2e_support import is_postgres, is_sqlserver, run_sql, sql_string
 from test_system_admin import SYSTEM_ERROR, login_token, operate_logs, tag
 from system_explicit_id import CASES as BASE_CASES, ExplicitIdCases, free_id, stored
 
@@ -35,10 +35,14 @@ CASES = {
 
 class ExplicitIdTest(ExplicitIdCases, unittest.TestCase):
     def test_dept_post_dict_type(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         for name, (table, path, body) in BASE_CASES.items():
             self.check_route(name, table, path, body)
 
     def test_negative_id_is_written_then_system_error(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         # 负数照写后按系统异常（Java 回填生成键越界，行已提交）；同一负数再建为主键冲突。结束时物理删除这些行
         dict_type = "explicit_" + tag()
         self.assertEqual(self.create("/system/dict-type/create",
@@ -66,11 +70,15 @@ class ExplicitIdTest(ExplicitIdCases, unittest.TestCase):
                 run_sql(f"DELETE FROM {table} WHERE id = {negative};")
 
     def test_role_menu_user_and_package(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         for name in ("role", "menu", "user", "tenant-package"):
             table, path, body = CASES[name]
             self.check_route(name, table, path, body)
 
     def test_role_and_user_logs_use_explicit_id(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         # PostgreSQL 取序列值：日志与关联都用写入后的编号
         table, path, body = CASES["role"]
         requested = free_id(table)
@@ -90,6 +98,8 @@ class ExplicitIdTest(ExplicitIdCases, unittest.TestCase):
                          [[str(user_id), str(post_id)]])
 
     def test_tenant(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         suffix = tag()
         package = self.create("/system/tenant-package/create", {"name": "编号套餐" + suffix, "status": 0, "menuIds": []})
         self.assertEqual(package["code"], 0, package)

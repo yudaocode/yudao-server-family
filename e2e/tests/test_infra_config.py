@@ -13,7 +13,7 @@
 
 import unittest
 
-from e2e_support import create_tenant, is_postgres, request, root_admin, run_sql, sql_string
+from e2e_support import create_tenant, is_postgres, is_sqlserver, request, root_admin, run_sql, sql_string
 from test_auth_login import UNAUTHORIZED, tenant_headers
 from test_system_admin import FORBIDDEN, api, error, granted_user, invalid, login_token, ok, tag
 
@@ -113,6 +113,8 @@ class ConfigCrudTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/get-value-by-key"), error(400, "请求参数缺失:key"))
 
     def test_create_with_explicit_id(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         # ConfigConvert 同名映射 id，MyBatis-Plus 自增主键非 null 时写入该列：照用请求里的编号，主键冲突按系统异常
         explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM infra_config;")[-1][0]) + 1000 + int(tag(), 16) % 1000
         key = "e2e.explicit." + tag()

@@ -385,7 +385,9 @@ async function openSqlServer(url: JdbcUrl, host: JdbcHost, username: string, pas
     connectionTimeout: CONNECT_TIMEOUT_MS,
     pool: { max: 1 },
     options: {
-      encrypt: !['false', 'no', 'optional'].includes((url.params.get('encrypt') ?? '').toLowerCase()),
+      // mssql-jdbc 与 e2e 启动脚本都接受 encrypt=disable。Node mssql 只收布尔值，按 JDBC 语义将
+      // disable/no/optional 视为明文连接，避免数据源校验把可用的 SQL Server 主库判为不可连接。
+      encrypt: !['false', 'disable', 'no', 'optional'].includes((url.params.get('encrypt') ?? '').toLowerCase()),
       trustServerCertificate: url.params.get('trustservercertificate')?.toLowerCase() === 'true',
     },
   });

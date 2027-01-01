@@ -30,6 +30,7 @@ from e2e_support import (
     create_tenant,
     env,
     is_postgres,
+    is_sqlserver,
     json_long,
     request,
     root_admin,
@@ -162,6 +163,8 @@ class FileConfigTest(unittest.TestCase):
         self.assertEqual(config_call("DELETE", "/delete-list", ids=""), SYSTEM_ERROR)
 
     def test_create_with_explicit_id(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         # FileConfigConvert 同名映射 id：照用请求里的编号，主键冲突按系统异常
         explicit = int(run_sql("SELECT COALESCE(MAX(id), 0) FROM infra_file_config;")[-1][0]) + 1000 + int(tag(), 16) % 1000
         payload = {"name": "e2e 指定编号 " + tag(), "storage": 1, "config": {"domain": "http://a.example"}, "id": explicit}

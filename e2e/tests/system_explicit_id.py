@@ -2,7 +2,7 @@
 
 import random
 
-from e2e_support import create_admin, create_tenant, is_postgres, root_admin, run_sql
+from e2e_support import create_admin, create_tenant, is_postgres, is_sqlserver, root_admin, run_sql
 from test_system_admin import SYSTEM_ERROR, api, login_token, tag
 
 CASES = {
@@ -82,6 +82,8 @@ class ExplicitIdCases:
             return requested
 
     def test_dict_data(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         dict_type = "explicit_" + tag()
         self.assertEqual(self.create("/system/dict-type/create",
                                      {"name": "编号字典" + tag(), "type": dict_type, "status": 0})["code"], 0)
@@ -90,6 +92,8 @@ class ExplicitIdCases:
                                     "status": 0})
 
     def test_primary_key_is_global_across_tenants(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 自增主键拒绝请求里的显式 id（Java 同契约）")
         # 部门、岗位带 tenant_id，但主键全局唯一：另一租户用同一编号同样主键冲突，原租户的行不受影响
         other = create_tenant("e2e-explicit-" + tag())
         username, password = "e2eid" + tag(), "pass1234"
