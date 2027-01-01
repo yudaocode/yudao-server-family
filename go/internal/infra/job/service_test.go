@@ -147,3 +147,20 @@ func TestCronValidationAndFirstFire(t *testing.T) {
 		t.Fatalf("应复用已解析的表达式并取得首次触发时间，实际 %v %v", plan, err)
 	}
 }
+
+// get_next_times 的 count 只受 Java 的 Integer/ArrayList 能力约束，不附加 Go 侧的人为上限。
+func TestGetJobNextTimesHonorsCountAboveTenThousand(t *testing.T) {
+	row := &model.Job{
+		ID:             1,
+		Status:         enums.JobStatusNormal,
+		CronExpression: "0/1 * * * * ?",
+	}
+	service, _ := scheduleOf(t, row)
+	got, err := service.GetJobNextTimes(t.Context(), row.ID, 10_001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 10_001 {
+		t.Fatalf("应按请求返回 10001 个触发时间，实际 %d 个", len(got))
+	}
+}

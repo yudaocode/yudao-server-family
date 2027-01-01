@@ -596,7 +596,7 @@ Go 的专属模块在 `e2e/go/`，用 `--native <模块名>` 运行：
 - 启动时只调度处理器已登记的开启任务，未登记的跳过并记警告（与 Rust 相同）。Java 启动只恢复 Quartz 存储（`qrtz_*`）里已有的任务，全新的库什么都不跑；根 SQL 的 `infra_job` 有四个开启的其它模块任务（每 5 秒的 `ai2IndexJob` 等），照 `infra_job` 全部调度会不断写失败日志。「同步」与单个任务的创建、修改、改状态照 Java 调度未登记的处理器，到点写失败日志（结果 `NoSuchBeanDefinitionException: No bean named '…' available`，同 Java 的根因信息）。
 - 修改时处理器名改成其它未删除任务在用的名字报 1_001_001_001（与 Rust 相同）。Java 不校验，Quartz 仍按旧的 JobKey 执行旧处理器；Go 按任务编号调度、执行新处理器。
 - Cron 触发落后超过 60 秒时，Go 在处理器空闲后立即合并执行一次；Java 由后台的错过扫描改期后执行，时间可能稍晚（Quartz 2.5.2 源码推断，未实跑）。
-- `get_next_times` 的 `count` 上限 10000，超过按系统异常；Java 不设上限（很大的值会长时间计算并占用内存）。负数同 Java 为系统异常。
+- `get_next_times` 的 `count` 按 Java 直接预分配并计算，不附加 Go 侧上限；负数同 Java 为系统异常（ArrayList 容量非法）。
 - 处理器内部出错时，执行日志的结果取 `errors.Unwrap` 链最内层错误的文本（包装的上下文与完整链只进运行日志）；Java `getRootCauseMessage` 是根因异常的「类简称: 信息」，Go 的错误没有对应的类名。未登记处理器的文案（`NoSuchBeanDefinitionException: …`）照 Java 重建。
 - 停止服务时先停止接受触发、再排空 HTTP，顺序同 Spring（第 9 节）。等执行中的处理器至多 10 秒，到期取消处理器的 ctx，再至多等 3 秒，之后不再等待、不再写执行日志；停止开始后已到点而尚未写日志的触发不再执行（Quartz 已交给线程池的触发照常执行，未实跑），重试等待随之结束（Java 的 `refireImmediately` 在工作线程里继续，未实跑）。Java 一侧的停止顺序由字节码中的阶段值与 Spring 的 `DefaultLifecycleProcessor` 规则推断，没有起完整 Java 服务对照 SIGTERM。固定 Java 的 `application-dev.yaml`、`application-local.yaml` 都配了 `spring.quartz.wait-for-jobs-to-complete-on-shutdown: true`（Spring 默认 false），关闭时一直等到执行中的任务结束，没有时限；local 默认还排除了 `QuartzAutoConfiguration`，不开启调度（接口报「定时任务 - 已禁用」）。
 - 暂停后恢复时错过的触发同 Java 补上（Quartz 2.5.2 实跑），暂停时刻取 `infra_job.update_time`。MySQL 的该列只到秒、四舍五入，暂停后不到半秒内的那次触发可能不补；暂停时还在等处理器的触发作废，Java 恢复后照常补；集群中恢复后补上期间，其它实例先认领了更晚的时刻时，余下的不再补。直接写库的暂停任务恢复时同样按 `update_time` 补，Java 要先「同步」才有触发器。

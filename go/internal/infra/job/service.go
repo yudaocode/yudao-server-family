@@ -37,8 +37,6 @@ import (
 )
 
 const (
-	// maxNextTimes get_next_times 的 count 上限。Java 按 count 预分配列表并逐个计算，没有上限；这里超过时按系统异常。
-	maxNextTimes = 10_000
 	// writeTimeout 写库的时限：长于 MySQL innodb_lock_wait_timeout 的默认 50 秒，正常的锁等待由数据库先报错。
 	writeTimeout = 60 * time.Second
 	// refreshTimeout 写库出错后重读任务的时限。
@@ -614,9 +612,6 @@ func (s *Service) GetJobNextTimes(ctx context.Context, id int64, count int32) ([
 	}
 	if count < 0 {
 		return nil, fmt.Errorf("Illegal Capacity: %d", count)
-	}
-	if count > maxNextTimes {
-		return nil, fmt.Errorf("count %d 超过上限 %d", count, maxNextTimes)
 	}
 	return cron.NextTimes(time.Now(), int(count), s.scheduler.Location())
 }
