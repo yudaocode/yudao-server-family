@@ -46,6 +46,8 @@
 <tr><td>Infra</td><td>代码生成、配置、Job、Job Log、文件、数据源、WebSocket、SSE、API 日志、Redis 监控、MQ、单元测试</td><td><span class="state test">测试中</span><small>Job、文件、代码生成和实时通信主链路已有证据，开启项和故障场景未全覆盖。</small></td><td>补 SSE/MQ 多实例、FTP/SFTP/S3、OpenAPI、CSV/multipart、Redis 故障和 CI。</td></tr>
 <tr><td>Node.js Framework 本地单测</td><td class="e">Node 24.17.0 · `pnpm test`</td><td>Vitest 110 个文件，1561 个测试：1557 通过、4 跳过、0 失败</td><td><span class="state test">单测已通过</span></td><td>4 项为测试显式跳过，不包含真库、HTTP E2E 或第三方服务。</td></tr>
 <tr><td>Rust Framework 本地单测</td><td class="e">Rust 1.100.1 · `cargo test --offline -p yudao-framework --lib`</td><td>提升权限后 189 passed、0 failed、6 ignored</td><td><span class="state test">单测已通过</span></td><td>首轮 Redis 回环端口测试受沙箱权限限制，提升权限复跑通过。6 项 ignored 不计入通过，不包含真库或 HTTP E2E。</td></tr>
+<tr><td>.NET UnitTests 本地单测</td><td class="e">`.NET SDK 10.0.404 · ./scripts/dotnet.sh test --project tests/UnitTests`</td><td>总计 1756，成功 1753，失败 0，跳过 3，持续 1 分 30 秒</td><td><span class="state test">单测已通过</span></td><td>3 项因缺少 RabbitMQ/RocketMQ 外部地址跳过，不包含真库或 HTTP E2E。摘要输出后测试宿主未立即退出，已停止残留进程。</td></tr>
+<tr><td>PHP PHPUnit 本地单测</td><td class="e">`php/bin/dev composer check` / `phpunit --testsuite unit`</td><td>宿主机没有 PHP 可执行文件，Docker `desktop-linux` 当前不可用，未执行 PHPUnit</td><td><span class="state risk">环境阻塞</span></td><td>不伪造单测结果，不计入通过。待 Docker 恢复后按 PHP 规范在 `yudao-family-php:8.4-ftp` 容器内执行。</td></tr>
 </tbody></table></div>
 
 <h2>三、最近证据收口</h2>
