@@ -300,9 +300,6 @@ pub(super) async fn get_job_page(
     paginate(select.order_by_desc(Column::Id), db, page).await
 }
 
-/// `get_next_times` 的个数上限（Family 约定，见 AGENTS.md 定时任务一节）。
-const NEXT_TIMES_MAX: i32 = 10_000;
-
 /// 对应 `getJobNextTimes`：任务不存在返回空列表；表达式不合法时 Java 抛 `IllegalArgumentException`（系统异常）。
 pub(super) async fn get_job_next_times(
     db: &DatabaseConnection,
@@ -312,8 +309,8 @@ pub(super) async fn get_job_next_times(
     let Some(job) = get_job(db, id).await? else {
         return Ok(Vec::new());
     };
-    // Java `new ArrayList<>(count)` 对负数抛 IllegalArgumentException；Family 另限制上限，超过同为系统异常
-    if !(0..=NEXT_TIMES_MAX).contains(&count) {
+    // Java `new ArrayList<>(count)` 对负数抛 IllegalArgumentException；Java 没有额外的正数上限
+    if count < 0 {
         return Err(Error::internal(format!("Illegal Capacity: {count}")));
     }
     cron::next_times(&job.cron_expression, count)

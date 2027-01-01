@@ -111,5 +111,7 @@ mod tests {
         assert_eq!(next("0 0 0 ? * 1", at(1, 2, 30)), at(4, 0, 0));
         assert_eq!(next("0 0 22-6 * * ?", at(1, 6, 0)), at(1, 22, 0));
         assert_eq!(next_times("0/10 * * * * ?", 3).unwrap().len(), 3);
+        assert_eq!(next_times("0/1 * * * * ?", 10_000).unwrap().len(), 10_000);
+        assert_eq!(next_times("0/1 * * * * ?", 10_001).unwrap().len(), 10_001);
     }
 }
