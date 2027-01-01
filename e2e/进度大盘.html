@@ -44,6 +44,8 @@
 <tr><td>Framework</td><td>common、web、security、db、protection、tenant、datapermission、redis、captcha、ip、operatelog、apilog、dict、excel、job、mq、websocket、sse</td><td><span class="state test">测试中</span><small>六端均有实现入口；逐包映射、枚举、差异和 Review 未完全闭环。</small></td><td>完成 starter 映射、checker、单测、开启项与故障场景。</td></tr>
 <tr><td>System</td><td>登录、用户、在线用户、角色、菜单、部门、岗位、租户、套餐、字典、短信、邮件、站内信、日志、公告、OAuth2、社交、地区/IP</td><td><span class="state test">测试中</span><small>四端已形成多库有效主链路；.NET/PHP 组合和部分差异未收口。</small></td><td>补语言矩阵、三方平台、邮件 TLS、操作日志和权限边界。</td></tr>
 <tr><td>Infra</td><td>代码生成、配置、Job、Job Log、文件、数据源、WebSocket、SSE、API 日志、Redis 监控、MQ、单元测试</td><td><span class="state test">测试中</span><small>Job、文件、代码生成和实时通信主链路已有证据，开启项和故障场景未全覆盖。</small></td><td>补 SSE/MQ 多实例、FTP/SFTP/S3、OpenAPI、CSV/multipart、Redis 故障和 CI。</td></tr>
+<tr><td>Node.js Framework 本地单测</td><td class="e">Node 24.17.0 · `pnpm test`</td><td>Vitest 110 个文件，1561 个测试：1557 通过、4 跳过、0 失败</td><td><span class="state test">单测已通过</span></td><td>4 项为测试显式跳过，不包含真库、HTTP E2E 或第三方服务。</td></tr>
+<tr><td>Rust Framework 本地单测</td><td class="e">Rust 1.100.1 · `cargo test --offline -p yudao-framework --lib`</td><td>提升权限后 189 passed、0 failed、6 ignored</td><td><span class="state test">单测已通过</span></td><td>首轮 Redis 回环端口测试受沙箱权限限制，提升权限复跑通过。6 项 ignored 不计入通过，不包含真库或 HTTP E2E。</td></tr>
 </tbody></table></div>
 
 <h2>三、最近证据收口</h2>
