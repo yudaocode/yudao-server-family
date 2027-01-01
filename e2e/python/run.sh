@@ -381,6 +381,7 @@ db_query() {
   elif [[ "$DB_KIND" == oracle ]]; then
     docker_cmd exec -i "$CONTAINER_ID" sqlplus -L -s /nolog <<SQL
 CONNECT ${DB_USER}/${DB_PASSWORD}@//localhost:1521/${ORACLE_SERVICE}
+WHENEVER SQLERROR EXIT SQL.SQLCODE
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0
 $1
 EXIT;
