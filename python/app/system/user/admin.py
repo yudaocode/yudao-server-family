@@ -125,6 +125,22 @@ def _subtract(a: Sequence[int], b: Sequence[int]) -> list[int]:
     return [item for item in a if item not in excluded]
 
 
+def _should_skip_legacy_post_ids_log(stored: str | None, requested: Sequence[int] | None) -> bool:
+    """复现 Java mzt-biz-log 对直接改库的 `post_ids` null 成员的失败边界。
+
+    Java 的旧用户对象可能含有 null 岗位成员。请求未带岗位，或其它岗位发生增删时，
+    差异函数会在日志异步解析阶段遇到空指针，业务更新已提交但这条日志不会写入。
+    仅去掉 null、其它岗位不变时仍会写日志。
+    """
+    stored_posts = parse_long_set_keep_null(stored)
+    if stored_posts is None or None not in stored_posts:
+        return False
+    if requested is None:
+        return True
+    non_null_stored = hash_set_order(item for item in stored_posts if item is not None)
+    return non_null_stored != hash_set_order(requested)
+
+
 class UserAdminService:
     def __init__(
         self,
@@ -319,7 +335,10 @@ class UserAdminService:
             await self._update_user_post(session, scope, request.user_id, req.id, post_ids or [])
             diff = await self._user_diff(session, scope, data, old, req)
             nickname = old["nickname"]
-            record = _user_record(LOG_USER_UPDATE_SUB_TYPE, req.id, nickname, f"更新了用户【{nickname}】: {diff}", diff)
+            if not _should_skip_legacy_post_ids_log(old["post_ids"], post_ids):
+                record = _user_record(
+                    LOG_USER_UPDATE_SUB_TYPE, req.id, nickname, f"更新了用户【{nickname}】: {diff}", diff
+                )
         await self._dispatch(scope, request, record)
 
     async def _update_user_post(
