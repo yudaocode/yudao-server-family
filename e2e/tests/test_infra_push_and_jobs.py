@@ -315,7 +315,8 @@ class PushAndJobsTest(unittest.TestCase):
                "retryCount": 0, "retryInterval": 0}
         job_id = int(ok(self.call("POST", "/admin-api/infra/job/create", job)))
         self.assertEqual(ok(self.call("GET", f"/admin-api/infra/job/get?id={job_id}"))["status"], 1)
-        times = ok(self.call("GET", f"/admin-api/infra/job/get_next_times?id={job_id}&count=3"))
+        # Java JobController 使用连字符路径，Node/Rust 已按固定基线注册该路由。
+        times = ok(self.call("GET", f"/admin-api/infra/job/get-next-times?id={job_id}&count=3"))
         self.assertEqual(len(times), 3)
         self.assertTrue(times[0] < times[1] < times[2])
         ok(self.call("PUT", f"/admin-api/infra/job/trigger?id={job_id}"))
