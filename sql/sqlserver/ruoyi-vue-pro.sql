@@ -16022,7 +16022,7 @@ CREATE TABLE system_notify_template (
     nickname nvarchar(510)  NOT NULL,
     content nvarchar(2048)  NOT NULL,
     type smallint  NOT NULL,
-    params nvarchar(510) DEFAULT NULL NULL,
+    params nvarchar(255) DEFAULT NULL NULL,
     status smallint  NOT NULL,
     remark nvarchar(510) DEFAULT NULL NULL,
     creator nvarchar(128) DEFAULT N'' NULL,
