@@ -26,7 +26,14 @@ import unittest
 from pathlib import Path
 
 import e2e_support
-from e2e_support import captcha_enabled, create_admin, is_postgres, request, run_sql, sql_string
+from e2e_support import (
+    captcha_enabled,
+    create_admin,
+    is_postgres,
+    request,
+    run_sql,
+    sql_string,
+)
 from test_auth_login import LOGIN, solve_block_puzzle
 
 TENANT_SEQ = "system_tenant_seq"
@@ -61,7 +68,8 @@ def used_tenant_id():
         "SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c "
         "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
         "JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid "
-        "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition "
+        "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') "
+        "AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid) "
         "AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped "
         "AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype) ORDER BY 1;")]
     parts = ["SELECT COALESCE(MAX(id), 0) AS m FROM system_tenant"]

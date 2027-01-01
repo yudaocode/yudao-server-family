@@ -56,13 +56,25 @@ DECLARE
   tenant_behind boolean;
   token_behind boolean;
 BEGIN
-  -- 分区随根表读取。业务 schema 里的分区若属于外部根表，下面的扫描会漏掉它的租户编号。
+  -- 分区随根表读取。递归沿 pg_inherits 追溯多级分区；业务 schema 里的分区若属于外部根表，下面的扫描会漏掉它的租户编号。
+  WITH RECURSIVE partition_parents(child_oid, child_schema, parent_oid) AS (
+    SELECT c.oid, c.relnamespace, i.inhparent
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_inherits i ON i.inhrelid = c.oid
+    WHERE n.nspname = business_schema
+    UNION ALL
+    SELECT p.child_oid, p.child_schema, i.inhparent
+    FROM partition_parents p
+    JOIN pg_catalog.pg_inherits i ON i.inhrelid = p.parent_oid
+  )
   SELECT c.relname INTO t
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-  JOIN pg_catalog.pg_class root ON root.oid = pg_catalog.pg_partition_root(c.oid)
+  JOIN partition_parents p ON p.child_oid = c.oid
+  JOIN pg_catalog.pg_class root ON root.oid = p.parent_oid
   JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-  WHERE n.nspname = business_schema AND c.relispartition AND root.relnamespace <> c.relnamespace
+  WHERE n.nspname = business_schema AND root.relnamespace <> c.relnamespace
     AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
     AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
   ORDER BY c.relname LIMIT 1;
@@ -75,7 +87,8 @@ BEGIN
     SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-     WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+     WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p')
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
        AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
        AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
        AND row_security_active(c.oid)
@@ -93,7 +106,8 @@ BEGIN
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+           WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p')
+             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
              AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
              AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
            ORDER BY 1 LOOP
@@ -142,7 +156,8 @@ BEGIN
     SELECT CAST(c.relname AS text) AS name FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-     WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+     WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p')
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
        AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
        AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
        AND row_security_active(c.oid)
@@ -159,7 +174,8 @@ BEGIN
   FOR t IN SELECT CAST(c.relname AS text) FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-           WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+           WHERE n.nspname = business_schema AND c.relkind IN ('r', 'p')
+             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid)
              AND a.attname = 'tenant_id' AND a.attnum > 0 AND NOT a.attisdropped
              AND a.atttypid IN ('int8'::regtype, 'int4'::regtype, 'int2'::regtype)
            ORDER BY 1 LOOP
