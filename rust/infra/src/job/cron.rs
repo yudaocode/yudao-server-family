@@ -113,5 +113,7 @@ mod tests {
         assert_eq!(next_times("0/10 * * * * ?", 3).unwrap().len(), 3);
         assert_eq!(next_times("0/1 * * * * ?", 10_000).unwrap().len(), 10_000);
         assert_eq!(next_times("0/1 * * * * ?", 10_001).unwrap().len(), 10_001);
+        // 管理端实际创建的每日任务也必须支持 Java `ArrayList<>(10001)` 的数量。
+        assert_eq!(next_times("0 0 3 * * ?", 10_001).unwrap().len(), 10_001);
     }
 }
