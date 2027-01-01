@@ -815,6 +815,8 @@ class GatedSessionTest(DeptLockCase):
         return gated
 
     def test_contender_waits_until_open(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 的夹具会话未观察到竞争 UPDATE 的行锁等待，无法证明闸门提交顺序")
         gated = self.gated(self.lock, f"UPDATE system_dept SET sort = 7 WHERE id = {self.dept}")
         gated.wait_at_gate()
         contender = HeldSession(f"BEGIN; UPDATE system_dept SET sort = sort * 10 WHERE id = {self.dept}; "

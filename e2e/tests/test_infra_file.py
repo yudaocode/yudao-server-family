@@ -219,6 +219,8 @@ class FileConfigTest(unittest.TestCase):
         return deleted, master
 
     def test_master_switch_overlaps_delete(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 的锁等待顺序与 Java/MySQL 夹具不同，无法证明先查后写的并发结果")
         # 切换查到目标还在，写入时目标已被并发删除：Java 不加锁也不看更新行数，照样成功；原主配置已置否、目标没有
         # 置是，结果没有主配置
         try:
@@ -235,6 +237,8 @@ class FileConfigTest(unittest.TestCase):
         self.assertEqual(master_ids(), [_STATE["db"]])
 
     def test_master_delete_overlaps_switch(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 的锁等待顺序与 Java/MySQL 夹具不同，无法证明先查后写的并发结果")
         # 单删、批删查到目标不是主配置，写入时目标已被并发切成主配置：Java 照样删除，结果没有主配置
         try:
             for endpoint, query in (("/delete", "id"), ("/delete-list", "ids")):

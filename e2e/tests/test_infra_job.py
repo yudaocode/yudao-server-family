@@ -477,6 +477,8 @@ class JobConcurrencyTest(unittest.TestCase):
         self.assertEqual(len(job_logs(job_id)), settled, "暂停或删除后不应再触发")
 
     def test_pause_and_delete_commit_when_client_disconnects(self):
+        if is_sqlserver():
+            self.skipTest("SQL Server 未观察到断开请求的 DELETE 行锁等待，无法复现 Java/MySQL 的客户端断开时序")
         for action in ("pause", "delete"):
             with self.subTest(action=action):
                 job_id = insert_job("tokenCleanJob", 2, "* * * * * ?")

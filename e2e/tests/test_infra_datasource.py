@@ -26,8 +26,8 @@ def master_url():
     if is_sqlserver():
         # Go 使用 encrypt=disable，Node 的 mssql 连接串使用 trustServerCertificate=true。两者都对应
         # 本轮 SQL Server 自签名容器，按实现保留真实主库地址，不把一个实现的参数强塞给另一端。
-        if os.environ.get("E2E_IMPL") == "nodejs":
-            return f"jdbc:sqlserver://{host}:{env('E2E_DB_PORT')};databaseName={env('E2E_DB_NAME')};trustServerCertificate=true"
+        if os.environ.get("E2E_IMPL") in ("nodejs", "dotnet"):
+            return f"jdbc:sqlserver://{host}:{env('E2E_DB_PORT')};databaseName={env('E2E_DB_NAME')};encrypt=true;trustServerCertificate=true"
         return f"jdbc:sqlserver://{host}:{env('E2E_DB_PORT')};databaseName={env('E2E_DB_NAME')};encrypt=disable"
     scheme = "postgresql" if is_postgres() else "mysql"
     return f"jdbc:{scheme}://{host}:{env('E2E_DB_PORT')}/{env('E2E_DB_NAME')}"
